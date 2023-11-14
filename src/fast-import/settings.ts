@@ -43,7 +43,7 @@ export class Settings {
   submodulesFrom = new Map<BStr, MarksFile>();
   submodulesTo = new Map<BStr, MarksFile>();
 
-  constructor(private readonly repo: Repository) {
+  constructor(private readonly repo: Repository, private readonly ctx = repo.ctx) {
     const { config } = repo;
     this.depth = Math.min(Math.max(config.int("pack.depth") ?? 50, 0), MAX_DEPTH);
     this.maxPackSize = config.int("pack.packsizelimit") ?? 0;
@@ -87,10 +87,10 @@ export class Settings {
   setMaxPackSize(v: BStr): void {
     let n = this.size("max-pack-size", v);
     if (n < 8192) {
-      this.repo.ctx.warning(`max-pack-size is now in bytes, assuming --max-pack-size=${n}m`);
+      this.ctx.warning(`max-pack-size is now in bytes, assuming --max-pack-size=${n}m`);
       n *= MIB;
     } else if (n < MIB) {
-      this.repo.ctx.warning("minimum max-pack-size is 1 MiB");
+      this.ctx.warning("minimum max-pack-size is 1 MiB");
       n = MIB;
     }
     this.maxPackSize = n;
@@ -100,7 +100,7 @@ export class Settings {
     const keyed = v.startsWith("sign-if-invalid=");
     const mode = keyed ? "sign-if-invalid" : SIGN_MODES[v];
     if (!mode) {
-      this.repo.ctx.err(`usage: unknown --signed-${what} mode '${v}'\n`);
+      this.ctx.err(`usage: unknown --signed-${what} mode '${v}'\n`);
       throw new ExitError(129);
     }
     this[what] = { mode, key: keyed ? v.slice(v.indexOf("=") + 1) || null : null };

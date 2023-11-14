@@ -7,7 +7,7 @@ import { diffFiles as compareFiles, diffTreeIndex, diffTrees, side } from "../di
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, showDiff, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { diffcore } from "../diff/diffcore.js";
-import { prepareDiff } from "../diff/run.js";
+import { prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { S_IFDIR } from "../platform/types.js";
@@ -306,12 +306,11 @@ function parsePair(algo: HashAlgo, record: BStr, field: (what: string) => BStr):
   const path = field("path");
   const to = two ? field("destination path") : path;
   return {
-    one: side(path, modes[0]!, status === "A" ? algo.nullOid : a),
-    two: side(to, modes[1]!, status === "D" ? algo.nullOid : b),
+    one: status === "A" || !modes[0] ? side(path, 0, algo.nullOid) : side(path, modes[0], a),
+    two: status === "D" || !modes[1] ? side(to, 0, algo.nullOid) : side(to, modes[1], b),
     status,
     // As it is kept: a small number that wraps around.
     score: Math.floor((score * 60000) / 100) & 0xffff,
-    ...(two ? { source: { uses: status === "R" ? 1 : 2 } } : {}),
   };
 }
 
@@ -328,10 +327,12 @@ export function diffPairs(c: Invocation): number {
   if (q.pathArgs.length) throw misuse(c, "pathspec arguments not supported");
   if (q.items.length) throw misuse(c, "revision arguments not allowed");
   if (d.formats.size === 0) d.formats.add("patch");
+  d.asGiven = true;
+  d.abbrev = null;
   const cx = prepareDiff(repo, d, []);
   let batch: DiffPair[] = [];
   const show = (): void => {
-    showDiff(batch, d, cx);
+    runDiff(batch, d, cx);
     batch = [];
   };
   const field = (what: string): BStr => {
@@ -349,7 +350,8 @@ export function diffPairs(c: Invocation): number {
       continue;
     }
     const pair = parsePair(repo.algo, rec, field);
-    batch.push(pair);
+    // Renames and copies keep their direction.
+    batch.push(d.reverse && pair.status !== "R" && pair.status !== "C" ? { ...pair, one: pair.two, two: pair.one } : pair);
   }
   show();
   d.found.changes ||= changes;

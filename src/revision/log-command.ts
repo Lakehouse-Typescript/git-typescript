@@ -301,6 +301,7 @@ export class LogCommand {
     p.apart = true;
     for (const it of query.items) {
       const { name } = it;
+      if (!repo.odb.has(it.oid)) throw fatal(`bad object ${name}`, "OBJECT_NOT_FOUND");
       const { oid, tags } = unwrapTags(repo, it.oid);
       for (const t of tags) p.tag(parseTag(repo.odb.read(t.oid).data, t.oid));
       const o = repo.odb.read(oid);

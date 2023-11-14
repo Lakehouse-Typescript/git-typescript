@@ -568,7 +568,7 @@ export class ObjectDatabase implements PackHome {
 
   read(oid: Oid, want?: ObjectType): RawObject {
     const o = this.tryRead(oid);
-    if (!o) throw new GitError("OBJECT_NOT_FOUND", want === "tree" ? `unable to read tree (${oid})` : `unable to read ${want ?? "object"} ${oid}`);
+    if (!o) throw new GitError("OBJECT_NOT_FOUND", want === "tree" ? `unable to read tree (${oid})` : `unable to read ${want && want !== "blob" ? `${want} ` : ""}${oid}`);
     if (want && o.type !== want) throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a ${want}`);
     return o;
   }

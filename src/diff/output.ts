@@ -96,7 +96,7 @@ export function rawLine(p: DiffPair, opts: DiffOptions): BStr {
     const id = (x: DiffSide): BStr => rawId(x.hashed ?? x.oid, opts);
     s += `:${modeStr(one.mode)} ${modeStr(two.mode)} ${id(one)} ${id(two)} `;
   }
-  const score = p.score > 0 || p.source ? String(Math.floor((p.score * 100) / 60000)).padStart(3, "0") : "";
+  const score = p.score > 0 || p.status === "R" || p.status === "C" ? String(Math.floor((p.score * 100) / 60000)).padStart(3, "0") : "";
   s += p.status + score + tab;
   if (p.status === "R" || p.status === "C") {
     const high = quotesHigh(opts.repo);

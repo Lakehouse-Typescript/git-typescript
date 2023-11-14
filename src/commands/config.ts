@@ -21,7 +21,8 @@ const GET =
   "git config get [<file-option>] [<display-option>] [--includes] [--all] [--regexp] [--value=<pattern>] [--fixed-value] [--default=<default>] [--url=<url>] <name>";
 const GET_ALONE =
   "git config get [<file-option>] [<display-option>] [--includes] [--all] [--regexp=<regexp>] [--value=<pattern>] [--fixed-value] [--default=<default>] <name>";
-const SET = "git config set [<file-option>] [--type=<type>] [--comment=<message>] [--all] [--value=<pattern>] [--fixed-value] <name> <value>";
+const SET = "git config set [<file-option>] [--type=<type>] [--all] [--value=<pattern>] [--fixed-value] <name> <value>";
+const SET_ALONE = SET.replace("[--all]", "[--comment=<message>] [--all]");
 const UNSET = "git config unset [<file-option>] [--all] [--value=<pattern>] [--fixed-value] <name>";
 const RENAME = "git config rename-section [<file-option>] <old-name> <new-name>";
 const REMOVE = "git config remove-section [<file-option>] <name>";
@@ -598,7 +599,7 @@ function simpleCommand(run: (call: Call, args: BStr[]) => number | Promise<numbe
 const SUBCOMMANDS: Record<string, { usage: string; run: (call: Call) => number | Promise<number> }> = {
   list: { usage: LIST, run: listCommand },
   get: { usage: GET_ALONE, run: getCommand },
-  set: { usage: SET, run: setCommand },
+  set: { usage: SET_ALONE, run: setCommand },
   unset: { usage: UNSET, run: unsetCommand },
   "rename-section": { usage: RENAME, run: simpleCommand((call, [from, to]) => rename(call, from!, to!), 2) },
   "remove-section": { usage: REMOVE, run: simpleCommand((call, [name]) => rename(call, name!, null), 1) },

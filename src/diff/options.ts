@@ -103,6 +103,8 @@ export class DiffOptions {
   breakScore: number | null = null;
   rewriteScore = 0;
   irreversibleDelete = false;
+  /** Pairs come with their letter and keep it. */
+  asGiven = false;
   filter: { include: Set<string>; exclude: Set<string>; allOrNone: boolean } | null = null;
   /** Show only what changes the number of times something occurs. */
   pickaxe: Pickaxe = { needle: null, touches: null, objects: [], all: false, regex: false, ignoreCase: false };

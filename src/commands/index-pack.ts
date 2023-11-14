@@ -89,7 +89,7 @@ export function indexPack(c: Invocation): number {
       const m = /^(\d+)(?:,(0[xX][0-9a-fA-F]+|\d+))?$/.exec(a.slice(16));
       if (!m || Number(m[1]) > 2 || Number(m[2] ?? 0) >= 0x80000000) throw fatal(`bad ${a}`);
       style = { version: m[1] === "1" ? 1 : 2, bigFrom: m[2] ? Number(m[2]) : 0x80000000 };
-    } else if (a.startsWith("--max-input-size=")) o.maxSize = parseInt(a.slice(17), 10) >>> 0;
+    } else if (a.startsWith("--max-input-size=")) o.maxSize = parseInt(a.slice(17), 10) || 0;
     else if (a.startsWith("--object-format=")) {
       algo = hashAlgo(a.slice(16));
       if (!algo) throw fatal(`unknown hash algorithm '${a.slice(16)}'`);

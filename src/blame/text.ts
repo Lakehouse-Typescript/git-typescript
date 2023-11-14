@@ -2,6 +2,7 @@ import type { DiffOptions } from "../diff/options.js";
 import type { ShowContext } from "../diff/output.js";
 import { convertedBlob } from "../diff/textconv.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import type { Draft } from "./history.js";
 import type { Origin } from "./origin.js";
 
@@ -38,6 +39,9 @@ export class Texts {
     if (o.commit === this.draft?.node) return this.draft.text;
     const repo = this.opts.repo!;
     const text = this.opts.textconv ? convertedBlob(repo, o, this.opts, this.cx) : null;
-    return text ?? bin(repo.blob(o.oid));
+    if (text !== null) return text;
+    const found = repo.odb.tryRead(o.oid);
+    if (!found) throw fatal(`Cannot read blob ${o.oid} for path ${o.path}`, "OBJECT_NOT_FOUND");
+    return bin(found.data);
   }
 }

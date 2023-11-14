@@ -224,7 +224,7 @@ export class ObjectWalk {
       return;
     }
     if (type === "tree") throw new GitError("OBJECT_NOT_FOUND", `bad tree object ${oid}`);
-    throw new GitError("OBJECT_NOT_FOUND", `missing ${type ?? "object"} object '${oid}'`);
+    throw new GitError("OBJECT_NOT_FOUND", type ? `missing ${type} object '${oid}'` : `unable to read ${oid}`);
   }
 
   private readTree(oid: Oid, path: BStr): Uint8Array | null {

@@ -32,7 +32,7 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   if (opts.breakScore !== null) pairs = mergeBroken(pairs);
   if (opts.picks) pairs = pickaxe(pairs, opts, cx);
   if (opts.orderFile !== null) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
-  pairs = settle(pairs);
+  pairs = settle(pairs, opts.asGiven);
   if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
   if (opts.filter) pairs = filtered(pairs, opts.filter);
   opts.found.changes = pairs.length > 0;
@@ -45,11 +45,11 @@ export function below(pairs: DiffPair[], dir: BStr): DiffPair[] {
 }
 
 /** Give every pair its final letter and drop those that do not differ. */
-function settle(pairs: DiffPair[]): DiffPair[] {
+function settle(pairs: DiffPair[], asGiven: boolean): DiffPair[] {
   const out: DiffPair[] = [];
   for (const p of pairs) {
     const { one, two } = p;
-    if (p.status === "U") {
+    if (p.status === "U" || (asGiven && !p.source)) {
       out.push(p);
       continue;
     }

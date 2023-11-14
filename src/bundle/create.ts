@@ -44,7 +44,7 @@ export async function createBundle(repo: Repository, file: BStr, query: Revision
       stdout: async (d) => write(d),
       stderr: async (d) => ctx.stderr.write(d),
     });
-    if (status !== 0) throw fatal("pack-objects died", "FATAL");
+    if (status !== 0) throw new GitError("FATAL", "pack-objects died", { exitCode: 1 });
     try {
       lock?.commit();
     } catch (e) {

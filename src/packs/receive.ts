@@ -180,7 +180,7 @@ export class PackIndexer {
 
   private store(b: Uint8Array): void {
     const { maxSize } = this.options;
-    if (maxSize && this.stream.bytes > maxSize) throw fatal(`pack exceeds maximum allowed size (${humanBytes(maxSize)})`);
+    if (maxSize && this.stream.bytes > maxSize) throw fatal(`pack exceeds maximum allowed size (${humanBytes(maxSize < 0 ? maxSize >>> 0 : maxSize)})`);
     if (this.file !== null) return;
     // The buffer behind `b` may be reused by its owner, so small parts are copied together.
     this.pending.push(b.slice());

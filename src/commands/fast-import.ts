@@ -45,7 +45,8 @@ function allowsUnsafe(c: Invocation): boolean {
   let unsafe = false;
   const out = new MemoryOutput();
   try {
-    options(c.ctx.derive({ stdout: out, stderr: new MemoryOutput() }), new Settings(c.repo), () => (unsafe = true)).parse(c.args, { stopAtNonOption: true });
+    const quiet = c.ctx.derive({ stdout: out, stderr: new MemoryOutput() });
+    options(quiet, new Settings(c.repo, quiet), () => (unsafe = true)).parse(c.args, { stopAtNonOption: true });
   } catch (e) {
     if (!(e instanceof ExitError) && !(e instanceof GitError)) throw e;
     if (e instanceof ExitError && e.status === 0) {
