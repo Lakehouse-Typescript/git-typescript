@@ -126,6 +126,8 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   if (o.negotiateOnly) o.recurse = "no";
 
   const specs = args.slice(1);
+  /** A name that follows itself counts once. */
+  const once = (names: readonly BStr[]): BStr[] => names.filter((x, i) => x !== names[i - 1]);
   let remote: Remote | null = null;
   let many: BStr[] | null = null;
   const all = o.all ?? (!args.length && config.bool("fetch.all", false));
@@ -136,13 +138,14 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (many.length === 1) [remote, many] = [remotesOf(repo).get(many[0]!), null];
   } else if (!args.length) remote = remotesOf(repo).get(null);
   else if (args[0] === "" && !o.multiple) remote = null;
-  else if (o.multiple) many = args.flatMap((a) => members(repo, a) ?? unknownRemote(a));
+  else if (o.multiple) many = once(args.flatMap((a) => members(repo, a) ?? unknownRemote(a)));
   else {
-    const group = members(repo, args[0]!);
-    if (group && group.length > 1) {
+    // A group of one only counts as a group with --multiple.
+    const group = remotesOf(repo).group(args[0]!);
+    if (group.length > 1) {
       if (specs.length) throw fatal("fetching a group and specifying refspecs does not make sense", "INVALID_ARGUMENT");
-      many = group;
-    } else remote = remotesOf(repo).get(group?.[0] ?? args[0]!);
+      many = once(group);
+    } else remote = remotesOf(repo).get(args[0]!);
   }
 
   const tips = o.restrict ?? remote?.negotiationRestrict ?? [];
