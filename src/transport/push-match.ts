@@ -233,6 +233,8 @@ class Matcher {
     const patterns = this.specs.filter((s) => s.pattern && !s.negative);
     if (!matching && !patterns.length) return;
     for (const r of this.ours) {
+      // Refs directly below refs/, such as the stash, only go when they are named.
+      if (!r.name.includes("/", 5)) continue;
       const to = this.destination(r.name, patterns, matching);
       if (to && !this.updates.has(to.name)) this.add(to.name, r.oid, r.name, to.force);
     }
