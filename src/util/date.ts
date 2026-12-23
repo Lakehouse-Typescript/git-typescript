@@ -638,11 +638,9 @@ function humanDate(d: Date, time: number, tz: number, local: boolean, clock: Clo
   const now = clock.now();
   const here = clock.offset(now);
   const n = new Date((now + here * 60) * 1000);
-  const hideTz = local || tz === clock.offset(time);
   const sameYear = n.getUTCFullYear() === d.getUTCFullYear();
   let hideDate = false;
   let hideWday = false;
-  let hideTime = !sameYear;
   if (sameYear && n.getUTCMonth() === d.getUTCMonth()) {
     const diff = n.getUTCDate() - d.getUTCDate();
     if (diff < 0) {
@@ -655,15 +653,12 @@ function humanDate(d: Date, time: number, tz: number, local: boolean, clock: Clo
     }
   }
   if (hideWday) return relativeDate(time, now);
-  let out = "";
-  if (!hideTime || !hideDate) out = hideTime ? "" : `${DAY3[d.getUTCDay()]} `;
-  if (!hideDate) out += `${MON3[d.getUTCMonth()]} ${d.getUTCDate()} `;
-  if (!hideTime) out += `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-  else hideTime = true;
-  if (!sameYear) out += String(d.getUTCFullYear());
-  out = out.trimEnd();
-  if (!hideTz && !hideTime) out += ` ${formatTz(tz)}`;
-  return out;
+  const day = `${MON3[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  if (!sameYear) return `${day} ${d.getUTCFullYear()}`;
+  const at = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  const wday = DAY3[d.getUTCDay()]!;
+  if (!hideDate) return `${wday} ${day} ${at}`;
+  return `${wday} ${at}` + (local || tz === clock.offset(time) ? "" : ` ${formatTz(tz)}`);
 }
 
 /** Cut-off for expiry settings: "never"/"false" keep all (0), "now"/"all" drop all (Infinity). */

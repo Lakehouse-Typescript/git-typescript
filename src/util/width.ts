@@ -109,11 +109,13 @@ export function truncate(s: BStr, width: number, where: Cut): BStr {
     }
     const c = charAt(s, i);
     if (!c) return s;
-    if (col >= from && col < to) {
+    const w = widthOf(c.cp);
+    // Control and combining characters stay whatever happens around them.
+    if (w > 0 && col >= from && col < to) {
       if (!marked) out += "..";
       marked = true;
     } else out += s.slice(i, i + c.len);
-    col += widthOf(c.cp);
+    col += w;
     i += c.len;
   }
   return out;
@@ -204,4 +206,15 @@ function wrap(text: BStr, first: number, rest: number, width: number, utf8: bool
     col++;
     i++;
   }
+}
+
+/** Whether all of it is well-formed UTF-8. */
+export function isUtf8(s: BStr): boolean {
+  if (!/[\x80-\xff]/.test(s)) return true;
+  for (let i = 0; i < s.length; ) {
+    const c = charAt(s, i);
+    if (!c) return false;
+    i += c.len;
+  }
+  return true;
 }
