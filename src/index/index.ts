@@ -322,6 +322,12 @@ export class Index {
     const p = dir + "/";
     return this.list[this.position(p)]?.path.startsWith(p) ?? false;
   }
+  /** The first row after all of a path. */
+  next(path: BStr): IndexEntry | null {
+    let i = this.position(path);
+    while (this.list[i]?.path === path) i++;
+    return this.list[i] ?? null;
+  }
   /** Entries below a directory; "" is everything. */
   under(dir: BStr): IndexEntry[] {
     if (dir === "") return this.entries;

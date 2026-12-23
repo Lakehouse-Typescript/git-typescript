@@ -350,6 +350,9 @@ class Unpacker {
     return n === 1 && e!.stage === 0 && !e!.intentToAdd && e!.oid === want.oid && e!.mode === canonMode(want.mode);
   }
 
+  /** Entries in place of conflicts. Their files are there already, whatever the sparse patterns say. */
+  private readonly resolved = new Set<IndexEntry>();
+
   /** Conflicted paths: put aside, thrown away by a reset, or a reason to stop. */
   private unmerged(path: BStr, slots: Slot[], lo: number, hi: number): boolean {
     const { o } = this;
@@ -366,8 +369,12 @@ class Unpacker {
       this.plain(path, slots);
       return true;
     }
-    if (want) this.push(path, want, null, true);
-    else {
+    if (want) {
+      this.push(path, want, null, true);
+      const e = this.out.at(-1)!;
+      e.skipWorktree = false;
+      this.resolved.add(e);
+    } else {
       this.leaving.add(path);
       this.drop(path, isLink(this.rows[lo]!.mode));
     }
@@ -600,9 +607,13 @@ class Unpacker {
     return this.ignore.ignored(path, isDirectory);
   }
 
-  /** A directory makes way for a file when it holds only unchanged tracked files. */
+  /**
+   * A directory makes way for a file when it holds only unchanged tracked
+   * files. When something like "name.c" sorts between the two, the files are
+   * left to be decided one by one.
+   */
   private clearDirectory(path: BStr): boolean {
-    const inside = this.ix.under(path);
+    const inside = this.ix.next(path)?.path.startsWith(path + "/") ? this.ix.under(path) : [];
     const dirty = inside.find((e) => !this.clean(e));
     if (dirty) {
       this.fail("modified", dirty.path);
@@ -638,7 +649,7 @@ class Unpacker {
     const { sparse, wt, o } = this;
     if (!sparse || !wt || !o.update) return;
     for (const e of this.out) {
-      if (e.stage !== 0 || isFolded(e)) continue;
+      if (e.stage !== 0 || isFolded(e) || this.resolved.has(e)) continue;
       const skip = !sparse.includes(e.path);
       if (skip === e.skipWorktree) {
         if (skip) this.writes.delete(e);
