@@ -1,7 +1,7 @@
 import type { Config } from "../config/config.js";
 import { configFor } from "../config/urlmatch.js";
 import type { Context } from "../context.js";
-import type { TlsOptions } from "../platform/types.js";
+import type { FtpOptions, TlsOptions } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { userAgent } from "../transport/agent.js";
@@ -26,6 +26,9 @@ export interface HttpSettings {
   tls: TlsOptions;
   /** The file with our key needs a password, which we ask for. */
   certPassword: boolean;
+  ftp: FtpOptions;
+  /** Never use HTTP/2. */
+  oldVersion: boolean;
   proxy: BStr | null;
   proxyAuthMethod: BStr;
   proxyTls: TlsOptions;
@@ -77,11 +80,12 @@ export function httpSettings(ctx: Context, whole: Config, url: BStr, remote: { p
   }
   const backend = c.get("http.sslbackend");
   if (backend !== null && backend !== "openssl") throw fatal(`Unsupported SSL backend '${backend}'. Supported SSL backends:\n\topenssl`, "UNSUPPORTED");
-  for (const key of ["noepsv", "ssltry", "schannelcheckrevoke", "schannelusesslcainfo"]) c.bool(`http.${key}`);
+  for (const key of ["schannelcheckrevoke", "schannelusesslcainfo"]) c.bool(`http.${key}`);
   const delegation = c.get("http.delegation");
   if (delegation !== null && !/^(?:none|policy|always)$/i.test(delegation)) ctx.warning(`Unknown delegation method '${delegation}': using default`);
   const version = c.get("http.version");
   if (version !== null && version !== "HTTP/2" && version !== "HTTP/1.1") ctx.warning(`unknown value given to http.version: '${version}'`);
+  const ftp: FtpOptions = { epsv: !c.bool("http.noepsv", env["GIT_CURL_FTP_NO_EPSV"] !== undefined), secureIfOffered: c.bool("http.ssltry", false) };
   const tls: TlsOptions = { verify: c.bool("http.sslverify", true) && env["GIT_SSL_NO_VERIFY"] === undefined };
   const optional = (o: TlsOptions, name: "caFile" | "caDir" | "cert" | "key" | "pinnedKey" | "ciphers", v: BStr | null | undefined): void => {
     if (v !== null && v !== undefined && v !== "") o[name] = v;
@@ -112,6 +116,8 @@ export function httpSettings(ctx: Context, whole: Config, url: BStr, remote: { p
   }
 
   return {
+    ftp,
+    oldVersion: version === "HTTP/1.1",
     userAgent: word("useragent", "GIT_HTTP_USER_AGENT") ?? userAgent(ctx),
     acceptLanguage: acceptLanguage(ctx),
     extraHeaders: c.list("http.extraheader", true),

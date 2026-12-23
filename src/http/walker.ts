@@ -26,8 +26,8 @@ interface Store {
   packs: { name: Oid; index: PackIndex }[] | null;
 }
 
-/** "missing" is what the server says, "broken" that something went wrong. */
-type Outcome = "got" | "missing" | "broken";
+/** "missing" is what the server says, everything else a complaint, for the case that the object matters. */
+type Outcome = "got" | "missing" | { wrong: string };
 
 /** Fetches objects from a server that only hands out files, by following links from object to object. */
 export class ObjectWalker {
@@ -157,7 +157,9 @@ export class ObjectWalker {
   }
 
   private async obtain(oid: Oid): Promise<boolean> {
-    if ((await this.loose(oid)) === "got") return true;
+    const found = await this.loose(oid);
+    if (found === "got") return true;
+    if (found !== "missing") this.repo.ctx.error(found.wrong);
     for (let i = 0; i < this.stores.length; i++) {
       if (await this.fromPacks(this.stores[i]!, oid)) return true;
       if (i === this.stores.length - 1) await this.alternates();
@@ -192,7 +194,7 @@ export class ObjectWalker {
   }
 
   private async request(oid: Oid): Promise<Outcome> {
-    const { ctx, odb } = this.repo;
+    const { odb } = this.repo;
     for (let i = 0; ; i++) {
       if (i === this.stores.length) {
         await this.alternates();
@@ -205,19 +207,16 @@ export class ObjectWalker {
       } catch (e) {
         if (!(e instanceof HttpFailure)) throw e;
         if (e.status === 404) continue;
-        ctx.error(`${e.message} (curl_result = ${e.code}, http_code = ${e.status}, sha1 = ${oid})`);
-        return "broken";
+        return { wrong: `${e.message} (curl_result = ${e.code}, http_code = ${e.status}, sha1 = ${oid})` };
       }
       if (odb.has(oid, true)) return "got";
       const object = this.unpack(packed);
       if (!object) {
         this.corrupt = true;
-        ctx.error(`File ${oid} (${url}) corrupt`);
-        return "broken";
+        return { wrong: `File ${oid} (${url}) corrupt` };
       }
       if (odb.hash(object.type, object.data) !== oid) {
-        ctx.error(`File ${oid} has bad hash`);
-        return "broken";
+        return { wrong: `File ${oid} has bad hash` };
       }
       odb.write(object.type, object.data);
       this.say(`got ${oid}\n`);

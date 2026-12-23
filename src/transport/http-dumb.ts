@@ -48,7 +48,7 @@ export class DumbHttp implements Transport {
     return Promise.resolve(this.refs);
   }
   listForPush(): Promise<RemoteRef[]> {
-    return Promise.resolve(this.refs.filter((r) => r.name !== "HEAD"));
+    return this.listRefs();
   }
 
   async fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult> {

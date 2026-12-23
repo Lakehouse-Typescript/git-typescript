@@ -94,7 +94,7 @@ class Walk implements Negotiator {
 
   private parentsCommon(c: CommitNode): void {
     for (const p of c.parents) {
-      const n = this.repo.tryNode(p);
+      const n = this.repo.localNode(p);
       if (n) this.markCommon(n);
     }
   }
@@ -102,7 +102,7 @@ class Walk implements Negotiator {
   /** Go on from a common commit. Our refs on the way are cheap to mention, and tell the server a lot. */
   private passOn(c: CommitNode): void {
     for (const p of c.parents) {
-      const n = this.repo.tryNode(p);
+      const n = this.repo.localNode(p);
       if (!n) continue;
       const v = this.visits.get(p);
       if (this.skipping || !v?.waiting) this.markCommon(n);
@@ -126,7 +126,7 @@ class Walk implements Negotiator {
       }
       if (v.waiting) continue;
       for (const p of c.parents) {
-        const n = this.repo.tryNode(p);
+        const n = this.repo.localNode(p);
         if (n) todo.push(n);
       }
     }
@@ -155,7 +155,7 @@ class Walk implements Negotiator {
 
   private step(c: CommitNode): boolean {
     for (const p of c.parents) {
-      const n = this.repo.tryNode(p);
+      const n = this.repo.localNode(p);
       if (n) this.tip(n);
     }
     return true;
@@ -167,7 +167,7 @@ class Walk implements Negotiator {
     const left = v.left > 0 ? v.left - 1 : jump;
     let further = false;
     for (const p of v.node.parents) {
-      const n = this.repo.tryNode(p);
+      const n = this.repo.localNode(p);
       if (!n) continue;
       const old = this.visits.get(p);
       if (old && !old.waiting) continue;

@@ -161,7 +161,7 @@ export class Credential {
     if (this.protocol === null) return "";
     const enc = (s: BStr, keep: RegExp): BStr => (safe ? s.replace(keep, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")) : s);
     let d = `${this.protocol}://`;
-    if (this.username !== null) d += enc(this.username, /[^A-Za-z0-9\-._~]/g) + "@";
+    if (this.username) d += enc(this.username, /[^A-Za-z0-9\-._~]/g) + "@";
     if (this.host !== null) d += enc(this.host, /[^A-Za-z0-9\-._:[\]]/g);
     if (this.path !== null) d += "/" + enc(this.path, /[^A-Za-z0-9\-._~/]/g);
     return d;

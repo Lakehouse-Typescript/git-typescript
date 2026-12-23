@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { MemoryFileSystem, Git, nodeListener, nodePlatform, portablePlatform } from "../dist/index.js";
@@ -102,4 +103,66 @@ test("a server and a client that live in memory", async () => {
   const copy = await here.clone("http://server/work", "/copy", { depth: 1 });
   assert.equal(new TextDecoder().decode(here.platform.fs.readFile("/copy/readme")), "hello\n");
   assert.equal((await here.run(["log", "--format=%s"], { cwd: copy.workTree })).stdout, "greeting\n");
+});
+
+/** Serves the files of a directory, as far as reading them needs it. */
+async function ftpServer(dir) {
+  const said = [];
+  const server = net.createServer((c) => {
+    let cwd = "/";
+    let file = null;
+    const say = (text) => c.write(`${text}\r\n`);
+    const real = (name) => path.join(dir, path.posix.resolve(cwd, name));
+    const is = (name, kind) => fs.statSync(real(name), { throwIfNoEntry: false })?.[kind]() ?? false;
+    const commands = {
+      USER: () => say("331 and the password?"),
+      PASS: (v) => say(v === "engine" ? "230 come in" : "530 no"),
+      PWD: () => say('257 "/" is where you are'),
+      TYPE: () => say("200 fine"),
+      CWD: (v) => {
+        if (!is(v, "isDirectory")) return say("550 no such place");
+        cwd = path.posix.resolve(cwd, v);
+        say("250-moved\r\n250 there");
+      },
+      EPSV: () => say("500 what?"),
+      PASV: () => {
+        const s = net.createServer((d) => (file(d), s.close())).listen(0, "127.0.0.1", () => say(`227 at (127,0,0,1,${s.address().port >> 8},${s.address().port & 255})`));
+        const came = new Promise((r) => (file = r));
+        commands.RETR = (v) => {
+          say("150 here");
+          void came.then((d) => d.end(fs.readFileSync(real(v)), () => say("226 done")));
+        };
+      },
+      SIZE: (v) => say(is(v, "isFile") ? `213 ${fs.statSync(real(v)).size}` : "550 no such file"),
+    };
+    c.on("error", () => {});
+    c.on("data", (d) => {
+      const [verb, ...rest] = d.toString("latin1").trimEnd().split(" ");
+      said.push(verb);
+      commands[verb](rest.join(" "));
+    });
+    say("220 hello");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { server, said, port: server.address().port };
+}
+
+test("clone from an FTP server", async () => {
+  const dir = tempDir();
+  const git = gitIn(dir);
+  const one = await git.init("one");
+  fs.writeFileSync(path.join(one.workTree, "a.txt"), "one\n");
+  await git.run(["add", "."], { cwd: one.workTree });
+  await git.run(["commit", "-qm", "first"], { cwd: one.workTree });
+  await git.run(["update-server-info"], { cwd: one.workTree });
+  const { server, said, port } = await ftpServer(dir);
+  try {
+    await git.clone(`ftp://ada:engine@127.0.0.1:${port}/one/.git`, "two");
+    assert.equal(fs.readFileSync(path.join(dir, "two", "a.txt"), "latin1"), "one\n");
+    assert.ok(said.includes("RETR") && said.includes("PASV"));
+    await assert.rejects(git.clone(`ftp://ada:wrong@127.0.0.1:${port}/one/.git`, "three"), /Access denied: 530/);
+    await assert.rejects(git.clone(`ftp://ada:engine@127.0.0.1:${port}/none`, "four"), /denied you to change to the given directory/);
+  } finally {
+    server.close();
+  }
 });

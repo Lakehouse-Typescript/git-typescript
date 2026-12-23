@@ -23,9 +23,9 @@ export class HttpTrace {
     if (this.on) this.log(`== Info: ${text}`);
   }
 
-  request(method: string, target: BStr, headers: readonly (readonly [BStr, BStr])[]): void {
+  request(version: string, method: string, target: BStr, headers: readonly (readonly [BStr, BStr])[]): void {
     if (!this.on) return;
-    const lines = [`${method} ${target} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`), ""];
+    const lines = [`${method} ${target} HTTP/${version}`, ...headers.map(([k, v]) => `${k}: ${v}`), ""];
     this.size("=> Send header", lines.reduce((n, l) => n + l.length + 2, 0));
     for (const l of lines) this.header("=> Send header", l);
   }

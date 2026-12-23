@@ -630,6 +630,10 @@ export class Repository {
     this.nodes.set(oid, node);
     return node;
   }
+  /** The same, without asking a promisor for what is missing. */
+  localNode(oid: Oid): CommitNode | null {
+    return this.nodes.has(oid) || this.odb.has(oid, true) ? this.tryNode(oid) : null;
+  }
   /** A commit that was read before. */
   knownNode(oid: Oid): CommitNode | null {
     return this.nodes.get(oid) ?? null;

@@ -169,7 +169,7 @@ export class FetchSession {
       for (const p of c.parents) {
         if (this.complete.has(p)) continue;
         this.complete.add(p);
-        const n = repo.tryNode(p);
+        const n = repo.localNode(p);
         if (n) queue.push(n);
       }
     }

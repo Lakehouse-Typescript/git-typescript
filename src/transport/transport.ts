@@ -92,7 +92,7 @@ export function openTransport(by: Party, remote: Remote | null, url: BStr, given
   if (prefix || remote?.vcs) {
     const { name, address } = prefix ?? { name: remote!.vcs!, address: url };
     // Web servers need no program, unless the address makes no sense.
-    if (/^https?$/.test(name) && /^https?:\/\//.test(address)) return openHttp(by, address, o, remote);
+    if (/^(?:https?|ftps?)$/.test(name) && /^(?:https?|ftps?):\/\//.test(address)) return openHttp(by, address, o, remote);
     return new HelperTransport(by, name, address, url, o, remote);
   }
   if (isLocalPath(url)) {
@@ -101,7 +101,7 @@ export function openTransport(by: Party, remote: Remote | null, url: BStr, given
   }
   const scheme = isUrl(url) ? url.slice(0, url.indexOf(":")) : null;
   if (isLocalPath(url) || scheme === null || NATIVE.has(scheme)) return new NativeTransport(by, url, o, remote);
-  if (scheme === "http" || scheme === "https") return openHttp(by, url, o, remote);
+  if (/^(?:https?|ftps?)$/.test(scheme)) return openHttp(by, url, o, remote);
   return new HelperTransport(by, scheme, url, url, o, remote);
 }
 

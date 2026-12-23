@@ -1,5 +1,5 @@
 import type { Context } from "../context.js";
-import { HttpClient, HttpFailure, type Answer, type ClientOptions } from "../http/client.js";
+import { HttpClient, HttpFailure, PIN_MISMATCH, type Answer, type ClientOptions } from "../http/client.js";
 import type { ByteSink, ByteSource } from "../platform/types.js";
 import { reencode } from "../worktree/convert.js";
 import { EMPTY, unbin, type BStr } from "../util/bytes.js";
@@ -60,7 +60,7 @@ export class HttpRemote {
     if (had) return had;
     const { ctx } = this;
     // Servers that hold only files can be told apart by asking for nothing but the file.
-    const path = ctx.envBool("GIT_SMART_HTTP", true) ? `info/refs${this.base.includes("?") ? "&" : "?"}service=${service}` : "info/refs";
+    const path = /^http/i.test(this.base) && ctx.envBool("GIT_SMART_HTTP", true) ? `info/refs${this.base.includes("?") ? "&" : "?"}service=${service}` : "info/refs";
     const asked = this.base + path;
     let answer: Answer;
     let body: Uint8Array;
@@ -97,7 +97,7 @@ export class HttpRemote {
       case "missing": return fatal(`repository '${shown}' not found`, "NOT_FOUND");
       case "login": return fatal(`Authentication failed for '${shown}'`, "AUTH_REQUIRED");
       case "busy": return fatal(`rate limited by '${shown}', please try again later`, "REMOTE_ERROR");
-      case null: return fatal(`unable to access '${shown}': ${e.message}`, "REMOTE_ERROR");
+      case null: return fatal(`unable to access '${shown}'${e.code === PIN_MISMATCH ? " with http.pinnedPubkey configuration" : ""}: ${e.message}`, "REMOTE_ERROR");
     }
   }
   close(): void {

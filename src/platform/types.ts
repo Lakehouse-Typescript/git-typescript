@@ -206,6 +206,7 @@ export interface HttpRequest {
   followRedirects?: boolean;
   /** The rest is only for those who work with sockets. */
   tls?: TlsOptions;
+  ftp?: FtpOptions;
   proxy?: HttpProxy | null;
   /** Addresses of the host, when they are not to be looked up. */
   addresses?: readonly string[];
@@ -214,8 +215,22 @@ export interface HttpRequest {
   /** Seconds until a quiet connection is probed. */
   keepAliveIdle?: number;
   family?: 4 | 6;
+  /** Do without newer versions of HTTP. */
+  oldVersion?: boolean;
+  /** Told right before the request goes out, as the version of HTTP is not known before there is a connection. */
+  onSend?: (version: string) => void;
   /** Hears what happens to the connection. */
   onInfo?: (text: string) => void;
+}
+
+/** What only FTP servers get to know. */
+export interface FtpOptions {
+  username?: string;
+  password?: string;
+  /** Ask for the port of a file with EPSV first. */
+  epsv?: boolean;
+  /** Protect connections that begin without, if the server can do that. */
+  secureIfOffered?: boolean;
 }
 
 /** Files are named by their paths. */

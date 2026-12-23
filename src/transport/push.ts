@@ -69,7 +69,8 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
   await t.prepare?.();
   const sources = findSources(repo, specs);
   if (!sources) return { ok: false, updates: [] };
-  const theirs = await trace.regionAsync("transport_push", "get_refs_list", () => t.listForPush());
+  const listed = await trace.regionAsync("transport_push", "get_refs_list", () => t.listForPush());
+  const theirs = listed.filter((r) => r.name !== "HEAD");
   const updates = matchPush(repo, theirs, specs, sources, { prune: !!o.prune, mirror: !!o.mirror, followTags: !!o.followTags, force: !!o.force });
   if (!updates) return { ok: false, updates: [] };
   checkPush(repo, updates, { leases: o.leases ?? [], ifIncludes: !!o.forceIfIncludes, tracking: remote.fetchSpecs, canDelete: t.canDelete });

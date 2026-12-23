@@ -1,6 +1,6 @@
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
-import { HttpError, type ByteSource, type HttpProxy, type HttpRequest, type HttpResponse, type Network } from "../platform/types.js";
+import { HttpError, type ByteSource, type FtpOptions, type HttpProxy, type HttpRequest, type HttpResponse, type Network } from "../platform/types.js";
 import { Credential, Credentials } from "../transport/credential.js";
 import { bin, fromHeader, fromText, toText, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -15,6 +15,8 @@ import { HttpTrace } from "./trace.js";
 const MOST_REDIRECTS = 20;
 /** curl's numbers for failures, which users look for in messages. */
 const REFUSED = 22;
+const BAD_CERTIFICATE = 58;
+export const PIN_MISMATCH = 90;
 const TOO_MANY_REDIRECTS = 47;
 const UNSUPPORTED = 1;
 
@@ -89,6 +91,7 @@ export class HttpClient {
   private readonly proxyLogin: Login;
   private readonly proxyOwner: OwnerLogin;
   private readonly jar: CookieJar | null;
+  private certLogin: Credential | null = null;
   private readonly addresses = new Map<string, string[]>();
 
   constructor(
@@ -411,7 +414,7 @@ export class HttpClient {
 
   private async send(a: Ask, method: string, to: Place, auth: BStr | null, proxyAuth: BStr | null, mayMove: boolean, home: boolean): Promise<HttpResponse> {
     const { settings: s, proxy } = this;
-    const { host, secure, name, port, target, url } = to;
+    const { host, secure, name, port, target, url, ftp } = to;
     let headers: [BStr, BStr][] = [["Host", host]];
     const throughProxy = proxy && !proxy.kind.startsWith("socks");
     if (throughProxy && !secure && proxyAuth !== null) headers.push(["Proxy-Authorization", proxyAuth]);
@@ -433,7 +436,13 @@ export class HttpClient {
     if (s.acceptLanguage !== null) headers.push(["Accept-Language", s.acceptLanguage]);
     headers.push(...own.slice(kind), ...(kind ? [] : ticket));
     if (a.body instanceof Uint8Array) headers.push(["Content-Length", String(a.body.length)]);
-    this.trace.request(method, throughProxy && !secure ? `http://${host}${target}` : target, headers);
+    let shown = ftp;
+    const show = (version: string): void => {
+      if (shown) return;
+      shown = true;
+      this.trace.request(version, method, throughProxy && !secure ? url : target, headers);
+      if (a.body instanceof Uint8Array) this.trace.sent(a.body);
+    };
     const req: HttpRequest = {
       method,
       url: toText(url),
@@ -443,15 +452,15 @@ export class HttpClient {
       proxy: proxy && this.proxyWith(proxyAuth),
       ...(s.lowSpeed.limit > 0 && s.lowSpeed.time > 0 ? { lowSpeed: s.lowSpeed } : {}),
       ...(s.keepAliveIdle !== null && s.keepAliveIdle >= 0 ? { keepAliveIdle: s.keepAliveIdle } : {}),
+      ...(ftp ? { ftp: { ...s.ftp, ...this.ftpLogin() } } : {}),
       ...(this.o.family ? { family: this.o.family } : {}),
-      ...(this.trace.on ? { onInfo: (text: string) => this.trace.info(fromText(text)) } : {}),
+      ...(s.oldVersion ? { oldVersion: true } : {}),
+      ...(this.trace.on ? { onSend: show, onInfo: (text: string) => this.trace.info(fromText(text)) } : {}),
     };
     const known = this.addresses.get(`${name}:${port}`);
     if (known) req.addresses = known;
-    if (a.body instanceof Uint8Array) {
-      req.body = a.body;
-      this.trace.sent(a.body);
-    } else if (a.body) req.body = this.shown(a.body());
+    if (a.body instanceof Uint8Array) req.body = a.body;
+    else if (a.body) req.body = this.shown(a.body());
     let r: HttpResponse;
     try {
       r = await this.network.http(req);
@@ -461,8 +470,13 @@ export class HttpClient {
         const fake: HttpResponse = { status: 407, statusText: "", url: req.url, headers: new Headers(), rawHeaders: e.answer.rawHeaders, body: { read: () => Promise.resolve(null), close() {} } };
         if (this.proxyLogin.refused(challenges(values(fake, "proxy-authenticate")), proxyAuth)) return this.send(a, method, to, auth, this.proxyHeader("CONNECT", host), mayMove, home);
       }
-      throw new HttpFailure(fromText(e.message), e.code);
+      if (e.code === BAD_CERTIFICATE && this.certLogin) {
+        this.credentials.reject(this.certLogin);
+        throw new HttpFailure(fromText(e.message), e.code, 0, "", "login");
+      }
+      throw new HttpFailure(fromText(e.message), e.code, e.answer?.status);
     }
+    if (this.trace.on) show(r.version ?? "1.1");
     this.trace.response(r);
     for (const c of values(r, "set-cookie")) this.jar?.set(c, url);
     return r;
@@ -474,11 +488,16 @@ export class HttpClient {
     return p;
   }
 
+  private ftpLogin(): FtpOptions {
+    const { username, password } = this.who;
+    return username === null ? {} : { username, ...(password === null ? {} : { password }) };
+  }
+
   /** The key of our certificate may be locked. */
   private withPassword(): HttpSettings["tls"] {
     const { tls, certPassword } = this.settings;
     if (!certPassword || tls.cert === undefined || tls.passphrase !== undefined) return tls;
-    const c = new Credential();
+    const c = (this.certLogin = new Credential());
     c.protocol = "cert";
     c.host = c.username = "";
     c.path = tls.cert;
@@ -540,6 +559,8 @@ function retryAfter(v: string | null, now: number): number | null {
   return Number.isFinite(at) && /[A-Za-z]{3}/.test(v) ? Math.max(0, Math.ceil((at - now) / 1000)) : null;
 }
 
+const USUAL_PORTS = new Map([["http", 80], ["https", 443], ["ftp", 21], ["ftps", 990]]);
+
 interface Place {
   /** Without a login, and with nothing left to tidy up. */
   url: BStr;
@@ -550,24 +571,26 @@ interface Place {
   /** Path and query. */
   target: BStr;
   secure: boolean;
+  ftp: boolean;
 }
 
 /** Take a URL apart, or fail in the words of curl. */
 function placeOf(url: BStr): Place {
   const rejected = (why: string): Error => new HttpFailure(`URL rejected: ${why}`, 3);
-  const m = /^(https?):\/{1,3}(?:[^/?#@]*@)?(\[[^\]/?#]*\]|[^/:?#]*)(?::([^/?#]*))?([^#]*)/is.exec(url);
+  const m = /^([a-z][a-z0-9+.-]*):\/{1,3}(?:[^/?#@]*@)?(\[[^\]/?#]*\]|[^/:?#]*)(?::([^/?#]*))?([^#]*)/is.exec(url);
   if (!m) throw rejected("Malformed input to a URL function");
-  const secure = m[1]!.toLowerCase() === "https";
+  const scheme = m[1]!.toLowerCase();
+  const usual = USUAL_PORTS.get(scheme);
+  if (usual === undefined) throw new HttpFailure(`Protocol "${scheme}" not supported or disabled in libcurl`, UNSUPPORTED);
   const name = m[2]!.toLowerCase();
   if (name === "") throw rejected("No host part in the URL");
   if (/[\x00-\x20\x7f<>"\\^`{|}%]/.test(name)) throw rejected("Malformed input to a URL function");
-  const usual = secure ? 443 : 80;
   const port = m[3] ? Number(m[3]) : usual;
   if (m[3] && !(/^[0-9]+$/.test(m[3]) && port <= 65535)) throw rejected("Port number was not a decimal number between 0 and 65535");
   const host = port === usual ? name : `${name}:${port}`;
   const [, path = "", query = ""] = /^([^?]*)([^]*)$/.exec(m[4]!)!;
   const target = tidyPath(path) + query;
-  return { url: `${secure ? "https" : "http"}://${host}${target}`, host, name, port, target, secure };
+  return { url: `${scheme}://${host}${target}`, host, name, port, target, secure: scheme === "https", ftp: scheme.startsWith("ftp") };
 }
 
 /** Work out "." and ".." in a path. */
