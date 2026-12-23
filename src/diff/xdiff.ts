@@ -261,10 +261,10 @@ class Myers {
 
 /** Myers over a window of both files, after setting aside lines that cannot help. */
 function myersWindow(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Array, cb: Uint8Array, a0: number, a1: number, b0: number, b1: number, minimal: boolean): void {
-  let lead = 0;
-  while (a0 + lead < a1 && b0 + lead < b1 && ha[a0 + lead] === hb[b0 + lead]) lead++;
-  a0 += lead;
-  b0 += lead;
+  while (a0 < a1 && b0 < b1 && ha[a0] === hb[b0]) {
+    a0++;
+    b0++;
+  }
   while (a0 < a1 && b0 < b1 && ha[a1 - 1] === hb[b1 - 1]) {
     a1--;
     b1--;
@@ -277,12 +277,10 @@ function myersWindow(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8A
     ca.fill(1, a0, a1);
     return;
   }
-  return trimmedMyers(ha, hb, classes, ca, cb, a0, a1, b0, b1, minimal, a0 - lead, b0 - lead);
+  trimmedMyers(ha, hb, classes, ca, cb, a0, a1, b0, b1, minimal);
 }
 
-function trimmedMyers(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Array, cb: Uint8Array, a0: number, a1: number, b0: number, b1: number, minimal: boolean, wa: number, wb: number): void {
-  void wa;
-  void wb;
+function trimmedMyers(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Array, cb: Uint8Array, a0: number, a1: number, b0: number, b1: number, minimal: boolean): void {
   const countA = new Int32Array(classes);
   const countB = new Int32Array(classes);
   // Occurrences count over the whole file, common ends included.
@@ -390,7 +388,7 @@ function patience(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Arra
     top[at] = nodes.length - 1;
   }
   if (top.length === 0) {
-    myersWindow2(ha, hb, classes, ca, cb, a0, a1, b0, b1);
+    myersAlone(ha, hb, classes, ca, cb, a0, a1, b0, b1);
     return;
   }
   const run: { a: number; b: number }[] = [];
@@ -425,7 +423,7 @@ function patience(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Arra
 }
 
 /** Myers on a window treated as two files of their own. */
-function myersWindow2(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Array, cb: Uint8Array, a0: number, a1: number, b0: number, b1: number): void {
+function myersAlone(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Array, cb: Uint8Array, a0: number, a1: number, b0: number, b1: number): void {
   const sa = new Uint8Array(a1 - a0);
   const sb = new Uint8Array(b1 - b0);
   myersWindow(ha.subarray(a0, a1), hb.subarray(b0, b1), classes, sa, sb, 0, a1 - a0, 0, b1 - b0, false);
@@ -507,7 +505,7 @@ function histogram(ha: Int32Array, hb: Int32Array, classes: number, ca: Uint8Arr
       j = step;
     }
     if (common && rarest > MAX_CHAIN) {
-      myersWindow2(ha, hb, classes, ca, cb, a0, a1, b0, b1);
+      myersAlone(ha, hb, classes, ca, cb, a0, a1, b0, b1);
       return;
     }
     if (!found) {
@@ -580,12 +578,15 @@ function cutScore(l: readonly BStr[], at: number, into: { indent: number; penalt
   else into.penalty += anyBlank ? 17 : 23;
 }
 
+/** Compares a run that has moved with what it now stands beside: they may have lines in common. */
+type Again = (start: number, end: number, otherStart: number, otherEnd: number) => void;
+
 /**
  * A changed run can often move up or down without changing the result. Line it
  * up with a change on the other side when possible, else cut where the text
  * suggests a boundary, else push it down as far as it goes.
  */
-function slide(h: Int32Array, l: readonly BStr[], own: Uint8Array, other: Uint8Array, heuristic: boolean): void {
+function slide(h: Int32Array, l: readonly BStr[], own: Uint8Array, other: Uint8Array, heuristic: boolean, again: Again | null): void {
   const n = h.length;
   const on = other.length;
   // Current run in this file, and the run in the other file at the same place.
@@ -629,6 +630,7 @@ function slide(h: Int32Array, l: readonly BStr[], own: Uint8Array, other: Uint8A
   };
   for (;;) {
     if (end !== start) {
+      const [foundStart, foundEnd] = [start, end];
       let size: number;
       let earliest: number;
       let matching: number;
@@ -670,6 +672,7 @@ function slide(h: Int32Array, l: readonly BStr[], own: Uint8Array, other: Uint8A
           otherPrev();
         }
       }
+      if (again && (start !== foundStart || end !== foundEnd) && oe > os) again(start, end, os, oe);
     }
     if (!next()) break;
     otherNext();
@@ -718,9 +721,8 @@ export function diffLines(a: readonly BStr[], b: readonly BStr[], o: XdiffOption
     myersWindow(ha, hb, classes, ca, cb, 0, a.length, 0, b.length, alg === "minimal");
   }
   const heuristic = o.indentHeuristic ?? true;
-  slide(ha, a, ca, cb, heuristic);
-  slide(hb, b, cb, ca, heuristic);
+  const again = alg === "histogram";
+  slide(ha, a, ca, cb, heuristic, again ? (a0, a1, b0, b1) => myersAlone(ha, hb, classes, ca, cb, a0, a1, b0, b1) : null);
+  slide(hb, b, cb, ca, heuristic, again ? (b0, b1, a0, a1) => myersAlone(hb, ha, classes, cb, ca, b0, b1, a0, a1) : null);
   return script(ca, cb);
 }
-
-export { roughSqrt };
