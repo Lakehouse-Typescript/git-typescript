@@ -2,9 +2,9 @@ import type { ObjectType, Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { parseTag } from "../objects/commit.js";
 import { EntrySet } from "../objects/entry-set.js";
-import { eachTreeEntry } from "../objects/tree.js";
+import { eachTreeEntry, TOO_DEEP } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { makeFilter, parseFilter, SETTLED, SHOW, SKIP, type Filter, type FilterSpec } from "./filter.js";
 import { walkCommits } from "./graph.js";
 
@@ -228,6 +228,7 @@ export class ObjectWalk {
   }
 
   private readTree(oid: Oid, path: BStr): Uint8Array | null {
+    if (this.repo.tooDeep(path)) throw fatal(TOO_DEEP);
     const o = this.repo.odb.tryRead(oid);
     if (!o) {
       this.lost(oid, "tree", path);

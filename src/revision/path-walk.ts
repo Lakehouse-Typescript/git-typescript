@@ -1,9 +1,9 @@
 import type { Context } from "../context.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
-import { eachTreeEntry } from "../objects/tree.js";
+import { eachTreeEntry, TOO_DEEP } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { SparsePatterns } from "../worktree/sparse.js";
 import { sparsePatterns, type FilterSpec } from "./filter.js";
 import { hideChanged, unwrapTags } from "./objects.js";
@@ -303,6 +303,7 @@ export class PathWalk {
 
   private enter(tree: Oid, lead: BStr): void {
     const { o, repo } = this;
+    if (repo.tooDeep(lead)) throw fatal(TOO_DEEP);
     const got = repo.odb.tryRead(tree);
     if (got?.type !== "tree") {
       repo.ctx.error(`bad tree object ${tree}`);

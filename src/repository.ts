@@ -651,6 +651,15 @@ export class Repository {
     if (!o && this.nodes.has(oid)) throw fatal(`cannot read commit object ${oid}`, "OBJECT_NOT_FOUND");
     return (o?.type === "commit" ? o : this.odb.read(oid, "commit")).data;
   }
+  /** Whether a directory is nested deeper than we go, to be safe from trees made to break us. */
+  tooDeep(dir: BStr): boolean {
+    const max = (this.maxDepth ??= this.config.int("core.maxtreedepth", 2048));
+    if (dir.length <= max) return false;
+    let depth = dir.endsWith("/") ? 0 : 1;
+    for (let i = dir.indexOf("/"); i >= 0; i = dir.indexOf("/", i + 1)) depth++;
+    return depth > max;
+  }
+  private maxDepth: number | undefined;
   tree(oid: Oid): TreeEntry[] {
     if (oid === this.algo.emptyTree) return [];
     return parseTree(this.odb.read(oid, "tree").data, this.algo);

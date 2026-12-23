@@ -1,7 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
-import { canonMode, modeStr, modeType, parseTree } from "../objects/tree.js";
+import { canonMode, modeStr, modeType, parseTree, TOO_DEEP } from "../objects/tree.js";
 import { revisions } from "../revision/parse.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -90,6 +90,10 @@ export function lsTree(c: Invocation): number {
 
   /** `all`: a pattern covers the whole directory. Longer ones still open the directories they go through. */
   const walk = (treeOid: Oid, prefix: BStr, active: readonly Wanted[], all: boolean, depth: number): void => {
+    if (repo.tooDeep(prefix)) {
+      ctx.error(TOO_DEEP);
+      throw new ExitError(1);
+    }
     const o = repo.odb.tryRead(treeOid);
     if (o === null) {
       ctx.error(`Could not read ${treeOid}`);

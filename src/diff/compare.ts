@@ -2,7 +2,7 @@ import type { Repository } from "../repository.js";
 import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { isDir, S_IFDIR, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
-import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
+import { canonMode, MODE_GITLINK, MODE_TREE, TOO_DEEP, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, GitError, fatal, isErrno, strerror } from "../util/errors.js";
 import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
@@ -109,6 +109,7 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
   const walk = (x: Oid | null, y: Oid | null, dir: BStr): void => {
     if (x === y && !keep) return;
     if (opts.settled) return;
+    if (repo.tooDeep(dir)) throw fatal(TOO_DEEP);
     const l = read(x);
     const r = read(y);
     let i = 0;

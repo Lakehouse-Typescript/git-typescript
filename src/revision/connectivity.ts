@@ -1,6 +1,7 @@
 import type { Oid } from "../objects/hash.js";
-import { eachTreeEntry } from "../objects/tree.js";
+import { eachTreeEntry, TOO_DEEP } from "../objects/tree.js";
 import type { CommitNode, Repository } from "../repository.js";
+import { fatal } from "../util/errors.js";
 import { bin, type BStr } from "../util/bytes.js";
 
 /** Trees at the same place in parent commits, by name. */
@@ -35,7 +36,7 @@ export class IncrementalCheck {
         this.trees.add(tree);
         bases.add(tree);
       }
-      return this.tree(c.tree, bases);
+      return this.tree(c.tree, bases, "");
     });
     const { trace } = repo.ctx;
     trace.data("connectivity", "trees_loaded", this.loaded);
@@ -43,9 +44,10 @@ export class IncrementalCheck {
     return ok;
   }
 
-  private tree(oid: Oid, bases: Iterable<Oid>): boolean {
+  private tree(oid: Oid, bases: Iterable<Oid>, dir: BStr): boolean {
     const { trees, blobs, expanded, repo } = this;
     if (trees.has(oid)) return true;
+    if (repo.tooDeep(dir)) throw fatal(TOO_DEEP);
     const have = this.present(oid, "tree");
     if (have !== "here") return have === "promised";
     const fresh: { oid: Oid; blob: boolean; name: BStr }[] = [];
@@ -61,7 +63,7 @@ export class IncrementalCheck {
       const next: Bases = new Map();
       for (const e of fresh) if (!e.blob) next.set(e.name, new Set());
       for (const base of bases) if (below || !expanded.has(base)) this.compare(base, next);
-      for (const e of fresh) if (!(e.blob ? this.blob(e.oid) : this.tree(e.oid, next.get(e.name)!))) return false;
+      for (const e of fresh) if (!(e.blob ? this.blob(e.oid) : this.tree(e.oid, next.get(e.name)!, `${dir}${e.name}/`))) return false;
     }
     trees.add(oid);
     expanded.add(oid);

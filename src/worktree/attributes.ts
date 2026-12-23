@@ -3,6 +3,7 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
+import type { TreeEntry } from "../objects/tree.js";
 import { isDir, isLnk, type Stat } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { revisions } from "../revision/parse.js";
@@ -199,9 +200,21 @@ export class Attributes {
   }
 
   private fromTree(repo: Repository, tree: Oid, dir: BStr): BStr | null {
-    const e = repo.treeEntry(tree, `${dir}.gitattributes`);
+    const e = this.folder(repo, tree, dir)?.get(".gitattributes");
     return e && (e.mode & 0o170000) === 0o100000 ? bin(repo.blob(e.oid)) : null;
   }
+  /** What a directory of that tree holds: other directories and the attributes. `dir` ends in a slash, or is "". */
+  private folder(repo: Repository, tree: Oid, dir: BStr): Map<BStr, TreeEntry> | null {
+    const known = this.folders.get(dir);
+    if (known !== undefined) return known;
+    const cut = dir.lastIndexOf("/", dir.length - 2) + 1;
+    const id = dir === "" ? repo.peelTo(tree, "tree") : (this.folder(repo, tree, dir.slice(0, cut))?.get(dir.slice(cut, -1))?.oid ?? null);
+    const list = id === null ? null : repo.tree(id).filter((e) => isDir(e.mode) || e.name === ".gitattributes");
+    const folder = list && new Map(list.map((e): [BStr, TreeEntry] => [e.name, e]));
+    this.folders.set(dir, folder);
+    return folder;
+  }
+  private readonly folders = new Map<BStr, Map<BStr, TreeEntry> | null>();
   private fromIndex(repo: Repository, dir: BStr): BStr | null {
     const ix = this.index();
     const p = `${dir}.gitattributes`;

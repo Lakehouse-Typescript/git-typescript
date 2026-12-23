@@ -1,7 +1,7 @@
 import { DriverSet } from "../diff/driver.js";
 import type { Oid } from "../objects/hash.js";
 import { pourObject } from "../objects/pour.js";
-import { MODE_TREE } from "../objects/tree.js";
+import { MODE_TREE, TOO_DEEP } from "../objects/tree.js";
 import { isDir, isGitlink, isReg } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { expandFormat } from "../revision/pretty.js";
@@ -85,6 +85,10 @@ export class TreeFiles {
 
   private visit(tree: Oid, dir: BStr, emit: (e: ArchiveEntry) => void): void {
     const { repo, o } = this;
+    if (repo.tooDeep(dir)) {
+      repo.ctx.error(TOO_DEEP);
+      throw fatal(`failed to unpack tree object ${this.subject.tree}`);
+    }
     for (const { name, mode, oid } of repo.tree(tree)) {
       const source = dir + name;
       const path = repo.prefix + source;

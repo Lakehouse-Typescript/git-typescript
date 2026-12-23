@@ -31,6 +31,9 @@ export function modeType(mode: number): ObjectType {
   return t === S_IFDIR ? "tree" : t === S_IFGITLINK ? "commit" : "blob";
 }
 
+/** See Repository.tooDeep(). */
+export const TOO_DEEP = "exceeded maximum allowed tree depth";
+
 export const modeStr = (mode: number): string => mode.toString(8).padStart(6, "0");
 
 /**
