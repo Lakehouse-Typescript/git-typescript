@@ -174,7 +174,7 @@ class Clone {
       workTree,
       separateDir,
       template: o.template === null || o.template === "" ? o.template : ctx.abs(o.template),
-      defaultTemplate: defaultTemplateDir(ctx),
+      defaultTemplate: defaultTemplateDir(),
       recordWorkTree: apart !== null,
       algo: SHA1,
       refs: o.refs,

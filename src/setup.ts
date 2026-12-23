@@ -5,7 +5,6 @@ import { isDir, isReg } from "./platform/types.js";
 import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
 import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
-import { isDir } from "./platform/types.js";
 import { fatal, GitError, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";

@@ -1,5 +1,5 @@
 import type { IndexEntry } from "../index/entry.js";
-import { S_IFMT, S_IFREG } from "../platform/types.js";
+import { S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { Progress } from "../util/progress.js";
 import type { SmudgeMeta } from "./convert.js";
@@ -36,6 +36,11 @@ export class EntryWriter {
     this.workers = workerCount(wt.repo);
   }
 
+  /** Get what a partial clone lacks for these in one go. */
+  prepare(entries: readonly IndexEntry[]): void {
+    const { repo } = this.wt;
+    if (repo.partial) repo.prefetch(entries.filter((e) => (e.mode & S_IFMT) !== S_IFGITLINK).map((e) => e.oid));
+  }
   add(e: IndexEntry): void {
     const before = this.jobs.length + this.late.count;
     const ok = this.wt.checkout(e, { force: true, meta: this.o.origin, late: this.late, ...(this.workers > 1 ? { handOver: this.handOver } : {}) });

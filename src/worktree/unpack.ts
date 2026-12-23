@@ -639,6 +639,7 @@ class Unpacker {
       writer.step();
       forgetSubmodules(this.repo);
     }
+    writer.prepare(entries);
     for (const e of entries) if (e !== modules) writer.add(e);
     const good = writer.finish();
     wt.writing = "checkin";

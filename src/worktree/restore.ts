@@ -156,6 +156,7 @@ class Restorer {
     let good = true;
     const writer = new EntryWriter(wt, { origin: o.origin, showLate: o.progress });
     let links = 0;
+    writer.prepare(this.writes);
     for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
     for (const e of this.writes) {
       const link = o.recurse === true && (e.mode & S_IFMT) === S_IFGITLINK;
