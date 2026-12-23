@@ -298,7 +298,11 @@ export class Pathspec {
         sure ||= it.match.length > dir.length || !this.textMatches({ ...it, plain: true }, dir + "/", true);
       } else if (this.reaches(it, dir)) part = true;
     }
-    return whole && (sure || !part) && !this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir + "/"));
+    return whole && (sure || !part) && !this.leavesOut(dir);
+  }
+  /** Whether an exclusion takes a directory away as a whole. */
+  private leavesOut(dir: BStr): boolean {
+    return this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir + "/"));
   }
 
   /** Whether an item may take some files below a directory (no trailing slash) and leave others. */
@@ -317,7 +321,7 @@ export class Pathspec {
   }
   /** The same for a directory without tracked files, which needs the wanted attributes itself. */
   mayEnter(dir: BStr): boolean {
-    return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/"));
+    return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/")) && !this.leavesOut(dir);
   }
   private reaches(it: PathspecItem, dir: BStr): boolean {
     if (it.match === "") return true;
