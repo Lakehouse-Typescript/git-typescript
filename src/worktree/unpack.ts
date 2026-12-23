@@ -565,7 +565,7 @@ class Unpacker {
     if (cur) {
       if (!this.clean(cur)) {
         if (this.givenUp(path)) return;
-        this.fail(this.wt!.isRealDir(path) && this.holdsFiles(path) ? "directory" : "modified", path);
+        this.fail(this.wt!.isRealDir(path) && this.holdsUntracked(path) ? "directory" : "modified", path);
         return;
       }
       if (this.o.reset && !this.freeOfFiles(path, cur.mode)) return;
@@ -672,9 +672,6 @@ class Unpacker {
   private givenUp(path: BStr): boolean {
     for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (this.blamed.has(path.slice(0, s))) return !this.wt!.isRealDir(path.slice(0, s));
     return false;
-  }
-  private holdsFiles(dir: BStr): boolean {
-    return this.repo.ctx.fs.readdir(this.wt!.abs(dir)).some((d) => d.kind !== "dir" || this.holdsFiles(`${dir}/${d.name}`));
   }
   private holdsUntracked(dir: BStr): boolean {
     for (const d of this.repo.ctx.fs.readdir(this.wt!.abs(dir))) {
