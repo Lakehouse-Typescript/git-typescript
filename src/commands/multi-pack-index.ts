@@ -66,13 +66,14 @@ interface LayerOptions {
   bitmap: boolean;
   incremental: boolean;
   keepChain: boolean;
-  base: BStr | null;
+  /** Checksum of the layer to build on, or "none". */
+  onTop: BStr | null;
 }
 
 function layerOptions(o: Options, l: LayerOptions, order: "write" | "compact"): void {
   const bitmap = (): Options => o.bool("bitmap", "write multi-pack bitmap", (v) => (l.bitmap = v));
   if (order === "write") bitmap();
-  o.str("base", "checksum", "base MIDX for incremental writes", (v) => (l.base = v));
+  o.str("base", "checksum", "base MIDX for incremental writes", (v) => (l.onTop = v));
   if (order === "compact") bitmap();
   o.bool("incremental", "write a new incremental MIDX", (v) => (l.incremental = v));
   o.bool("write-chain-file", "write the multi-pack-index chain file", (v) => (l.keepChain = !v));
@@ -80,10 +81,10 @@ function layerOptions(o: Options, l: LayerOptions, order: "write" | "compact"): 
 
 function checkLayer(o: Options, l: LayerOptions): void {
   if (l.keepChain && !l.incremental) throw o.usageError("cannot use --no-write-chain-file without --incremental");
-  if (l.base !== null && !l.keepChain) throw o.usageError("cannot use --base without --no-write-chain-file");
+  if (l.onTop !== null && !l.keepChain) throw o.usageError("cannot use --base without --no-write-chain-file");
 }
 
-const baseOf = (l: LayerOptions): { base?: BStr | null } => (l.base === null ? {} : { base: l.base === "none" ? null : l.base });
+const baseOf = (l: LayerOptions): { base?: BStr | null } => (l.onTop === null ? {} : { base: l.onTop === "none" ? null : l.onTop });
 
 function finish(repo: Repository, l: LayerOptions, r: MidxResult): number {
   if (l.keepChain && r.checksum) repo.ctx.out(r.checksum + "\n");
@@ -91,7 +92,7 @@ function finish(repo: Repository, l: LayerOptions, r: MidxResult): number {
 }
 
 function write(repo: Repository, args: BStr[], s: Shared): number {
-  const l: LayerOptions = { bitmap: false, incremental: false, keepChain: false, base: null };
+  const l: LayerOptions = { bitmap: false, incremental: false, keepChain: false, onTop: null };
   let preferred: BStr | null = null;
   let stdinPacks = false;
   let snapshot: BStr | null = null;
@@ -109,7 +110,7 @@ function write(repo: Repository, args: BStr[], s: Shared): number {
 }
 
 function compact(repo: Repository, args: BStr[], s: Shared): number {
-  const l: LayerOptions = { bitmap: false, incremental: false, keepChain: false, base: null };
+  const l: LayerOptions = { bitmap: false, incremental: false, keepChain: false, onTop: null };
   const o = options(repo, [COMPACT], s);
   layerOptions(o, l, "compact");
   const ends = o.parse(args);

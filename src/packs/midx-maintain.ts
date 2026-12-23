@@ -22,7 +22,7 @@ const packDir = (at: MidxPlace): BStr => `${at.objectDir}/pack`;
 /** Null when a pack is not there or cannot be used. */
 function openPack(repo: Repository, at: MidxPlace, name: BStr): Pack | null {
   const path = `${packDir(at)}/${name}`;
-  const st = repo.ctx.fs.stat(path.slice(0, -4) + ".pack");
+  const st = name.endsWith(".idx") ? repo.ctx.fs.stat(path.slice(0, -4) + ".pack") : null;
   if (!st) return null;
   const pack = new Pack(repo.odb, path, st.mtimeSec, true);
   try {
@@ -84,16 +84,17 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
   sorting?.update(rows.length);
   sorting?.stop();
   const offsets = bar("Verifying object offsets", rows.length);
-  rows.forEach(({ layer, i, pack }, n) => {
+  rows.forEach(({ layer, i }, n) => {
     const oid = layer.oidAt(i);
     const what = `oid[${layer.below + i}] = ${oid}`;
-    const index = packs[pack]?.index;
-    const pos = index ? index.find(oid) : -1;
+    const hit = top.find(oid);
+    const entry = hit?.layer.entryAt(hit.i);
+    const index = entry && packs[hit!.layer.packsBelow + entry.pack]?.index;
     if (!index) report(`failed to load pack entry for ${what}`);
     else {
+      const pos = index.find(oid);
       const there = pos < 0 ? 0 : index.offsetAt(pos);
-      const here = layer.offsetAt(i);
-      if (here !== there) report(`incorrect object offset for ${what}: ${here.toString(16)} != ${there.toString(16)}`);
+      if (entry.offset !== there) report(`incorrect object offset for ${what}: ${entry.offset.toString(16)} != ${there.toString(16)}`);
     }
     offsets?.update(n + 1);
   });

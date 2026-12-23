@@ -176,7 +176,7 @@ class MidxWriter {
     const add = (name: BStr, isKnown: boolean): boolean => {
       if (o.drop?.has(name) || (wanted && !wanted.has(name))) return true;
       const path = `${dir}/${name}`;
-      const st = ctx.fs.stat(path.slice(0, -4) + ".pack");
+      const st = name.endsWith(".idx") ? ctx.fs.stat(path.slice(0, -4) + ".pack") : null;
       if (!st) return false;
       out.push({ name, index: null, mtime: st.mtimeSec, known: isKnown });
       return true;
