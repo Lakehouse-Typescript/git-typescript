@@ -16,6 +16,8 @@ export interface RevisionItem {
   implied?: boolean;
   /** The commit itself in `a^!` and `a^-n`. */
   self?: boolean;
+  /** Full name of a ref that came with --branches and the like, where `name` is a short one. */
+  ref?: BStr;
   mode?: number;
   path?: BStr;
   tree?: Oid;

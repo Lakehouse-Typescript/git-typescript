@@ -247,7 +247,7 @@ export const nodeProcesses: Processes = {
     const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
-      stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit")],
+      stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit"), ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore"))],
     });
     const gone = new Promise<number>((resolve) => {
       child.once("exit", (code, sig) => resolve(sig ? 128 + (SIGNO[sig] ?? 0) : (code ?? -1)));

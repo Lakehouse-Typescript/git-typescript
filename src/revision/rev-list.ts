@@ -259,7 +259,7 @@ export class RevisionQuery {
             if (this.ignoreMissing || this.excludePromisor || this.o.lost?.(r.oid, r.name)) continue;
             throw fatal(`bad object ${r.name}`, "OBJECT_NOT_FOUND");
           }
-          this.addObject(r.oid, r.name);
+          this.add({ oid: r.oid, name: r.name, exclude: this.not, implied: true, ref: r.full });
         }
         if (a === "--all") this.addHeads(set.takes);
       }

@@ -94,7 +94,7 @@ export class Exporter {
     const names = new Map<Oid, BStr>();
     for (const it of query.items) {
       if (it.exclude || it.self) continue;
-      const found = revisions(repo).findRef(it.name);
+      const found = revisions(repo).findRef(it.ref ?? it.name);
       if (found?.count !== 1) continue;
       const name = applyRefspecs(settings.refspecs, found.ref)?.dst || found.ref;
       let { oid } = it;

@@ -7,6 +7,11 @@ import { wildmatch } from "../util/wildmatch.js";
 
 const KINDS: Record<string, BStr> = { "--branches": "refs/heads/", "--tags": "refs/tags/", "--remotes": "refs/remotes/" };
 
+/** A ref by the name to show, together with its real one. */
+export interface SelectedRef extends RefRecord {
+  full: BStr;
+}
+
 /** --all, --branches, --tags, --remotes, --glob, and the --exclude options before them. */
 export class RefSets {
   private exclude: BStr[] = [];
@@ -20,7 +25,7 @@ export class RefSets {
    * Names lack what the option stands for: "main" with --branches. `takes` tells
    * whether the exclusions let pass a name that is no ordinary ref.
    */
-  option(args: readonly BStr[], i: number): { refs: RefRecord[] | null; last: number; takes: (name: BStr) => boolean } | null {
+  option(args: readonly BStr[], i: number): { refs: SelectedRef[] | null; last: number; takes: (name: BStr) => boolean } | null {
     const { exclude } = this;
     const takes = (name: BStr): boolean => !exclude.some((x) => wildmatch(x, name));
     const a = args[i]!;
@@ -55,7 +60,7 @@ export class RefSets {
   }
 
   /** Refs below `dir` that match, minus the exclusions given so far, which are then forgotten. */
-  private take(dir: BStr, pattern: BStr | null, full = false): RefRecord[] {
+  private take(dir: BStr, pattern: BStr | null, full = false): SelectedRef[] {
     const { exclude, hidden } = this;
     this.exclude = [];
     this.hidden = null;
@@ -64,11 +69,11 @@ export class RefSets {
       p = pattern.startsWith("refs/") && full ? pattern : dir + pattern;
       if (!/[*?[]/.test(pattern)) p = p.replace(/\/*$/, "") + "/*";
     }
-    const out: RefRecord[] = [];
+    const out: SelectedRef[] = [];
     for (const r of this.repo.refs.list(dir)) {
       if (p !== null && !wildmatch(p, r.name)) continue;
       const name = full ? r.name : r.name.slice(dir.length);
-      if (!exclude.some((x) => wildmatch(x, name)) && !hidden?.hides(r.name)) out.push({ ...r, name });
+      if (!exclude.some((x) => wildmatch(x, name)) && !hidden?.hides(r.name)) out.push({ ...r, name, full: r.name });
     }
     return out;
   }
