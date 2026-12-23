@@ -43,9 +43,10 @@ export class Outsiders {
     return m;
   }
 
-  /** Offer what the receiver has at this path. */
-  near(path: BStr): void {
-    if (this.seen.has(path)) return;
+  /** Offer what the receiver has at this path. Returns the number of new bases. */
+  near(path: BStr): number {
+    let found = 0;
+    if (this.seen.has(path)) return found;
     this.seen.add(path);
     const parts = path === "" ? [] : path.split("/");
     for (const root of this.roots) {
@@ -54,7 +55,8 @@ export class Outsiders {
         at = at.tree ? this.entries(at.oid)?.get(p) : undefined;
         if (!at) break;
       }
-      if (at) this.plan.addOutside(at.oid, at.tree ? "tree" : "blob", path);
+      if (at && this.plan.addOutside(at.oid, at.tree ? "tree" : "blob", path)) found++;
     }
+    return found;
   }
 }

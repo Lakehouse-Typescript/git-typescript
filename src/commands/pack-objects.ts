@@ -13,6 +13,7 @@ import { expandRevision } from "../revision/ranges.js";
 import { OBJ_COMMIT, packTypeName, type Pack } from "../objects/pack.js";
 import { Chooser } from "../packs/choose.js";
 import { addCruft, addFromPacks, readPackNames } from "../packs/collect.js";
+import { Elsewhere } from "../packs/elsewhere.js";
 import { DEFAULT_INDEX, installFile, type IndexStyle } from "../packs/index-file.js";
 import { Islands } from "../packs/islands.js";
 import { nameHash, pathHash } from "../packs/name-hash.js";
@@ -280,6 +281,7 @@ class PackCommand {
   private readonly plan: PackPlan;
   private readonly chooser: Chooser;
   private readonly islands: Islands | null;
+  private readonly elsewhere: Elsewhere;
   private known: Outsiders | null = null;
   private verbatim: VerbatimCopy | null = null;
   private counting: Progress | null = null;
@@ -293,6 +295,7 @@ class PackCommand {
   ) {
     const { config, ctx } = repo;
     if (base !== null) repo.odb.checkEntries = true;
+    this.elsewhere = new Elsewhere(repo, s.uriProtocols);
     this.chooser = new Chooser(repo, { local: s.local, incremental: s.incremental, honorKeep: s.honorKeep, keep: s.keepPacks });
     this.islands = s.islands && s.revs ? new Islands(repo) : null;
     if (this.islands && s.progress) ctx.err(`Marked ${this.islands.count} island${this.islands.count === 1 ? "" : "s"}, done.\n`);
@@ -337,7 +340,8 @@ class PackCommand {
   }
 
   private add(oid: Oid, type: Parameters<PackPlan["add"]>[1], path: BStr): void {
-    this.known?.near(path);
+    if (this.known && type !== "commit") this.count(this.known.near(path));
+    if (this.elsewhere.takes(oid)) return;
     if (!this.chooser.wants(oid)) this.noBitmap("as some objects are not being packed");
     else if (this.plan.add(oid, type, path)) this.count();
   }
@@ -449,6 +453,7 @@ class PackCommand {
       exclude,
       filter: s.filter,
       edge: (oid) => this.known?.root(oid),
+      allEdges: s.thin && s.shallow,
       missing: (oid, type) => this.mayMiss(oid, type),
       want: promised ? (oid) => !promised(oid) : undefined,
       skipCommit: s.unpacked ? packed : undefined,
@@ -475,7 +480,7 @@ class PackCommand {
   private fromBitmaps(include: readonly NamedObject[], exclude: readonly Oid[]): boolean {
     const { repo, s, plan } = this;
     const { config } = repo;
-    if (!(s.useBitmap ?? (s.stdout && config.bool("pack.usebitmaps", true))) || s.unpacked || repo.shallow.size > 0 || repo.grafts.size > 0) return false;
+    if (!(s.useBitmap ?? (s.stdout && config.bool("pack.usebitmaps", true))) || s.unpacked || repo.shallow.size > 0 || repo.grafts.size > 0 || !this.elsewhere.none) return false;
     if (s.keepUnreachable || s.packLoose || s.unpackUnreachable) return false;
     if (s.filter && !canFilter(s.filter)) return false;
     const index = openBitmaps(repo);
@@ -662,6 +667,7 @@ class PackCommand {
     const total = plan.items.length + copied;
     const bar = total > 0 ? Progress.open(ctx, s.progress > (s.stdout ? 1 : 0), "Writing objects", total) : null;
     ctx.trace.enter("pack-objects", "write-pack-file");
+    for (const line of this.elsewhere.used) ctx.out(`${line}\n`);
     if (base === null) {
       const { stdout } = ctx;
       const out = new PackOutput(repo, (b) => stdout.write(b));

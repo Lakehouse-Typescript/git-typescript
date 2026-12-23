@@ -100,9 +100,10 @@ export class PackPlan {
     return it;
   }
 
-  addOutside(oid: Oid, type: ObjectType | null, path: BStr): void {
+  addOutside(oid: Oid, type: ObjectType | null, path: BStr): PackItem | null {
     const it = this.put(oid, type, true);
     if (it) this.name(it, path);
+    return it;
   }
 
   private readonly paths = new Map<BStr, number>();
@@ -147,12 +148,12 @@ export class PackPlan {
       if (!m) at.set(it.pack!, (m = new Map()));
       m.set(it.offset, it);
     }
-    const total = this.items.length;
+    const total = this.items.length + this.outside.length;
     let done = 0;
-    for (const it of this.items) if (!it.pack) this.o.onExamine?.(++done, total);
+    for (const some of [this.items, this.outside]) for (const it of some) if (!it.pack) this.o.onExamine?.(++done, total);
     for (const it of packed) {
       const pack = it.pack!;
-      if (!it.outside) this.o.onExamine?.(++done, total);
+      this.o.onExamine?.(++done, total);
       try {
         const e = pack.entry(it.offset);
         if (e.code !== OBJ_OFS_DELTA && e.code !== OBJ_REF_DELTA) {

@@ -72,6 +72,8 @@ const LEAVING = (() => {
   return p;
 })();
 const SPREAD = 0x9e3779b1 | 0;
+/** Offset of the first block. It decides which small objects are worth a delta; from here the choice is what git users know. */
+const FIRST = 1;
 /** Longest list of equal blocks that is looked through. */
 const CHAIN = 64;
 
@@ -88,7 +90,7 @@ export class DeltaIndex {
   private readonly tags: Int32Array;
   private readonly shift: number;
   constructor(readonly source: Uint8Array) {
-    const blocks = Math.floor(source.length / BLOCK);
+    const blocks = Math.max(0, Math.floor((source.length - FIRST) / BLOCK));
     let bits = 4;
     while (1 << bits < blocks && bits < 24) bits++;
     this.shift = 32 - bits;
@@ -99,7 +101,7 @@ export class DeltaIndex {
     const crowded = new Uint8Array(1 << bits);
     let after = 0;
     for (let b = blocks - 1; b >= 0; b--) {
-      const h = hashAt(source, b * BLOCK);
+      const h = hashAt(source, FIRST + b * BLOCK);
       const slot = Math.imul(h, SPREAD) >>> shift;
       // Of a run of equal blocks only the first few are worth finding.
       if (h === after && b + 1 < blocks && head[slot] === b + 1) {
@@ -149,7 +151,7 @@ export class DeltaIndex {
       let bestOff = 0;
       for (let b = heads[Math.imul(h, SPREAD) >>> shift]!; b >= 0; b = next[b]!) {
         if (tags[b] !== h) continue;
-        const off = b * BLOCK;
+        const off = FIRST + b * BLOCK;
         if (bestLen > 0 && src[off + bestLen] !== target[at + bestLen]) continue;
         const lim = Math.min(end - off, n - at);
         const l = same(off, at, lim);

@@ -48,6 +48,8 @@ export interface ObjectListOptions extends ObjectWalkOptions {
   exclude?: readonly Oid[];
   /** Called with every excluded commit that borders on the listed ones. */
   edge?: (commit: Oid) => void;
+  /** Count every excluded commit as an edge; history that is cut off hides some. */
+  allEdges?: boolean;
   /** Pass over some commits and what only they hold, but go on to their parents. */
   skipCommit?: (commit: Oid) => boolean;
   /**
@@ -374,7 +376,7 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
   }
   const list: CommitNode[] = [];
   for (const c of commits.length ? walkCommits(repo, { include: commits, exclude: hidden, want: o.want }) : []) list.push(c);
-  if (hidden.length) hideEdges(repo, walk, list, o.edge, o.sparse);
+  if (hidden.length) hideEdges(repo, walk, list, o.edge, o.sparse, o.allEdges ? hidden : []);
   for (const c of list) {
     if (o.skipCommit?.(c.oid)) continue;
     if (walk.commit(c, named.has(c.oid))) yield { oid: c.oid, type: "commit", path: "" };
@@ -382,13 +384,13 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
   yield* walk.objects();
 }
 
-/** Hide the trees of the excluded commits that listed ones build on. */
-export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly CommitNode[], edge?: (commit: Oid) => void, sparse = false): void {
+/** Hide the trees of the excluded commits that listed ones build on, and of `more`. */
+export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly CommitNode[], edge?: (commit: Oid) => void, sparse = false, more: readonly Oid[] = []): void {
   const trees: Oid[] = [];
   const inside = new Set(list.map((c) => c.oid));
   const seen = new Set<Oid>();
-  for (const c of list) {
-    for (const p of c.parents) {
+  for (const parents of [...list.map((c) => c.parents), more]) {
+    for (const p of parents) {
       if (inside.has(p) || seen.has(p)) continue;
       seen.add(p);
       const n = repo.tryNode(p);

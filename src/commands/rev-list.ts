@@ -211,7 +211,7 @@ class RevList {
     if (q.excludePromisor && this.missing !== null) throw fatal("options '--exclude_promisor_objects' and '--missing' cannot be used together", "INVALID_ARGUMENT");
     if (this.missingOnly && this.missing !== "print" && this.missing !== "print-info") throw fatal("--missing-only requires --missing=print or --missing=print-info", "INVALID_ARGUMENT");
     for (const [on, name] of [[this.counting, "--count"], [this.diskUsage !== "no", "--disk-usage"]] as const) if (this.missingOnly && on) throw together("--missing-only", name);
-    if (!q.given && !q.stdinGiven && !this.testing) throw this.usage();
+    if (!q.given && !q.stdinGiven && !q.objects && !this.testing) throw this.usage();
     // Options for changes are understood, but there is nothing to show them with.
     const merges = log.mergePatch === "all";
     const { diff } = this;

@@ -23,7 +23,7 @@ interface Candidate {
 const KEEP_DELTAS = 256 << 20;
 
 /** How long a delta may get for an object of this size. Short objects gain little. */
-const worth = (size: number): number => Math.max(size / 2 - 24, 0.75 * size - 124);
+const worth = (size: number): number => Math.max(size / 2 - 20, 0.75 * size - 120);
 
 /** The contents of an object, from the copy that was picked if that one is sound. */
 export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
