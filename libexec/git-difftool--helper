@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Called by "git diff" for each file while "git difftool" runs.
+import "../bin/git-ts.cjs";

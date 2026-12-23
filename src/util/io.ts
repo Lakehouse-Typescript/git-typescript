@@ -182,6 +182,17 @@ export class Input {
   readLine(limit = Infinity): BStr | null {
     return this.readRecord(10, false, limit);
   }
+  /** A complete line, or null. Nothing after it is taken, so that other programs find the rest. */
+  readLineAlone(): BStr | null {
+    let line = "";
+    const c = new Uint8Array(1);
+    for (;;) {
+      if (this.at < this.buf.length) c[0] = this.buf[this.at++]!;
+      else if (this.pull(c) === 0) return null;
+      if (c[0] === 10) return line;
+      line += String.fromCharCode(c[0]!);
+    }
+  }
   /** Records up to the end, split on NUL or newline. */
   *records(nul = false): Generator<BStr> {
     for (;;) {

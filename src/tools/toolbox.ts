@@ -75,7 +75,7 @@ export class Toolbox {
 
   private prefersGui(): boolean {
     const key = `${this.mode}tool.guidefault`;
-    if (this.config.get(key) === "auto") return !!this.ctx.env["DISPLAY"];
+    if (/^auto$/i.test(this.config.get(key) ?? "")) return !!this.ctx.env["DISPLAY"];
     return this.config.bool(key, false);
   }
   private configured(gui: boolean): BStr | null {
@@ -150,13 +150,16 @@ ${list.join(" ")}
   async run(tool: BStr, files: ToolFiles): Promise<number> {
     const { ctx, config, top } = this;
     const cmd = this.command(tool);
+    // An editor can go where the user is with "cd $GIT_PREFIX".
+    const env = { ...ctx.env, GIT_PREFIX: ctx.env["GIT_PREFIX"] || "." };
     if (cmd !== null) {
       const { base, local, remote, merged, backup = "" } = files;
-      return (await ctx.runForUser(["/bin/sh", "-c", cmd, `git-${this.mode}tool`, tool], { cwd: top, env: { ...ctx.env, BASE: base, LOCAL: local, REMOTE: remote, MERGED: merged, BACKUP: backup } })).status;
+      return (await ctx.runForUser(["/bin/sh", "-c", cmd, `git-${this.mode}tool`, tool], { cwd: top, env: { ...env, BASE: base, LOCAL: local, REMOTE: remote, MERGED: merged, BACKUP: backup } })).status;
     }
     const program = this.program(tool);
     const t = this.builtin(tool)!;
-    const exec = async (args: readonly BStr[]): Promise<number> => (await ctx.runForUser([program, ...args], { cwd: top })).status;
+    const quiet = t.silent === true || t.silent === this.mode ? { stdout: "ignore", stderr: "ignore" } as const : {};
+    const exec = async (args: readonly BStr[]): Promise<number> => (await ctx.runForUser([program, ...args], { cwd: top, env, ...quiet })).status;
     if (this.mode === "diff") {
       if (!t.needsFiles) return exec(t.diff!(files));
       using empty = TempFile.create(ctx, "git-difftool-empty-", "");

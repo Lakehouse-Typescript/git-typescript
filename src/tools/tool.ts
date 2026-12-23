@@ -46,6 +46,8 @@ export interface BuiltinTool {
   trusted?: boolean;
   /** Cannot read /dev/null, which stands for a file that is not there. */
   needsFiles?: boolean;
+  /** What it prints is of no use, in every mode or in this one. */
+  silent?: true | ToolMode;
   /** Arguments to compare two files. Without it, the tool can only merge. */
   diff?: (f: ToolFiles) => readonly BStr[];
   /** Arguments to merge, or whatever has to happen instead; null after a complaint. */

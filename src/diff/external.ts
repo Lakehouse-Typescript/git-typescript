@@ -48,6 +48,7 @@ export function externalDiff(program: ExternalProgram, facts: readonly BStr[] | 
     const env = { ...ctx.env, GIT_DIFF_PATH_COUNTER: String(st.counter), GIT_DIFF_PATH_TOTAL: String(st.total) };
     const r = ctx.run(argv, { shell: true, cwd: repo?.workTree ?? ctx.cwd, env, stdin: "inherit", stdout: st.painter.out === ctx.stdout ? "inherit" : "pipe" });
     if (!quiet && st.painter.out !== ctx.stdout) st.painter.out.write(r.stdout);
+    if (r.error !== undefined) ctx.cannotRun(program.command, r.error);
     const ok = r.status === 0 || (program.trustExitCode && r.status === 1);
     if (!ok) throw fatal(`external diff died, stopping at ${name}`);
     return !program.trustExitCode || r.status === 1;

@@ -9,8 +9,7 @@ import type { DiffContext } from "./diffcore.js";
 import type { DiffSide } from "./types.js";
 
 export function tempDir(ctx: Context): BStr {
-  const t = ctx.env["TMPDIR"];
-  return t ? t.replace(/\/+$/, "") : "/tmp";
+  return ctx.env["TMPDIR"] || "/tmp";
 }
 
 /** A new private directory for scratch files. */

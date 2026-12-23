@@ -201,6 +201,8 @@ async function runAliased(ctx: Context, args: BStr[]): Promise<number> {
 }
 
 async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging): Promise<number> {
+  // Whatever a command starts can name git's own programs.
+  ctx.env = childEnv(ctx);
   const done: BStr[] = [];
   let corrected = false;
   for (;;) {

@@ -59,7 +59,7 @@ const SEARCH_KEYS = ["-R", 'Accel.Search: "Ctrl+F"', "-R", 'Accel.SearchForward:
 
 export const BUILTIN: ReadonlyMap<string, BuiltinTool> = new Map(Object.entries<BuiltinTool>({
   araxis: {
-    programs: ["compare"], about: "Araxis Merge",
+    programs: ["compare"], silent: true, about: "Araxis Merge",
     diff: (f) => ["-wait", "-2", ...two(f)],
     merge: (f) => ["-wait", ...(f.hasBase ? ["-merge", "-3", "-a1", f.base] : ["-2"]), ...two(f), f.merged],
   },
@@ -71,11 +71,11 @@ export const BUILTIN: ReadonlyMap<string, BuiltinTool> = new Map(Object.entries<
     merge: (f) => [`-MF=${f.local}`, `-TF=${f.remote}`, ...base(f, `-BF=${f.base}`), `-RF=${f.merged}`],
   },
   deltawalker: {
-    programs: ["DeltaWalker"], about: "DeltaWalker", trusted: true, diff: two,
+    programs: ["DeltaWalker"], silent: true, about: "DeltaWalker", trusted: true, diff: two,
     merge: (f, { top }) => [...two(f), ...base(f, f.base), `-merged=${top}/${f.merged}`],
   },
   diffmerge: {
-    programs: ["diffmerge"], about: "DiffMerge", trusted: true, diff: two,
+    programs: ["diffmerge"], silent: "diff", about: "DiffMerge", trusted: true, diff: two,
     merge: (f) => ["--merge", `--result=${f.merged}`, f.local, ...base(f, f.base), f.remote],
   },
   diffuse: {
@@ -103,7 +103,7 @@ export const BUILTIN: ReadonlyMap<string, BuiltinTool> = new Map(Object.entries<
   },
   ...vim("gvimdiff", "gvim", "gVim", false),
   kdiff3: {
-    programs: ["kdiff3", "kdiff3.exe"], about: "KDiff3", trusted: true,
+    programs: ["kdiff3", "kdiff3.exe"], silent: true, about: "KDiff3", trusted: true,
     diff: (f) => ["--L1", `${f.merged} (A)`, "--L2", `${f.merged} (B)`, ...two(f)],
     merge: (f) => {
       const names = [...base(f, "Base"), "Local", "Remote"];

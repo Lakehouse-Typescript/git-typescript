@@ -185,7 +185,7 @@ export class Context implements ConfigEnvironment {
   async runForUser(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string } } = {}): Promise<{ status: number; signal: string | null; error?: string }> {
     const { platform } = this;
     if (!platform.onDeath || this.stdin.fd === null || this.stdout.fd === null || this.stderr.fd === null) {
-      return this.run(argv, { ...opts, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+      return this.run(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit", ...opts });
     }
     this.stdout.flush();
     this.stderr.flush();
@@ -195,10 +195,10 @@ export class Context implements ConfigEnvironment {
       const child = platform.processes!.spawn(argv, {
         cwd: this.cwd,
         env: this.env,
-        ...opts,
         stdin: { fd: this.stdin.fd },
         stdout: { fd: this.stdout.fd },
         stderr: { fd: this.stderr.fd },
+        ...opts,
       });
       const r = await child.wait();
       t.exit(child.pid, r.status);
