@@ -28,7 +28,6 @@ export interface UpdateOptions extends CloneOptions {
 interface Target {
   link: Gitlink;
   sub: Submodule;
-  strategy: UpdateStrategy;
   /** There was nothing in the work tree before. */
   fresh: boolean;
 }
@@ -41,7 +40,10 @@ export async function updateSubmodules(repo: Repository, args: readonly BStr[], 
   if (targets === null) return 1;
   let status = 0;
   for (const t of targets) {
-    const r = await new OneUpdate(repo, t, names.show(t.link.path), o).run();
+    const shown = names.show(t.link.path);
+    const strategy = strategyFor(repo, t.sub, o);
+    if (typeof strategy === "string") throw fatal(`Invalid update mode '${strategy}' configured for submodule path '${shown}'`, "CONFIG_INVALID");
+    const r = await new OneUpdate(repo, t, strategy, shown, o).run();
     if (r === 0) continue;
     if (r > 1) return r;
     status = r;
@@ -54,15 +56,11 @@ export function toInit(repo: Repository, links: Gitlink[], given: boolean): Gitl
   return !given && repo.config.has("submodule.active") ? links.filter((l) => isActiveSubmodule(repo, l.path)) : links;
 }
 
-function strategyFor(repo: Repository, s: Submodule, path: BStr, o: UpdateOptions): UpdateStrategy {
+/** The way to update a submodule; the text of a setting that makes no sense. */
+function strategyFor(repo: Repository, s: Submodule, o: UpdateOptions): UpdateStrategy | BStr {
   if (o.strategy) return { type: o.strategy };
   const own = repo.config.get(`submodule.${s.name}.update`);
-  if (own !== null) {
-    const u = parseUpdateStrategy(own);
-    if (!u) throw fatal(`Invalid update mode '${own}' configured for submodule path '${path}'`, "CONFIG_INVALID");
-    return u;
-  }
-  return s.update ?? { type: "checkout" };
+  return own === null ? (s.update ?? { type: "checkout" }) : (parseUpdateStrategy(own) ?? own);
 }
 
 /** First step: clone what is missing. Everything is tried twice; null when something stays missing. */
@@ -84,13 +82,13 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
       if (warn) ctx.err(`Submodule path '${shown}' not initialized\nMaybe you want to use 'update --init'?\n`);
       continue;
     }
-    const strategy = strategyFor(repo, sub, shown, o);
-    if (strategy.type === "none") {
+    const strategy = strategyFor(repo, sub, o);
+    if (typeof strategy !== "string" && strategy.type === "none") {
       ctx.err(`Skipping submodule '${shown}'\n`);
       continue;
     }
     const fresh = !exists(ctx.fs, `${repo.requireWorkTree()}/${link.path}/.git`);
-    targets.push({ link, sub, strategy, fresh });
+    targets.push({ link, sub, fresh });
     if (!fresh) continue;
     const clone = cloneArguments(repo, sub, link.path, o);
     if (await runClone(repo, clone)) continue;
@@ -135,6 +133,7 @@ class OneUpdate {
   constructor(
     private readonly repo: Repository,
     private readonly t: Target,
+    private readonly strategy: UpdateStrategy,
     private readonly shown: BStr,
     private readonly o: UpdateOptions,
   ) {
@@ -227,7 +226,7 @@ class OneUpdate {
     const { ctx } = this.repo;
     if (!o.noFetch) await this.obtainCommit(oid);
     // Merging or rebasing something that has just been cloned makes no sense.
-    const how: UpdateStrategy = t.fresh && t.strategy.type !== "command" ? { type: "checkout" } : t.strategy;
+    const how: UpdateStrategy = t.fresh && this.strategy.type !== "command" ? { type: "checkout" } : this.strategy;
     const quiet = o.quiet ? ["--quiet"] : [];
     let status: number;
     let failure: BStr;
