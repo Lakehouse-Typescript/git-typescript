@@ -108,7 +108,7 @@ export class Picker {
       return null;
     }
     const made = commitDirectly(repo, {
-      tree: now, parents: head === null ? [] : [head], message: text, author: repo.commit(oid).author, old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
+      tree: now, parents: head === null ? [] : [head], message: text, ...(kind === "pick" ? { author: repo.commit(oid).author } : {}), old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
       ...(o.sign === null ? {} : { sign: o.sign }),
     });
     if (made === null) {
