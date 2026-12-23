@@ -634,7 +634,7 @@ export class Revisions {
     const r = this.findRef(spec, { warn: !o.quiet });
     if (!r) return null;
     if (!o.quiet && this.warnAmbiguous) {
-      if (r.count > 1 || (/^[0-9a-fA-F]{4,}$/.test(spec) && spec.length < repo.algo.hexsz && repo.odb.expand(spec.toLowerCase()).length > 0)) repo.ctx.warning(`refname '${spec}' is ambiguous.`);
+      if (r.count > 1 || (/^[0-9a-fA-F]{4,}$/.test(spec) && spec.length < repo.algo.hexsz && repo.odb.expand(spec.toLowerCase()).length === 1)) repo.ctx.warning(`refname '${spec}' is ambiguous.`);
     }
     return r.oid;
   }

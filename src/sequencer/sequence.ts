@@ -14,7 +14,7 @@ import { exists, readText, removeTree, writeText } from "../util/fsutil.js";
 import { commitNested } from "./commit.js";
 import { namedCommit } from "./message.js";
 import { loadOptions, saveOptions, type PickOptions } from "./options.js";
-import { failed, Picker, refuseDirty, verbOf, type PickKind } from "./pick.js";
+import { failed, Picker, refuseConflicts, refuseDirty, verbOf, type PickKind } from "./pick.js";
 import { Site } from "./site.js";
 import { formatItem, item, parseTodo, type TodoItem } from "./todo.js";
 
@@ -181,10 +181,15 @@ export class Sequence {
     }
     site.refresh();
     const head = repo.head();
+    if (site.ix.unmerged()) {
+      refuseConflicts(repo, this.kind);
+      throw failed(this.verb);
+    }
     if (stagedPaths(repo, site.ix, head === null ? repo.algo.emptyTree : repo.node(head).tree).length) {
       refuseDirty(repo, this.verb);
       throw failed(this.verb);
     }
+    repo.refs.setNote("AUTO_MERGE", null);
     return this.next(list);
   }
 

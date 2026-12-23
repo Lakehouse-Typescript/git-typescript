@@ -37,8 +37,8 @@ export function refuseDirty(repo: Repository, verb: BStr): void {
   if (adviceOn(repo.ctx, repo.config, "commitBeforeMerge")) repo.ctx.hint("commit your changes or stash them to proceed.");
 }
 
-function refuseConflicts(repo: Repository, doing: string): void {
-  repo.ctx.error(`${doing} is not possible because you have unmerged files.`);
+export function refuseConflicts(repo: Repository, kind: PickKind): void {
+  repo.ctx.error(`${kind === "revert" ? "Reverting" : "Cherry-picking"} is not possible because you have unmerged files.`);
   if (adviceOn(repo.ctx, repo.config, "resolveConflict")) repo.ctx.hint(RESOLVE_FIRST);
 }
 
@@ -134,8 +134,7 @@ export class Picker {
       if (o.noCommit) {
         for (const e of site.ix.entries) if (e.stage > 0) repo.ctx.err(`${e.path}: unmerged (${e.oid})\n`);
         repo.ctx.error("your index file is unmerged.");
-      }
-      else refuseConflicts(repo, verb === "revert" ? "Reverting" : "Cherry-picking");
+      } else refuseConflicts(repo, verb === "revert" ? "revert" : "pick");
       throw failed(verb);
     }
     if (o.noCommit) return site.ix.writeTree();

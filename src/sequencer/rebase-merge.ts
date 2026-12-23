@@ -10,7 +10,7 @@ import { mergeBases } from "../revision/graph.js";
 import type { BStr } from "../util/bytes.js";
 import { removeFile, writeText } from "../util/fsutil.js";
 import { namedCommit } from "./message.js";
-import type { Rebase, StepResult } from "./rebase.js";
+import { REWRITTEN, type Rebase, type StepResult } from "./rebase.js";
 import { usesTrees } from "./site.js";
 import type { TodoItem } from "./todo.js";
 
@@ -82,7 +82,8 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   }
   writeText(ctx.fs, repo.gitPath("MERGE_HEAD"), other);
   writeText(ctx.fs, repo.gitPath("MERGE_MODE"), "no-ff");
-  const labels = { base: "", ours: "HEAD", theirs: heads[0]! };
+  const own = REWRITTEN + heads[0]!;
+  const labels = { base: "", ours: "HEAD", theirs: repo.refs.oid(own) === null ? heads[0]! : own };
   const result = mergeCommits(repo, bases, head, other, mergeOptions(repo, labels));
   const applied = site.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, repo.node(head).tree, result, "merge")));
   if (!applied) {
@@ -136,7 +137,7 @@ function unmerged(r: Rebase, t: TodoItem): StepResult {
 
 async function reword(r: Rebase, t: TodoItem): Promise<StepResult> {
   if (t.flag !== "-C") {
-    const status = await r.nested("merge", { edit: true, amend: true, verify: true }, authorOf(r.repo, r.head()));
+    const status = await r.nested("merge", { edit: true, amend: true, verify: true }, r.authorDate(r.head()));
     if (status !== 0) return unmerged(r, t);
   }
   if (t.oid !== null) r.record(t.oid);

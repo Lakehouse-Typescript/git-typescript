@@ -304,14 +304,21 @@ export class Rebase {
     return env;
   }
 
-  async nested(kind: string, c: NestedCommit, author?: BStr): Promise<number> {
+  /** `date` is the date of the author, unless `c` has one. */
+  async nested(kind: string, c: NestedCommit, date?: BStr): Promise<number> {
     const { o, repo, site } = this;
-    const date = author === undefined ? null : splitIdent(author)?.rawDate;
-    const env = { GIT_REFLOG_ACTION: this.reflog(kind), ...(c.env ? this.dated(c.env) : date && o.committerDateIsAuthorDate ? { GIT_COMMITTER_DATE: `@${date}` } : {}) };
+    const env: Record<string, BStr> = { GIT_REFLOG_ACTION: this.reflog(kind) };
+    if (c.env) Object.assign(env, this.dated(c.env));
+    else if (date !== undefined && o.committerDateIsAuthorDate) env["GIT_COMMITTER_DATE"] = this.dated({ GIT_AUTHOR_DATE: date })["GIT_COMMITTER_DATE"]!;
     const status = await commitNested(repo, { sign: o.sign, allowEmpty: true, allowEmptyMessage: !c.edit, ...c, env });
     site.forget();
     if (c.edit) this.reread();
     return status;
+  }
+
+  authorDate(oid: Oid): BStr | undefined {
+    const date = splitIdent(this.repo.commit(oid).author)?.rawDate;
+    return date ? `@${date}` : undefined;
   }
 
   private async afterPick(t: TodoItem, c: NamedCommit, forwarded: boolean): Promise<StepResult> {
@@ -321,7 +328,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, true);
     }
     if (t.kind === "reword") {
-      const status = await this.nested("reword", { edit: true, amend: true, verify: true }, authorOf(this.repo, this.head()));
+      const status = await this.nested("reword", { edit: true, amend: true, verify: true }, this.authorDate(this.head()));
       if (status !== 0) {
         if (!forwarded) this.state.write("message", this.complete(c.message));
         return this.stopWith(t, c, 1, forwarded);
@@ -349,7 +356,7 @@ export class Rebase {
       this.state.write("message", chain.text);
       this.setCurrent(t.oid);
       const file = !more && single === null ? repo.gitPath("SQUASH_MSG") : chain.file;
-      const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, author);
+      const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, this.authorDate(t.oid!));
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
       this.setCurrent(null);
     }
@@ -361,11 +368,12 @@ export class Rebase {
   /** The last addition to a commit is left out. What came before still needs its message. */
   private async leaveOut(head: Oid): Promise<boolean> {
     const { repo, chain } = this;
+    for (const f of ["MERGE_MSG", "MERGE_LABELS"]) removeFile(repo.ctx.fs, repo.gitPath(f));
     chain.dropLast(head);
     if (meldsNext(this.list)) return true;
     if (chain.length > 0) {
       const edit = chain.edits;
-      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, authorOf(repo, head));
+      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, this.authorDate(head));
       if (status !== 0) {
         repo.ctx.error("could not commit staged changes.");
         return false;
@@ -588,7 +596,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       if (known) ctx.error("could not commit staged changes.");
       return 1;
     }
-    const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) }, amend === null ? undefined : repo.commit(head).author);
+    const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) }, env["GIT_AUTHOR_DATE"]);
     if (status !== 0) {
       ctx.error("could not commit staged changes.");
       return 1;
