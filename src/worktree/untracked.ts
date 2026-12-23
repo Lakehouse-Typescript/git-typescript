@@ -338,6 +338,8 @@ export class Walker {
     const same = place?.same && this.isKnown(shown, place.dir, place.name, o.collapse ?? false);
     const ignored = !same && (inIgnored || (this.ignore?.ignored(path, true) ?? false));
     if (ignored && !this.wantIgnored) return IGNORED;
+    // The files of ignored directories are looked at one by one.
+    if (!ignored && spec?.leavesOut(path)) return NOTHING;
     if (!same && !o.enterRepositories && this.isRepository(path)) {
       if (!whole) return NOTHING;
       if (ignored) this.ignored.push(shown);

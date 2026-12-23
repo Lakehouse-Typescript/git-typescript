@@ -301,7 +301,7 @@ export class Pathspec {
     return whole && (sure || !part) && !this.leavesOut(dir);
   }
   /** Whether an exclusion takes a directory away as a whole. */
-  private leavesOut(dir: BStr): boolean {
+  leavesOut(dir: BStr): boolean {
     return this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir + "/"));
   }
 
@@ -321,7 +321,7 @@ export class Pathspec {
   }
   /** The same for a directory without tracked files, which needs the wanted attributes itself. */
   mayEnter(dir: BStr): boolean {
-    return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/")) && !this.leavesOut(dir);
+    return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/"));
   }
   private reaches(it: PathspecItem, dir: BStr): boolean {
     if (it.match === "") return true;
