@@ -3,6 +3,7 @@ import { commentPrefix } from "../commit/message.js";
 import { clearOperationState, reflogAction } from "../commit/create.js";
 import { autoMaintenance } from "../commit/maintenance.js";
 import { stagedPaths } from "../merge/apply.js";
+import { leaveConflicts } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { RevisionQuery } from "../revision/rev-list.js";
@@ -155,6 +156,7 @@ export class Sequence {
     switch (mode) {
       case "quit":
         clearOperationState(this.repo);
+        leaveConflicts(this.repo);
         this.forget();
         return 0;
       case "abort":

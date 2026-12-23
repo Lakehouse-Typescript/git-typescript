@@ -446,6 +446,11 @@ function stagePaths(repo: Repository, paths: readonly BStr[]): void {
   lock.commit();
 }
 
+/** Forget which conflicts are being worked on; what is on record about them stays. */
+export function leaveConflicts(repo: Repository): void {
+  removeFile(repo.ctx.fs, repo.gitPath("MERGE_RR"));
+}
+
 /** Drop what is recorded about the conflicts of an operation that was given up. */
 export function clearRerere(repo: Repository): void {
   Rerere.open(repo, true)?.clear();

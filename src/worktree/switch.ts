@@ -5,7 +5,7 @@ import { diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions, submoduleIgnore } from "../diff/options.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
 import type { Index } from "../index/index.js";
-import { clearRerere } from "../merge/rerere.js";
+import { leaveConflicts } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import { createBranch, type CreateBranchOptions } from "../refs/branch.js";
 import { shortBranch } from "../refs/tracking.js";
@@ -278,7 +278,7 @@ class Switch {
     }
     clearOperationState(repo);
     mergeAutostash.setAside(repo);
-    if (exists(repo.ctx.fs, repo.gitPath("MERGE_RR"))) clearRerere(repo);
+    leaveConflicts(repo);
   }
 
   /** Before a detached HEAD moves: say which commits no ref will lead to, or where it was. */

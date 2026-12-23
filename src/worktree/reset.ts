@@ -2,7 +2,7 @@ import { clearOperationState } from "../commit/create.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { listTree } from "../diff/compare.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
-import { clearRerere } from "../merge/rerere.js";
+import { leaveConflicts } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import { MODE_FILE, MODE_TREE } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
@@ -137,5 +137,5 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
   }
   clearOperationState(repo);
   mergeAutostash.setAside(repo);
-  clearRerere(repo);
+  leaveConflicts(repo);
 }

@@ -6,6 +6,7 @@ import { Am, type AmInput, type AmOptions } from "../mail/am.js";
 import { isPatchFormat } from "../mail/formats.js";
 import { AmSession } from "../mail/session.js";
 import { isQuotedCr } from "../mail/settings.js";
+import { clearRerere } from "../merge/rerere.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 
@@ -131,6 +132,7 @@ export async function am(c: Invocation): Promise<number> {
     case "abort":
       return work.abort();
     case "quit":
+      clearRerere(repo);
       session.destroy();
       return 0;
     case "show": {

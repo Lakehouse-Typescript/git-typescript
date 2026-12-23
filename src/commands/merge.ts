@@ -11,7 +11,7 @@ import { mergeAutostash } from "../merge/autostash.js";
 import { fetchedSources, mergeSource, notMergeable, upstreamNames, type MergeSource } from "../merge/heads.js";
 import { Merge, MergeRequest } from "../merge/merge.js";
 import { isStrategy, unknownStrategy } from "../merge/custom.js";
-import { clearRerere } from "../merge/rerere.js";
+import { leaveConflicts } from "../merge/rerere.js";
 import type { Repository } from "../repository.js";
 import { DEFAULT_LOG_ENTRIES, logEntries } from "../revision/merge-message.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -174,7 +174,7 @@ async function resume(c: Invocation, mode: "abort" | "quit" | "continue"): Promi
   const cwd = ctx.cwd;
   if (mode === "quit") {
     if (!merging) return 0;
-    clearRerere(repo);
+    leaveConflicts(repo);
     clearOperationState(repo);
     await mergeAutostash.finish(repo, { keep: true });
     return 0;
