@@ -1,0 +1,15 @@
+/** 1536 becomes "1.50 KiB": two decimals, and the next unit only above 1024 of the last one. */
+export function humanBytes(n: number, rate = false): string {
+  const s = rate ? "/s" : "";
+  const show = (bits: number, round: number, unit: string): string => {
+    const size = 2 ** bits;
+    const v = n + round;
+    const whole = Math.floor(v / size);
+    const cents = Math.floor(((v - whole * size) * 100) / size);
+    return `${whole}.${String(cents).padStart(2, "0")} ${unit}${s}`;
+  };
+  if (n > 2 ** 30) return show(30, 0, "GiB");
+  if (n > 2 ** 20) return show(20, 5243, "MiB");
+  if (n > 2 ** 10) return show(10, 5, "KiB");
+  return `${n} ${n === 1 ? "byte" : "bytes"}${s}`;
+}
