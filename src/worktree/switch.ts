@@ -1,4 +1,5 @@
 import { clearOperationState } from "../commit/create.js";
+import { mergeAutostash } from "../merge/autostash.js";
 import { describeTracking } from "../commit/tracking.js";
 import { diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
@@ -211,6 +212,7 @@ class Switch {
       if (!o.quiet && repo.refs.readRaw(ref)) repo.ctx.warning(`cancelling a ${what} in progress`);
     }
     clearOperationState(repo);
+    mergeAutostash.setAside(repo);
     if (exists(repo.ctx.fs, repo.gitPath("MERGE_RR"))) clearRerere(repo);
   }
 

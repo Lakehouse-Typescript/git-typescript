@@ -5,6 +5,7 @@ import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
+import { storeStash } from "../stash/entry.js";
 import { trimEndBytes, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
@@ -104,6 +105,13 @@ export const mergeAutostash = {
     return oid;
   },
   apply: applyAutostash,
+  /** Put it on the list of stashes, because HEAD moves on without the merge. */
+  setAside(repo: Repository): void {
+    const oid = this.take(repo);
+    if (oid === null) return;
+    storeStash(repo, oid, "autostash");
+    repo.ctx.err(KEPT);
+  },
   /** Apply or store it, and forget it. */
   async finish(repo: Repository, o: { keep?: boolean } = {}): Promise<void> {
     const oid = this.take(repo);

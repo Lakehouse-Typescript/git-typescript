@@ -1,4 +1,5 @@
 import { clearOperationState } from "../commit/create.js";
+import { mergeAutostash } from "../merge/autostash.js";
 import { listTree } from "../diff/compare.js";
 import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { clearRerere } from "../merge/rerere.js";
@@ -89,5 +90,6 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
     refs.update("HEAD", to, undefined, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
   }
   clearOperationState(repo);
+  mergeAutostash.setAside(repo);
   clearRerere(repo);
 }
