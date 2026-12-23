@@ -103,7 +103,7 @@ export async function add(c: Invocation): Promise<number> {
   else {
     const untracked = o.update || o.resolved ? [] : listUntracked(repo, ix, { pathspec: spec, overFiles: true, ...(o.force ? { ignore: null } : {}) }).untracked;
     const beyond = new Set<BStr>();
-    checkMatches(ix, spec, (e) => stager.outside(e.path, e), untracked, { exempt: (it) => it.plain && !it.glob && !it.icase && (it.match === "" || ctx.fs.lstat(wt.abs(it.match)) !== null), missing: o.ignoreMissing, beyond });
+    checkMatches(ix, spec, (e) => stager.outside(e.path, e), untracked, { exempt: (it) => !it.glob && !it.icase && (it.match === "" || ctx.fs.lstat(wt.abs(it.match)) !== null), missing: o.ignoreMissing, beyond });
     if (beyond.size) {
       reportSparse(repo, [...beyond]);
       status = 1;

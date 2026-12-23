@@ -55,19 +55,20 @@ export function mergeFile(c: Invocation): number {
   };
   const texts: Uint8Array[] = [];
   for (const name of names) {
+    let data: Uint8Array;
     if (byId) {
       const found = revisions(c.repo).find(name);
       if (!found) return error(`object '${name}' does not exist`);
-      texts.push(blobToMerge(c.repo, found.oid));
+      data = blobToMerge(c.repo, found.oid);
     } else {
       const st = ctx.fs.stat(ctx.abs(name));
       if (!st) return error(`Could not stat ${name}: No such file or directory`);
       if (isDir(st.mode)) return error(`Could not open ${name}: Is a directory`);
-      texts.push(ctx.fs.readFile(ctx.abs(name)));
+      data = ctx.fs.readFile(ctx.abs(name));
     }
+    if (isBinary(data)) return error(`Cannot merge binary files: ${name}`);
+    texts.push(data);
   }
-  const opaque = texts.findIndex(isBinary);
-  if (opaque >= 0) return error(`Cannot merge binary files: ${names[opaque]!}`);
   const label = (i: number): BStr => labels[i] ?? names[i]!;
   const r = merge3(texts[1]!, texts[0]!, texts[2]!, { ...o, labels: { ours: label(0), base: label(1), theirs: label(2) } });
   if (stdout) ctx.out(bin(r.text));

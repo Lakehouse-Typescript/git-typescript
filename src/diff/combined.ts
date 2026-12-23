@@ -197,7 +197,8 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
 
   const marked = slots.map((s) => s.added !== 0 || s.lost.length > 0);
   const hunks = findHunks(slots, marked, result.length, n, opts, cx.dense);
-  if (hunks.length === 0 && !modesDiffer) return "";
+  // A file of the work tree is named even when it is what one side had.
+  if (hunks.length === 0 && !modesDiffer && !two.worktree) return "";
 
   // ---- printing
   const place = new Array<number>(n).fill(1);

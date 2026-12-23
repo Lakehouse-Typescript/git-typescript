@@ -173,7 +173,7 @@ export class Attributes {
     const top = this.repo?.workTree ?? ctx.cwd;
     const files = attributeFiles(ctx, config);
     for (const f of [files.system, files.user]) if (f) this.outer.push(...load(resolve(top, f), f));
-    this.info = this.repo ? load(this.repo.gitPath("info/attributes")) : [];
+    this.info = this.repo ? load(this.repo.gitPath("info/attributes"), this.repo.shownGitPath("info/attributes")) : [];
     this.source = treeish ?? (this.repo ? this.configuredSource(this.repo) : null);
   }
 

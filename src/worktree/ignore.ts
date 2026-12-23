@@ -195,13 +195,16 @@ export class Ignore {
       path = path.slice(0, -1);
       isDir = true;
     }
-    if (isDir) return this.dirMatch(path);
+    return isDir ? this.dirMatch(path) : this.matchAsGiven(path, false);
+  }
+  /** `match` for a path as someone typed it: "dir/" is what has no name inside of dir. */
+  matchAsGiven(path: BStr, isDir: boolean): IgnorePattern | null {
     const s = path.lastIndexOf("/");
     if (s > 0) {
       const up = this.dirMatch(path.slice(0, s));
       if (up && !up.negative) return up;
     }
-    return this.own(path, false);
+    return this.own(path, isDir);
   }
 
   ignored(path: BStr, isDir: boolean): boolean {

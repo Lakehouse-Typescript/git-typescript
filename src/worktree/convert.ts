@@ -4,7 +4,7 @@ import { bin, bytesEqual, unbin, fromHex, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { shQuote } from "../util/quote.js";
 import type { LateFiles } from "./late.js";
-import type { Attributes } from "./attributes.js";
+import type { Attributes, AttrValue } from "./attributes.js";
 import { FilterPool } from "./filter-process.js";
 
 /** Translation between work-tree files and stored blobs: line endings, $Id$, encodings and filters. */
@@ -253,6 +253,19 @@ export interface SmudgeMeta {
 /** What conversions need from a repository; files outside of one can be converted too. */
 export type ConverterHost = Pick<Repository, "ctx" | "config" | "workTree" | "gitDir"> & { odb: { hash(type: ObjectType, data: Uint8Array): Oid } };
 
+/** Line endings as the attributes want them: `text` counts, or else the older `crlf`. */
+function askedFor(a: ReadonlyMap<BStr, AttrValue>): { text: Plan["text"] | null; eol: Eol | null } {
+  const e = a.get("eol");
+  const eol = e === "lf" || e === "crlf" ? e : null;
+  for (const v of [a.get("text"), a.get("crlf")]) {
+    if (v === true) return { text: "text", eol };
+    if (v === false) return { text: "binary", eol };
+    if (v === "input") return { text: "text", eol: eol ?? "lf" };
+    if (v === "auto") return { text: "auto", eol };
+  }
+  return { text: eol && "text", eol };
+}
+
 export class Converter {
   constructor(
     private readonly repo: ConverterHost,
@@ -269,26 +282,9 @@ export class Converter {
     const auto = config.entry("core.autocrlf");
     const autocrlf = auto && auto.value?.toLowerCase() === "input" ? "input" : config.bool("core.autocrlf", false);
     const coreEol = config.get("core.eol")?.toLowerCase();
-    let text = a.get("text") as Plan["text"] | boolean | undefined;
-    let eolAttr = a.get("eol");
-    if (text === undefined && a.has("crlf")) {
-      const c = a.get("crlf");
-      if (c === true) text = true;
-      else if (c === false) text = false;
-      else if (c === "input") {
-        text = true;
-        eolAttr = "lf";
-      }
-    }
-    if (text !== undefined && text !== true && text !== false && text !== "auto") text = undefined;
-    const eol: Eol | null = eolAttr === "lf" ? "lf" : eolAttr === "crlf" ? "crlf" : null;
-    let kind: Plan["text"];
-    if (text === false) kind = "binary";
-    else if (text === true) kind = "text";
-    else if (text === "auto") kind = "auto";
-    else if (eol) kind = "text";
-    else if (autocrlf !== false) kind = "auto";
-    else kind = "binary";
+    const asked = askedFor(a);
+    const { eol } = asked;
+    const kind = asked.text ?? (autocrlf === false ? "binary" : "auto");
     const out: Eol = eol ?? (autocrlf === "input" ? "lf" : autocrlf ? "crlf" : coreEol === "crlf" ? "crlf" : "lf");
     const enc = a.get("working-tree-encoding");
     let encoding: BStr | null = null;
@@ -569,15 +565,9 @@ export class Converter {
     return s.loneLf > 0 ? "lf" : "none";
   }
   eolAttr(path: BStr): string {
-    const a = this.attributes.all(path);
-    const p = this.plan(path);
-    const t = a.get("text") ?? a.get("crlf");
-    const e = a.get("eol");
-    const eol = e === "lf" || e === "crlf" ? ` eol=${e}` : a.get("crlf") === "input" ? " eol=lf" : "";
-    if (t === false) return "-text";
-    if (t === "auto") return `text=auto${eol}`;
-    if (t === true || eol) return `text${eol}`;
-    return p.text === "binary" ? "" : "";
+    const { text, eol } = askedFor(this.attributes.all(path));
+    if (text === null || text === "binary") return text === null ? "" : "-text";
+    return (text === "auto" ? "text=auto" : "text") + (eol ? ` eol=${eol}` : "");
   }
 }
 

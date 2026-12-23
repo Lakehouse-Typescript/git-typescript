@@ -156,10 +156,13 @@ class Lister {
     }
     if (this.sparse) ix.foldRows();
     if (this.withTree !== null) this.overlay(ix, this.withTree);
-    if (this.others || this.killed) this.showOthers(ix);
-    if (this.cached || this.stage || this.deleted || this.modified) this.showIndex(repo, ix, "");
-    if (this.resolveUndo) this.showUndo(ix);
-    this.flush();
+    try {
+      if (this.others || this.killed) this.showOthers(ix);
+      if (this.cached || this.stage || this.deleted || this.modified) this.showIndex(repo, ix, "");
+      if (this.resolveUndo) this.showUndo(ix);
+    } finally {
+      this.flush();
+    }
     if (this.errorUnmatch) {
       const missing = this.spec.unused(this.used);
       for (const m of missing) ctx.error(`pathspec '${m.original}' did not match any file(s) known to git`);

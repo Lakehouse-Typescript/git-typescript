@@ -51,8 +51,8 @@ export function checkIgnore(c: Invocation): number {
     let count = 0;
     for (const [i, it] of spec.items.entries()) {
       let rule: IgnorePattern | null = null;
-      const path = it.match.endsWith("/") ? it.match.slice(0, -1) : it.match;
-      if (path !== "" && !tracked.has(i)) rule = ignore.match(path, it.dirOnly || isDir(wt.lstat(path)?.mode ?? 0));
+      const path = it.match;
+      if (path !== "" && !tracked.has(i)) rule = ignore.matchAsGiven(path, isDir(wt.lstat(path)?.mode ?? 0));
       if (!verbose && rule?.negative) rule = null;
       if (rule) count++;
       if (quiet || (!rule && !others)) continue;

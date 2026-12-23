@@ -2,7 +2,8 @@ import { Invocation } from "../cli/command.js";
 import { isUsageRequest, Options, USAGE } from "../cli/options.js";
 import type { Config } from "../config/config.js";
 import { showCombined } from "../diff/combined.js";
-import { diffFiles, diffTreeIndex, side } from "../diff/compare.js";
+import { diffFiles, diffTreeIndex, side, type RefreshOption } from "../diff/compare.js";
+import { sameContent, sideSize } from "../diff/content.js";
 import { FileComparison } from "../diff/no-index.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
@@ -10,7 +11,7 @@ import { diffOutput, prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
 import type { Index } from "../index/index.js";
-import { isLnk, isReg } from "../platform/types.js";
+import { isLnk, isReg, S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { unwrapTags } from "../revision/objects.js";
 import type { RevisionItem } from "../revision/ranges.js";
@@ -229,11 +230,23 @@ class RepositoryDiff {
     runDiff(list, this.d, cx);
   }
   /** Show what `compare` finds, and keep what it learned about files that only look changed. */
-  private withFiles(cx: ShowContext, compare: (ix: Index, refresh: boolean) => DiffPair[]): void {
+  private withFiles(cx: ShowContext, compare: (ix: Index, o: RefreshOption) => DiffPair[]): void {
     const { repo } = this;
     const ix = repo.readIndex();
-    this.pairs(compare(ix, repo.config.bool("diff.autorefreshindex", true)), cx);
+    const refresh = repo.config.bool("diff.autorefreshindex", true);
+    const counts = refresh || this.d.exitCode ? (one: DiffSide, two: DiffSide): boolean => this.changed(one, two, cx) : undefined;
+    this.pairs(compare(ix, { refresh, counts }), cx);
     if (ix.changed) ix.tryWrite(true);
+  }
+  /** False for files of the work tree that have the old content again. */
+  private changed(one: DiffSide, two: DiffSide, cx: ShowContext): boolean {
+    const file = one.worktree ? one : two;
+    if (!file.worktree || one.mode !== two.mode || (file.mode & S_IFMT) === S_IFGITLINK) return true;
+    if (cx.wt!.converter().isIdentity(file.path)) {
+      const st = cx.wt!.lstat(file.path);
+      if (st && st.size !== sideSize(file === one ? two : one, this.repo, cx)) return true;
+    }
+    return !sameContent(one, two, this.repo, cx);
   }
   private treeOf(oid: Oid): Oid {
     const t = this.repo.peelTo(oid, "tree");
@@ -260,7 +273,7 @@ class RepositoryDiff {
     d.nameSides("i", "w");
     const asked = mergeDiff === "combined" || mergeDiff === "dense";
     const combine = asked || (stage === undefined && d.has("patch")) ? combiner(d, cx, mergeDiff !== "combined") : undefined;
-    this.withFiles(cx, (ix, refresh) => diffFiles(repo, ix, cx.wt!, d, { stage, combine, refresh }));
+    this.withFiles(cx, (ix, o) => diffFiles(repo, ix, cx.wt!, d, { stage, combine, ...o }));
   }
 
   private index(tree: RevisionItem, cx: ShowContext): void {
@@ -272,7 +285,7 @@ class RepositoryDiff {
     const { mergeDiff } = q.log;
     const combine = mergeDiff === "combined" || mergeDiff === "dense" ? combiner(d, cx, mergeDiff === "dense") : undefined;
     const from = opts.has("--merge-base") ? baseWithHead(this.c, tree) : tree.oid;
-    this.withFiles(cx, (ix, refresh) => diffTreeIndex(repo, this.treeOf(from), ix, cx.wt ?? null, d, { cached, combine, refresh }));
+    this.withFiles(cx, (ix, o) => diffTreeIndex(repo, this.treeOf(from), ix, cx.wt ?? null, d, { cached, combine, ...o }));
   }
 
   /** The first tree named itself is the result of merging the others. */

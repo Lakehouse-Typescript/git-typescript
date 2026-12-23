@@ -28,6 +28,7 @@ export class PairList {
   constructor(
     readonly repo: Repository,
     readonly opts: DiffOptions,
+    private readonly counts: ((one: DiffSide, two: DiffSide) => boolean) | null = null,
   ) {}
   private get none(): Oid {
     return this.repo.algo.nullOid;
@@ -38,6 +39,7 @@ export class PairList {
       if (submoduleRule(this.repo, opts, a.path) === "all") return;
     }
     const [one, two] = opts.reverse ? [b, a] : [a, b];
+    if (this.counts?.(one, two) === false) return;
     this.pairs.push({ one, two, status: statusOf(one, two), score: 0, unmodified: a.mode === b.mode && a.oid === b.oid && !a.dirty && !b.dirty && !b.worktree && !a.worktree ? true : undefined });
     opts.found.changes ||= !this.pairs[this.pairs.length - 1]!.unmodified;
   }
@@ -188,16 +190,18 @@ export interface IndexFilesOptions extends RefreshOption {
   combine?: Combine;
 }
 
-interface RefreshOption {
+export interface RefreshOption {
   /** Compare contents where stat data differs, and bring the entries up to date that turn out equal. */
   refresh?: boolean;
+  /** Has the last word on whether two sides that look different are a change. */
+  counts?: (one: DiffSide, two: DiffSide) => boolean;
 }
 
 /** Index against the work tree (`git diff-files`, `git diff`). */
 export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: IndexFilesOptions = {}): DiffPair[] {
   if (opts.maxDepth !== null) throw fatal("max-depth is not supported for worktree diffs");
   const tell = (path: BStr) => (why: string): void => repo.ctx.err(`${path}: ${why}\n`);
-  const out = new PairList(repo, opts);
+  const out = new PairList(repo, opts, o.counts);
   const entries = ix.rows;
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   for (let i = 0; i < entries.length; i++) {
@@ -253,7 +257,7 @@ export interface TreeIndexOptions extends RefreshOption {
 /** A tree against the index, or against the work tree with the index as a guide (`git diff-index`). */
 export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt: WorkTree | null, opts: DiffOptions, o: TreeIndexOptions = {}): DiffPair[] {
   if (opts.maxDepth !== null) throw fatal("max-depth is not supported for index diffs");
-  const out = new PairList(repo, opts);
+  const out = new PairList(repo, opts, o.counts);
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   const want = (path: BStr, mode: number): boolean => !spec || spec.matches(path, (mode & S_IFMT) === S_IFGITLINK);
   const old: { path: BStr; mode: number; oid: Oid }[] = [];
@@ -345,14 +349,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     }
     if (!had) out.added(now);
     else if (o.combine && !o.cached && (now.oid !== had.oid || e.oid !== had.oid)) o.combine(now, [side(path, e.mode, e.oid), side(path, had.mode, had.oid)]);
-    else if (now.oid !== had.oid || now.mode !== had.mode || now.worktree || opts.copiesHarder) {
-      // Content in the work tree may be back to what the tree has.
-      if (now.worktree && now.mode === had.mode && !now.dirty && (now.mode & S_IFMT) !== S_IFGITLINK && wt) {
-        const st = wt.lstat(path);
-        if (st && opts.repo && opts.formats.size === 0 && opts.quick && wt.hashFile(path, st, { entry: e }) === had.oid) continue;
-      }
-      out.push(side(path, had.mode, had.oid), now);
-    }
+    else if (now.oid !== had.oid || now.mode !== had.mode || now.worktree || opts.copiesHarder) out.push(side(path, had.mode, had.oid), now);
   }
   return out.pairs;
 }
