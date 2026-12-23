@@ -1,7 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { Fsck, FsckOptions } from "../objects/fsck.js";
 import { isObjectType, SHA1, type ObjectType, type Oid } from "../objects/hash.js";
+import { refuseMalformed } from "../objects/store.js";
 import type { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
 import { unbin, type BStr } from "../util/bytes.js";
@@ -32,6 +32,7 @@ export function hashObject(c: Invocation): void {
   p.bool("literally", "just hash any random garbage to create corrupt objects for debugging Git", (v) => (literally = v));
   p.str("path", "file", "process file as it were from this path", (v) => (path = v));
   const files = p.parse(c.args);
+  (c.maybeRepo?.config ?? protectedConfig(ctx)).size("core.bigfilethreshold");
   const problem =
     fromList && stdins ? "Can't use --stdin-paths with --stdin"
     : fromList && files.length ? "Can't specify files with --stdin-paths"
@@ -82,7 +83,6 @@ function plainHasher({ ctx }: Invocation): ConverterHost["odb"] {
 
 class ObjectMaker {
   private readonly converter: Converter;
-  private readonly checker: Fsck;
 
   constructor(
     private readonly repo: Repository | null,
@@ -91,9 +91,6 @@ class ObjectMaker {
   ) {
     const { ctx } = host;
     this.converter = new Converter(host, new Attributes(repo ?? { ctx, config: host.config }));
-    const strict = new FsckOptions();
-    strict.strict = true;
-    this.checker = new Fsck(repo?.algo ?? SHA1, strict, (p) => (ctx.error(`object fails fsck: ${p.message}`), true), (text) => ctx.error(text));
   }
 
   /** Name of the object with this content, stored when asked for. `path` tells which filters to use. */
@@ -102,9 +99,7 @@ class ObjectMaker {
     if (!isObjectType(type)) throw fatal(`invalid object type "${type}"`, "INVALID_ARGUMENT");
     if (type === "blob") {
       if (path !== null) data = this.converter.toGit(path, data, { check: write, indexHasCrlf: () => this.hasCrlf(path) });
-    } else if (!literally && this.checker.object(type, data, "")) {
-      throw fatal("refusing to create malformed object", "OBJECT_CORRUPT");
-    }
+    } else if (!literally) refuseMalformed(this.host.ctx, this.repo?.algo ?? SHA1, type, data);
     return this.repo && write ? this.repo.odb.write(type, data) : this.host.odb.hash(type as ObjectType, data);
   }
 

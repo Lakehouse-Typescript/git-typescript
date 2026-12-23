@@ -15,6 +15,7 @@ import { openReftable } from "./refs/reftable.js";
 import type { RefBackend, RefHook } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
 import { globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
+import { adviceOn } from "./util/advice.js";
 import { trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
@@ -42,6 +43,15 @@ export interface CommitNode {
 export interface CommitSource {
   get(oid: Oid): CommitNode | null;
 }
+
+const GRAFT_ADVICE = `Support for <GIT_DIR>/info/grafts is deprecated
+and will be removed in a future Git version.
+
+Please use "git replace --convert-graft-file"
+to convert the grafts into replace refs.
+
+Turn this message off by running
+"git config set advice.graftFileDeprecated false"`;
 
 export class Repository {
   readonly gitDir: BStr;
@@ -305,9 +315,9 @@ export class Repository {
       const m = (this.replacements = new Map<Oid, Oid>());
       const base = this.replaceBase;
       for (const r of this.refs.list(base)) {
-        const from = r.name.slice(base.length);
+        const from = r.name.slice(r.name.lastIndexOf("/") + 1);
         if (from.length === this.algo.hexsz && /^[0-9a-f]+$/.test(from) && r.oid) m.set(from, r.oid);
-        else this.ctx.warning(`bad replace ref name: ${r.name}`);
+        else this.ctx.warning(`bad replace ref name: ${from}`);
       }
     }
     return this.replacements;
@@ -418,16 +428,26 @@ export class Repository {
   commitSource: CommitSource | null | undefined = undefined;
   private graftMap: Map<Oid, Oid[]> | null = null;
 
+  get graftFile(): BStr {
+    const e = this.ctx.env["GIT_GRAFT_FILE"];
+    return e ? this.ctx.abs(e) : this.gitPath("info/grafts");
+  }
+  /** Whether to tell users of a graft file that there is something better. */
+  graftAdvice = true;
+
   /** Parent overrides from info/grafts and the shallow file. */
   get grafts(): Map<Oid, Oid[]> {
     if (!this.graftMap) {
       const m = (this.graftMap = new Map<Oid, Oid[]>());
-      const g = readText(this.ctx.fs, this.ctx.env["GIT_GRAFT_FILE"] ? this.ctx.abs(this.ctx.env["GIT_GRAFT_FILE"]!) : this.gitPath("info/grafts"));
+      const { ctx } = this;
+      const g = readText(ctx.fs, this.graftFile);
+      if (g !== null && this.graftAdvice && adviceOn(ctx, this.config, "graftFileDeprecated")) ctx.hint(GRAFT_ADVICE);
       for (const l of g?.split("\n") ?? []) {
         if (l === "" || l.startsWith("#")) continue;
-        const [c, ...p] = l.trim().split(/\s+/);
-        if (c && [c, ...p].every((x) => x.length === this.algo.hexsz && /^[0-9a-f]+$/.test(x))) m.set(c, p);
-        else this.ctx.error(`bad graft data: ${l}`);
+        const [c, ...p] = trimEndBytes(l).split(" ");
+        if (![c!, ...p].every((x) => x.length === this.algo.hexsz && /^[0-9a-f]+$/.test(x))) ctx.error(`bad graft data: ${l}`);
+        else if (m.has(c!)) ctx.error(`duplicate graft data: ${l}`);
+        else m.set(c!, p);
       }
       for (const c of this.shallow) m.set(c, []);
     }
