@@ -221,6 +221,29 @@ test("objects, files of a revision, blame, grep and config", async () => {
   assert.deepEqual(await repo.fsck(), []);
 });
 
+test("packing keeps every version of a file", async () => {
+  const { dir, repo, write } = await newRepo();
+  const texts = [];
+  const lines = Array.from({ length: 400 }, (_, i) => `line ${i}: ${(i * 7919) % 1009} ${(i * 104729) % 9973}`);
+  for (let n = 0; n < 15; n++) {
+    lines[(n * 37) % 400] += ` changed ${n}`;
+    lines.splice((n * 53) % 390, n % 3, `new in ${n}`);
+    texts.push(lines.join("\n"));
+    write("a.txt", texts[n]);
+    write("sub/b.txt", texts[n] + `\nend ${n}`);
+    await repo.add();
+    await repo.commit(`version ${n}`);
+  }
+  for (const how of [["repack", "-a", "-d", "-f", "-q"], ["repack", "-a", "-d", "-q"], ["repack", "-a", "-d", "-f", "-q", "--path-walk"]]) {
+    await repo.run(how);
+    assert.deepEqual(await gitIn(dir).open(dir).then((r) => r.fsck()), [], how.join(" "));
+  }
+  const fresh = await gitIn(dir).open(dir);
+  for (let n = 0; n < texts.length; n++) assert.equal(await fresh.readTextFile(`HEAD~${texts.length - 1 - n}`, "a.txt"), texts[n]);
+  const deltas = (await repo.run(["verify-pack", "-v", ...fs.readdirSync(path.join(dir, ".git/objects/pack")).filter((f) => f.endsWith(".idx")).map((f) => `.git/objects/pack/${f}`)])).stdout;
+  assert.match(deltas, /^chain length = 1: /m);
+});
+
 test("work trees, submodules and archives", async () => {
   const { repo, write, dir } = await newRepo();
   write("f", "1\n");

@@ -1,6 +1,7 @@
 import { S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG } from "../platform/types.js";
 import { bin, ByteWriter, toHex, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
+import type { EntrySet } from "./entry-set.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 
 export interface TreeEntry {
@@ -34,9 +35,15 @@ export const modeStr = (mode: number): string => mode.toString(8).padStart(6, "0
 
 /**
  * Calls `f` for each entry without building a list. "commit" is a submodule;
- * the name lies between `from` and `to`.
+ * the name lies between `from` and `to`. When `f` returns true the entry goes
+ * into `settled`, and those in there are passed over.
  */
-export function eachTreeEntry(b: Uint8Array, algo: HashAlgo, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
+export function eachTreeEntry(
+  b: Uint8Array,
+  algo: HashAlgo,
+  f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => boolean | void,
+  settled?: EntrySet,
+): void {
   const raw = algo.rawsz;
   const n = b.length;
   let at = 0;
@@ -48,7 +55,7 @@ export function eachTreeEntry(b: Uint8Array, algo: HashAlgo, f: (kind: "tree" | 
     const nul = b.indexOf(0, sp + 1);
     const next = nul + 1 + raw;
     if (sp < 0 || nul < 0 || next > n) throw fatal(scanTree(b, algo, () => {})?.message ?? "too-short tree object", "OBJECT_CORRUPT");
-    f(kind, toHex(b, nul + 1, next), sp + 1, nul);
+    if (!settled?.has(b, nul + 1, first) && f(kind, toHex(b, nul + 1, next), sp + 1, nul)) settled?.add(b, nul + 1, first);
     at = next;
   }
 }

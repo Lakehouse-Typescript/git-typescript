@@ -119,8 +119,8 @@ export interface PruneAllOptions {
   expire: number;
 }
 
-/** Remove loose objects outside `live`, and files that broken-off commands left behind. */
-export function pruneLoose(repo: Repository, live: ReadonlySet<Oid>, o: PruneAllOptions): void {
+/** Remove loose objects outside `live`, which is only asked for when there are any, and files that broken-off commands left behind. */
+export function pruneLoose(repo: Repository, live: () => ReadonlySet<Oid>, o: PruneAllOptions): void {
   const { ctx, odb } = repo;
   const { fs } = ctx;
   const old = (path: BStr): boolean => {
@@ -141,7 +141,7 @@ export function pruneLoose(repo: Repository, live: ReadonlySet<Oid>, o: PruneAll
       const path = `${dir}/${name}`;
       if (name.length === repo.algo.hexsz - 2 && /^[0-9a-f]+$/.test(name)) {
         const oid = two + name;
-        if (live.has(oid) || !old(path)) continue;
+        if (live().has(oid) || !old(path)) continue;
         if (o.dryRun || o.verbose) ctx.out(`${oid} ${odb.tryInfo(oid)?.type ?? "unknown"}\n`);
         if (!o.dryRun) fs.unlink(path);
       } else if (name.startsWith("tmp_obj_")) temporary(path);

@@ -94,7 +94,7 @@ function measure(repo: Repository, progress: boolean): Structure {
 
 function entryCount(repo: Repository, tree: Oid): number {
   let n = 0;
-  eachTreeEntry(repo.odb.read(tree).data, repo.algo, () => n++);
+  eachTreeEntry(repo.odb.read(tree).data, repo.algo, () => void n++);
   return n;
 }
 

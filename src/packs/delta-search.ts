@@ -1,4 +1,4 @@
-import { DeltaIndex } from "../objects/delta.js";
+import { DeltaIndex, DeltaTarget } from "../objects/delta.js";
 import type { ObjectDatabase } from "../objects/odb.js";
 import type { PackItem } from "./plan.js";
 
@@ -57,11 +57,14 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
     return c.data;
   };
   // Long chains are slow to read and leave less room for those that follow.
-  const weight = (depth: number): number => 1 + 4 * (depth / o.depth) ** 2;
+  const weight = (depth: number): number => 1 + 8 * (depth / o.depth) ** 4;
   const evict = (): void => {
     const c = win.shift()!;
     if (c.data) used -= c.data.length;
     if (c.index) used -= c.index.bytes;
+  };
+  const trim = (): void => {
+    while (win.length > o.window || (memory > 0 && used > memory && win.length > 1)) evict();
   };
   for (const target of list) {
     if (win.length > 0 && win[0]!.item.type !== target.type) while (win.length) evict();
@@ -70,6 +73,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
       o.onProgress?.(++done, wanted.length);
       let best: Candidate | null = null;
       let cost = worth(target.size);
+      let goal: DeltaTarget | null = null;
       for (let i = win.length - 1; i >= 0; i--) {
         const c = win[i]!;
         const src = c.item;
@@ -84,7 +88,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
           c.index = new DeltaIndex(load(c));
           used += c.index.bytes;
         }
-        const d = c.index.encode(load(self), limit);
+        const d = c.index.encode((goal ??= new DeltaTarget(load(self))), limit);
         if (!d) continue;
         best = c;
         cost = d.length * weight(src.depth + 1 + target.height);
@@ -99,13 +103,15 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
           kept -= target.delta!.length;
           target.delta = null;
         }
-        // What helped once is likely to help the next one too.
+        // What helped once is likely to help the next one too, and is tried first.
         win.splice(win.indexOf(best), 1);
+        if (target.depth + target.height < o.depth) win.push(self);
         win.push(best);
-        if (target.depth + target.height >= o.depth) continue;
+        trim();
+        continue;
       }
     }
     win.push(self);
-    while (win.length > o.window || (memory > 0 && used > memory && win.length > 1)) evict();
+    trim();
   }
 }

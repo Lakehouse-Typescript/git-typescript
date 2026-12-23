@@ -1,6 +1,7 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { parseTag } from "../objects/commit.js";
+import { EntrySet } from "../objects/entry-set.js";
 import { eachTreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -76,9 +77,12 @@ export class ObjectWalk {
   /** What was hidden or listed. */
   readonly done = new Set<Oid>();
   private readonly hiddenTrees = new Set<Oid>();
+  private readonly hiddenEntries: EntrySet;
   /** What was taken for a tree, and blobs that were named. No object can be something else later. */
   readonly trees = new Set<Oid>();
   private readonly blobs = new Set<Oid>();
+  /** Entries of trees that were seen when they were done already. */
+  private readonly settled: EntrySet;
   private readonly filter: Filter | null;
   private queue: { oid: Oid; type: ObjectType | null; name: BStr; given: boolean }[] = [];
   /** Root trees of walked commits, which count as found rather than named. */
@@ -88,6 +92,8 @@ export class ObjectWalk {
     readonly repo: Repository,
     readonly o: ObjectWalkOptions = {},
   ) {
+    this.settled = new EntrySet(repo.algo.rawsz);
+    this.hiddenEntries = new EntrySet(repo.algo.rawsz);
     const f = typeof o.filter === "string" ? parseFilter(o.filter) : o.filter;
     this.filter = f ? makeFilter(repo, f) : null;
     if (this.filter && o.collectOmitted) this.filter.collect = true;
@@ -145,7 +151,8 @@ export class ObjectWalk {
       eachTreeEntry(o.data, this.repo.algo, (kind, child) => {
         if (kind === "tree") todo.push(child);
         else if (kind === "blob") this.done.add(child);
-      });
+        return kind === "blob" || this.hiddenTrees.has(child);
+      }, this.hiddenEntries);
     }
   }
 
@@ -275,11 +282,12 @@ export class ObjectWalk {
       yield { oid: it.oid, type: "tree", path: it.path };
       const lead = it.path === "" ? "" : it.path + "/";
       eachTreeEntry(data, this.repo.algo, (kind, oid, from, to) => {
-        if (kind === "commit") return;
-        if (done.has(oid) && !this.clashes(kind, oid)) return;
+        if (kind === "commit") return false;
+        if (done.has(oid) && !this.clashes(kind, oid)) return true;
         const path = lead + bin(data, from, to);
         if (!o.select || o.select(path, kind === "tree")) block.push({ oid, kind, path, tree: it.oid });
-      });
+        return false;
+      }, this.settled);
       while (block.length) stack.push(block.pop()!);
     }
   }

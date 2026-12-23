@@ -33,15 +33,15 @@ export function prune(c: Invocation): number {
     return f.oid;
   });
   if (excludePromisor) repo.odb.options.fetchMissing = undefined;
-  const promised = excludePromisor ? promisedObjects(repo) : null;
-  const live = liveObjects(repo, {
-    heads,
-    recent: expire,
-    progress: progress ?? ctx.stderr.isTTY,
-    ...(promised ? { skip: (oid: Oid) => promised.has(oid) } : {}),
-  });
+  let known: Set<Oid> | null = null;
+  const live = (): Set<Oid> => {
+    if (known) return known;
+    const promised = excludePromisor ? promisedObjects(repo) : null;
+    const skip = promised ? { skip: (oid: Oid) => promised.has(oid) } : {};
+    return (known = liveObjects(repo, { heads, recent: expire, progress: progress ?? ctx.stderr.isTTY, ...skip }));
+  };
   pruneLoose(repo, live, { dryRun, verbose, expire });
-  if (repo.shallow.size) pruneShallow(repo, (oid) => live.has(oid), dryRun);
+  if (repo.shallow.size) pruneShallow(repo, (oid) => live().has(oid), dryRun);
   return 0;
 
   function expiry(v: BStr | null): number {

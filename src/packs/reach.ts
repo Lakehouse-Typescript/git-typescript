@@ -1,5 +1,6 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import { parseTag } from "../objects/commit.js";
+import { EntrySet } from "../objects/entry-set.js";
 import { eachTreeEntry } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -19,10 +20,13 @@ export interface ReachOptions {
 /** Everything that can be reached from the starting points added so far. */
 export class Reach {
   readonly seen = new Set<Oid>();
+  private readonly settled: EntrySet;
   constructor(
     readonly repo: Repository,
     readonly o: ReachOptions = {},
-  ) {}
+  ) {
+    this.settled = new EntrySet(repo.algo.rawsz);
+  }
 
   /** Add a starting point and all it leads to. */
   add(oid: Oid, type: ObjectType | null = null, path: BStr = "", from: Oid | null = null): void {
@@ -65,8 +69,10 @@ export class Reach {
           }
           const lead = it.path === "" ? "" : it.path + "/";
           eachTreeEntry(data.data, repo.algo, (type, child, from, to) => {
-            if (type !== "commit" && !seen.has(child)) todo.push({ oid: child, type, path: lead + bin(data.data, from, to), from: it.oid });
-          });
+            if (type === "commit" || seen.has(child)) return true;
+            todo.push({ oid: child, type, path: lead + bin(data.data, from, to), from: it.oid });
+            return false;
+          }, this.settled);
         } else {
           o.missing?.(it.oid, null, it.from);
         }
