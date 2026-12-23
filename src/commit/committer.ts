@@ -18,7 +18,7 @@ import { printShort } from "../worktree/status-short.js";
 import { collectStatus, type commitReason, type StatusResult } from "../worktree/status.js";
 import { chooseAuthor } from "./author.js";
 import { mergeAutostash } from "../merge/autostash.js";
-import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
+import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
 import { draftHelp, draftMessage, hasScissors, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
 import { autoMaintenance } from "./maintenance.js";
@@ -180,7 +180,7 @@ export class Committer {
     if (!hook("prepare-commit-msg", [shown, ...draft.origin])) return 1;
     if (plan.editor) {
       try {
-        launchEditor(repo, path, { env: { GIT_INDEX_FILE: staging.file } });
+        await launchEditor(repo, path, { env: { GIT_INDEX_FILE: staging.file } });
       } catch (e) {
         if (!(e instanceof EditorError)) throw e;
         ctx.error(e.message);
@@ -216,7 +216,7 @@ export class Committer {
       parents: parents.oids,
       message,
       author: formatIdent(author),
-      extra: r.amend && old !== null ? repo.commit(old).extra : mergeTagHeaders(repo, parents.merged),
+      extra: r.amend && old !== null ? keptHeaders(repo.commit(old)) : mergeTagHeaders(repo, parents.merged),
       sign: r.sign,
     });
     const kind = r.amend ? " (amend)" : old === null ? " (initial)" : plan.whence === "merge" ? " (merge)" : picked ? " (cherry-pick)" : "";
@@ -224,7 +224,7 @@ export class Committer {
     clearOperationState(repo);
     staging.commit();
     await this.afterwards(oid, old);
-    if (!r.quiet) printCommitSummary(repo, oid, { showDate: showsDate });
+    if (!r.quiet) printCommitSummary(repo, oid, { showDate: showsDate, amended: r.amend });
     await mergeAutostash.finish(repo);
     return 0;
   }

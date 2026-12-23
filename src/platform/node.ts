@@ -418,6 +418,22 @@ export const nodePlatform: Platform = {
   processes: nodeProcesses,
   network: nodeNetwork,
   watcher: nodeWatcher,
+  onDeath(f) {
+    const ending = ["SIGTERM", "SIGHUP"].map((s) => {
+      const die = (): void => {
+        f();
+        process.removeAllListeners(s);
+        process.kill(process.pid, s);
+      };
+      return [s, die] as const;
+    });
+    const all = [...ending, ...["SIGINT", "SIGQUIT"].map((s) => [s, () => {}] as const)];
+    for (const [s, h] of all) process.on(s, h);
+    return () => {
+      for (const [s, h] of all) process.off(s, h);
+    };
+  },
+  dieOf: (signal) => void process.kill(process.pid, signal),
   isatty: (fd) => tty.isatty(fd),
   askTerminal(prompt, echo) {
     const fd = fs.openSync("/dev/tty", "r+");

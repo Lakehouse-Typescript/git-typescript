@@ -276,6 +276,14 @@ export interface Platform {
   sleep(ms: number): void;
   readonly processes?: Processes;
   readonly network?: Network;
+  /**
+   * Call `f` instead of dying from a signal that asks us to end, and leave the
+   * keys that stop a program to the one we wait for. Returns how to undo it.
+   * Only works while nothing synchronous runs.
+   */
+  onDeath?(f: () => void): () => void;
+  /** End as a signal ends a program. */
+  dieOf?(signal: string): void;
   /** `lost` is called when events may have been missed. */
   watcher?(lost: () => void): Watcher;
   isatty(fd: number): boolean;

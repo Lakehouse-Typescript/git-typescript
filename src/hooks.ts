@@ -77,7 +77,7 @@ function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], inp
   }
   if (opts.onOutput) opts.onOutput(r.stdout);
   else if (r.stdout.length) ctx.stderr.write(r.stdout);
-  if (r.signal !== null) ctx.error(`${shownCommand(host, h)} died of signal ${r.status - 128}`);
+  ctx.tellDeath(shownCommand(host, h), r);
   return r.status;
 }
 
@@ -154,7 +154,7 @@ export async function runHookLive(repo: Repository, event: BStr, args: readonly 
     await feed;
     const r = await live.wait();
     trace.exit(live.pid, r.status);
-    if (r.signal !== null) ctx.error(`${shownCommand(host, h)} died of signal ${r.status - 128}`);
+    ctx.tellDeath(shownCommand(host, h), r);
     status |= r.status;
   }
   ctx.trace.leave("hook", event);

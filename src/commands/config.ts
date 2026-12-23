@@ -469,7 +469,7 @@ function rename(call: Call, from: BStr, to: BStr | null): number {
   return 0;
 }
 
-function edit(call: Call): number {
+async function edit(call: Call): Promise<number> {
   const { c } = call;
   const { ctx } = c;
   const s = call.source();
@@ -490,7 +490,7 @@ function edit(call: Call): number {
     }
   }
   try {
-    runEditor(c.maybeRepo ?? { ctx, config: protectedConfig(ctx), workTree: null }, path);
+    await runEditor(c.maybeRepo ?? { ctx, config: protectedConfig(ctx), workTree: null }, path);
   } catch (e) {
     if (!(e instanceof EditorError)) throw e;
     ctx.error(e.message);
@@ -590,7 +590,7 @@ function unsetCommand(call: Call): number {
   return change(call, args[0]!, null, o);
 }
 
-function simpleCommand(run: (call: Call, args: BStr[]) => number, count: number): (call: Call) => number {
+function simpleCommand(run: (call: Call, args: BStr[]) => number | Promise<number>, count: number): (call: Call) => number | Promise<number> {
   return (call) => {
     call.locationOptions();
     const args = call.p.parse(call.c.args.slice(1), { stopAtNonOption: count > 0 });
@@ -599,7 +599,7 @@ function simpleCommand(run: (call: Call, args: BStr[]) => number, count: number)
   };
 }
 
-const SUBCOMMANDS: Record<string, { usage: string; run: (call: Call) => number }> = {
+const SUBCOMMANDS: Record<string, { usage: string; run: (call: Call) => number | Promise<number> }> = {
   list: { usage: LIST, run: listCommand },
   get: { usage: GET_ALONE, run: getCommand },
   set: { usage: SET, run: setCommand },
@@ -639,7 +639,7 @@ const COUNTS: Record<Action, [min: number, max: number, pattern?: number]> = {
   "get-color": [1, 2], "get-colorbool": [1, 2], set: [2, 2], "set-matching": [3, 3, 3],
 };
 
-function oldStyle(call: Call): number {
+function oldStyle(call: Call): number | Promise<number> {
   const { p, show, c } = call;
   let action: Action | null = null;
   let comment: BStr | null = null;
@@ -744,7 +744,7 @@ function getColorBool(call: Call, slot: BStr, tty: BStr | null): number {
   return 0;
 }
 
-export function config(c: Invocation): number {
+export function config(c: Invocation): number | Promise<number> {
   const sub = SUBCOMMANDS[c.args[0] ?? ""];
   if (sub) return sub.run(new Call(c, new Options(c.ctx, [sub.usage])));
   const p = new Options(c.ctx, [LIST, GET, SET, UNSET, RENAME, REMOVE, EDIT, COLORBOOL]);

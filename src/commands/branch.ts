@@ -29,7 +29,7 @@ const USAGE = [
   "git branch [<options>] (--delete-merged <pattern>)... [<branch-pattern>...]",
 ];
 
-export function branch(c: Invocation): number | void {
+export function branch(c: Invocation): number | void | Promise<number> {
   const { ctx } = c;
   const r: BranchListRequest = { ...newRequest(), verbose: 0, abbrev: null, scope: "local", forked: [], columns: null };
   const f = r.filter;
@@ -192,7 +192,7 @@ export function branch(c: Invocation): number | void {
   else createBranch(repo, args[0]!, start, o);
 }
 
-function editDescription(c: Invocation, name: BStr, isCurrent: boolean): number {
+async function editDescription(c: Invocation, name: BStr, isCurrent: boolean): Promise<number> {
   const { ctx, repo } = c;
   if (!repo.refs.exists(`refs/heads/${name}`)) {
     ctx.error(isCurrent ? `no commit on branch '${name}' yet` : `no branch named '${name}'`);
@@ -205,7 +205,7 @@ function editDescription(c: Invocation, name: BStr, isCurrent: boolean): number 
   const file = repo.gitPath("EDIT_DESCRIPTION");
   writeText(ctx.fs, file, (old === "" || old.endsWith("\n") ? old : old + "\n") + (old === "" ? "\n" : "") + commentLines(notes, prefix));
   try {
-    launchEditor(repo, file);
+    await launchEditor(repo, file);
   } catch (e) {
     if (!(e instanceof EditorError)) throw e;
     ctx.error(e.message);

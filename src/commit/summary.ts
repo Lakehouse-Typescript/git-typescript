@@ -41,14 +41,14 @@ After doing this, you may fix the identity used for this commit with:
 `;
 
 /** The lines after a successful commit: "[branch id] subject", who and when if worth telling, and the size of the change. */
-export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: boolean } = {}): void {
+export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: boolean; amended?: boolean } = {}): void {
   const { ctx, config } = repo;
   const c = repo.commit(oid);
   const ref = repo.headRef();
   const to = outputEncoding(repo);
   const from = c.encoding ?? "UTF-8";
   const shown = (s: BStr): BStr => (sameEncoding(from, to) ? s : (reencode(s, from, to) ?? s));
-  const root = c.parents.length === 0 ? " (root-commit)" : "";
+  const root = c.parents.length === 0 && !o.amended ? " (root-commit)" : "";
   let out = `[${ref === null ? "detached HEAD" : shortBranch(ref)}${root} ${revisions(repo).abbrev(oid)}] ${shown(splitMessage(c.message).subject)}\n`;
   const author = splitIdent(c.author);
   const committer = splitIdent(c.committer);
@@ -67,7 +67,6 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   d.ignoreSubmodules = config.get("diff.ignoresubmodules") === "all" ? "all" : null;
   d.addFormat("shortstat");
   d.addFormat("summary");
-  d.breakScore = 0;
   d.relative = null;
   const parent = c.parents[0];
   const pairs = diffcore(diffTrees(repo, parent === undefined ? null : repo.node(parent).tree, c.tree, d), d);

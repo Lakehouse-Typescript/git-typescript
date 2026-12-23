@@ -1,7 +1,7 @@
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { ExitError, GitError } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 
 type Which = "editor" | "sequence";
@@ -32,12 +32,12 @@ export function editorCommand(repo: EditorHost | null, which: Which = "editor", 
 }
 
 /** Let the user edit a file and return its new text. Throws when the editor fails. */
-export function launchEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): BStr {
-  runEditor(repo, path, o);
+export async function launchEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): Promise<BStr> {
+  await runEditor(repo, path, o);
   return readText(repo.ctx.fs, path) ?? "";
 }
 
-export function runEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): void {
+export async function runEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): Promise<void> {
   const { ctx } = repo;
   const editor = editorCommand(repo, o.which);
   if (editor === null) throw editorFailed("Terminal is dumb, but EDITOR unset");
@@ -45,10 +45,15 @@ export function runEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?
   const wait = ctx.stderr.isTTY && repo.config.bool("advice.waitingforeditor", true);
   const dumb = dumbTerminal(ctx.env);
   if (wait) ctx.err(`hint: Waiting for your editor to close the file...${dumb ? "\n" : " "}`);
-  const r = ctx.run([editor, path], { shell: true, cwd: repo.workTree ?? ctx.cwd, env: { ...ctx.env, ...o.env }, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "editor" } });
+  const r = await ctx.runForUser([editor, path], { shell: true, cwd: repo.workTree ?? ctx.cwd, env: { ...ctx.env, ...o.env }, traceAs: { cls: "editor" } });
   if (r.error !== undefined) {
     ctx.cannotRun(editor, r.error);
     throw editorFailed(`unable to start editor '${editor}'`);
+  }
+  if (r.signal === "SIGINT" || r.signal === "SIGQUIT") {
+    ctx.runExitHandlers();
+    ctx.platform.dieOf?.(r.signal);
+    throw new ExitError(r.status);
   }
   if (r.status !== 0) throw editorFailed(`there was a problem with the editor '${editor}'`);
   if (wait && !dumb) ctx.err("\r\x1b[K");

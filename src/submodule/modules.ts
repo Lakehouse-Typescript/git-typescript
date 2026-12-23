@@ -183,9 +183,12 @@ function gitmodulesText(repo: Repository): { text: BStr; shown: BStr; blob: bool
   if (repo.workTree !== null) {
     const p = repo.workTree + "/.gitmodules";
     const st = fs.lstat(p);
+    const ix = repo.readIndex();
+    // In the middle of a merge the file may hold anything.
+    if (ix.entries[~ix.find(".gitmodules")]?.path === ".gitmodules") return null;
     if (st && (st.mode & 0o170000) === 0o120000) repo.ctx.warning("unable to access '.gitmodules': Too many levels of symbolic links");
     else if (st) return { text: bin(fs.readFile(p)), shown: p, blob: false };
-    const e = repo.readIndex().get(".gitmodules");
+    const e = ix.get(".gitmodules");
     if (e && repo.odb.has(e.oid)) return { text: bin(repo.blob(e.oid)), shown: ":.gitmodules", blob: true };
   }
   const head = repo.head();

@@ -48,7 +48,7 @@ interface Message {
   cleanup: Cleanup;
 }
 
-export function tag(c: Invocation): number | void {
+export async function tag(c: Invocation): Promise<number | void> {
   const { ctx } = c;
   const r = newRequest();
   const f = r.filter;
@@ -164,7 +164,7 @@ export function tag(c: Invocation): number | void {
   let left = "";
   if (wanted || signed) {
     const m: Message = { text, edit: edit || text === null, trailers, cleanup: (cleanup ?? "strip") as Cleanup };
-    const made = createTag(repo, name, target, start, old, m, signed ? { key } : null);
+    const made = await createTag(repo, name, target, start, old, m, signed ? { key } : null);
     oid = made.oid;
     left = made.left;
   }
@@ -207,7 +207,7 @@ function describeTarget(repo: Repository, oid: Oid): BStr {
   return `${firstLine(c.message.replace(/^\n+/, ""))}, ${formatDate({ time, tz: 0 }, { type: "short", local: false }, repo.ctx.clock)}`;
 }
 
-function createTag(repo: Repository, name: BStr, target: Oid, start: BStr, old: Oid | null, m: Message, signing: { key: BStr | null } | null): { oid: Oid; left: BStr } {
+async function createTag(repo: Repository, name: BStr, target: Oid, start: BStr, old: Oid | null, m: Message, signing: { key: BStr | null } | null): Promise<{ oid: Oid; left: BStr }> {
   const { ctx } = repo;
   const type = repo.odb.typeOf(target);
   if (type === null) throw fatal("bad object type.");
@@ -216,7 +216,7 @@ function createTag(repo: Repository, name: BStr, target: Oid, start: BStr, old: 
   }
   const header = `object ${target}\ntype ${type}\ntag ${name}\ntagger ${formatIdent(repo.ident("committer"))}\n\n`;
   let text = m.text === null ? "" : addTrailers(repo, m.text, m.trailers);
-  if (m.edit) text = writeMessage(repo, name, text, old, m);
+  if (m.edit) text = await writeMessage(repo, name, text, old, m);
   if (m.cleanup !== "verbatim") text = stripSpace(text, m.cleanup === "strip" ? commentPrefix(repo) : null);
   if (m.text === null && text === "") throw fatal("no tag message?");
   const left = `The tag message has been left in ${repo.show(repo.gitPath("TAG_EDITMSG"))}\n`;
@@ -234,7 +234,7 @@ function createTag(repo: Repository, name: BStr, target: Oid, start: BStr, old: 
   return { oid: repo.odb.write("tag", unbin(body)), left };
 }
 
-function writeMessage(repo: Repository, name: BStr, given: BStr, old: Oid | null, m: Message): BStr {
+async function writeMessage(repo: Repository, name: BStr, given: BStr, old: Oid | null, m: Message): Promise<BStr> {
   const { ctx } = repo;
   const file = repo.gitPath("TAG_EDITMSG");
   let text = given;
@@ -249,7 +249,7 @@ function writeMessage(repo: Repository, name: BStr, given: BStr, old: Oid | null
   }
   writeText(ctx.fs, file, text === "" || text.endsWith("\n") ? text : text + "\n");
   try {
-    launchEditor(repo, file);
+    await launchEditor(repo, file);
   } catch (e) {
     if (!(e instanceof EditorError)) throw e;
     ctx.error(e.message);

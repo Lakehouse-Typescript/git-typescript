@@ -1,5 +1,5 @@
 import { formatIdent, type Ident } from "../ident.js";
-import { encodeCommit } from "../objects/commit.js";
+import { encodeCommit, type CommitData } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, isAscii, type BStr } from "../util/bytes.js";
@@ -56,6 +56,9 @@ export function createCommit(repo: Repository, c: NewCommit): Oid {
   }
   return repo.odb.write("commit", encodeCommit({ ...fields, extra }));
 }
+
+/** Further headers that a rewritten commit keeps: a signature would not match any more. */
+export const keptHeaders = (c: CommitData): CommitData["extra"] => c.extra.filter((h) => h.key !== "gpgsig" && h.key !== "gpgsig-sha256");
 
 /** Headers that keep the signed tags among the merged objects, so that they can be checked later. */
 export function mergeTagHeaders(repo: Repository, merged: readonly Oid[]): { key: BStr; value: BStr }[] {

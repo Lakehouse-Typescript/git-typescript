@@ -160,6 +160,41 @@ export class Context implements ConfigEnvironment {
     return r;
   }
 
+  /** Run a program that the user works with, an editor for example. When we are ended meanwhile, our locks go away. */
+  async runForUser(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string } } = {}): Promise<{ status: number; signal: string | null; error?: string }> {
+    const { platform } = this;
+    if (!platform.onDeath || this.stdin.fd === null || this.stdout.fd === null || this.stderr.fd === null) {
+      return this.run(argv, { ...opts, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    }
+    this.stdout.flush();
+    this.stderr.flush();
+    const t = this.traceChild(argv, opts.traceAs);
+    const undo = platform.onDeath(() => this.runExitHandlers());
+    try {
+      const child = platform.processes!.spawn(argv, {
+        cwd: this.cwd,
+        env: this.env,
+        ...opts,
+        stdin: { fd: this.stdin.fd },
+        stdout: { fd: this.stdout.fd },
+        stderr: { fd: this.stderr.fd },
+      });
+      const r = await child.wait();
+      t.exit(child.pid, r.status);
+      this.tellDeath(argv[0]!, r);
+      return r;
+    } catch (e) {
+      t.exit(0, -1);
+      return { status: -1, signal: null, error: (e as { code?: string }).code ?? "ENOENT" };
+    } finally {
+      undo();
+    }
+  }
+  /** Say what ended a program, unless it was the user. */
+  tellDeath(program: BStr, r: { status: number; signal: string | null }): void {
+    if (r.signal !== null && r.signal !== "SIGINT" && r.signal !== "SIGQUIT") this.error(`${program} died of signal ${r.status - 128}`);
+  }
+
   /** Announce a child process in the traces. */
   traceChild(argv: readonly BStr[], o: { cls?: string; shell?: boolean; hook?: string; env?: EnvChange } = {}): ChildTrace {
     this.trace.argv("", "run_command", argv, this.shownChange(o.env ?? {}));

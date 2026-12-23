@@ -86,7 +86,7 @@ export class StatusSettings {
   }
   setScore(v: BStr | null): void {
     this.renames = true;
-    if (v !== null) this.renameScore = parseScore(v) ?? 0;
+    if (v !== null) this.renameScore = parseScore(v.replace(/^=/, "")) ?? 0;
   }
 
   // ---- results

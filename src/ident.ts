@@ -85,9 +85,11 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
   let email = opts.email ?? ctx.env[`GIT_${R}_EMAIL`];
   let name: BStr | undefined = opts.name ?? ctx.env[`GIT_${R}_NAME`];
   if (email === undefined) {
-    email = config.get(`${role}.email`) ?? config.get("user.email") ?? ctx.env["EMAIL"];
-    if (email === undefined && (config.get("author.email") ?? config.get("committer.email")) !== null) email = "";
-    if (email === undefined) {
+    let known = config.get(`${role}.email`) ?? config.get("user.email");
+    if (!(strict && onlyConfig)) known ??= ctx.env["EMAIL"] ?? null;
+    if (known === null && (config.get("author.email") ?? config.get("committer.email")) !== null) known = "";
+    if (known !== null) email = known;
+    else {
       if (strict && onlyConfig) throw unknown("no email was given and auto-detection is disabled");
       const u = ctx.platform.user();
       const host = fromText(ctx.platform.hostname());

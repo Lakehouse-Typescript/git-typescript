@@ -386,7 +386,7 @@ export class Merge {
     if (!commitHook(repo, "prepare-commit-msg", [file, "merge"], { noEditor })) return stop();
     if (r.edit) {
       try {
-        launchEditor(repo, repo.gitPath("MERGE_MSG"));
+        await launchEditor(repo, repo.gitPath("MERGE_MSG"));
       } catch (e) {
         if (!(e instanceof EditorError)) throw e;
         return stop(e.message);

@@ -116,7 +116,7 @@ export class FileMerger {
       };
       const line = command.replace(/%([OABLPSXY%])/g, (_, c: string) => values[c]!);
       const r = ctx.run([line], { shell: true, cwd, stdout: "inherit" });
-      if (r.signal !== null) ctx.error(`${line} died of signal ${r.status - 128}`);
+      ctx.tellDeath(line, r);
       if (r.signal !== null || r.status > 128) throw new MergeFailure(o.path);
       const out = `${cwd}/${files[1]!}`;
       if (!ctx.fs.stat(out)) {
