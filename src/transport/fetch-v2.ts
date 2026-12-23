@@ -66,12 +66,12 @@ class Requests {
     const w = new PacketWriter(channel.reader.trace);
     writeCommand(s, w);
     if (o.thin) w.line("thin-pack");
-    if (!o.progress) w.line("no-progress");
+    if (!o.progress && !repo.ctx.onProgress) w.line("no-progress");
     if (o.includeTag) w.line("include-tag");
     if (config.bool("repack.usedeltabaseoffset", true)) w.line("ofs-delta");
     if (caps.lists("fetch", "sideband-all")) {
       w.line("sideband-all");
-      s.voice ??= new RemoteText(repo.ctx, config, o.masked);
+      s.voice ??= new RemoteText(repo.ctx, config, o.masked, o.progress);
     }
     const shallow = caps.lists("fetch", "shallow");
     if (shallow) {
@@ -219,7 +219,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[]): Promise
   }
   if (title !== "packfile") throw fatal(title === null ? "expected 'packfile'" : `expected 'packfile', received '${title}'`, "PROTOCOL_ERROR");
   s.scattered = elsewhere.length > 0;
-  const bands = demultiplex(repo.ctx, reader, s.voice ?? new RemoteText(repo.ctx, repo.config, o.masked), "fetch-pack");
+  const bands = demultiplex(repo.ctx, reader, s.voice ?? new RemoteText(repo.ctx, repo.config, o.masked, o.progress), "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);
   if (elsewhere.length) await (await import("./pack-uris.js")).fetchPackUris(s, elsewhere);

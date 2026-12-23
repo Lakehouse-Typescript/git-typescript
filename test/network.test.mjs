@@ -33,7 +33,11 @@ const login = ({ rejected }) => (rejected ? null : { username: "ada", password: 
 
 test("push, clone and fetch over HTTP", async () => {
   const asked = [];
-  const git = gitIn(tempDir(), { onCredential: (request) => (asked.push(request), login(request)) });
+  const bars = new Map();
+  const git = gitIn(tempDir(), {
+    onCredential: (request) => (asked.push(request), login(request)),
+    onProgress: (p) => bars.set(`${p.remote ? "their " : ""}${p.title}`, p),
+  });
   const one = await git.init("one");
   fs.writeFileSync(path.join(one.workTree, "a.txt"), "one\n");
   await git.run(["add", "."], { cwd: one.workTree });
@@ -42,6 +46,9 @@ test("push, clone and fetch over HTTP", async () => {
   assert.deepEqual(asked[0], { url: `${base}/open.git`, realm: "Analytical Society", rejected: null });
   const two = await git.clone(`${base}/open.git`, "two");
   assert.equal(fs.readFileSync(path.join(two.workTree, "a.txt"), "utf8"), "one\n");
+  assert.deepEqual(bars.get("Receiving objects"), { title: "Receiving objects", done: 3, total: 3, bytes: bars.get("Receiving objects").bytes, finished: true, remote: false });
+  assert.deepEqual(bars.get("their Counting objects"), { title: "Counting objects", done: 3, total: 3, finished: true, remote: true });
+  assert.equal(bars.get("Updating files").done, 1);
   await git.run(["commit", "-qam", "second", "--allow-empty"], { cwd: one.workTree });
   await git.run(["push", "-q", `${base}/open.git`, "main"], { cwd: one.workTree });
   await git.run(["pull", "-q"], { cwd: two.workTree });

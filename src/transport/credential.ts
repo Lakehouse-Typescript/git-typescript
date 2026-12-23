@@ -3,7 +3,7 @@ import { missingValue, parseBool } from "../config/config.js";
 import { matchUrl, normalizeUrl } from "../config/urlmatch.js";
 import type { Context } from "../context.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { fatal } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
 import { urlDecode } from "./url.js";
 import { askTerminal } from "../util/terminal.js";
@@ -307,10 +307,8 @@ export function askUser(ctx: Context, config: Config | null, prompt: BStr, echo:
   const program = ctx.env["GIT_ASKPASS"] ?? config?.get("core.askpass") ?? ctx.env["SSH_ASKPASS"] ?? "";
   if (program !== "") {
     const r = ctx.run([program, prompt], {});
-    if (r.error !== undefined) {
-      if (program.includes("/")) ctx.report("fatal: ", `cannot exec '${program}': ${strerror({ code: r.error })}`);
-      else ctx.error(`cannot run ${program}: ${strerror({ code: r.error })}`);
-    } else if (r.status !== 0) ctx.error(`unable to read askpass response from '${program}'`);
+    if (r.error !== undefined) ctx.cannotRun(program, r.error);
+    else if (r.status !== 0) ctx.error(`unable to read askpass response from '${program}'`);
     else return bin(r.stdout).split(/[\r\n]/, 1)[0]!;
   }
   return askTerminal(ctx, prompt, echo);

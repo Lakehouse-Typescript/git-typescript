@@ -144,6 +144,7 @@ class Updater {
         }
         this.last = null;
         const n = o.tryOne(args, i);
+        if (n < 0 && a[1] === "h") throw o.helpFor({});
         if (n < 0) throw o.usageError(a.startsWith("--") ? `unknown option '${a.slice(2)}'` : `unknown switch '${a[1]}'`);
         i = n;
         if (this.last === "cacheinfo") i = this.cacheInfo(o, args, i);

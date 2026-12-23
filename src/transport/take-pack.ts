@@ -27,7 +27,7 @@ export async function readPackHead(source: ByteSource): Promise<{ head: Uint8Arr
 }
 
 export interface PackDisplay {
-  /** Titles of the progress bars; null leaves one out. */
+  /** Titles of the progress bars; null hides one from the user. */
   receiving: string | null;
   resolving: string | null;
 }
@@ -40,11 +40,11 @@ export async function takePack(repo: Repository, head: Uint8Array, source: ByteS
   const receiver = new PackReceiver(repo, {
     ...options,
     onProgress: (now, done, total, bytes) => {
-      const title = now === "Receiving" ? show.receiving : show.resolving;
+      const [title, standard] = now === "Receiving" ? [show.receiving, "Receiving objects"] : [show.resolving, "Resolving deltas"];
       if (now !== stage) {
         stage = now;
         bar?.stop();
-        bar = title === null ? null : new Progress(ctx, title, total);
+        bar = Progress.open(ctx, title !== null, title ?? standard, total);
       }
       if (done > 0 || now !== "Receiving") bar?.update(done, bytes > 0 ? bytes : undefined);
       if (now === "Receiving" && done === total) bar?.stop();

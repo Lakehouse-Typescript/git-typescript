@@ -4,8 +4,8 @@ import { humanBytes } from "./human.js";
 /** Throughput is averaged over this many samples. */
 const SAMPLES = 8;
 const SAMPLE_MS = 500;
-/** How often a callback is told. */
-const TELL_MS = 100;
+/** The callback of the context hears no more often than this. */
+export const TELL_MS = 100;
 
 /** A line such as "Receiving objects:  45% (9/20)" on stderr, redrawn as work goes on. */
 export class Progress {

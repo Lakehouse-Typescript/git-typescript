@@ -418,7 +418,7 @@ export const nodeProcesses: Processes = {
   },
   spawn(argv0, opts): ChildProcess {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
-    const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+    const start = (): cp.ChildProcess => cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       argv0: opts.argv0 === undefined ? undefined : toText(opts.argv0),
@@ -431,6 +431,13 @@ export const nodeProcesses: Processes = {
       ],
       detached: opts.detached ?? false,
     });
+    let child: cp.ChildProcess;
+    try {
+      child = start();
+    } catch (e) {
+      // Some reasons for not starting come as exceptions, others as events.
+      return { pid: -1, stdin: null, stdout: null, stderr: null, extra: [], wait: () => Promise.reject(e as Error), kill() {} };
+    }
     if (opts.detached) child.unref();
     const done = new Promise<{ status: number; signal: string | null }>((resolve, reject) => {
       child.once("error", reject);

@@ -66,7 +66,7 @@ const set: Sub = (c, args) => {
   const mode: SparseMode = {};
   const from = { checks: true, stdin: false };
   const p = modeOptions(new Options(c.ctx, ["git sparse-checkout set [--[no-]cone] [--[no-]sparse-index] [--skip-checks] (--stdin | <patterns>)"]), mode);
-  const rest = sourceOptions(p, from).parse(args);
+  const rest = sourceOptions(p, from, true).parse(args);
   turnOnSparse(repo, mode);
   const given = readArguments(c, rest, from);
   if (isCone(repo) || (!from.stdin && !given.length)) applyCone(repo, given);
@@ -101,10 +101,10 @@ interface Source {
   checks: boolean;
   stdin: boolean;
 }
-function sourceOptions(p: Options, from: Source): Options {
+function sourceOptions(p: Options, from: Source, noNeg = false): Options {
   return p
     .flag("skip-checks", "skip some sanity checks on the given paths that might give false positives", () => (from.checks = false))
-    .bool("stdin", "read patterns from standard in", (v) => (from.stdin = v));
+    .bool("stdin", "read patterns from standard in", (v) => (from.stdin = v), { noNeg });
 }
 
 /** Directories for a cone, otherwise patterns; from the command line or standard input. */

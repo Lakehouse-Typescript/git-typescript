@@ -324,17 +324,19 @@ export class Options {
     return rest;
   }
 
+  /** Show the options, for a command that ends with that. */
+  helpFor(f: ParseFlags, all = false): ExitError {
+    const text = this.usage(all);
+    if (f.help) f.help(text);
+    else this.ctx.out(text);
+    return new ExitError(0);
+  }
+
   private take(args: readonly BStr[], f: ParseFlags): BStr[] {
     const rest: BStr[] = [];
     const hasSubs = this.opts.some((o) => o.kind === "sub");
-    const help = (all = false): ExitError => {
-      const text = this.usage(all);
-      if (f.help) f.help(text);
-      else this.ctx.out(text);
-      return new ExitError(0);
-    };
     if (args.length === 1 && !f.noHelp) {
-      if (isUsageRequest(args)) throw help(args[0] === "--help-all");
+      if (isUsageRequest(args)) throw this.helpFor(f, args[0] === "--help-all");
       if (isCompletionRequest(args)) {
         this.ctx.out(this.completion(args[0]!.endsWith("all")));
         throw new ExitError(0);
@@ -362,7 +364,7 @@ export class Options {
         rest.push(a);
         continue;
       }
-      if (!f.noHelp && a === "-h" && !this.opts.some((o) => o.short === "h")) throw help();
+      if (!f.noHelp && a === "-h" && !this.opts.some((o) => o.short === "h")) throw this.helpFor(f);
       if (a === "--") {
         this.sawDashDash = true;
         if (f.keepDashDash) rest.push(a);
@@ -374,7 +376,7 @@ export class Options {
         i++;
         break;
       }
-      if (!f.noHelp && a === "--help-all") throw help(true);
+      if (!f.noHelp && a === "--help-all") throw this.helpFor(f, true);
       if (a[1] !== "-") {
         const n = this.shorts(a, args, i, f);
         if (n === -2) break;
@@ -403,7 +405,7 @@ export class Options {
   tryOne(args: readonly BStr[], i: number, exact = false): number {
     const a = args[i]!;
     if (a.length < 2 || a[0] !== "-" || a === "--") return -1;
-    const n = a[1] === "-" ? this.long(a.slice(2), args, i, { keepUnknown: exact, probe: true }) : this.shorts(a, args, i, { keepUnknown: true });
+    const n = a[1] === "-" ? this.long(a.slice(2), args, i, { keepUnknown: exact, probe: true }) : this.shorts(a, args, i, { keepUnknown: true, noHelp: true });
     return n;
   }
 
@@ -424,6 +426,7 @@ export class Options {
           continue;
         }
         if (first) this.typo(a.slice(1));
+        if (c === "h" && !f.noHelp) throw this.helpFor(f);
         if (f.keepUnknown) return -1;
         if (c.charCodeAt(0) > 127) throw this.usageError(`unknown non-ascii option in string: \`${a}'`);
         throw this.usageError(`unknown switch \`${c}'`);

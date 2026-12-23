@@ -7,7 +7,7 @@ import { fatal } from "../util/errors.js";
 import { askBundles } from "./ask-bundles.js";
 import { traceGreeting, type Party } from "./capability.js";
 import { LinkChannel, type Channel } from "./channel.js";
-import { connect, preferredVersion, type ConnectOptions } from "./connect.js";
+import { connect, preferredVersion, refuseDash, type ConnectOptions } from "./connect.js";
 import { FetchSession } from "./fetch-common.js";
 import { fetchPack, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-pack.js";
 import { findCommon } from "./fetch-v2.js";
@@ -134,7 +134,9 @@ export class NativeTransport implements Transport {
   async openArchiver(): Promise<Channel> {
     const { by, url, o } = this;
     const service = "git-upload-archive";
-    const link = await connect(by.ctx, url, { config: by.config, service, program: o.uploadArchive ?? service, version: 0, cwd: by.repo?.top, family: o.family, who: o.who });
+    // There is nothing to gain from version 2 here.
+    const version = preferredVersion(by.ctx, by.config) === 1 ? 1 : 0;
+    const link = await connect(by.ctx, url, { config: by.config, service, program: o.uploadArchive ?? service, version, cwd: by.repo?.top, family: o.family, who: o.who });
     return new LinkChannel(link, new PacketTrace(by.ctx, o.who));
   }
 
@@ -187,6 +189,7 @@ export function describeAddress(url: BStr): BStr {
   const lines = [`url=${url}`, `protocol=${a.protocol}`];
   if (a.protocol === "ssh") {
     const { host, port } = splitHostPort(a.host!, true);
+    refuseDash(a.path, "pathname");
     lines.push(`userandhost=${host}`, `port=${port ?? "NONE"}`);
   } else lines.push(`hostandport=${a.host ?? ""}`);
   lines.push(`path=${a.path}`);

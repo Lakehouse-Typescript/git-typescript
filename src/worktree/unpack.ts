@@ -712,7 +712,8 @@ class Unpacker {
   private updateFiles(wt: WorkTree): boolean {
     const { o } = this;
     const entries = this.out.filter((e) => this.writes.has(e) && !(e.skipWorktree && this.sparse !== null));
-    const progress = o.progress ? Progress.delayed(this.repo.ctx, "Updating files", this.removals.length + entries.length) : null;
+    const [title, total] = ["Updating files", this.removals.length + entries.length];
+    const progress = o.progress ? Progress.delayed(this.repo.ctx, title, total) : Progress.open(this.repo.ctx, false, title, total);
     const writer = new EntryWriter(wt, { origin: o.origin, progress, showLate: o.progress });
     wt.useIndex(this.ix);
     wt.writing = "checkout";

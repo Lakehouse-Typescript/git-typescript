@@ -2,9 +2,10 @@ import { missingValue, type Config } from "../config/config.js";
 import { urlSettings } from "../config/urlmatch.js";
 import type { Context } from "../context.js";
 import type { ByteSource } from "../platform/types.js";
-import { bin, type BStr } from "../util/bytes.js";
+import { bin, toText, type BStr } from "../util/bytes.js";
 import { autoColor, colorWhen, parseColor } from "../util/color.js";
 import { parseBool } from "../config/config.js";
+import { TELL_MS } from "../util/progress.js";
 import type { PacketReader } from "./pktline.js";
 
 const KEYWORDS: Record<BStr, BStr> = { hint: "yellow", warning: "bold yellow", success: "bold green", error: "bold red" };
@@ -15,12 +16,15 @@ const SEQUENCES: Record<BStr, BStr> = { color: "m", cursor: "ABCDEFGHf", erase: 
 /** What the other side says to the user, shown line by line behind "remote: ". */
 export class RemoteText {
   private line = "";
+  private told = 0;
   private readonly colors = new Map<BStr, BStr>();
   private readonly suffix: BStr;
   constructor(
     private readonly ctx: Context,
     config: Config,
     private readonly masked: Masked = maskedFrom(ctx, config, null),
+    /** Whether the user wants to see how the other side gets on. */
+    private readonly progress = true,
   ) {
     const term = ctx.env["TERM"];
     this.suffix = ctx.stderr.isTTY && term !== undefined && term !== "dumb" ? "\x1b[K" : "        ";
@@ -36,15 +40,29 @@ export class RemoteText {
   }
 
   write(data: Uint8Array): void {
+    const { ctx } = this;
     let text = this.line + bin(data);
     let out = "";
     for (let m = /[\n\r]/.exec(text); m; m = /[\n\r]/.exec(text)) {
       const line = text.slice(0, m.index);
-      out += `remote: ${this.dress(line)}${line === "" ? "" : this.suffix}${m[0]}`;
+      if (!(ctx.onProgress && this.tell(line)) || this.progress) out += `remote: ${this.dress(line)}${line === "" ? "" : this.suffix}${m[0]}`;
       text = text.slice(m.index + 1);
     }
     this.line = text;
-    if (out !== "") this.ctx.err(out);
+    if (out !== "") ctx.err(out);
+  }
+
+  /** Pass on the state of a progress bar; false for a line that is something else. */
+  private tell(line: BStr): boolean {
+    const m = /^([A-Z][^:%]*): +(?:\d+% \((\d+)\/(\d+)\)|(\d+))(?:, [^,]*)??(, done\.)?$/.exec(line);
+    if (!m) return false;
+    const now = this.ctx.platform.now();
+    const finished = m[5] !== undefined;
+    if (finished || now - this.told >= TELL_MS) {
+      this.told = now;
+      this.ctx.onProgress?.({ title: toText(m[1]!), done: Number(m[2] ?? m[4]), total: Number(m[3] ?? 0), finished, remote: true });
+    }
+    return true;
   }
 
   /** Show what came without a line end. */

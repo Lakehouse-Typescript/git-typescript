@@ -82,9 +82,8 @@ async function runTemplate(ctx: Context, template: BStr, service: BStr): Promise
     stderr: stderr.fd === null ? "ignore" : { fd: stderr.fd },
   });
   if (child.pid === -1) {
-    const why = await child.wait().then(() => "", strerror);
-    if (argv[0]!.includes("/")) ctx.report("fatal: ", `cannot exec '${argv[0]!}': ${why}`);
-    else ctx.error(`cannot run ${argv[0]!}: ${why}`);
+    const why = await child.wait().then(() => null, (e: { code?: string }) => e.code);
+    ctx.cannotRun(argv[0]!, why ?? "ENOENT");
     throw fatal("Can't run specified command");
   }
   const input = incoming(ctx);

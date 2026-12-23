@@ -4,7 +4,7 @@ import type { Context, EnvChange } from "../context.js";
 import type { ByteSink, ByteSource, ChildProcess, StdioSpec } from "../platform/types.js";
 import { LOCAL_ENV } from "../submodule/repo.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { fatal, isErrno, strerror } from "../util/errors.js";
 import { shQuote, splitCommand } from "../util/quote.js";
 import { PacketTrace, PacketWriter } from "./pktline.js";
 import { requireTransport } from "./allow.js";
@@ -68,7 +68,7 @@ export async function connect(ctx: Context, url: BStr, o: ConnectOptions): Promi
 const FOREIGN: EnvChange = Object.fromEntries(LOCAL_ENV.map((k) => [k, undefined]));
 
 /** Nothing that a program could take for an option. */
-function refuseDash(s: BStr, what: string): void {
+export function refuseDash(s: BStr, what: string): void {
   if (s.startsWith("-")) throw fatal(`strange ${what} '${s}' blocked`, "INVALID_ARGUMENT");
 }
 
@@ -100,7 +100,7 @@ export async function startProgram(ctx: Context, argv: BStr[], s: StartOptions):
   const child = processes.spawn(argv, { cwd: s.cwd ?? ctx.cwd, env: changed(ctx, s.env), shell: s.shell, stdin: "pipe", stdout: "pipe", stderr: ctx.stderr.fd === null ? "pipe" : { fd: ctx.stderr.fd }, ...(s.share ? { extra: atTheirPlaces(s.share) } : {}) });
   if (child.pid === -1) {
     const why = await child.wait().then(() => null, (e: unknown) => e);
-    throw new StartError(argv[0]!, strerror(why));
+    throw new StartError(argv[0]!, (why as { code?: string } | null)?.code ?? "ENOENT");
   }
   const errors = child.stderr ? relay(child.stderr, ctx) : Promise.resolve();
   return {
@@ -126,9 +126,9 @@ function atTheirPlaces(fds: readonly number[]): StdioSpec[] {
 class StartError extends Error {
   constructor(
     readonly program: BStr,
-    readonly why: BStr,
+    readonly code: string,
   ) {
-    super(`cannot run ${program}: ${why}`);
+    super(`cannot run ${program}: ${strerror({ code })}`);
   }
 }
 
@@ -155,14 +155,14 @@ async function sshLink(ctx: Context, host: BStr, port: BStr | null, remote: BStr
   let variant = sshVariant(ctx, o.config, shell ? (splitCommand(program)?.[0] ?? program) : program);
   const complain = (e: unknown): never => {
     if (!(e instanceof StartError)) throw e;
-    ctx.error(e.message);
+    ctx.cannotRun(e.program, e.code);
     throw fatal("unable to fork");
   };
   if (variant === "auto") {
     const probe = sshCall("ssh", program, host, port, o);
     const argv = [probe.argv[0]!, "-G", ...probe.argv.slice(1)];
     const r = ctx.run(argv, { shell, env: changed(ctx, probe.env), stdin: "ignore", stdout: "ignore", stderr: "ignore", traceAs: { env: probe.env } });
-    if (r.error) ctx.error(`cannot run ${program}: ${strerror({ code: r.error })}`);
+    if (r.error) ctx.cannotRun(program, r.error);
     variant = r.status === 0 ? "ssh" : "simple";
   }
   const call = sshCall(variant, program, host, port, o);
@@ -216,13 +216,16 @@ async function daemonLink(ctx: Context, a: Address, program: BStr, o: ConnectOpt
     if (port !== null) refuseDash(port, "port");
     link = await startProgram(ctx, [proxy, host, port ?? DAEMON_PORT], { cwd: o.cwd, shell: false, cls: "?", env: {} }).catch((e: unknown) => {
       if (!(e instanceof StartError)) throw e;
-      ctx.error(e.message);
+      ctx.cannotRun(e.program, e.code);
       throw fatal(`cannot start proxy ${proxy}`);
     });
   } else link = await dial(ctx, host, port ?? DAEMON_PORT, o);
   const w = new PacketWriter(new PacketTrace(ctx, o.who));
   w.line(`${program} ${a.path}\0host=${ctx.env["GIT_OVERRIDE_VIRTUAL_HOST"] ?? shown}\0${o.version > 0 ? `\0version=${o.version}\0` : ""}`);
-  await link.sink.write(w.take());
+  await link.sink.write(w.take()).catch((e: unknown) => {
+    // Whoever hangs up at once may have said why.
+    if (!isErrno(e, "EPIPE")) throw e;
+  });
   return link;
 }
 

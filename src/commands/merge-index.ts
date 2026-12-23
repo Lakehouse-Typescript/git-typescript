@@ -4,7 +4,7 @@ import { runGit } from "../cli/nested.js";
 import { COMMANDS } from "../cli/registry.js";
 import { modeStr } from "../objects/tree.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal } from "../util/errors.js";
 
 const USAGE = "usage: git merge-index [-o] [-q] <merge-program> (-a | [--] [<filename>...])\n";
 
@@ -30,7 +30,7 @@ export async function mergeIndex(c: Invocation): Promise<number> {
     const builtin = program.startsWith("git-") ? program.slice(4) : "";
     if (COMMANDS[builtin]) return (await runGit(ctx, [builtin, ...argv], { stdout: "inherit", cwd: repo.workTree ?? ctx.cwd })).status;
     const r = ctx.run([program, ...argv], { stdout: "inherit", cwd: repo.workTree ?? ctx.cwd });
-    if (r.error !== undefined) ctx.error(`cannot run ${program}: ${strerror({ code: r.error })}`);
+    if (r.error !== undefined) ctx.cannotRun(program, r.error);
     return r.error === undefined ? r.status : -1;
   };
   const merge = async (path: BStr): Promise<void> => {
