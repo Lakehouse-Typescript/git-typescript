@@ -104,13 +104,19 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   const ig = c.get("diff.ignoresubmodules");
   d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig);
   if (o.untracked === "no" && d.submoduleDefault === "none") d.submoduleDefault = "untracked";
+  setRenames(repo, d, o);
+  return d;
+}
+
+/** How `git status` looks for renames: by its own settings, then the ones of diff. */
+export function setRenames(repo: Repository, d: DiffOptions, o: Pick<StatusOptions, "renames" | "renameScore">): void {
+  const c = repo.config;
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;
   const ren = c.entry("status.renames") ?? c.entry("diff.renames");
   d.detectRename = !ren ? "rename" : /^cop(y|ies)$/i.test(ren.value ?? "") ? "copy" : c.bool(ren.key) ? "rename" : "none";
   if (o.renames !== undefined) d.detectRename = o.renames ? (d.detectRename === "copy" ? "copy" : "rename") : "none";
   if (o.renameScore !== undefined) d.renameScore = o.renameScore;
-  return d;
 }
 
 /** Which operation is under way: merge, rebase, cherry-pick, revert, bisect, am. */

@@ -5,7 +5,7 @@ import type { BStr } from "../util/bytes.js";
 import { GREEN, RED } from "../util/color.js";
 import type { ColumnLayout } from "../util/column.js";
 import type { Output } from "../util/io.js";
-import type { RepoState, StatusResult } from "./status.js";
+import type { RepoState, StatusOptions, StatusResult } from "./status.js";
 
 export type Slot = "header" | "added" | "changed" | "untracked" | "unmerged" | "nobranch" | "branch" | "localbranch" | "remotebranch";
 export type Slots = Record<Slot, BStr>;
@@ -29,6 +29,8 @@ export interface StatusLook {
   untracked: "no" | "normal" | "all";
   column: ColumnLayout | null;
   verbose: number;
+  /** How patches look for renames. */
+  renames: Pick<StatusOptions, "renames" | "renameScore">;
   /** Written by `git commit` rather than `git status`. */
   committing: boolean;
   /** Suggest a pull when the branch and its upstream went different ways. */

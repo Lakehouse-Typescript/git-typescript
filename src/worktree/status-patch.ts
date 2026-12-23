@@ -8,6 +8,7 @@ import { MODE_GITLINK } from "../objects/tree.js";
 import { S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { StatusLook } from "./status-look.js";
+import { setRenames } from "./status.js";
 import type { WorkTree } from "./worktree.js";
 
 const DIVIDER = "--------------------------------------------------";
@@ -20,6 +21,7 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
   const options = (src: "c" | "i", dst: "i" | "w", titled: boolean): DiffOptions => {
     const d = new DiffOptions(repo);
     d.loadUiConfig(repo.config);
+    setRenames(repo, d, look.renames);
     d.itaInvisible = true;
     d.formats.add("patch");
     if (o.color) d.color = o.color;

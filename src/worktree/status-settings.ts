@@ -128,6 +128,7 @@ export class StatusSettings {
       untracked: this.untracked,
       column: null,
       verbose: this.verbose,
+      renames: { renames: this.renames, renameScore: this.renameScore },
       committing: false,
       advise: true,
       amend: false,
