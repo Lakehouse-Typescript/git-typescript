@@ -255,6 +255,8 @@ export class ConfigFile {
   ) {}
 
   private change<T>(f: (text: BStr) => { text: BStr | null; result: T }): T {
+    const { fs } = this.ctx;
+    const mode = fs.stat(this.path)?.mode;
     let lock: LockFile;
     try {
       lock = LockFile.take(this.ctx, this.path, { shown: this.shown, mode: this.mode });
@@ -273,6 +275,7 @@ export class ConfigFile {
       if (r.text === null || r.text === old) lock.rollback();
       else {
         lock.write(r.text);
+        if (mode !== undefined && fs.stat(lock.lockPath)?.mode !== mode) fs.chmod(lock.lockPath, mode & 0o7777);
         lock.commit();
       }
       return r.result;

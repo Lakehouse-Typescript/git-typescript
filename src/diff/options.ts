@@ -4,11 +4,12 @@ import type { Pathspec } from "../worktree/pathspec.js";
 import type { Config } from "../config/config.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
+import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import type { Output } from "../util/io.js";
 import { MAX_SCORE, type DiffFormat, type DiffPair } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
 
-export type ColorWhen = "always" | "never" | "auto";
+export type { ColorWhen };
 export type SubmoduleIgnore = "none" | "untracked" | "dirty" | "all";
 export type MovedMode = "no" | "plain" | "blocks" | "zebra" | "dimmed-zebra";
 export interface MovedWs {
@@ -231,19 +232,9 @@ export class DiffOptions {
 }
 
 export function wantsAutoColor(repo: Repository | null, out: Output): boolean {
-  const env = repo?.ctx.env ?? {};
-  if (!out.isTTY && !(env["GIT_PAGER_IN_USE"] === "true" && (repo?.config.bool("color.pager", true) ?? true))) return false;
-  const term = env["TERM"];
-  return term !== undefined && term !== "" && term !== "dumb" && env["NO_COLOR"] === undefined;
+  return repo ? autoColor(repo.ctx, repo.config, out) : false;
 }
-
-export function colorWhen(v: BStr | null, name: string): ColorWhen {
-  const l = v?.toLowerCase() ?? "true";
-  if (l === "never" || l === "always") return l;
-  if (l === "auto" || ["true", "yes", "on", "1", ""].includes(l)) return "auto";
-  if (["false", "no", "off", "0"].includes(l)) return "never";
-  throw fatal(`bad boolean config value '${v}' for '${name}'`, "CONFIG_INVALID");
-}
+export { colorWhen };
 
 export function algorithmName(v: BStr): DiffAlgorithm | null {
   const l = v.toLowerCase();

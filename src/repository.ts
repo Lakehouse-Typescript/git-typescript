@@ -2,6 +2,7 @@ import { Config, type IncludeContext } from "./config/config.js";
 import type { Context } from "./context.js";
 import { identFor, type Ident, type IdentOptions } from "./ident.js";
 import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
+import { hasWorktreeConfig } from "./format.js";
 import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { ObjectDatabase } from "./objects/odb.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
@@ -14,7 +15,7 @@ import { globalSources, setup, type Layout, type SetupOptions } from "./setup.js
 import { trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
-import { isAbs, isInside, join, normalizeAbs, relative } from "./util/paths.js";
+import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { runHook, type HookOptions } from "./hooks.js";
 import { Index } from "./index/index.js";
 
@@ -146,8 +147,7 @@ export class Repository {
     return this.commonDir + "/config";
   }
   get worktreeConfigEnabled(): boolean {
-    const v = this.layout.extensions.get("worktreeconfig");
-    return v !== undefined && (v === null || /^(true|yes|on|1)$/i.test(v));
+    return hasWorktreeConfig(this.layout);
   }
 
   private loadConfig(): Config {
@@ -173,12 +173,12 @@ export class Repository {
       return urls;
     };
     for (const s of sources) c.loadFile(s, this.ctx, inc);
-    c.loadCommandLine(this.ctx.env);
+    c.loadCommandLine(this.ctx.env, this.ctx, inc);
     return c;
   }
 
   private branchForConfig(): BStr | null {
-    if (this.layout.refFormat === "files") {
+    if (this.layout.refFormat === "files" && this.layout.refPayload === null) {
       const t = readText(this.ctx.fs, this.gitDir + "/HEAD");
       const m = t && /^ref:\s*refs\/heads\/([^\n]*)/.exec(t);
       return m ? trimEndBytes(m[1]!) : null;
@@ -197,21 +197,12 @@ export class Repository {
     this.shared = e ? parseSharedMode(e.value) : 0;
     return this.shared;
   }
+  /** Use these permissions whatever the configuration says. */
+  set sharedMode(mode: number) {
+    this.shared = mode;
+  }
   adjustShared(path: BStr, isDirectory: boolean): void {
-    const m = this.sharedMode;
-    if (m === 0) return;
-    const st = this.ctx.fs.lstat(path);
-    if (!st || (st.mode & S_IFMT) === 0o120000) return;
-    let mode = st.mode & 0o7777;
-    let tweak = m < 0 ? -m : m;
-    if (!(mode & 0o200)) tweak &= ~0o222;
-    if (mode & 0o100) tweak |= (tweak & 0o444) >> 2;
-    mode = m < 0 ? (mode & ~0o777) | tweak : mode | tweak;
-    if (isDirectory) {
-      mode |= (mode & 0o444) >> 2;
-      if (m !== 0) mode |= 0o2000;
-    }
-    if (mode !== (st.mode & 0o7777)) this.ctx.fs.chmod(path, mode);
+    adjustMode(this.ctx, path, isDirectory, this.sharedMode);
   }
 
   // ---- objects
@@ -219,7 +210,7 @@ export class Repository {
   private db: ObjectDatabase | null = null;
   get objectDir(): BStr {
     const o = this.ctx.env["GIT_OBJECT_DIRECTORY"];
-    return o ? this.ctx.abs(o) : this.commonDir + "/objects";
+    return o ? this.ctx.abs(o) : resolve(this.commonDir, this.layout.objectPayload ?? "objects");
   }
   get odb(): ObjectDatabase {
     if (!this.db) {
@@ -294,10 +285,12 @@ export class Repository {
   /** Refs as seen from another worktree of this repository. */
   openRefs(gitDir: BStr): RefStore {
     const { ctx } = this;
+    const { refPayload } = this.layout;
+    const base = refPayload === null ? this.commonDir : resolve(this.commonDir, refPayload);
     const common = {
       ctx,
-      gitDir,
-      commonDir: this.commonDir,
+      gitDir: refPayload === null ? gitDir : gitDir === this.commonDir ? base : `${base}/worktrees/${basename(gitDir)}`,
+      commonDir: base,
       algo: this.algo,
       show: (p: BStr) => this.show(p),
       shouldLog: (n: BStr) => this.shouldLog(n),
@@ -503,6 +496,20 @@ export function isShared(p: BStr): boolean {
   if (top === "refs") return !/^refs\/(bisect|rewritten|worktree)(\/|$)/.test(p);
   if (top === "common") return true;
   return SHARED_TOP.has(top) || SHARED_TOP.has(p.replace(/\.lock$/, ""));
+}
+
+/** Give a new file or directory the permissions of a shared repository; `shared` as from parseSharedMode. */
+export function adjustMode(ctx: Context, path: BStr, isDirectory: boolean, shared: number): void {
+  if (shared === 0) return;
+  const st = ctx.fs.lstat(path);
+  if (!st || (st.mode & S_IFMT) === 0o120000) return;
+  let mode = st.mode & 0o7777;
+  let tweak = Math.abs(shared);
+  if (!(mode & 0o200)) tweak &= ~0o222;
+  if (mode & 0o100) tweak |= (tweak & 0o444) >> 2;
+  mode = shared < 0 ? (mode & ~0o777) | tweak : mode | tweak;
+  if (isDirectory) mode |= ((mode & 0o444) >> 2) | 0o2000;
+  if (mode !== (st.mode & 0o7777)) ctx.fs.chmod(path, mode);
 }
 
 export function parseSharedMode(v: BStr | null): number {

@@ -8,6 +8,7 @@ import { basename, isAbs } from "../util/paths.js";
 import { shQuote, splitCommand } from "../util/quote.js";
 import { GIT_VERSION, VERSION_LINE } from "../version.js";
 import { COMMANDS } from "./registry.js";
+import { execPath, install } from "./install.js";
 import { choosePager, startPager } from "./pager.js";
 import { pagerConfig, pagerOverride, reportFailure, runBuiltin } from "./run.js";
 
@@ -20,12 +21,7 @@ const USAGE_TEXT = `usage: git [-v | --version] [-h | --help] [-C <path>] [-c <n
 `;
 export { USAGE_TEXT };
 
-/** Where the package keeps its own programs; set by the entry point. */
-export const install = { execPath: "" as BStr };
-
-export function execPath(ctx: Context): BStr {
-  return ctx.env["GIT_EXEC_PATH"] || install.execPath;
-}
+export { execPath, install };
 
 interface Globals {
   pager: boolean | null;

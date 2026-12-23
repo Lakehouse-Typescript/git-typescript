@@ -111,8 +111,12 @@ export class Context implements ConfigEnvironment {
     this.trace.error(msg);
     this.report("error: ", msg);
   }
+  /** Colors for hints, when the configuration asks for them. */
+  hintColor: (() => BStr) | null = null;
   hint(msg: BStr): void {
-    for (const l of msg.replace(/\n$/, "").split("\n")) this.stderr.write(l === "" ? "hint:\n" : `hint: ${l}\n`);
+    const on = this.hintColor?.() ?? "";
+    const off = on === "" ? "" : "\x1b[m";
+    for (const l of msg.replace(/\n$/, "").split("\n")) this.stderr.write(`${on}hint:${l === "" ? "" : " " + l}${off}\n`);
   }
 
   // ---- child processes

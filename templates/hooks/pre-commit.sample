@@ -1,0 +1,5 @@
+#!/bin/sh
+# Refuses commits that add whitespace errors or conflict markers.
+# Rename to "pre-commit" to use it.
+
+exec git diff --cached --check

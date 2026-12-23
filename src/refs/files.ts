@@ -94,11 +94,9 @@ export class FilesBackend implements RefBackend {
   }
 
   init(): void {
-    for (const d of ["refs", "refs/heads", "refs/tags"]) {
-      const p = `${this.o.commonDir}/${d}`;
-      mkdirs(this.fs, p);
-      this.o.adjust?.(p, true);
-    }
+    mkdirs(this.fs, this.o.commonDir);
+    for (const d of ["refs", "refs/heads", "refs/tags"]) mkdirs(this.fs, `${this.o.commonDir}/${d}`, (made) => this.o.adjust?.(made, true));
+    this.o.adjust?.(`${this.o.commonDir}/refs`, true);
   }
 
   // ---- reading

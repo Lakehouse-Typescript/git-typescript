@@ -1,0 +1,21 @@
+#!/bin/sh
+# Refuses to push commits whose message starts with "WIP".
+# Rename to "pre-push" to use it. Arguments: remote name and URL.
+# Input lines: <local ref> <local oid> <remote ref> <remote oid>
+
+while read -r local_ref local_oid remote_ref remote_oid
+do
+	case $local_oid in
+	*[!0]*) ;;
+	*) continue ;;
+	esac
+	case $remote_oid in
+	*[!0]*) range=$remote_oid..$local_oid ;;
+	*) range="$local_oid --not --remotes=$1" ;;
+	esac
+	if test -n "$(git rev-list -n 1 --grep '^WIP' $range)"
+	then
+		echo "$local_ref still has work in progress, not pushing" >&2
+		exit 1
+	fi
+done

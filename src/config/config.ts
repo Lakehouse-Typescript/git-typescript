@@ -456,8 +456,8 @@ export class Config {
     return this.entries.filter((e) => /^remote\..*\.url$/s.test(e.key) && e.value !== null).map((e) => e.value!);
   }
 
-  /** Values given with `git -c` and GIT_CONFIG_COUNT. */
-  loadCommandLine(env: Record<string, BStr>): void {
+  /** Values given with `git -c` and GIT_CONFIG_COUNT. With `inc`, files they include are read too. */
+  loadCommandLine(vars: Record<string, BStr>, env: ConfigEnvironment | null = null, inc: IncludeContext | null = null): void {
     const add = (key0: BStr, value: BStr | null): void => {
       const key = canonicalKey(key0);
       if (key === null) {
@@ -465,21 +465,22 @@ export class Config {
         throw new GitError("CONFIG_INVALID", `invalid key: ${key0}`);
       }
       this.add({ key, value, scope: "command", origin: "command line", file: "", line: -1 });
+      if (env && inc) this.maybeInclude({ key, value, line: -1 }, { scope: "command", path: "", shown: "" }, "command line", env, inc, 0);
     };
-    const count = env["GIT_CONFIG_COUNT"];
+    const count = vars["GIT_CONFIG_COUNT"];
     if (count !== undefined && count !== "") {
       if (!/^\d+$/.test(count)) throw new GitError("CONFIG_INVALID", "bogus count in GIT_CONFIG_COUNT");
       const n = Number(count);
       if (n > 0x7fffffff) throw new GitError("CONFIG_INVALID", "too many entries in GIT_CONFIG_COUNT");
       for (let i = 0; i < n; i++) {
-        const k = env[`GIT_CONFIG_KEY_${i}`];
-        const v = env[`GIT_CONFIG_VALUE_${i}`];
+        const k = vars[`GIT_CONFIG_KEY_${i}`];
+        const v = vars[`GIT_CONFIG_VALUE_${i}`];
         if (k === undefined) throw new GitError("CONFIG_INVALID", `missing config key GIT_CONFIG_KEY_${i}`);
         if (v === undefined) throw new GitError("CONFIG_INVALID", `missing config value GIT_CONFIG_VALUE_${i}`);
         add(k, v);
       }
     }
-    const params = env["GIT_CONFIG_PARAMETERS"];
+    const params = vars["GIT_CONFIG_PARAMETERS"];
     if (params) for (const [k, v] of parseConfigParameters(params)) add(k, v);
   }
 }

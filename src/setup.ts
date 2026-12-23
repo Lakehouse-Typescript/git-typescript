@@ -1,9 +1,10 @@
 import type { ConfigEntry } from "./config/config.js";
-import { Config, ConfigSyntaxError, parseBool, parseConfig } from "./config/config.js";
+import { Config } from "./config/config.js";
 import type { Context } from "./context.js";
-import { hashAlgo, SHA1, type HashAlgo } from "./objects/hash.js";
+import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
+import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
-import { fatal, GitError } from "./util/errors.js";
+import { fatal } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";
 
@@ -19,8 +20,11 @@ export interface Layout {
   /** Current directory below the work tree, with a trailing slash; "" at the top; null when outside. */
   prefix: BStr | null;
   algo: HashAlgo;
-  refFormat: "files" | "reftable";
+  refFormat: RefFormat;
+  /** Directory of the refs when it is not the common directory. */
   refPayload: BStr | null;
+  /** Directory of the objects when it is not "objects". */
+  objectPayload: BStr | null;
   bare: boolean;
   version: number;
   extensions: Map<BStr, BStr | null>;
@@ -73,78 +77,6 @@ function real(ctx: Context, p: BStr): BStr {
   }
 }
 
-const KNOWN_ANY = new Set(["noop", "preciousobjects", "partialclone", "worktreeconfig"]);
-const KNOWN_V1 = new Set(["noop-v1", "objectformat", "compatobjectformat", "refstorage", "relativeworktrees", "submodulepathconfig", "objectstorage"]);
-
-interface Format {
-  version: number;
-  extensions: Map<BStr, BStr | null>;
-  bare: boolean | null;
-  workTree: BStr | null;
-  algo: HashAlgo;
-  refFormat: "files" | "reftable";
-  refPayload: BStr | null;
-  problem: string | null;
-}
-
-function readFormat(ctx: Context, commonDir: BStr, gitDir: BStr): Format {
-  const f: Format = { version: 0, extensions: new Map(), bare: null, workTree: null, algo: SHA1, refFormat: "files", refPayload: null, problem: null };
-  const text = readText(ctx.fs, commonDir + "/config");
-  if (text === null) return f;
-  let raw;
-  try {
-    raw = parseConfig(text);
-  } catch (e) {
-    if (e instanceof ConfigSyntaxError) throw fatal(`bad config line ${e.line} in file ${shownIn(ctx, commonDir)}/config`, "CONFIG_INVALID");
-    throw e;
-  }
-  const load = (list: typeof raw, worktreeFile: boolean): void => {
-    for (const e of list) {
-      if (e.key === "core.bare") f.bare = parseBool(e.value);
-      else if (e.key === "core.worktree") f.workTree = e.value;
-      else if (worktreeFile) continue;
-      else if (e.key === "core.repositoryformatversion") f.version = Number(e.value);
-      else if (e.key.startsWith("extensions.")) f.extensions.set(e.key.slice(11), e.value);
-    }
-  };
-  load(raw, false);
-  const unknown: BStr[] = [];
-  const v1only: BStr[] = [];
-  for (const [k, v] of f.extensions) {
-    if (KNOWN_ANY.has(k)) continue;
-    if (KNOWN_V1.has(k)) {
-      v1only.push(k);
-      if (k === "objectformat") {
-        const a = v === null ? null : hashAlgo(v);
-        if (!a) throw new GitError("CONFIG_INVALID", `invalid value for 'extensions.objectformat': '${v}'`);
-        if (f.version >= 1) f.algo = a;
-      } else if (k === "refstorage") {
-        const m = /^([^:]*)(?::\/\/(.*))?$/.exec(v ?? "");
-        const name = m?.[1];
-        if (name !== "files" && name !== "reftable") throw new GitError("CONFIG_INVALID", `invalid value for 'extensions.refstorage': '${v}'`);
-        if (f.version >= 1) {
-          f.refFormat = name;
-          f.refPayload = m?.[2] ?? null;
-        }
-      }
-    } else {
-      unknown.push(k);
-    }
-  }
-  if (f.version > 1) {
-    f.problem = `Expected git repo version <= 1, found ${f.version}`;
-  } else if (f.version >= 1 && unknown.length) {
-    f.problem = `unknown repository extension${unknown.length > 1 ? "s" : ""} found:${unknown.map((u) => `\n\t${u}`).join("")}`;
-  } else if (f.version === 0 && v1only.length) {
-    f.problem = `repo version is 0, but v1-only extension${v1only.length > 1 ? "s" : ""} found:${v1only.map((u) => `\n\t${u}`).join("")}`;
-  }
-  if (parseBool(f.extensions.get("worktreeconfig") ?? "false")) {
-    const t = readText(ctx.fs, gitDir + "/config.worktree");
-    if (t !== null) load(parseConfig(t), true);
-  }
-  return f;
-}
-
 function shownIn(ctx: Context, p: BStr): BStr {
   const base = ctx.cwd === "/" ? "/" : ctx.cwd + "/";
   return p.startsWith(base) ? p.slice(base.length) : p;
@@ -167,14 +99,15 @@ function prefixFor(workTree: BStr, cwd: BStr): BStr | null {
 
 function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean; found: BStr | null; ignoreFormat?: boolean }): Layout {
   const commonDir = commonDirOf(ctx, gitDir);
-  const f = readFormat(ctx, commonDir, gitDir);
+  const f = readFormat(ctx, commonDir, gitDir, shownIn(ctx, commonDir + "/config"));
   if (f.problem && !how.ignoreFormat) throw fatal(f.problem, "UNSUPPORTED");
+  applyStorageEnv(ctx, f);
   const envTree = ctx.env["GIT_WORK_TREE"];
   let workTree: BStr | null;
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
   if (envTree !== undefined) {
     workTree = real(ctx, ctx.abs(envTree));
-  } else if (f.workTree !== null && (how.explicit || gitDir === commonDir || true) && gitDirIsMain(gitDir, commonDir, f)) {
+  } else if (f.workTree !== null && gitDirIsMain(gitDir, commonDir, f)) {
     if (f.bare) ctx.warning("core.bare and core.worktree do not make sense");
     workTree = real(ctx, normalizeAbs(isAbs(f.workTree) ? f.workTree : `${gitDir}/${f.workTree}`));
   } else if (how.explicit) {
@@ -193,8 +126,9 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     shownGitDir: shown,
     prefix: workTree === null ? null : prefixFor(workTree, ctx.cwd),
     algo: f.algo,
-    refFormat: f.refFormat,
-    refPayload: f.refPayload,
+    refFormat: f.refs.name,
+    refPayload: f.refs.payload,
+    objectPayload: f.objects.payload,
     bare: workTree === null && f.bare !== false ? true : f.bare === true && envTree === undefined && gitDir === commonDir,
     version: f.version,
     extensions: f.extensions,
@@ -202,15 +136,37 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   };
 }
 
-function gitDirIsMain(gitDir: BStr, commonDir: BStr, f: Format): boolean {
-  return gitDir === commonDir || parseBool(f.extensions.get("worktreeconfig") ?? "false") === true;
+/** The layout of a repository whose place is already known, whatever the environment says. */
+export function openLayout(ctx: Context, gitDir: BStr, workTree: BStr | null): Layout {
+  const commonDir = commonDirOf(ctx, gitDir);
+  const f = readFormat(ctx, commonDir, gitDir, shownIn(ctx, commonDir + "/config"));
+  if (f.problem) throw fatal(f.problem, "UNSUPPORTED");
+  return {
+    gitDir,
+    commonDir,
+    workTree,
+    shownGitDir: gitDir,
+    prefix: workTree === null ? null : prefixFor(workTree, ctx.cwd),
+    algo: f.algo,
+    refFormat: f.refs.name,
+    refPayload: f.refs.payload,
+    objectPayload: f.objects.payload,
+    bare: workTree === null,
+    version: f.version,
+    extensions: f.extensions,
+    explicit: true,
+  };
+}
+
+function gitDirIsMain(gitDir: BStr, commonDir: BStr, f: RepositoryFormat): boolean {
+  return gitDir === commonDir || hasWorktreeConfig(f);
 }
 
 /** Configuration that a repository itself must not be able to influence. */
 export function protectedConfig(ctx: Context): Config {
   const c = new Config();
   for (const s of globalSources(ctx)) c.loadFile(s, ctx, {});
-  c.loadCommandLine(ctx.env);
+  c.loadCommandLine(ctx.env, ctx, {});
   return c;
 }
 

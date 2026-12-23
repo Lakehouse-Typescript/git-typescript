@@ -1,0 +1,10 @@
+#!/bin/sh
+# Checks a commit message, whose file is the first argument.
+# Rename to "commit-msg" to use it.
+
+first=$(sed -n '/^#/!{p;q;}' "$1")
+if test ${#first} -gt 72
+then
+	echo "The first line of the message has ${#first} characters; 72 is the limit." >&2
+	exit 1
+fi

@@ -1,4 +1,9 @@
+import type { Config } from "../config/config.js";
+import { parseBool } from "../config/config.js";
+import type { Context } from "../context.js";
 import type { BStr } from "./bytes.js";
+import { fatal } from "./errors.js";
+import type { Output } from "./io.js";
 
 const NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 const ATTRS: Record<string, [on: number, off: number]> = {
@@ -83,4 +88,22 @@ export function parseColor(value: string): BStr | null {
 /** Wrap each line separately so that pagers do not lose the color. */
 export function paint(color: BStr, s: BStr, reset: BStr = RESET): BStr {
   return color === "" || s === "" ? s : color + s + reset;
+}
+
+export type ColorWhen = "never" | "always" | "auto";
+
+/** A setting such as color.ui: a boolean, "never", "always" or "auto". True means auto. */
+export function colorWhen(v: BStr | null, name: string): ColorWhen {
+  const l = v?.toLowerCase();
+  if (l === "never" || l === "always" || l === "auto") return l;
+  const b = parseBool(v);
+  if (b === null) throw fatal(`bad boolean config value '${v}' for '${name}'`, "CONFIG_INVALID");
+  return b ? "auto" : "never";
+}
+
+/** Whether "auto" means color for this output. */
+export function autoColor(ctx: Context, config: Config | null, out: Output): boolean {
+  if (!out.isTTY && !(ctx.env["GIT_PAGER_IN_USE"] === "true" && (config?.bool("color.pager", true) ?? true))) return false;
+  const term = ctx.env["TERM"];
+  return term !== undefined && term !== "dumb";
 }
