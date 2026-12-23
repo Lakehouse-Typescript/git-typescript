@@ -186,7 +186,7 @@ export function trackRefs(repo: Repository, state: RebaseState, list: readonly T
   const wanted = new Set(list.filter((t) => t.kind === "update-ref").map((t) => t.arg));
   for (const [name, r] of known) if (r.now === nullOid && !wanted.has(name)) known.delete(name);
   for (const name of wanted) if (!known.has(name)) known.set(name, { name, old: repo.refs.oid(name) ?? nullOid, now: nullOid });
-  if (known.size || state.has("update-refs")) writeRefs(state, [...known.values()].sort((a, b) => (a.name < b.name ? -1 : 1)));
+  writeRefs(state, [...known.values()].sort((a, b) => (a.name < b.name ? -1 : 1)));
 }
 
 /** A branch that is moved when the rebase is done. */
@@ -204,5 +204,6 @@ export function readRefs(state: RebaseState): TrackedRef[] {
   return out;
 }
 export function writeRefs(state: RebaseState, refs: readonly TrackedRef[]): void {
-  state.write("update-refs", refs.map((r) => `${r.name}\n${r.old}\n${r.now}\n`).join(""));
+  if (refs.length === 0) state.remove("update-refs");
+  else state.write("update-refs", refs.map((r) => `${r.name}\n${r.old}\n${r.now}\n`).join(""));
 }

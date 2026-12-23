@@ -252,7 +252,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
     list = planned.filter((t) => t.kind !== "comment" || t.line === "");
     while (list.at(-1)?.kind === "comment") list.pop();
   }
-  if (ok) trackRefs(repo, state, list);
+  trackRefs(repo, state, ok ? list : planned);
   const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
   if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));
   if (ok) state.write(TODO, formatTodo(repo, list));
