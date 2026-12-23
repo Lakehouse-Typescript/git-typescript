@@ -107,7 +107,7 @@ export function complain(repo: Repository, rejections: readonly Rejection[], rem
 /** What is to be merged comes first, what FETCH_HEAD leaves out last. */
 function inOrder(repo: Repository, targets: readonly FetchTarget[], look: boolean): FetchTarget[] {
   // Only commits can be merged.
-  if (look) for (const t of targets) if (t.use === "merge" && repo.peelTo(t.oid, "commit") === null) t.use = "not-for-merge";
+  if (look) for (const t of targets) if (t.use === "merge" && !repo.commitGraph?.get(t.oid) && repo.peelTo(t.oid, "commit") === null) t.use = "not-for-merge";
   return (["merge", "not-for-merge", "none"] as const).flatMap((use) => targets.filter((t) => t.use === use));
 }
 
