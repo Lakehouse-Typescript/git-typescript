@@ -7,11 +7,11 @@ import type { Repository } from "../repository.js";
 import { absorbGitDir } from "../submodule/absorb.js";
 import { gitmodulesClean, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { submoduleDirt } from "../submodule/dirty.js";
-import { checkDotGit } from "../submodule/repo.js";
+import { checkDotGit, isPopulated } from "../submodule/repo.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
-import { isDirectory, removeTree } from "../util/fsutil.js";
+import { removeTree } from "../util/fsutil.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { reportSparse, Stager } from "../worktree/stage.js";
@@ -74,9 +74,7 @@ export async function rm(c: Invocation): Promise<number> {
 
   const links = new Map(list.filter((e) => isGitlink(e.mode)).map((e) => [e.path, e]));
   if (links.size && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
-  if (!o.cached) {
-    for (const { path } of links.values()) if (isDirectory(repo.ctx.fs, `${repo.requireWorkTree()}/${path}/.git`)) absorbGitDir(repo, path, "");
-  }
+  if (!o.cached) for (const { path } of links.values()) if (isPopulated(repo, path)) absorbGitDir(repo, path, "");
   if (!o.force && refuse(repo, ix, wt, list, o.cached)) return 1;
 
   for (const e of list) {
