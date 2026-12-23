@@ -26,6 +26,10 @@ export class BitmapIndex {
   get count(): number {
     return this.files.reduce((n, f) => n + f.count, 0);
   }
+  /** The file with the bitmap of a commit. */
+  fileOf(oid: Oid): BitmapFile | null {
+    return this.files.find((f) => f.has(oid)) ?? null;
+  }
   /** Everything a commit leads to, or null when nobody noted that. Not to be changed. */
   get(oid: Oid): Bits | null {
     for (let i = this.files.length - 1; i >= 0; i--) {
@@ -89,7 +93,12 @@ export function openBitmaps(repo: Repository): BitmapIndex | null {
       return null;
     }
   }
-  return found;
+  return told(repo, found);
+}
+
+function told(repo: Repository, index: BitmapIndex | null): BitmapIndex | null {
+  for (const f of index?.files ?? []) for (const why of f.oddities) repo.ctx.error(why);
+  return index;
 }
 
 /** Where the bitmaps of an index are; the same name with .rev has the order of the bits. */
@@ -123,7 +132,7 @@ function openMidxBitmaps(repo: Repository, top: MultiPackIndex): BitmapIndex | n
       if (file.checksum !== midx.checksum) throw new GitError("OBJECT_CORRUPT", "checksum doesn't match in MIDX and bitmap");
       out.push(file);
     }
-    return new BitmapIndex(source!, out, top);
+    return told(repo, new BitmapIndex(source!, out, top));
   } catch (e) {
     if (e instanceof MissingOrder) ctx.warning("multi-pack bitmap is missing required reverse index");
     else report(repo, e);

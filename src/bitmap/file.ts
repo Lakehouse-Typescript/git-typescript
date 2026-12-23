@@ -36,6 +36,8 @@ export class BitmapFile {
   private readonly table: number = -1;
   private readonly hashes: number = -1;
   private readonly end: number;
+  /** What is odd about the file without making it useless. */
+  readonly oddities: string[] = [];
 
   /**
    * `source` is what the bits stand for, `first` the number of objects in layers below.
@@ -70,7 +72,8 @@ export class BitmapFile {
       if (!this.merges) throw bad("corrupted bitmap index file (too short to fit pseudo-merge table)");
       end = this.merges.start;
     }
-    this.end = end;
+    // Bitmaps are read up to the end of the file; what does not fit is found there.
+    this.end = end = data.length;
 
     let at = header;
     const next = (): Ewah => {
@@ -93,7 +96,8 @@ export class BitmapFile {
       const { ewah, next } = readEwah(data, at + 6, end, source.count);
       if (back > MAX_XOR || back > i) throw fatal("corrupted bitmap pack index", "OBJECT_CORRUPT");
       entries.push({ bits: ewah, base: back === 0 ? -1 : i - back });
-      byRow.set(row, i);
+      if (byRow.has(row)) this.oddities.push(`duplicate entry in bitmap index: '${source.oid(source.bitOfRow(row))}'`);
+      else byRow.set(row, i);
       at = next;
     }
   }
@@ -135,6 +139,17 @@ export class BitmapFile {
   get(oid: Oid): Bits | null {
     const i = this.position(oid);
     return i < 0 ? null : this.resolve(i);
+  }
+  /** Size in bits that the stored form of a bitmap has when it is put together. */
+  spanOf(oid: Oid): number {
+    let span = 0;
+    let i = this.position(oid);
+    for (let steps = 0; i >= 0 && steps <= this.count; steps++) {
+      const e = this.entry(i);
+      span = Math.max(span, e.bits.bits);
+      i = e.base;
+    }
+    return span;
   }
   private resolve(i: number): Bits {
     const chain: { i: number; bits: Ewah }[] = [];
