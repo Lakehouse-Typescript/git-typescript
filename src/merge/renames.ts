@@ -3,7 +3,7 @@ import { S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { cutPieces, similarity, sizesRuleOut, type Pieces } from "../diff/similarity.js";
 import { MAX_SCORE } from "../diff/types.js";
-import type { BStr } from "../util/bytes.js";
+import { cmp, type BStr } from "../util/bytes.js";
 
 /** Finding out where files and whole directories went between the merge base and one side. */
 
@@ -21,6 +21,8 @@ export interface RenameSearch {
   sources: readonly MovedFile[];
   targets: readonly MovedFile[];
   need: (path: BStr) => Need;
+  /** Directories whose new place matters. */
+  wanted: ReadonlySet<BStr>;
   /** Least similarity, out of MAX_SCORE. */
   score: number;
   limit: number;
@@ -36,6 +38,12 @@ const CANDIDATES = 4;
 export const baseOf = (p: BStr): BStr => p.slice(p.lastIndexOf("/") + 1);
 /** Directory holding a path, "" for the top. */
 export const dirOf = (p: BStr): BStr => p.slice(0, Math.max(p.lastIndexOf("/"), 0));
+/** All directories around a path, innermost first. */
+function ancestors(path: BStr): BStr[] {
+  const out: BStr[] = [];
+  for (let d = dirOf(path); d !== ""; d = dirOf(d)) out.push(d);
+  return out;
+}
 const isFile = (v: FileVersion): boolean => (v.mode & S_IFMT) === S_IFREG;
 
 export class RenameFinder {
@@ -65,14 +73,23 @@ export class RenameFinder {
     this.identical(s, used, take);
     let limitNeeded = 0;
     if (s.score < MAX_SCORE) {
-      const open = (): { sources: MovedFile[]; targets: MovedFile[] } => ({
+      const left = (): { sources: MovedFile[]; targets: MovedFile[] } => ({
         sources: s.sources.filter((f) => !used.has(f.path) && s.need(f.path) !== "none"),
         targets: s.targets.filter((t) => !found.has(t.path)),
       });
-      let left = open();
-      this.sameName(left.sources, left.targets, Math.floor(s.score + (MAX_SCORE - s.score) / 2), take);
-      left = open();
-      const { sources, targets } = left;
+      const now = left();
+      this.sameName(now.sources, now.targets, found, Math.floor(s.score + (MAX_SCORE - s.score) / 2), take);
+      const { targets, sources: rest } = left();
+      const sources = rest.filter((f) => s.need(f.path) === "content");
+      if (s.wanted.size) {
+        // Other files only count while they can still change where a directory went.
+        const missing = new Map<BStr, number>();
+        for (const f of rest) for (const d of ancestors(f.path)) if (s.wanted.has(d)) missing.set(d, (missing.get(d) ?? 0) + 1);
+        const known = new DirectoryRenames([...found].map(([t, f]) => [f, t] as const), (d) => missing.has(d));
+        const open = new Set([...missing].filter(([d, n]) => known.margin(d) <= n).map(([d]) => d));
+        sources.push(...rest.filter((f) => s.need(f.path) === "location" && ancestors(f.path).some((d) => open.has(d))));
+        sources.sort((a, b) => cmp(a.path, b.path));
+      }
       if (s.limit > 0 && sources.length * targets.length > s.limit * s.limit) limitNeeded = Math.max(sources.length, targets.length);
       else this.similar(sources, targets, s.score, take);
     }
@@ -100,24 +117,45 @@ export class RenameFinder {
     }
   }
 
-  /** A name that vanished in one directory and appeared in another. */
-  private sameName(sources: readonly MovedFile[], targets: readonly MovedFile[], least: number, take: (t: MovedFile, f: MovedFile) => void): void {
+  /**
+   * A name that vanished in one directory and appeared in another. When there
+   * are several, the directory where most of the unchanged files went decides.
+   */
+  private sameName(sources: readonly MovedFile[], targets: readonly MovedFile[], found: ReadonlyMap<BStr, BStr>, least: number, take: (t: MovedFile, f: MovedFile) => void): void {
     const unique = (l: readonly MovedFile[]): Map<BStr, MovedFile | null> => {
       const m = new Map<BStr, MovedFile | null>();
       for (const x of l) m.set(baseOf(x.path), m.has(baseOf(x.path)) ? null : x);
       return m;
     };
     const to = unique(targets);
-    for (const [name, f] of unique(sources)) {
-      const t = to.get(name);
-      if (f && t && this.compare(f, t, least) >= least) take(t, f);
+    const byPath = new Map(targets.map((t) => [t.path, t]));
+    let moved: DirectoryRenames | null = null;
+    const guess = (path: BStr): MovedFile | undefined => {
+      moved ??= new DirectoryRenames([...found].map(([t, f]) => [f, t] as const), () => true);
+      const dir = moved.to.get(dirOf(path));
+      return dir === undefined ? undefined : byPath.get(dir === "" ? baseOf(path) : `${dir}/${baseOf(path)}`);
+    };
+    const pairs: [MovedFile, MovedFile][] = [];
+    const once = unique(sources);
+    for (const f of sources) {
+      const name = baseOf(f.path);
+      const t = (once.get(name) && to.get(name)) ?? guess(f.path);
+      if (t) pairs.push([f, t]);
     }
+    this.fetch(pairs.flat());
+    for (const [f, t] of pairs) if (!found.has(t.path) && this.compare(f, t, least) >= least) take(t, f);
+  }
+
+  /** In a partial clone, get the contents about to be compared at once. */
+  private fetch(files: readonly MovedFile[]): void {
+    if (this.repo.partial) this.repo.prefetch(files.map((f) => f.oid));
   }
 
   private similar(sources: readonly MovedFile[], targets: readonly MovedFile[], least: number, take: (t: MovedFile, f: MovedFile) => void): void {
     type Candidate = { f: MovedFile; t: MovedFile; score: number; name: number };
     const better = (a: Candidate, b: Candidate): number => a.score - b.score || a.name - b.name;
     const all: Candidate[] = [];
+    if (sources.length && targets.length) this.fetch([...sources, ...targets]);
     for (const t of targets) {
       const best: Candidate[] = [];
       for (const f of sources) {
@@ -187,6 +225,12 @@ export class DirectoryRenames {
       }
       if (b === "" || baseOf(a) !== baseOf(b)) return;
     }
+  }
+
+  /** How many more files went to the first choice for a directory than to the second. */
+  margin(dir: BStr): number {
+    const [first = 0, second = 0] = [...(this.counts.get(dir)?.values() ?? [])].sort((a, b) => b - a);
+    return first - second;
   }
 
   /** The innermost renamed directory around a path. */

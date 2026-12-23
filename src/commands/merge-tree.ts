@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { notMergeable } from "../merge/heads.js";
 import { mergeCommits, mergeTrees, type TreeMergeResult } from "../merge/ort.js";
 import { mergeOptions, strategyOptions } from "../merge/options.js";
 import { trivialMerge } from "../merge/trivial.js";
@@ -10,7 +11,7 @@ import type { Repository } from "../repository.js";
 import { mergeBases } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal } from "../util/errors.js";
+import { fatal } from "../util/errors.js";
 import { quotePath } from "../util/quote.js";
 
 interface Args {
@@ -93,8 +94,7 @@ function realMerge(c: Invocation, a: Args, one: BStr, two: BStr): boolean {
     const commit = (s: BStr): Oid => {
       const f = rev.tryCommit(s);
       if (f) return f;
-      ctx.err(`merge-tree: ${s} - not something we can merge\n`);
-      throw new ExitError(1);
+      throw notMergeable(repo, "merge-tree", s);
     };
     const [x, y] = [commit(one), commit(two)];
     const bases = mergeBases(repo, x, y);

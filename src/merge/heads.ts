@@ -1,9 +1,10 @@
 import { parseTag } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import { RefShortener } from "../refs/shorten.js";
 import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal, strerror } from "../util/errors.js";
 
 /** What the user asked to merge. */
 export interface MergeSource {
@@ -98,3 +99,15 @@ export function upstreamNames(repo: Repository): BStr[] {
     return t;
   });
 }
+
+/** For names that nothing is known about: remote-tracking branches called the same may have been meant. */
+export function notMergeable(repo: Repository, command: BStr, name: BStr): ExitError {
+  const { ctx, refs } = repo;
+  const short = new RefShortener(refs);
+  const alike = refs.list("refs/remotes/").filter((r) => baseOf(r.name) === name).map((r) => `\t${short.shorten(r.name)}\n`);
+  const guess = alike.length ? `\nDid you mean ${alike.length > 1 ? "one of these" : "this"}?\n${alike.join("")}` : "";
+  ctx.err(`${command}: ${name} - not something we can merge\n${guess}`);
+  return new ExitError(1);
+}
+
+const baseOf = (ref: BStr): BStr => ref.slice(ref.lastIndexOf("/") + 1);

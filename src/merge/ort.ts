@@ -4,8 +4,9 @@ import { S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG } from "../platform/type
 import type { Repository } from "../repository.js";
 import { mergeBasesMany } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
-import { cmp, EMPTY, type BStr } from "../util/bytes.js";
+import { bytesEqual, cmp, EMPTY, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { Attributes } from "../worktree/attributes.js";
 import { blobToMerge, FileMerger, type FileMergeOptions } from "./driver.js";
 import type { Merge3Options } from "./merge3.js";
 import { dirOf, DirectoryRenames, RenameFinder, type FileVersion, type MovedFile, type Need } from "./renames.js";
@@ -100,6 +101,8 @@ const DEFAULT_SCORE = 30000;
 class TreeMerge {
   private readonly entries = new Map<BStr, Entry>();
   private readonly dirs = new Map<BStr, number>();
+  /** Sides that lost a file which the other side changed or needs: their new directories are gone through file by file. */
+  private readonly opened = new Set<Side>();
   private readonly log = new Map<BStr, MergeMessage[]>();
   /** Entries for the second half of paths with a different type on each side. */
   private readonly split: Entry[] = [];
@@ -107,15 +110,17 @@ class TreeMerge {
   private clean = true;
   private limitNeeded = 0;
   private readonly branch: [BStr, BStr, BStr];
+  private readonly files: FileMerger;
 
   constructor(
     private readonly repo: Repository,
     private readonly o: TreeMergeOptions,
     private readonly depth: number,
-    private readonly files: FileMerger,
+    files: FileMerger,
     private readonly finder: RenameFinder,
   ) {
     this.branch = [o.labels.base ?? "", o.labels.ours, o.labels.theirs];
+    this.files = o.renormalize ? files.with(new Attributes(repo, "checkout", () => ({ get: (p: BStr) => this.attributesFile(p) }))) : files;
   }
 
   private say(type: BStr, text: BStr, ...paths: BStr[]): void {
@@ -137,6 +142,10 @@ class TreeMerge {
       throw fatal("failure to merge", "OBJECT_NOT_FOUND");
     }
     this.collect("", trees);
+    for (const e of this.entries.values()) {
+      if (e.result || !present(e.v[0])) continue;
+      for (const side of [1, 2] as const) if (!present(e.v[side]) && !same(e.v[0], e.v[other(side)])) this.opened.add(side);
+    }
     if (this.o.detectRenames ?? true) this.renames();
     const stages: ConflictStage[] = [];
     this.settle(stages);
@@ -205,12 +214,16 @@ class TreeMerge {
     }
   }
 
-  /** Whether the base or a side has a file or directory at a path. */
+  /** Whether the base has a file, or a side a file or directory, at a path. */
   private occupied(path: BStr, side: Side): boolean {
     this.unfold(path);
     const e = this.entries.get(path);
     if (e && (present(e.v[0]) || present(e.v[side]))) return true;
-    return ((this.dirs.get(path) ?? 0) & (1 | (1 << side))) !== 0;
+    return this.holds(path, side);
+  }
+
+  private holds(path: BStr, side: Side): boolean {
+    return ((this.dirs.get(path) ?? 0) & (1 << side)) !== 0;
   }
 
   // ---- renames
@@ -235,7 +248,7 @@ class TreeMerge {
           const d = dirOf(path);
           if (d !== "" && gone(d)) wanted[side]!.add(d);
         };
-        for (const e of this.entries.values()) if (!present(e.v[0]) && !(e.dirs & 1) && present(e.v[o])) note(e.path);
+        for (const e of this.entries.values()) if (!present(e.v[0]) && present(e.v[o])) note(e.path);
       }
     }
     for (const side of [1, 2] as const) pairs[side] = this.find(side, wanted[side]!);
@@ -250,7 +263,8 @@ class TreeMerge {
       if (e.result) continue;
       const [b] = e.v;
       const s = e.v[side];
-      if (present(b) && !present(s)) sources.push({ path: e.path, ...b });
+      // Empty files are all alike, which says nothing about where one went.
+      if (present(b) && !present(s) && b.oid !== this.repo.algo.emptyBlob) sources.push({ path: e.path, ...b });
       else if (!present(b) && present(s)) targets.push({ path: e.path, ...s });
     }
     const o = other(side);
@@ -267,7 +281,8 @@ class TreeMerge {
       if (wanted.size) for (let d = dirOf(path); d !== ""; d = dirOf(d)) if (wanted.has(d)) return "location";
       return "none";
     };
-    const r = this.finder.search({ sources, targets, need, score: this.o.renameScore ?? DEFAULT_SCORE, limit: this.o.renameLimit ?? RENAME_LIMIT });
+    if (sources.some((f) => need(f.path) !== "none")) this.opened.add(side);
+    const r = this.finder.search({ sources, targets, need, wanted, score: this.o.renameScore ?? DEFAULT_SCORE, limit: this.o.renameLimit ?? RENAME_LIMIT });
     this.limitNeeded = Math.max(this.limitNeeded, r.limitNeeded);
     return targets.map((t) => ({ side, from: r.found.get(t.path) ?? null, to: t.path }));
   }
@@ -328,7 +343,7 @@ class TreeMerge {
         }
         if (refused.has(to)) continue;
         const sources = into.get(to)!;
-        if (p.from !== to && this.occupied(to, side)) {
+        if (p.from === to ? this.holds(to, side) : this.occupied(to, side)) {
           refused.add(to);
           this.clean = false;
           this.say("CONFLICT (file in way of directory rename)", `CONFLICT (implicit dir rename): Existing file/dir at ${to} in the way of implicit directory rename(s) putting the following path(s) there: ${sources.join(", ")}.`, to, ...sources);
@@ -460,6 +475,7 @@ class TreeMerge {
       for (let d = dirOf(path); d !== "" && !full.has(d); d = dirOf(d)) full.add(d);
     };
     const conflicted: Entry[] = [];
+    if (this.repo.partial) this.repo.prefetch([...this.entries.values()].flatMap((e) => this.wantedBlobs(e)));
     for (let i = order.length - 1; i >= 0; i--) {
       const e = this.entries.get(order[i]!)!;
       const at = e.path;
@@ -489,17 +505,24 @@ class TreeMerge {
     return name;
   }
 
+  /** Contents that settling an entry will need. */
+  private wantedBlobs({ v, result }: Entry): Oid[] {
+    const [b, x, y] = v;
+    if (result || kind(x) !== S_IFREG || kind(y) !== S_IFREG || x.oid === y.oid || x.oid === b.oid || y.oid === b.oid) return [];
+    return (kind(b) === S_IFREG ? [b, x, y] : [x, y]).map((s) => s.oid);
+  }
+
   private decide(e: Entry, dirInWay: boolean): void {
     if (e.result) return;
     const [b, x, y] = e.v;
-    if (!present(b) && !present(x) && !present(y)) {
+    if (!present(x) && !present(y) && (dirInWay || !present(b))) {
       e.conflict = false;
       e.result = NONE;
       return;
     }
     if (!e.conflict && !(e.moved && kind(x) !== kind(y))) {
       const r = same(b, x) ? y : same(b, y) ? x : same(x, y) || e.agreed ? x : null;
-      if (r && (!present(r) || !dirInWay)) {
+      if (r && (!dirInWay || (!present(r) && !this.opened.has(e.dirs === 2 ? 1 : 2)))) {
         e.result = r;
         return;
       }
@@ -509,35 +532,51 @@ class TreeMerge {
       e.result = x;
       return;
     }
+    const side: Side = e.dirs & 2 ? 2 : e.dirs & 4 ? 1 : present(x) ? 1 : 2;
+    const replaced = !e.conflict && !e.moved && same(b, e.v[side]) && !present(e.v[other(side)]);
     if (dirInWay && (present(x) || present(y))) {
-      const side: Side = e.dirs & 2 ? 2 : e.dirs & 4 ? 1 : present(x) ? 1 : 2;
       const old = e.path;
       e.path = this.aside(old, side);
       this.say("CONFLICT (file/directory)", `CONFLICT (file/directory): directory in the way of ${old} from ${this.branch[side]}; moving it to ${e.path} instead.`, e.path, old);
+      if (replaced) {
+        e.result = NONE;
+        return;
+      }
       e.conflict = true;
     }
-    if (present(x) && present(y)) this.decideBoth(e);
-    else if (present(b) && (present(x) || present(y))) {
-      const side: Side = present(x) ? 1 : 2;
-      const v = e.v[side];
-      if (e.conflict ? b.oid !== v.oid : e.moved || !same(b, v)) {
-        const [here, there] = [this.branch[side]!, this.branch[other(side)]!];
+    if (present(x) && present(y)) {
+      const merged = this.decideBoth(e);
+      if (merged && dirInWay) {
+        // What is left to settle is only where the merged file goes.
+        e.v = [NONE, NONE, NONE];
+        e.v[side] = e.result!;
+      }
+    } else if (present(b) && (present(x) || present(y))) {
+      const has: Side = present(x) ? 1 : 2;
+      const v = e.v[has];
+      if (e.moved || !this.alike(e.path, b, v) || (!e.conflict && b.mode !== v.mode)) {
+        const [here, there] = [this.branch[has]!, this.branch[other(has)]!];
         this.say("CONFLICT (modify/delete)", `CONFLICT (modify/delete): ${e.path} deleted in ${there} and modified in ${here}.  Version ${here} of ${e.path} left in tree.`, e.path);
         e.conflict = true;
       }
-      e.result = this.depth > 0 && e.conflict ? b : v;
+      e.result = !e.conflict ? NONE : this.depth > 0 ? b : v;
     } else e.result = present(x) ? x : y;
   }
 
-  private decideBoth(e: Entry): void {
+  /** Returns whether the versions could be merged. */
+  private decideBoth(e: Entry): boolean {
     const [b, x, y] = e.v;
-    if (kind(x) !== kind(y)) return this.decideTypes(e);
+    if (kind(x) !== kind(y)) {
+      this.decideTypes(e);
+      return false;
+    }
     const r = this.content(e.path, e.names, [b, x, y], 0);
     e.result = r.version;
-    if (r.clean) return;
+    if (r.clean) return true;
     e.conflict = true;
     const why = kind(x) === S_IFGITLINK ? "submodule" : !present(b) ? "add/add" : "content";
     this.say("CONFLICT (contents)", `CONFLICT (${why}): Merge conflict in ${e.path}`, e.path);
+    return false;
   }
 
   /** A path that is a file on one side and something else on the other: each kind gets its own name. */
@@ -579,7 +618,7 @@ class TreeMerge {
     if (y.oid === base.oid) return { clean, version: { mode, oid: x.oid } };
     const take = (s: Version, ok: boolean): ContentResult => ({ clean: ok, version: { mode, oid: s.oid } });
     if (kind(x) === S_IFLNK) {
-      if (this.depth > 0) return take(present(base) ? base : x, false);
+      if (this.depth > 0) return { clean: false, version: base };
       if (this.o.favor === "ours") return take(x, clean);
       if (this.o.favor === "theirs") return take(y, clean);
       return take(x, false);
@@ -606,6 +645,28 @@ class TreeMerge {
     if (r.status === "binary") this.say("CONFLICT (binary)", `warning: Cannot merge binary files: ${path} (${label(1)} vs. ${label(2)})`, path);
     this.say("Auto-merging", `Auto-merging ${path}`, path);
     return { clean: clean && r.status === "clean", version: { mode, oid: this.write("blob", r.text) }, binary: r.status === "binary" };
+  }
+
+  /** The version of a .gitattributes file that decides how the others are normalized. */
+  private attributesFile(path: BStr): Version | null {
+    for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
+      const r = this.entries.get(path.slice(0, at))?.result;
+      if (r && isTree(r)) return this.repo.treeEntry(r.oid, path.slice(at + 1));
+    }
+    const e = this.entries.get(path);
+    if (!e) return null;
+    const [b, x, y] = e.v;
+    if (!present(b)) return present(y) && !present(x) ? y : null;
+    const v = same(b, x) ? y : same(b, y) || same(x, y) ? x : b;
+    return present(v) ? v : b;
+  }
+
+  /** Whether two versions of a file only differ in ways that go away when they are normalized. */
+  private alike(path: BStr, a: Version, b: Version): boolean {
+    if (a.oid === b.oid) return true;
+    if (!this.o.renormalize || kind(a) !== S_IFREG || kind(b) !== S_IFREG) return false;
+    const [x, y] = [a, b].map((v) => this.files.canonical(path, blobToMerge(this.repo, v.oid)));
+    return bytesEqual(x!, y!);
   }
 
   // ---- result

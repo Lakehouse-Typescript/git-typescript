@@ -1,7 +1,7 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { toHex, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { shQuote } from "../util/quote.js";
 import { Attributes, type AttrValue } from "../worktree/attributes.js";
@@ -29,6 +29,13 @@ export interface FileMergeResult {
   status: "clean" | "conflict" | "binary";
 }
 
+/** A merge driver did not do its work, so nothing is known about the result. */
+export class MergeFailure extends GitError {
+  constructor(readonly path: BStr) {
+    super("MERGE_FAILED", "failure to merge");
+  }
+}
+
 const BIG_FILE = 512 * 1024 * 1024;
 
 export function looksBinary(repo: Repository, data: Uint8Array): boolean {
@@ -43,7 +50,13 @@ export class FileMerger {
     private readonly attributes = new Attributes(repo),
   ) {}
 
-  private canonical(path: BStr, data: Uint8Array): Uint8Array {
+  /** The same merger with .gitattributes files coming from somewhere else. */
+  with(attributes: Attributes): FileMerger {
+    return new FileMerger(this.repo, attributes);
+  }
+
+  /** What a version looks like after a checkout and checkin. */
+  canonical(path: BStr, data: Uint8Array): Uint8Array {
     const c = (this.converter ??= new Converter(this.repo, this.attributes));
     return c.toGit(path, c.toWorktree(path, data));
   }
@@ -80,7 +93,7 @@ export class FileMerger {
       if (o.virtual) return { text: base, status: "clean" };
       if (favor === "ours") return { text: ours, status: "clean" };
       if (favor === "theirs") return { text: theirs, status: "clean" };
-      return { text: ours, status: name === "binary" ? "conflict" : "binary" };
+      return { text: ours, status: "binary" };
     }
     if (name === "union") favor = "union";
     const r = merge3(base, ours, theirs, { ...o.xdiff, labels: o.labels, style: o.style, favor, markerSize: size });
@@ -103,8 +116,14 @@ export class FileMerger {
       };
       const line = command.replace(/%([OABLPSXY%])/g, (_, c: string) => values[c]!);
       const r = ctx.run([line], { shell: true, cwd, stdout: "inherit" });
-      if (r.signal !== null || r.status > 128) throw fatal(`failed to execute internal merge`);
-      return { text: ctx.fs.readFile(`${cwd}/${files[1]!}`), status: r.status === 0 ? "clean" : "conflict" };
+      if (r.signal !== null) ctx.error(`${line} died of signal ${r.status - 128}`);
+      if (r.signal !== null || r.status > 128) throw new MergeFailure(o.path);
+      const out = `${cwd}/${files[1]!}`;
+      if (!ctx.fs.stat(out)) {
+        ctx.error(`Could not stat ${files[1]!}: No such file or directory`);
+        throw new MergeFailure(o.path);
+      }
+      return { text: ctx.fs.readFile(out), status: r.status === 0 ? "clean" : "conflict" };
     } finally {
       for (const f of files) removeFile(ctx.fs, `${cwd}/${f}`);
     }
@@ -113,6 +132,7 @@ export class FileMerger {
 
 /** One version of a file for a merge. */
 export function blobToMerge(repo: Repository, oid: Oid): Uint8Array {
+  if (!repo.odb.has(oid) && repo.partial) repo.prefetch([oid]);
   if (!repo.odb.has(oid)) throw fatal(`unable to read blob object ${oid}`, "OBJECT_NOT_FOUND");
   return repo.blob(oid);
 }

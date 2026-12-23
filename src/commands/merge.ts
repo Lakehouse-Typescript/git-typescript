@@ -7,9 +7,10 @@ import { cleanupMode } from "../commit/message.js";
 import { parseBool } from "../config/config.js";
 import { refuseUnfinished, refuseUnmerged } from "../commit/unfinished.js";
 import { mergeAutostash } from "../merge/autostash.js";
-import { fetchedSources, mergeSource, upstreamNames, type MergeSource } from "../merge/heads.js";
+import { fetchedSources, mergeSource, notMergeable, upstreamNames, type MergeSource } from "../merge/heads.js";
 import { Merge, MergeRequest } from "../merge/merge.js";
 import { isStrategy, unknownStrategy } from "../merge/custom.js";
+import { clearRerere } from "../merge/rerere.js";
 import type { Repository } from "../repository.js";
 import { DEFAULT_LOG_ENTRIES, logEntries } from "../revision/merge-message.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -149,8 +150,7 @@ export async function merge(c: Invocation): Promise<number> {
 function find(repo: Repository, name: BStr): MergeSource {
   const s = mergeSource(repo, name);
   if (s) return s;
-  repo.ctx.err(`merge: ${name} - not something we can merge\n`);
-  throw new ExitError(1);
+  throw notMergeable(repo, "merge", name);
 }
 
 /** People at a terminal get to see the message, unless they wrote it themselves. */
@@ -171,6 +171,7 @@ async function resume(c: Invocation, mode: "abort" | "quit" | "continue"): Promi
   const cwd = ctx.cwd;
   if (mode === "quit") {
     if (!merging) return 0;
+    clearRerere(repo);
     clearOperationState(repo);
     await mergeAutostash.finish(repo, { keep: true });
     return 0;

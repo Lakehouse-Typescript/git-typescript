@@ -9,7 +9,7 @@ import { exists, mkdirs, readText, removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import type { Pathspec } from "../worktree/pathspec.js";
 import { WorkTree } from "../worktree/worktree.js";
-import { FileMerger } from "./driver.js";
+import { FileMerger, MergeFailure } from "./driver.js";
 import { plainDiff } from "./plain-diff.js";
 
 /**
@@ -247,8 +247,13 @@ export class Rerere {
     const { fs } = this.repo.ctx;
     this.write(this.file(s, "thisimage"), text);
     const read = (i: Image): Uint8Array => fs.readFile(this.file(s, i));
-    const r = this.merger.merge(read("preimage"), unbin(text), read("postimage"), { path, labels: { base: "", ours: "", theirs: "" } });
-    return r.status === "clean" ? r.text : null;
+    try {
+      const r = this.merger.merge(read("preimage"), unbin(text), read("postimage"), { path, labels: { base: "", ours: "", theirs: "" } });
+      return r.status === "clean" ? r.text : null;
+    } catch (e) {
+      if (e instanceof MergeFailure) return null;
+      throw e;
+    }
   }
 
   /** Drop the resolutions of the conflicts the index records for matching paths. */

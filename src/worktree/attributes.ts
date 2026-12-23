@@ -124,6 +124,9 @@ export interface NoRepository {
 }
 
 /** Answers "which attributes does this path have", reading .gitattributes files on the way. */
+/** Where .gitattributes blobs are looked up by path. */
+export type AttributeIndex = Pick<Index, "get"> | { get(path: BStr): { mode: number; oid: Oid } | null };
+
 export class Attributes {
   private readonly dirs = new Map<BStr, Rule[]>();
   private readonly outer: Rule[] = [];
@@ -137,7 +140,7 @@ export class Attributes {
     place: Repository | NoRepository,
     /** Where .gitattributes files are looked up first. */
     readonly direction: AttrDirection = "checkin",
-    private readonly index: () => Index | null = "odb" in place ? lazyIndex(place) : () => null,
+    private readonly index: () => AttributeIndex | null = "odb" in place ? lazyIndex(place) : () => null,
     treeish: Oid | null = null,
   ) {
     const { ctx, config } = place;

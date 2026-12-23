@@ -8,9 +8,10 @@ import { writeText } from "../util/fsutil.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import { applyTreeMerge, printMergeMessages, refuseStaged, stagedPaths } from "./apply.js";
+import { MergeFailure } from "./driver.js";
 import { mergeOneFile, statesOf } from "./one-file.js";
 import { mergeOptions, mergeVerbosity, strategyOptions } from "./options.js";
-import { baseName, mergeCommits, type TreeMergeOptions } from "./ort.js";
+import { baseName, mergeCommits, type TreeMergeOptions, type TreeMergeResult } from "./ort.js";
 
 /** The built-in merge strategies, working on an index that starts out as `head`. */
 
@@ -70,7 +71,14 @@ export function ort(i: StrategyInput, more: Partial<TreeMergeOptions>): Strategy
     refuseStaged(repo, staged);
     return 2;
   }
-  const r = mergeCommits(repo, i.bases, head.oid, theirs.oid, o);
+  let r: TreeMergeResult;
+  try {
+    r = mergeCommits(repo, i.bases, head.oid, theirs.oid, o);
+  } catch (e) {
+    if (!(e instanceof MergeFailure)) throw e;
+    ctx.error(`failed to execute internal merge for ${e.path}`);
+    return 2;
+  }
   if (!applyTreeMerge(repo, ix, wt, headTree, r, "merge")) return 2;
   writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${r.tree}\n`);
   if (talk) printMergeMessages(repo, r);
