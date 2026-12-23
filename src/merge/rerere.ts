@@ -1,3 +1,4 @@
+import { parseInteger } from "../config/config.js";
 import type { Index, IndexEntry } from "../index/index.js";
 import { S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
@@ -30,6 +31,12 @@ const CACHE = "rr-cache";
 
 export function rerereEnabled(repo: Repository): boolean {
   return repo.config.bool("rerere.enabled") ?? repo.ctx.fs.stat(repo.gitPath(CACHE)) !== null;
+}
+
+/** What every command about records does first: check the settings and make room for records. */
+export function prepareRerere(repo: Repository): void {
+  repo.config.bool("rerere.autoupdate");
+  mkdirs(repo.ctx.fs, repo.gitPath(CACHE), (d) => repo.adjustShared(d, true));
 }
 
 /** What rewriting a file with conflicts to its canonical form gives. */
@@ -391,11 +398,10 @@ export function rerereGc(repo: Repository, skipLocked = false): void {
 
 /** How many records with ids that start with `prefix` would go. */
 export function countStaleRecords(repo: Repository, prefix: BStr): number {
-  if (!rerereEnabled(repo)) return 0;
+  const ids = recordIds(repo).filter((id) => id.startsWith(prefix));
+  if (!ids.length || !rerereEnabled(repo)) return 0;
   const isStale = staleTest(repo);
-  let n = 0;
-  for (const id of recordIds(repo)) if (id.startsWith(prefix)) n += variantsOf(repo, id).filter((v) => isStale(id, v)).length;
-  return n;
+  return ids.reduce((n, id) => n + variantsOf(repo, id).filter((v) => isStale(id, v)).length, 0);
 }
 
 const imagePath = (repo: Repository, id: BStr, variant: number, image: Image): BStr => repo.gitPath(`${CACHE}/${id}/${image}${variant ? `.${variant}` : ""}`);
@@ -409,13 +415,9 @@ function recordIds(repo: Repository): BStr[] {
 function staleTest(repo: Repository): (id: BStr, variant: number) => boolean {
   const { fs, clock } = repo.ctx;
   const cutoff = (key: string, days: number): number => {
-    let v = repo.config.get(key);
-    if (v !== null && !/^\d+$/.test(v)) {
-      const t = parseExpiry(v, clock);
-      if (t !== null) return t;
-      v = null;
-    }
-    return clock.now() - (v === null ? days : Number(v)) * 86400;
+    const v = repo.config.get(key);
+    const n = v === null || v === "" ? days : parseInteger(v);
+    return typeof n === "number" ? clock.now() - n * 86400 : (parseExpiry(v!, clock) ?? clock.now() - days * 86400);
   };
   const resolved = cutoff("gc.rerereresolved", 60);
   const unresolved = cutoff("gc.rerereunresolved", 15);

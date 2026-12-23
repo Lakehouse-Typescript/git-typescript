@@ -204,7 +204,7 @@ export class Rebase {
     const root = head === null || head === o.root;
     if (o.fastForward && !melds && t.kind !== "revert" && (parent === null ? root : parent === head)) {
       if (!site.move(headTree, tree, "merge")) {
-        this.state.writeAuthor(repo.commit(oid).author);
+        this.state.writeAuthor(authorOf(repo, oid));
         return { stop: 1, again: true };
       }
       repo.refs.update("HEAD", oid, head, { message: `${this.action}: fast-forward` });

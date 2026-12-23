@@ -5,6 +5,7 @@ import type { Repository } from "../repository.js";
 import { bin, cmp, EMPTY, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { blobToMerge, FileMerger, MergeFailure } from "./driver.js";
+import { conflictStyle } from "./options.js";
 import { plainDiff } from "./plain-diff.js";
 
 /** The merge that `merge-tree` did before it knew renames: it reports what would change in `ours`. */
@@ -33,7 +34,7 @@ export function trivialMerge(repo: Repository, trees: readonly [Oid, Oid, Oid], 
       if (same(l[1], l[2]) || same(l[0], l[2])) continue;
       if (l.some(isTree)) walk(`${dir}${name}/`, l.map((v) => (isTree(v) ? v!.oid : null)));
       const files = l.map((v) => (isTree(v) ? null : v)) as unknown as Versions;
-      if (!same(files[1], files[2]) && !same(files[0], files[2])) out(report(merger, dir + name, files));
+      if (!same(files[1], files[2]) && !same(files[0], files[2])) report(merger, dir + name, files, out);
     }
   };
   walk("", trees);
@@ -43,9 +44,10 @@ const diff = (from: Uint8Array, to: Uint8Array): BStr => plainDiff(bin(from), bi
 
 /** The merged file; nothing when its driver fails. */
 function mergeFile(merger: FileMerger, path: BStr, base: Uint8Array, ours: Uint8Array, theirs: Uint8Array): Uint8Array {
+  const { repo } = merger;
   try {
-    const r = merger.merge(base, ours, theirs, { path, labels: { ours: ".our", theirs: ".their" } });
-    if (r.status === "binary") merger.repo.ctx.warning(`Cannot merge binary files: ${path} (.our vs. .their)`);
+    const r = merger.merge(base, ours, theirs, { path, labels: { ours: ".our", theirs: ".their" }, style: conflictStyle(repo.config) });
+    if (r.status === "binary") repo.ctx.warning(`Cannot merge binary files: ${path} (.our vs. .their)`);
     return r.text;
   } catch (e) {
     if (e instanceof MergeFailure) return EMPTY;
@@ -53,18 +55,23 @@ function mergeFile(merger: FileMerger, path: BStr, base: Uint8Array, ours: Uint8
   }
 }
 
-function report(merger: FileMerger, path: BStr, [base, ours, theirs]: Versions): BStr {
+function report(merger: FileMerger, path: BStr, [base, ours, theirs]: Versions, out: (s: BStr) => void): void {
   const line = (who: BStr, v: Version | null): BStr => (v ? `  ${who.padEnd(6)} ${modeStr(v.mode)} ${v.oid} ${path}\n` : "");
   const text = (v: Version | null): Uint8Array => (v && (v.mode & S_IFMT) !== S_IFGITLINK ? blobToMerge(merger.repo, v.oid) : EMPTY);
+  const change = (): void => out(diff(text(ours), text(theirs)));
   if (same(base, ours)) {
-    const change = (): BStr => diff(text(ours), text(theirs));
-    if (!base) return `added in remote\n${line("their", theirs)}${change()}`;
-    if (!theirs) return `removed in remote\n${line("base", base)}${line("our", ours)}${change()}`;
-    return `merged\n${line("result", theirs)}${line("our", ours)}${change()}`;
+    if (!base) out(`added in remote\n${line("their", theirs)}`);
+    else if (!theirs) out(`removed in remote\n${line("base", base)}${line("our", ours)}`);
+    else out(`merged\n${line("result", theirs)}${line("our", ours)}`);
+    change();
+  } else if (!ours) out(`removed in local\n${line("base", base)}${line("their", theirs)}`);
+  else if (!theirs) {
+    out(`removed in remote\n${line("base", base)}${line("our", ours)}`);
+    change();
+  } else {
+    out(`${base ? "changed" : "added"} in both\n${line("base", base)}${line("our", ours)}${line("their", theirs)}`);
+    const x = text(ours);
+    const module = [base, ours, theirs].some((v) => v && (v.mode & S_IFMT) === S_IFGITLINK);
+    out(diff(x, module ? EMPTY : mergeFile(merger, path, text(base), x, text(theirs))));
   }
-  if (!ours) return `removed in local\n${line("base", base)}${line("their", theirs)}`;
-  if (!theirs) return `removed in remote\n${line("base", base)}${line("our", ours)}${diff(text(ours), EMPTY)}`;
-  const x = text(ours);
-  const merged = [base, ours, theirs].some((v) => v && (v.mode & S_IFMT) === S_IFGITLINK) ? EMPTY : mergeFile(merger, path, text(base), x, text(theirs));
-  return `${base ? "changed" : "added"} in both\n${line("base", base)}${line("our", ours)}${line("their", theirs)}${diff(x, merged)}`;
 }
