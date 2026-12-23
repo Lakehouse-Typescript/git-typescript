@@ -335,9 +335,16 @@ export class Converter {
     if (!ctx.canSpawn) return this.settle(null, d.required, dir, path, d.name);
     const line = cmd.replace(/%([f%])/g, (_, c: string) => (c === "f" ? shQuote(path) : "%"));
     const r = ctx.run([line], { shell: true, stdin: data, cwd: this.repo.workTree ?? this.repo.gitDir });
-    if (r.status !== 0 || r.error) {
+    ctx.tellDeath(line, r);
+    if (r.error) {
+      ctx.cannotRun(line, r.error);
+      ctx.error(`cannot fork to run external filter '${cmd}'`);
+      ctx.error(`external filter '${cmd}' failed`);
+      return this.settle(null, d.required, dir, path, d.name);
+    }
+    if (r.status !== 0) {
       ctx.error(`external filter '${cmd}' failed${r.status > 0 ? ` ${r.status}` : ""}`);
-      if (r.status !== 0) ctx.error(`external filter '${cmd}' failed`);
+      ctx.error(`external filter '${cmd}' failed`);
       return this.settle(null, d.required, dir, path, d.name);
     }
     return r.stdout;
@@ -401,12 +408,16 @@ export class Converter {
     }
   }
 
-  /** File content to blob content. `write` enables the safecrlf checks of `git add`. */
+  /**
+   * File content to blob content. `check` enables the safecrlf checks of
+   * `git add` and makes text that does not fit its encoding fatal; "warn"
+   * does no more than warn about line endings.
+   */
   toGit(path: BStr, data: Uint8Array, opts: { check?: boolean | "warn"; indexHasCrlf?: () => boolean; keepCrlf?: boolean } = {}): Uint8Array {
     const p = this.plan(path);
     const f = this.runFilter(p, "clean", path, data);
     if (f && f !== "later") data = f;
-    if (p.encoding) data = this.encodeToGit(path, data, p.encoding, !!opts.check);
+    if (p.encoding) data = this.encodeToGit(path, data, p.encoding, opts.check === true);
     if (!opts.keepCrlf) data = this.crlfToGit(path, data, p, opts);
     if (p.ident) data = this.identToGit(data);
     return data;
@@ -461,15 +472,14 @@ export class Converter {
       // Files committed with CRLF stay that way until normalised on purpose.
       if (convert && opts.indexHasCrlf?.()) convert = false;
     }
-    if (opts.check) this.safeCrlf(path, s, convert, p, opts.check === "warn");
+    if (opts.check) this.safeCrlf(path, s, convert, p, opts.check === true);
     return convert ? dropCr(data) : data;
   }
 
-  private safeCrlf(path: BStr, s: Stats, convert: boolean, p: Plan, onlyWarn: boolean): void {
+  private safeCrlf(path: BStr, s: Stats, convert: boolean, p: Plan, strict: boolean): void {
     const v = this.repo.config.get("core.safecrlf")?.toLowerCase();
-    const mode = v === undefined || v === "warn" ? "warn" : this.repo.config.bool("core.safecrlf") ? "fail" : "off";
+    const mode = v === undefined || v === "warn" ? "warn" : !this.repo.config.bool("core.safecrlf") ? "off" : strict ? "fail" : "warn";
     if (mode === "off") return;
-    const fail = mode === "fail" && !onlyWarn;
     // Play the round trip: what would the file look like after the next checkout?
     let crlf = s.crlf;
     let lf = s.loneLf;
@@ -483,10 +493,10 @@ export class Converter {
     }
     const { ctx } = this.repo;
     if (s.crlf > 0 && crlf === 0) {
-      if (fail) throw fatal(`CRLF would be replaced by LF in ${path}`);
+      if (mode === "fail") throw fatal(`CRLF would be replaced by LF in ${path}`);
       ctx.warning(`in the working copy of '${path}', CRLF will be replaced by LF the next time Git touches it`);
     } else if (s.loneLf > 0 && lf === 0) {
-      if (fail) throw fatal(`LF would be replaced by CRLF in ${path}`);
+      if (mode === "fail") throw fatal(`LF would be replaced by CRLF in ${path}`);
       ctx.warning(`in the working copy of '${path}', LF will be replaced by CRLF the next time Git touches it`);
     }
   }

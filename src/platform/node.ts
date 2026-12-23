@@ -350,7 +350,7 @@ export const nodeProcesses: Processes = {
     });
     child.on("error", () => {});
     child.stdin!.on("error", () => {});
-    if (child.pid === undefined) throw Object.assign(new Error(`cannot run ${argv[0]}`), { code: "ENOENT" });
+    if (child.pid === undefined) throw Object.assign(new Error(`cannot run ${argv[0]}`), { code: argv[0]!.includes("/") && fs.existsSync(toText(resolve(opts.cwd ?? "", argv[0]!))) ? "EACCES" : "ENOENT" });
     child.unref();
     type Handle = { fd: number; setBlocking(on: boolean): number; unref(): void };
     const input = (child.stdin as unknown as { _handle: Handle })._handle;

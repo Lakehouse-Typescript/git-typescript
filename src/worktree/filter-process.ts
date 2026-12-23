@@ -128,7 +128,10 @@ export class FilterPool {
     } catch (e) {
       if (e instanceof GitError) throw e;
       if (e instanceof FilterProblem) for (const l of e.lines) ctx.error(l);
-      ctx.error(`initialization for subprocess '${cmd}' failed`);
+      if (f === null) {
+        ctx.cannotRun(cmd, (e as { code?: string }).code ?? "ENOENT");
+        ctx.error(`cannot fork to run subprocess '${cmd}'`);
+      } else ctx.error(`initialization for subprocess '${cmd}' failed`);
       f?.pipe.kill();
       f = null;
     }
