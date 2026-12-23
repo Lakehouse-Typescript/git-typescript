@@ -152,8 +152,6 @@ export function draftHelp(d: Draft, o: { whence: DraftSource["whence"]; cleanup:
   return out + comment + "\n";
 }
 
-export const hasScissors = (text: BStr, comment: BStr): boolean => text.includes(`${comment} ${SCISSORS}\n`);
-
 /** Nothing but sign-offs from the given line on. */
 export function onlySignoffs(text: BStr, from = 0): boolean {
   return text.slice(from).split("\n").every((l) => /^[ \t\r]*$/.test(l) || l.startsWith("Signed-off-by: "));

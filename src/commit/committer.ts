@@ -19,13 +19,13 @@ import { collectStatus, type commitReason, type StatusResult } from "../worktree
 import { chooseAuthor } from "./author.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
-import { draftHelp, draftMessage, hasScissors, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
+import { draftHelp, draftMessage, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
 import { autoMaintenance } from "./maintenance.js";
 import { cleanupMessage, commentPrefix, cutAtScissors, scissorsNotice, type Cleanup } from "./message.js";
 import type { Staging } from "./staging.js";
 import { printCommitSummary } from "./summary.js";
-import { addTrailers } from "./trailers.js";
+import { editTrailers } from "./trailers.js";
 
 const EMPTY_AMEND = `You asked to amend the most recent commit, but doing so would make
 it empty. You can repeat your command with --allow-empty, or you can
@@ -123,6 +123,7 @@ export class Committer {
       committing: true,
       advise: false,
       amend: r.amend,
+      initial: this.base === null,
       prefix: s.commentPrefix ? commentPrefix(repo) : null,
       showStash: repo.config.bool("status.showstash", false),
       untrackedMs: result.untrackedMs,
@@ -144,6 +145,7 @@ export class Committer {
       showBranch: s.branch ?? (repo.config.bool("status.branch", false) && !machine && !s.nul),
       relative: s.relative && !machine,
       amend: r.amend,
+      initial: this.base === null,
     });
     printShort(repo, look, { nul: s.nul, porcelain: machine });
     return new LongStatus(repo, look, { submoduleSummary: () => "", patches() {} }).committable ? 0 : 1;
@@ -253,11 +255,11 @@ export class Committer {
       const result = this.collect(staging);
       const out = new MemoryOutput();
       const look = s.look(result, out, {
-        committing: true, advise: false, amend: r.amend, hints: false, prefix: draft.comment, untrackedMs: result.untrackedMs,
+        committing: true, advise: false, amend: r.amend, initial: this.base === null, hints: false, prefix: draft.comment, untrackedMs: result.untrackedMs,
       });
       const help = draftHelp(draft, { whence: plan.whence, cleanup: plan.cleanup, emptyOk: r.allowEmptyMessage, people: this.people(author, showsDate) });
       const status = this.long(staging, look, () => {
-        if (!hasScissors(text + help, draft.comment)) out.write(scissorsNotice(draft.comment));
+        if (plan.cleanup !== "scissors") out.write(scissorsNotice(draft.comment));
         statusPatches(repo, look, staging.ix, staging.wt, null, { color: "never" });
       });
       look.quiet = true;
@@ -278,11 +280,11 @@ export class Committer {
       this.printStatus(staging, { verbose: 0, ...(s.commentPrefix ? { prefix: draft.comment } : {}) });
       return false;
     }
-    if (r.trailers.length) this.addTrailers();
+    if (r.trailers.length) this.addTrailers(draft.comment);
     return true;
   }
 
-  private addTrailers(): void {
+  private addTrailers(comment: BStr): void {
     const { repo, r } = this;
     const path = repo.gitPath("COMMIT_EDITMSG");
     const text = readText(repo.ctx.fs, path) ?? "";
@@ -296,7 +298,7 @@ export class Committer {
         throw fatal("unable to pass trailers to --trailers");
       }
     }
-    writeText(repo.ctx.fs, path, addTrailers(repo, text, r.trailers));
+    writeText(repo.ctx.fs, path, editTrailers(repo, repo.ctx, text, { add: r.trailers.map((t) => ({ text: t })), divider: false, comment, open: true }));
   }
 
   /** People worth mentioning in the template. */

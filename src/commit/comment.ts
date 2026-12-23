@@ -2,12 +2,26 @@ import type { ConfigEntry } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { globalSources } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { shQuotePretty } from "../util/quote.js";
-import { chooseComment, commentIsAuto, commentPrefix } from "./message.js";
+import { commentIsAuto, commentPrefix } from "./message.js";
+import { bodyEnd } from "./trailers.js";
 
 /** The comment prefix for a message about to be edited: with core.commentChar=auto, one that no line of it starts with. */
 export function commentFor(repo: Repository, text: BStr): BStr {
   return commentIsAuto(repo) ? chooseComment(text) : commentPrefix(repo);
+}
+
+/** Pick a comment character that starts no line of the message, for core.commentChar=auto. */
+function chooseComment(message: BStr): BStr {
+  // Comments at the very end do not count.
+  const text = message.slice(0, bodyEnd(message, message.length, "#"));
+  const free = new Set("#;@!$%^&|:");
+  if (!text.includes("\n#") && text[0] !== "#") return "#";
+  for (const l of text.split("\n")) free.delete(l.trimStart()[0] ?? "");
+  const [first] = free;
+  if (first === undefined) throw fatal("unable to select a comment character that is not used\nin the current commit message");
+  return first;
 }
 
 const isComment = (e: ConfigEntry): boolean => e.key === "core.commentchar" || e.key === "core.commentstring";
@@ -15,10 +29,11 @@ const spelled = (e: ConfigEntry): string => (e.key === "core.commentchar" ? "cor
 
 /** Tell the user how to move away from core.commentChar=auto. */
 export function warnAutoComment(repo: Repository): void {
-  if (!commentIsAuto(repo)) return;
   const { ctx } = repo;
   const all = repo.config.entries.filter(isComment);
-  ctx.warning(`Support for '${spelled(all[all.length - 1]!)}=auto' is deprecated and will be removed in Git 3.0`);
+  const used = all[all.length - 1];
+  if (used?.value !== "auto") return;
+  ctx.warning(`Support for '${spelled(used)}=auto' is deprecated and will be removed in Git 3.0`);
   const stored = all.filter((e) => e.origin !== "command line");
   const last = stored[stored.length - 1];
   if (!last) return;

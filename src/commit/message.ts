@@ -102,16 +102,6 @@ export function commentIsAuto(repo: Repository): boolean {
   return lastCommentEntry(repo)?.value?.toLowerCase() === "auto";
 }
 
-/** Pick a comment character that starts no line of the message, for core.commentChar=auto. */
-export function chooseComment(text: BStr): BStr {
-  const free = new Set("#;@!$%^&|:");
-  if (!text.includes("\n#") && text[0] !== "#") return "#";
-  for (const l of text.split("\n")) free.delete(l.trimStart()[0] ?? "");
-  const [first] = free;
-  if (first === undefined) throw fatal("unable to select a comment character that is not used\nin the current commit message");
-  return first;
-}
-
 export function badVariable(e: ConfigEntry): GitError {
   return e.origin === "command line"
     ? fatal(`unable to parse '${e.key}' from command-line config`, "CONFIG_INVALID")

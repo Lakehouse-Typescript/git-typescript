@@ -86,7 +86,7 @@ function branchLine(repo: Repository, look: StatusLook): BStr {
   if (ref === null) return head("## ") + paint(c.nobranch, "HEAD (no branch)");
   const branch = shortBranch(ref);
   let line = head("## ");
-  if (repo.head() === null) line += head("No commits yet on ");
+  if (look.initial) line += head("No commits yet on ");
   line += paint(c.localbranch, branch);
   const t = ref.startsWith("refs/heads/") ? trackingOf(repo, branch, look.aheadBehind) : null;
   if (t === null) return line;

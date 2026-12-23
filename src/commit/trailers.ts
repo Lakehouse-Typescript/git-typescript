@@ -3,6 +3,7 @@ import type { Repository } from "../repository.js";
 import type { Context } from "../context.js";
 import { isSpaceCode, trimBytes, trimEndBytes, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
+import { commentPrefix } from "./message.js";
 
 /** Trailers: the "Signed-off-by: ..." lines at the end of a message. */
 
@@ -38,12 +39,11 @@ export class TrailerConfig {
   readonly aliases: Alias[] = [];
   comment: BStr = "#";
 
-  constructor(config: Config | null, ctx?: Context) {
+  constructor(config: Config | null, ctx: Context) {
     if (!config) return;
-    const comment = config.get("core.commentstring") ?? config.get("core.commentchar");
-    if (comment && comment.toLowerCase() !== "auto") this.comment = comment;
+    this.comment = commentPrefix({ config, ctx });
     this.separators = config.get("trailer.separators") ?? ":";
-    const bad = (key: BStr, v: BStr): void => ctx?.warning(`unknown value '${v}' for key '${key}'`);
+    const bad = (key: BStr, v: BStr): void => ctx.warning(`unknown value '${v}' for key '${key}'`);
     const load = (r: Rules, base: BStr): void => {
       const one = <T>(name: string, parse: (v: BStr) => T | null, set: (v: T) => void): void => {
         for (const e of config.all(`${base}.${name}`)) {
@@ -62,7 +62,7 @@ export class TrailerConfig {
       const a: Alias = { name, key: null, command: null, cmd: null, ...this.defaults };
       for (const k of ["key", "command", "cmd"] as const) {
         const all = config.all(`${base}.${k}`);
-        if (all.length > 1) ctx?.warning(`more than one ${base}.${k}`);
+        if (all.length > 1) ctx.warning(`more than one ${base}.${k}`);
         a[k] = all[all.length - 1]?.value ?? null;
       }
       load(a, base);
@@ -121,8 +121,8 @@ function messageEnd(s: BStr, divider: boolean): number {
   return s.length;
 }
 
-/** Where the message proper ends, before a cut line, comments, blank lines and old "Conflicts:" lists. */
-function bodyEnd(s: BStr, end: number, comment: BStr): number {
+/** Where the message proper ends, before a cut line, comments, blank lines and old "Conflicts:" lists. The first line always belongs to it. */
+export function bodyEnd(s: BStr, end: number, comment: BStr): number {
   const cut = `${comment} ${CUT_LINE}\n`;
   let limit = end;
   if (s.startsWith(cut)) limit = 0;
@@ -130,22 +130,22 @@ function bodyEnd(s: BStr, end: number, comment: BStr): number {
     const i = s.indexOf("\n" + cut);
     if (i >= 0 && i + 1 < end) limit = i + 1;
   }
-  let tail = -1;
+  let tail = 0;
   let inConflicts = false;
   for (let at = 0; at < limit; ) {
     const next = lineEnd(s, at, limit);
     if (s.startsWith(comment, at) || s[at] === "\n") {
-      if (tail < 0) tail = at;
+      if (tail === 0) tail = at;
     } else if (s.startsWith("Conflicts:\n", at)) {
       inConflicts = true;
-      if (tail < 0) tail = at;
-    } else if (!(inConflicts && s[at] === "\t") && tail >= 0) {
-      tail = -1;
+      if (tail === 0) tail = at;
+    } else if (!(inConflicts && s[at] === "\t") && tail > 0) {
+      tail = 0;
       inConflicts = false;
     }
     at = next;
   }
-  return tail < 0 ? limit : tail;
+  return tail === 0 ? limit : tail;
 }
 
 function matchesAlias(key: BStr, a: Alias): boolean {
@@ -171,7 +171,7 @@ export function parseTrailers(text: BStr, cfg: TrailerConfig, divider = true): T
     if (raw.startsWith(cfg.comment)) continue;
     const sep = separatorAt(raw, cfg.separators);
     if (sep >= 1) lines.push({ key: trimBytes(raw.slice(0, sep)), value: trimBytes(raw.slice(sep + 1)), raw });
-    else lines.push({ key: null, value: trimEndBytes(raw), raw });
+    else lines.push({ key: null, value: raw.replace(/\n$/, ""), raw });
   }
   const before = text.slice(0, start);
   const lastLine = before.slice(before.lastIndexOf("\n", before.length - 2) + 1);
@@ -192,7 +192,7 @@ function blockStart(text: BStr, end: number, cfg: TrailerConfig): number {
   let other = 0;
   let folded = 0;
   for (let stop = end; stop > title; ) {
-    const at = text.lastIndexOf("\n", stop - 2) + 1;
+    const at = stop < 2 ? 0 : text.lastIndexOf("\n", stop - 2) + 1;
     if (at < title) break;
     const line = text.slice(at, stop);
     const next = stop;
@@ -288,6 +288,10 @@ export interface TrailerEdit {
   unfold?: boolean;
   /** Treat "---" as the end of the message. On by default. */
   divider?: boolean;
+  /** What comments start with, if not what the configuration says. */
+  comment?: BStr;
+  /** Do not end the last line when it has no newline. */
+  open?: boolean;
 }
 
 interface Item extends Rules {
@@ -312,7 +316,8 @@ const same = (a: Item, b: Item): boolean => sameKey(a, b) && a.value.toLowerCase
 /** What `git interpret-trailers` does to one message. */
 export function editTrailers(repo: Repository | null, ctx: Context, input: BStr, o: TrailerEdit): BStr {
   const cfg = new TrailerConfig(repo?.config ?? null, ctx);
-  const text = input === "" || input.endsWith("\n") ? input : input + "\n";
+  if (o.comment !== undefined) cfg.comment = o.comment;
+  const text = o.open || input === "" || input.endsWith("\n") ? input : input + "\n";
   const block = parseTrailers(text, cfg, o.divider ?? true);
   const items: Item[] = [];
   const keyFor = (key: BStr): { key: BStr; alias?: Alias } => {

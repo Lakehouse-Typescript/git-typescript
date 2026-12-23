@@ -88,7 +88,9 @@ export async function commit(c: Invocation): Promise<number> {
   let verbose: number | boolean | null = null;
   s.verbose = -1;
   if (!isUsageRequest(c.args)) {
+    warnAutoComment(repo);
     s.load();
+    config.bool("commit.gpgsign");
     verbose = config.boolOrInt("commit.verbose");
     r.includeStatus = config.bool("commit.status", true);
   }
@@ -158,7 +160,6 @@ export async function commit(c: Invocation): Promise<number> {
 
   if (s.format !== null || s.nul) r.dryRun = true;
   const format = s.resolveFormat("long");
-  warnAutoComment(repo);
 
   const mode: StagingMode = r.interactive ? "interactive" : r.all || (r.include && args.length > 0) ? "tracked" : args.length > 0 || r.only ? "only" : "index";
   if (mode === "only" && whence !== "commit") throw fatal(`cannot do a partial commit during a ${what}.`);
