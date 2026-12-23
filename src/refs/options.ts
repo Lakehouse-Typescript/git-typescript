@@ -7,6 +7,7 @@ import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import { fatal } from "../util/errors.js";
 import type { RefFilter } from "./filter.js";
 import { commitBehind } from "./item.js";
+import type { Track } from "./tracking.js";
 
 /** What for-each-ref, branch and tag collect from the command line. */
 export interface ListRequest {
@@ -81,4 +82,13 @@ export function wantsColor(repo: Repository, r: ListRequest, keys: readonly BStr
     when = e ? colorWhen(e.value, e.key) : "auto";
   }
   return when === "always" || (when === "auto" && autoColor(repo.ctx, repo.config, repo.ctx.stdout));
+}
+
+export function trackOption(p: Options, set: (track: Track) => void): void {
+  p.opt("t,track", "(direct|inherit)", "set branch tracking configuration", (v, off) => {
+    if (off) set("never");
+    else if (v === null || v === "direct") set("direct");
+    else if (v === "inherit") set("inherit");
+    else throw p.fail('option `--track\' expects "direct" or "inherit"');
+  }, { hint: "(direct|inherit)" });
 }

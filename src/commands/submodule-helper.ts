@@ -1,5 +1,9 @@
 import type { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
+import { createBranchBelow } from "../refs/branch-submodules.js";
+import { branchPoint, type CreateBranchOptions } from "../refs/branch.js";
+import { trackOption } from "../refs/options.js";
+import { isTrackable } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { parseFilter } from "../revision/filter.js";
 import { revisions } from "../revision/parse.js";
@@ -48,6 +52,7 @@ const SUBCOMMANDS: Record<string, Run> = {
   summary,
   "push-check": pushCheck,
   absorbgitdirs,
+  "create-branch": createBranch,
   "set-url": setUrl,
   "set-branch": setBranch,
   gitdir,
@@ -276,6 +281,25 @@ function absorbgitdirs(c: Invocation, args: BStr[]): void {
   place.option();
   const rest = p.parse(args);
   for (const l of gitlinks(c.repo, rest)) absorbGitDir(c.repo, l.path, place.prefix ?? "");
+}
+
+/** Make a branch here and in the submodules; `branch --recurse-submodules` seen from inside one of them. */
+function createBranch(c: Invocation, args: BStr[]): void {
+  const { ctx } = c;
+  const o: CreateBranchOptions = {};
+  let dryRun = false;
+  const p = new Options(ctx, ["git submodule--helper create-branch [-f|--force] [--create-reflog] [-q|--quiet] [-t|--track] [-n|--dry-run] <name> <start-oid> <start-name>"]);
+  p.bool("q,quiet", "print only error messages", (v) => (o.quiet = v));
+  p.bool("f,force", "force creation", (v) => (o.force = v));
+  p.bool("create-reflog", "create the branch's reflog", (v) => (o.createReflog = v));
+  trackOption(p, (t) => (o.track = t));
+  p.bool("n,dry-run", "show whether the branch would be created", (v) => (dryRun = v));
+  const [name, start, follow, ...more] = p.parse(args);
+  if (name === undefined || start === undefined || follow === undefined || more.length) throw p.usageError();
+  if (!dryRun && !o.quiet) ctx.out(`creating branch '${name}'\n`);
+  const { commit } = branchPoint(c.repo, start);
+  const m = revisions(c.repo).findRef(follow);
+  createBranchBelow(c.repo, name, commit, start, m !== null && isTrackable(c.repo, m.ref) ? m.ref : null, o, dryRun);
 }
 
 function setUrl(c: Invocation, args: BStr[]): void {

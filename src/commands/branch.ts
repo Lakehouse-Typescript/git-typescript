@@ -8,7 +8,7 @@ import { listBranches, type BranchListRequest } from "../refs/branch-list.js";
 import { moveBranch } from "../refs/branch-move.js";
 import { createBranchEverywhere } from "../refs/branch-submodules.js";
 import { branchName, branchPoint, trackSetting } from "../refs/branch.js";
-import { colorOption, containsOption, mergedOption, newRequest, pointsAtOption, sortOption, wantsColor } from "../refs/options.js";
+import { colorOption, containsOption, mergedOption, newRequest, pointsAtOption, sortOption, trackOption, wantsColor } from "../refs/options.js";
 import { follow, isTrackable, setUpTracking, shortBranch, unfollow, type Track } from "../refs/tracking.js";
 import { remotesOf } from "../transport/remote.js";
 import { adviceOn, adviceText } from "../util/advice.js";
@@ -56,12 +56,7 @@ export function branch(c: Invocation): number | void {
   p.group("Generic options");
   p.count("v,verbose", "show hash and subject, give twice for upstream branch", () => r.verbose, (n) => (r.verbose = n));
   p.bool("q,quiet", "suppress informational messages", (v) => (quiet = v));
-  p.opt("t,track", "(direct|inherit)", "set branch tracking configuration", (v, off) => {
-    if (off) track = "never";
-    else if (v === null || v === "direct") track = "direct";
-    else if (v === "inherit") track = "inherit";
-    else throw p.fail('option `--track\' expects "direct" or "inherit"');
-  }, { hint: "(direct|inherit)" });
+  trackOption(p, (t) => (track = t));
   p.bool("set-upstream", "do not use", (v) => (oldUpstream = v), { hidden: true });
   p.str("u,set-upstream-to", "upstream", "change the upstream info", (v) => (upstream = v));
   p.bool("unset-upstream", "unset the upstream info", (v) => (unset = v));

@@ -17,10 +17,11 @@ interface Target {
 /** Make a branch here and, at the commits recorded at its starting point, in every active submodule. */
 export function createBranchEverywhere(repo: Repository, text: BStr, start: BStr, o: CreateBranchOptions): void {
   const at = branchPoint(repo, start, o.track === "direct");
-  create(repo, text, at.commit, start, at.ref, o);
+  createBranchBelow(repo, text, at.commit, start, at.ref, o);
 }
 
-function create(repo: Repository, text: BStr, commit: Oid, start: BStr, ref: BStr | null, o: CreateBranchOptions): void {
+/** The same with the commit and the branch to follow already known. `dryRun` only finds out whether it would work. */
+export function createBranchBelow(repo: Repository, text: BStr, commit: Oid, start: BStr, ref: BStr | null, o: CreateBranchOptions, dryRun = false): void {
   const track = trackSetting(repo, o.track);
   const name = branchName(repo, text);
   if (name === null) throw badBranchName(repo, `'${text}' is not a valid branch name`);
@@ -33,15 +34,16 @@ function create(repo: Repository, text: BStr, commit: Oid, start: BStr, ref: BSt
   }
   const failed = (s: Target): Error => fatal(`submodule '${s.path}': cannot create branch '${name}'`);
   for (const s of subs) {
-    if (!inside(repo, s, true, (sub) => void newBranchName(sub, name, o.force))) throw failed(s);
+    if (!inside(repo, s, true, (sub) => createBranchBelow(sub, name, s.oid, s.oid, ref, o, true))) throw failed(s);
   }
   newBranchName(repo, name, o.force);
+  if (dryRun) return;
   writeBranch(repo, name, commit, start, o);
   if (ref !== null) setUpTracking(repo, name, ref, track, o.quiet);
   for (const s of subs) {
     const done = inside(repo, s, false, (sub) => {
       if (!o.quiet) sub.ctx.out(`creating branch '${name}'\n`);
-      create(sub, name, s.oid, s.oid, ref, o);
+      createBranchBelow(sub, name, s.oid, s.oid, ref, o);
     });
     if (!done) throw failed(s);
   }
