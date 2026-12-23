@@ -520,7 +520,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     if (name === "[new root]") {
       if (o.root === null) {
         o.root = newRoot(repo);
-        state.write("squash-onto", o.root);
+        state.write("squash-onto", `${o.root}\n`);
       }
       to = o.root;
     } else {
