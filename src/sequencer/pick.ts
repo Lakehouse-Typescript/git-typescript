@@ -91,7 +91,7 @@ export class Picker {
     const allowed = unchanged && (o.keepRedundant || (wasEmpty && o.allowEmpty));
     if (unchanged && !allowed && !wasEmpty && o.dropRedundant) {
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
-      removeFile(ctx.fs, repo.gitPath("AUTO_MERGE"));
+      repo.refs.setNote("AUTO_MERGE", null);
       return null;
     }
     if (o.edit || (unchanged && !allowed)) {
@@ -153,7 +153,7 @@ export class Picker {
 
   /** Tell other commands what is going on. */
   private remember(kind: PickKind, oid: Oid): void {
-    this.site.repo.refs.update(PENDING[kind], oid, undefined, { noDeref: true, skipLog: true });
+    this.site.repo.refs.setNote(PENDING[kind], oid);
   }
 
   private complain(kind: PickKind, c: NamedCommit): void {

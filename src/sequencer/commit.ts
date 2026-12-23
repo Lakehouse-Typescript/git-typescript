@@ -26,7 +26,7 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   const { ctx } = repo;
   let { message } = c;
   const mark = c.picked && (repo.hasHook("prepare-commit-msg") || repo.hasHook("post-commit"));
-  if (mark) repo.refs.update("CHERRY_PICK_HEAD", c.picked!, undefined, { noDeref: true, skipLog: true });
+  if (mark) repo.refs.setNote("CHERRY_PICK_HEAD", c.picked!);
   if (c.hooks !== false && repo.hasHook("prepare-commit-msg")) {
     const file = repo.gitPath("COMMIT_EDITMSG");
     writeText(ctx.fs, file, message);
@@ -40,7 +40,7 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   const oid = createCommit(repo, { ...c, message });
   advanceHead(repo, oid, c.old, `${c.action}: ${firstLine(message)}`);
   if (c.hooks !== false) commitHook(repo, "post-commit", [], { noEditor: true });
-  if (mark && repo.refs.readRaw("CHERRY_PICK_HEAD")) repo.refs.delete("CHERRY_PICK_HEAD", undefined, { noDeref: true, skipLog: true });
+  if (mark) repo.refs.setNote("CHERRY_PICK_HEAD", null);
   return oid;
 }
 

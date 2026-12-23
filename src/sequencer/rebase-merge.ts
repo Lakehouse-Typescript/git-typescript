@@ -90,7 +90,7 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     state.remove("message");
     return { stop: 1, again: true };
   }
-  writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${result.tree}\n`);
+  repo.refs.setNote("AUTO_MERGE", result.tree);
   if (mergeVerbosity(repo) > 0) printMergeMessages(repo, result);
   ctx.stdout.flush();
   if (!result.clean) {
@@ -104,7 +104,8 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     cleanup: r.cleanup, action: r.reflog("merge"), hooks: false,
   });
   if (made === null) return unmerged(r, t);
-  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE"]) removeFile(ctx.fs, repo.gitPath(f));
+  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG"]) removeFile(ctx.fs, repo.gitPath(f));
+  repo.refs.setNote("AUTO_MERGE", null);
   return reword(r, t);
 }
 

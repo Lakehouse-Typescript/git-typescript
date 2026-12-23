@@ -141,10 +141,7 @@ export class Rebase {
 
   /** Let REBASE_HEAD name the commit being worked on. */
   private setCurrent(oid: Oid | null): void {
-    const { refs } = this.repo;
-    const how = { noDeref: true, skipLog: true };
-    if (oid !== null) refs.update("REBASE_HEAD", oid, undefined, how);
-    else if (refs.readRaw("REBASE_HEAD")) refs.delete("REBASE_HEAD", undefined, how);
+    this.repo.refs.setNote("REBASE_HEAD", oid);
   }
 
   private reschedule(t: TodoItem): void {
@@ -232,7 +229,7 @@ export class Rebase {
     if (unchanged && base !== tree && (o.dropRedundant || !(o.keepRedundant || melds))) {
       if (!o.dropRedundant) return this.empty(t, c, text);
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
-      removeFile(ctx.fs, repo.gitPath("AUTO_MERGE"));
+      repo.refs.setNote("AUTO_MERGE", null);
       if (!meldsNext(this.list)) this.flushRewritten();
       if (t.kind !== "edit") return null;
       ctx.err(`Stopped at ${c.short}...  ${t.arg}\n`);
@@ -377,7 +374,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const { repo, state } = this;
     writeMergeMessage(repo, text);
     state.write("message", text);
-    if (t.kind !== "revert") repo.refs.update("CHERRY_PICK_HEAD", c.oid, undefined, { noDeref: true, skipLog: true });
+    if (t.kind !== "revert") repo.refs.setNote("CHERRY_PICK_HEAD", c.oid);
   }
   private uncommitted(t: TodoItem, c: NamedCommit, text: BStr): StepResult {
     this.leaveMessage(t, c, text);
@@ -524,11 +521,11 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     site.refresh();
     const again = await this.settle(skipping);
     if (again !== null) return again;
-    removeFile(repo.ctx.fs, repo.gitPath("AUTO_MERGE"));
+    repo.refs.setNote("AUTO_MERGE", null);
     const stopped = state.line("stopped-sha");
     if (stopped !== null) this.record(stopped);
     state.remove("stopped-sha");
-    if (repo.refs.readRaw("CHERRY_PICK_HEAD")) repo.refs.delete("CHERRY_PICK_HEAD", undefined, { noDeref: true, skipLog: true });
+    repo.refs.setNote("CHERRY_PICK_HEAD", null);
     return this.run();
   }
 

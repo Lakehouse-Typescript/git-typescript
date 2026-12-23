@@ -21,7 +21,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
   const action = reflogAction(repo, "rebase");
   const branch = p.branch ?? "detached HEAD";
   if (!o.quiet) ctx.out("First, rewinding head to replay your work on top of it...\n");
-  repo.refs.update("ORIG_HEAD", p.head, undefined, { noDeref: true, skipLog: true });
+  repo.refs.setNote("ORIG_HEAD", p.head);
   if (!moveHead(repo, p.onto, null, `${action} (start): checkout ${p.ontoName}`)) {
     ctx.error("Could not detach HEAD");
     return giveUp(1);

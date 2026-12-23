@@ -18,7 +18,10 @@ import { TodoEditor } from "./todo-edit.js";
 
 export type RebaseAction = "continue" | "skip" | "abort" | "quit" | "edit-todo" | "show-current-patch";
 
-const LEFTOVERS = ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "AUTO_MERGE"];
+function forgetMerge(repo: Repository): void {
+  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS"]) removeFile(repo.ctx.fs, repo.gitPath(f));
+  repo.refs.setNote("AUTO_MERGE", null);
+}
 
 export async function resumeRebase(repo: Repository, action: RebaseAction): Promise<number> {
   const { ctx } = repo;
@@ -43,7 +46,7 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
   else clearRerere(repo);
   if (action === "skip") {
     resetHard(repo);
-    for (const f of LEFTOVERS) removeFile(ctx.fs, repo.gitPath(f));
+    forgetMerge(repo);
   }
   const { before, branch } = basics(repo, state);
   if (action === "abort") return abort(repo, state, before, branch);
@@ -91,7 +94,7 @@ async function abort(repo: Repository, state: RebaseState, before: Oid, branch: 
     repo.ctx.error(e.message);
     throw stay();
   }
-  for (const f of LEFTOVERS) removeFile(repo.ctx.fs, repo.gitPath(f));
+  forgetMerge(repo);
   await restoreAutostash(repo, state);
   clearRebase(repo, state);
   return 0;

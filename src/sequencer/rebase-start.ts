@@ -250,7 +250,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
     ctx.error("could not detach HEAD");
     return 1;
   }
-  repo.refs.update("ORIG_HEAD", p.head, undefined, { noDeref: true, skipLog: true });
+  repo.refs.setNote("ORIG_HEAD", p.head);
   if (!ok) return 1;
   const run = new Rebase(repo, state, state.loadOptions());
   if (r.force) run.o.fastForward = false;

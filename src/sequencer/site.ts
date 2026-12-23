@@ -122,7 +122,7 @@ export class Site {
     const { clean, tree } = r;
     const result = r;
     if (!this.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, head, result, "merge")))) return "refused";
-    writeText(repo.ctx.fs, repo.gitPath("AUTO_MERGE"), `${tree}\n`);
+    repo.refs.setNote("AUTO_MERGE", tree);
     if (talk && !(clean && style.quiet)) {
       printMergeMessages(repo, r);
       repo.ctx.stdout.flush();
