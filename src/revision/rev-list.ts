@@ -770,8 +770,8 @@ export class RevisionQuery {
 
   private present(w: HistoryWalk, step: Step): WalkedCommit {
     const e: Entry = step.entry;
-    const { oid, tree, parents, date, generation } = e.node;
-    const c = { oid, tree, parents, date, generation, shown: e.parents, unread: e.unread, mark: this.mark(e, step.boundary), boundary: step.boundary, hidden: e.hidden, left: e.left, twin: e.twin, source: e.source ?? undefined };
+    const { oid, tree, parents, date, generation, order } = e.node;
+    const c = { oid, tree, parents, date, generation, order, shown: e.parents, unread: e.unread, mark: this.mark(e, step.boundary), boundary: step.boundary, hidden: e.hidden, left: e.left, twin: e.twin, source: e.source ?? undefined };
     const extra: { children?: readonly Oid[]; reflog?: ReflogStep; links?: GraphLinks } = {};
     if (this.log.graph) extra.links = w.links(e);
     if (w.children) extra.children = w.children.get(oid) ?? [];

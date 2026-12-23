@@ -213,7 +213,7 @@ class GraphWriter {
     const { repo } = this;
     const read = repo.odb.tryRead(oid);
     try {
-      if (read?.type === "commit") return { oid, ...parseCommitLinks(read.data, repo.algo, oid), generation: 0 };
+      if (read?.type === "commit") return { oid, ...parseCommitLinks(read.data, repo.algo, oid), generation: 0, order: 0 };
     } catch (e) {
       if (!(e instanceof GitError)) throw e;
       repo.ctx.error(e.message);

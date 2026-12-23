@@ -56,62 +56,56 @@ export class CommitQueue {
 }
 export const newestFirst = (a: CommitNode, b: CommitNode): number => b.date - a.date;
 const byGeneration = (a: CommitNode, b: CommitNode): number => (b.generation || Infinity) - (a.generation || Infinity) || b.date - a.date;
-/** `Infinity - Infinity` is NaN, so commits without a generation need a separate rule. */
-const deepestFirst = (a: CommitNode, b: CommitNode): number => {
-  if (!a.generation && !b.generation) return b.date - a.date;
-  return byGeneration(a, b);
-};
-
 const P1 = 1;
 const P2 = 2;
+const BOTH = P1 | P2;
 const STALE = 4;
-const RESULT = 8;
 
-/** Paint ancestors of `one` and of `many`; commits reached from both are candidates. */
-function paint(repo: Repository, one: Oid, many: readonly Oid[], minGeneration = 0): { found: CommitNode[]; flags: Map<Oid, number> } {
+/** Commits whose order is unknown come first: whatever lies below the known ones is known, too. */
+const childrenFirst = (a: CommitNode, b: CommitNode): number => (a.order === b.order ? 0 : (b.order || Infinity) - (a.order || Infinity)) || b.date - a.date;
+
+/** Paint ancestors of `one` and of `many`; commits reached from both are candidates. Nothing below `least` matters. */
+function paint(repo: Repository, one: Oid, many: readonly Oid[], least = 0): { found: CommitNode[]; flags: Map<Oid, number> } {
   const flags = new Map<Oid, number>();
-  const q = new CommitQueue(deepestFirst);
-  let live = 0;
+  if (!many.length) return { found: [repo.node(one)], flags };
+  const q = new CommitQueue(childrenFirst);
+  const queued = new Set<Oid>();
+  /** Queued commits by what they were reached from, without stale ones. */
+  const waiting = [0, 0, 0, 0];
+  const count = (f: number, by: number): void => {
+    if (!(f & STALE)) waiting[f & BOTH]! += by;
+  };
   const mark = (oid: Oid, f: number): void => {
     const had = flags.get(oid) ?? 0;
     if ((had & f) === f) return;
-    const n = repo.node(oid);
-    flags.set(oid, had | f);
-    q.push(n);
-    if (!((had | f) & STALE)) live++;
-    queued.set(oid, (queued.get(oid) ?? 0) + 1);
+    const now = had | f;
+    flags.set(oid, now);
+    if (queued.has(oid)) count(had, -1);
+    else {
+      q.push(repo.node(oid));
+      queued.add(oid);
+    }
+    count(now, 1);
   };
-  const queued = new Map<Oid, number>();
   const found: CommitNode[] = [];
   mark(one, P1);
-  if (!many.length) return { found: [repo.node(one)], flags };
   for (const m of many) mark(m, P2);
-  const hasLive = (): boolean => {
-    for (const n of q) if (!(flags.get(n.oid)! & STALE)) return true;
-    return false;
-  };
-  // Scanning the queue every time would be slow on wide histories; check only when the count hits bottom.
-  let credit = q.size;
+  let steps = 0;
   for (;;) {
-    if (credit <= 0) {
-      if (!hasLive()) break;
-      credit = q.size;
-    }
-    const c = q.pop();
-    if (!c) break;
-    credit--;
-    if (minGeneration && c.generation && c.generation < minGeneration) break;
-    let f = flags.get(c.oid)! & (P1 | P2 | STALE);
-    if (f === (P1 | P2)) {
-      if (!(flags.get(c.oid)! & RESULT)) {
-        flags.set(c.oid, flags.get(c.oid)! | RESULT);
-        found.push(c);
-      }
-      f |= STALE;
-    }
-    for (const p of c.parents) mark(p, f);
+    const [, left, right, both] = waiting;
+    if (!both && !left && !right) break;
+    // Where no parent comes before a child, the sides cannot meet again once one of them is used up.
+    if (!both && !(left && right) && q.peek()!.order) break;
+    const c = q.pop()!;
+    const f = flags.get(c.oid)!;
+    queued.delete(c.oid);
+    count(f, -1);
+    steps++;
+    if (c.order && c.order < least) break;
+    if ((f & (BOTH | STALE)) === BOTH) found.push(c);
+    for (const p of c.parents) mark(p, (f & BOTH) === BOTH ? BOTH | STALE : f & BOTH);
   }
-  void live;
+  repo.ctx.trace.data("paint_down_to_common", "steps", steps);
   return { found: found.filter((c) => !(flags.get(c.oid)! & STALE)), flags };
 }
 
@@ -159,11 +153,9 @@ export function isAncestor(repo: Repository, anc: Oid, from: Oid | readonly Oid[
   if (!tips.length) return false;
   if (tips.includes(anc)) return true;
   const a = repo.node(anc);
-  if (a.generation && tips.every((t) => {
-    const g = repo.node(t).generation;
-    return g !== 0 && g <= a.generation;
-  })) return false;
-  const { flags } = paint(repo, anc, tips, a.generation);
+  const most = a.order || Infinity;
+  if (tips.every((t) => (repo.node(t).order || Infinity) <= most && repo.node(t).order !== 0)) return false;
+  const { flags } = paint(repo, anc, tips, a.order);
   return ((flags.get(anc) ?? 0) & P2) !== 0;
 }
 
@@ -221,7 +213,6 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid): Distance {
   if (a === b) return { ahead: 0, behind: 0 };
   const dates = soundDates(repo);
   const deepestFirst = (x: CommitNode, y: CommitNode): number => (x.generation || y.generation ? byGeneration(x, y) : dates.of(y) - dates.of(x));
-  const BOTH = P1 | P2;
   const flags = new Map<Oid, number>([[a, P1], [b, P2]]);
   const waiting = new Set<Oid>([a, b]);
   const q = new CommitQueue(deepestFirst);

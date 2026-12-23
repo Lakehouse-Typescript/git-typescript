@@ -60,7 +60,7 @@ export function draftOf(repo: Repository, path: BStr, contents: BStr | null, ont
   const wt = repo.workTree === null ? null : new WorkTree(repo);
   const parents = onto === null ? heads(repo) : [onto];
   const now = ctx.clock.now();
-  const node: CommitNode = { oid: "0".repeat(repo.algo.hexsz), tree: repo.algo.emptyTree, parents, date: now, generation: 0 };
+  const node: CommitNode = { oid: "0".repeat(repo.algo.hexsz), tree: repo.algo.emptyTree, parents, date: now, generation: 0, order: 0 };
   if (onto === null && !parents.some((p) => isBlob(repo.treeEntry(p, path)?.mode ?? 0)) && !(wt && repo.readIndex().has(path))) throw fatal(`no such path '${path}' in HEAD`);
   const date = { time: now, tz: Math.round(ctx.clock.offset(now)) };
   const indexHasCrlf = (): boolean => {

@@ -40,6 +40,8 @@ export interface CommitNode {
   readonly date: number;
   /** Topological level from the commit-graph; 0 when unknown. */
   readonly generation: number;
+  /** Always higher than that of the parents: the corrected date if the commit-graph has it, or else the level; 0 when unknown. */
+  readonly order: number;
 }
 
 const GRAFT_ADVICE = `Support for <GIT_DIR>/info/grafts is deprecated
@@ -593,7 +595,7 @@ export class Repository {
       if (o.type !== "commit") throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a commit`);
       this.recentCommits?.put(oid, o);
       const l = parseCommitLinks(o.data, this.algo, oid);
-      node = { oid, tree: l.tree, parents: graft ?? l.parents, date: l.date, generation: 0 };
+      node = { oid, tree: l.tree, parents: graft ?? l.parents, date: l.date, generation: 0, order: 0 };
     }
     this.nodes.set(oid, node);
     return node;

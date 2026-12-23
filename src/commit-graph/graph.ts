@@ -98,14 +98,16 @@ export class CommitGraph {
     const { rawsz } = this;
     const row = l.row(pos - l.below);
     const high = u32(row, rawsz + 8);
-    return { oid, tree: toHex(row, 0, rawsz), parents, date: (high % 4) * 0x100000000 + u32(row, rawsz + 12), generation: high >>> 2 };
+    const date = (high % 4) * 0x100000000 + u32(row, rawsz + 12);
+    const generation = high >>> 2;
+    // Dies when the correction cannot be found, which means that the file is damaged.
+    const order = this.dated ? date + l.dateOffset(pos - l.below) : generation;
+    return { oid, tree: toHex(row, 0, rawsz), parents, date, generation, order };
   }
   get(oid: Oid): CommitNode | null {
     const pos = this.find(oid);
     if (pos < 0) return null;
     this.places.delete(oid);
-    // Dies when the date cannot be found, which means that the file is damaged.
-    if (this.dated) this.correctedDate(pos);
     return this.nodeAt(pos, oid);
   }
 
