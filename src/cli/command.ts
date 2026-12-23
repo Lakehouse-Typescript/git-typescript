@@ -47,4 +47,6 @@ export interface CommandSpec {
   ownPager?: boolean;
   /** Counts as a program of its own rather than as a built-in. */
   program?: boolean;
+  /** For our own scripts; not listed. */
+  internal?: boolean;
 }

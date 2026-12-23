@@ -60,7 +60,7 @@ const sorted = (names: Iterable<BStr>): BStr[] => [...new Set(names)].sort((a, b
 
 /** Our own commands, built in or not. */
 export function mainCommands(ctx: Context): BStr[] {
-  return sorted([...Object.keys(COMMANDS), ...programsIn(ctx, execPath(ctx))]);
+  return sorted([...Object.keys(COMMANDS).filter((c) => !COMMANDS[c]!.internal), ...programsIn(ctx, execPath(ctx))]);
 }
 
 /** Commands other people's programs on PATH provide. */
