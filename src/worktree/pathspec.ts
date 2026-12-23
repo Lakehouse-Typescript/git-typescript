@@ -21,6 +21,8 @@ export interface PathspecItem {
   prefixLen: number;
   attrs: AttrTest[];
   dirOnly: boolean;
+  /** What comes before the first wildcard. */
+  lead: BStr;
 }
 
 const MAGIC = new Set(["top", "literal", "icase", "glob", "exclude"]);
@@ -67,7 +69,7 @@ export class Pathspec {
     if (literalAll && (globAll || noglobAll || icaseAll)) throw fatal("global 'literal' pathspec setting is incompatible with all other global pathspec settings");
     if (args.length === 0) {
       if (!opts.preferCwd || repo.prefix === "") return Pathspec.ALL;
-      const it: PathspecItem = { original: repo.prefix, match: repo.prefix, exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: repo.prefix.length, attrs: [], dirOnly: true };
+      const it: PathspecItem = { original: repo.prefix, match: repo.prefix, exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: repo.prefix.length, attrs: [], dirOnly: true, lead: repo.prefix };
       return new Pathspec([it], attributes);
     }
     const items: PathspecItem[] = [];
@@ -143,10 +145,10 @@ export class Pathspec {
       }
       if (trailing && match !== "" && !match.endsWith("/")) match += "/";
       const plain = literal || !/[*?[\\]/.test(match.slice(prefixLen));
-      items.push({ original, match, exclude, icase, literal, glob, plain, prefixLen, attrs, dirOnly: match.endsWith("/") });
+      items.push({ original, match, exclude, icase, literal, glob, plain, prefixLen, attrs, dirOnly: match.endsWith("/"), lead: plain ? match : match.slice(0, match.search(/[*?[\\]/)) });
     }
     if (items.length && items.every((i) => i.exclude)) {
-      items.push({ original: "", match: repo.workTree !== null && !opts.preferFull ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false });
+      items.push({ original: "", match: repo.workTree !== null && !opts.preferFull ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: "" });
     }
     return new Pathspec(items, attributes);
   }
@@ -156,24 +158,21 @@ export class Pathspec {
   }
 
   private itemMatches(it: PathspecItem, path: BStr, isDir: boolean): boolean {
+    return this.textMatches(it, path, isDir) && this.attrsMatch(it, path);
+  }
+  private textMatches(it: PathspecItem, path: BStr, isDir: boolean): boolean {
     const m = it.match;
-    let hit = false;
-    if (m === "") hit = true;
-    else {
-      const eq = (a: BStr, b: BStr): boolean => (it.icase ? a.slice(0, it.prefixLen) === b.slice(0, it.prefixLen) && a.toLowerCase() === b.toLowerCase() : a === b);
-      const bare = it.dirOnly ? m.slice(0, -1) : m;
-      if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/")) hit = true;
-      else if (it.dirOnly && isDir && eq(path, bare)) hit = true;
-      else if (!it.plain) {
-        if (it.prefixLen && path.slice(0, it.prefixLen) !== m.slice(0, it.prefixLen)) return false;
-        hit = wildmatch(m.slice(it.prefixLen), path.slice(it.prefixLen), { pathname: it.glob, ignoreCase: it.icase });
-      }
-    }
-    if (hit && it.attrs.length) {
-      const a = this.attributes?.().all(path);
-      return it.attrs.every((t) => (a?.get(t.name) ?? null) === t.want);
-    }
-    return hit;
+    if (m === "") return true;
+    const eq = (a: BStr, b: BStr): boolean => (it.icase ? a.slice(0, it.prefixLen) === b.slice(0, it.prefixLen) && a.toLowerCase() === b.toLowerCase() : a === b);
+    if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/")) return true;
+    if (it.dirOnly && isDir && eq(path, m.slice(0, -1))) return true;
+    if (it.plain || (it.prefixLen && path.slice(0, it.prefixLen) !== m.slice(0, it.prefixLen))) return false;
+    return wildmatch(m.slice(it.prefixLen), path.slice(it.prefixLen), { pathname: it.glob, ignoreCase: it.icase });
+  }
+  private attrsMatch(it: PathspecItem, path: BStr): boolean {
+    if (!it.attrs.length) return true;
+    const a = this.attributes?.().all(path);
+    return it.attrs.every((t) => (a?.get(t.name) ?? null) === t.want);
   }
 
   /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
@@ -200,24 +199,45 @@ export class Pathspec {
     return true;
   }
 
+  /** Whether an exclusion covers a path. */
+  excludes(path: BStr, isDir = false): boolean {
+    return this.items.some((it) => it.exclude && this.itemMatches(it, path, isDir));
+  }
+
+  /**
+   * Whether a directory is selected as a whole. An item that asks for a part
+   * of it outweighs one that takes it along with a parent or without its
+   * slash, but not "dir/" or a wildcard.
+   */
+  covers(dir: BStr): boolean {
+    if (this.items.length === 0) return true;
+    let whole = false;
+    let sure = false;
+    let part = false;
+    for (const it of this.items) {
+      if (it.exclude || !this.attrsMatch(it, dir)) continue;
+      // Wildcards see the slash: "?" does not select "d/", "*" does.
+      if (this.textMatches(it, dir + "/", true)) {
+        whole = true;
+        sure ||= it.match.length > dir.length || !this.textMatches({ ...it, plain: true }, dir + "/", true);
+      } else if (this.reaches(it, dir)) part = true;
+    }
+    return whole && (sure || !part) && !this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir));
+  }
+
   /** Whether something below a directory (no trailing slash) might be selected. */
   mayContain(dir: BStr): boolean {
-    if (this.items.length === 0 || dir === "") return true;
-    for (const it of this.items) {
-      if (it.exclude) continue;
-      const m = it.match;
-      if (m === "" || it.attrs.length) return true;
-      const d = it.icase ? dir.toLowerCase() : dir;
-      const x = it.icase ? m.toLowerCase() : m;
-      const bare = x.endsWith("/") ? x.slice(0, -1) : x;
-      if (d === bare || d.startsWith(bare + "/") || x.startsWith(d + "/")) return true;
-      if (!it.plain) {
-        const g = x.search(/[*?[\\]/);
-        const lead = x.slice(0, g);
-        if (d.startsWith(lead) || lead.startsWith(d + "/")) return true;
-      }
-    }
-    return false;
+    return this.items.length === 0 || dir === "" || this.items.some((it) => !it.exclude && (it.attrs.length > 0 || this.reaches(it, dir)));
+  }
+  private reaches(it: PathspecItem, dir: BStr): boolean {
+    if (it.match === "") return true;
+    const d = it.icase ? dir.toLowerCase() : dir;
+    const x = it.icase ? it.match.toLowerCase() : it.match;
+    const bare = x.endsWith("/") ? x.slice(0, -1) : x;
+    if (d === bare || d.startsWith(bare + "/") || x.startsWith(d + "/")) return true;
+    if (it.plain) return false;
+    const lead = x.slice(0, it.lead.length);
+    return d.startsWith(lead) || lead.startsWith(d + "/");
   }
 
   /** Longest directory that holds everything selected, "" when unknown. */
@@ -226,8 +246,7 @@ export class Pathspec {
     for (const it of this.items) {
       if (it.exclude) continue;
       if (it.icase) return "";
-      const g = it.plain ? it.match : it.match.slice(0, it.match.search(/[*?[\\]/));
-      const dir = g.slice(0, g.lastIndexOf("/") + 1);
+      const dir = it.lead.slice(0, it.lead.lastIndexOf("/") + 1);
       if (common === null) common = dir;
       else {
         let n = 0;

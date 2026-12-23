@@ -315,7 +315,7 @@ export class Index {
 
   // ---- changes
 
-  private touch(path: BStr): void {
+  touch(path: BStr): void {
     this.changed = true;
     this.cacheTree?.invalidate(path);
     this.extra.delete("UNTR");
@@ -348,6 +348,22 @@ export class Index {
     this.entries.splice(~i, 0, e);
     this.touch(e.path);
     return true;
+  }
+
+  /** `add` for many merged entries at once. */
+  addMany(list: IndexEntry[]): void {
+    if (list.length < 64) {
+      for (const e of list) this.add(e);
+      return;
+    }
+    const fresh = new Map(list.map((e) => [e.path, e]));
+    for (const e of fresh.values()) {
+      this.clearWay(e, true);
+      if (this.get(e.path) === null && this.has(e.path)) this.recordUndo(e.path);
+      this.touch(e.path);
+    }
+    this.entries = this.entries.filter((e) => !fresh.has(e.path)).concat([...fresh.values()]);
+    this.entries.sort(byPathAndStage);
   }
 
   /** Remove a file where `e` needs a directory, or a directory where it needs a file. */

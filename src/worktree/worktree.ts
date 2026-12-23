@@ -26,6 +26,15 @@ export interface CheckoutOptions {
   quiet?: boolean;
 }
 
+/** What `refresh` could not make clean. */
+export interface Refreshed {
+  modified: BStr[];
+  missing: BStr[];
+  unmerged: BStr[];
+  /** Those of `modified` that are another kind of file now. */
+  typed: BStr[];
+}
+
 /** The files side of a repository: comparing, hashing and writing them. */
 export class WorkTree {
   readonly root: BStr;
@@ -89,6 +98,11 @@ export class WorkTree {
   /** Whether `path` is a directory reached through directories only. */
   isRealDir(path: BStr): boolean {
     return !this.behindSymlink(path + "/x");
+  }
+  /** Names in a directory (with trailing slash) that differ from one only in case. */
+  namesLike(dir: BStr, name: BStr): BStr[] {
+    const want = name.toLowerCase();
+    return this.repo.ctx.fs.readdir(this.abs(dir)).map((e) => e.name).filter((n) => n.toLowerCase() === want);
   }
   forgetDirs(): void {
     this.lastLinkFree = "";
@@ -187,14 +201,16 @@ export class WorkTree {
 
   /** Stricter than !isModified: old stat data counts as a change, since nobody refreshed the index. */
   isUnchanged(ix: Index, e: IndexEntry, st: Stat): boolean {
-    if (e.upToDate) return true;
-    if (e.intentToAdd || this.typeChanged(e, st) || this.modeChanged(e, st) || !this.statMatches(e, st)) return false;
-    return !this.isRacy(ix, e) || this.contentMatches(e, st);
+    return this.isFresh(ix, e, st) || (!e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && this.contentMatches(e, st));
+  }
+  /** Whether stat data alone proves that the file is as it was entered. */
+  isFresh(ix: Index, e: IndexEntry, st: Stat): boolean {
+    return e.upToDate || (!e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && !this.isRacy(ix, e));
   }
 
   /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
-  refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): { modified: BStr[]; missing: BStr[]; unmerged: BStr[] } {
-    const out = { modified: [] as BStr[], missing: [] as BStr[], unmerged: [] as BStr[] };
+  refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): Refreshed {
+    const out: Refreshed = { modified: [], missing: [], unmerged: [], typed: [] };
     let lastUnmerged = "";
     for (const e of ix.entries) {
       if (e.stage !== 0) {
@@ -228,6 +244,7 @@ export class WorkTree {
           e.assumeValid = false;
           ix.changed = true;
         }
+        if (this.typeChanged(e, st)) out.typed.push(e.path);
         out.modified.push(e.path);
         continue;
       }
@@ -284,11 +301,11 @@ export class WorkTree {
   }
 
   /** Build the entry for the current state of a file, storing its blob. */
-  entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; chmod?: boolean } = {}): IndexEntry {
+  entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; renormalize?: boolean; quiet?: boolean } = {}): IndexEntry {
     const old = ix.get(path) ?? ix.get(path, 2);
     const mode = this.modeFor(st, old);
     const e = makeEntry(path, mode, this.repo.algo.emptyBlob);
-    if (mode === MODE_GITLINK) {
+    if (mode === MODE_GITLINK && !opts.intent) {
       const h = this.gitlinkHead(path);
       if (h === null) throw new GitError("INVALID_ARGUMENT", `'${path}' does not have a commit checked out`);
       e.oid = h;
@@ -299,11 +316,10 @@ export class WorkTree {
     } else {
       const type = st.mode & S_IFMT;
       if (type !== S_IFREG && type !== S_IFLNK) throw new GitError("INVALID_ARGUMENT", `${path}: can only add regular files, symbolic links or git-directories`);
-      e.oid = this.hashFile(path, st, { entry: old, write: opts.write ?? true, check: true });
+      e.oid = this.hashFile(path, st, { entry: opts.renormalize ? null : old, write: opts.write ?? true, check: !opts.renormalize && !opts.quiet });
     }
     fillStat(e, st);
     e.upToDate = true;
-    if (opts.chmod !== undefined && (e.mode & S_IFMT) === S_IFREG) e.mode = opts.chmod ? MODE_EXEC : MODE_FILE;
     return e;
   }
 

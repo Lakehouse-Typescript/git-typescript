@@ -128,6 +128,7 @@ class Walker {
       }
       from = this.seek(dir, from, to);
       if (this.ix.entries[from]?.path === dir) return;
+      if (!this.wantIgnored && this.ignore?.ignored(dir, true)) return;
       from = this.seek(dir + "/", from, to);
       to = this.seek(dir + "0", from, to);
       if (from === to) {
@@ -206,8 +207,8 @@ class Walker {
   private directory(path: BStr, inIgnored: boolean): number {
     const { o, spec } = this;
     if (spec && !this.mayHold(path)) return NOTHING;
+    const whole = !spec || spec.covers(path);
     const shown = path + "/";
-    const whole = !spec || spec.matches(path, true) || spec.matches(shown);
     const ignored = inIgnored || (this.ignore?.ignored(path, true) ?? false);
     if (ignored && !this.wantIgnored) return IGNORED;
     if (!o.enterRepositories && this.isRepository(path)) {

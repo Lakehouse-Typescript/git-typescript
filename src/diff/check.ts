@@ -1,5 +1,6 @@
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import { quotePath } from "../util/quote.js";
+import type { Attributes } from "../worktree/attributes.js";
 import type { DiffColors } from "./colors.js";
 import { sideBytes } from "./content.js";
 import { DriverSet } from "./driver.js";
@@ -11,6 +12,12 @@ import type { DiffPair } from "./types.js";
 import { blankAtEof, checkWs, describeWs } from "./whitespace.js";
 import { diffLines } from "./xdiff.js";
 
+/** What a line looks like that a merge left in a file. */
+export function conflictMarker(attributes: Attributes | null, path: BStr): RegExp {
+  const size = Number(attributes?.get(path, "conflict-marker-size") ?? 7) || 7;
+  return new RegExp(`^(?:<{${size}} |>{${size}} |(?:={${size}}|\\|{${size}})[\\t-\\r ])`);
+}
+
 /** --check: name the new lines with whitespace errors or conflict markers left in them. Returns whether there were any. */
 export function checkPair(p: DiffPair, opts: DiffOptions, cx: ShowContext, c: DiffColors): boolean {
   const { one, two } = p;
@@ -19,8 +26,7 @@ export function checkPair(p: DiffPair, opts: DiffOptions, cx: ShowContext, c: Di
   const drivers = DriverSet.of(repo, cx);
   if (drivers.isBinary(two, repo, cx)) return false;
   const rule = drivers.wsRule(repo, two.path);
-  const size = Number(drivers.attributes?.get(two.path, "conflict-marker-size") ?? 7) || 7;
-  const marker = new RegExp(`^(?:<{${size}} |>{${size}} |(?:={${size}}|\\|{${size}})[\\t-\\r ])`);
+  const marker = conflictMarker(drivers.attributes, two.path);
   const b = splitLines(bin(sideBytes(two, repo, cx)));
   const a = splitLines(bin(sideBytes(one, repo, cx)));
   const name = quotePath(shownPath(two.path, opts), quotesHigh(repo));
