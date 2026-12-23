@@ -166,11 +166,12 @@ export class RefStore {
         throw new GitError(e.code, `${e.message}\nerror: unable to delete old ${from}`, { cause: e });
       }
     }
-    if (from !== to && this.readRaw(to) !== null) this.delete(to, undefined, { noDeref: true });
+    const replaces = this.readRaw(to) !== null;
+    if (replaces && from !== to) this.delete(to, undefined, { noDeref: true });
     try {
       if (log !== null) this.backend.editReflog(to, () => ({ entries: [...log, entry(oid)] }));
       const changes: RefChange[] = [log === null ? { name: to, value: raw, log: entry(oid) } : { name: to, value: raw }];
-      if (this.symref("HEAD") === to) changes.push({ name: "HEAD", log: entry(oid) });
+      if (replaces && this.symref("HEAD") === to) changes.push({ name: "HEAD", log: entry(oid) });
       this.write(changes);
     } catch (e) {
       if (opts.copy) throw e;
