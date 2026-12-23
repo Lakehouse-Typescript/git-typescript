@@ -1,6 +1,6 @@
 import { badVariable, missingValue, type Config, type ConfigEntry } from "../config/config.js";
 import { diffColors } from "./colors.js";
-import { algorithmName, movedMode, parseMovedWs, wsHighlight } from "./options.js";
+import { algorithmName, movedMode, parseMovedWs, submoduleIgnore, wsHighlight } from "./options.js";
 
 /** Bad settings end every diff command, also when the setting would not be used. */
 
@@ -60,7 +60,10 @@ const PORCELAIN: Record<string, Check> = {
   "diff.trustexitcode": truth,
   "diff.wordregex": text,
   "diff.orderfile": text,
-  "diff.ignoresubmodules": text,
+  "diff.ignoresubmodules": (e) => {
+    if (e.value === null) throw missingValue(e);
+    submoduleIgnore(e.value, e.key);
+  },
   "diff.submodule": text,
   "diff.algorithm": known(algorithmName),
 };

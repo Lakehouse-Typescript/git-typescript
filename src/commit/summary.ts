@@ -2,8 +2,9 @@ import { diffTrees } from "../diff/compare.js";
 import { diffcore } from "../diff/diffcore.js";
 import { DiffOptions } from "../diff/options.js";
 import { showDiff } from "../diff/output.js";
+import type { DiffPair } from "../diff/types.js";
 import { committerIsGuess, splitIdent } from "../ident.js";
-import { splitMessage } from "../objects/commit.js";
+import { splitMessage, type CommitData } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { globalSources } from "../setup.js";
@@ -49,7 +50,10 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   const from = c.encoding ?? "UTF-8";
   const shown = (s: BStr): BStr => (sameEncoding(from, to) ? s : (reencode(s, from, to) ?? s));
   const root = c.parents.length === 0 && !o.amended ? " (root-commit)" : "";
-  let out = `[${ref === null ? "detached HEAD" : shortBranch(ref)}${root} ${revisions(repo).abbrev(oid)}] ${shown(splitMessage(c.message).subject)}\n`;
+  // The change is looked at first of all: what is wrong with its settings ends the line early.
+  ctx.out(`[${ref === null ? "detached HEAD" : shortBranch(ref)}${root} `);
+  const change = c.parents.length > 1 ? null : changeOf(repo, c, o.plain === true);
+  let out = `${revisions(repo).abbrev(oid)}] ${shown(splitMessage(c.message).subject)}\n`;
   const author = splitIdent(c.author);
   const committer = splitIdent(c.committer);
   const person = (who: { name: BStr; email: BStr } | null): BStr => (who ? `${who.name} <${who.email}>` : "");
@@ -60,9 +64,13 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
     if (adviceOn(ctx, config, "implicitIdentity")) out += (globalSources(ctx).some((s) => s.scope === "global" && exists(ctx.fs, s.path)) ? GUESSED : GUESSED_NO_CONFIG) + "\n";
   }
   ctx.out(out);
-  if (c.parents.length > 1) return;
+  if (change?.pairs.length) showDiff(change.pairs, change.options, { out: ctx.stdout });
+}
+
+function changeOf(repo: Repository, c: CommitData, plain: boolean): { pairs: DiffPair[]; options: DiffOptions } {
+  const { config } = repo;
   const d = new DiffOptions(repo);
-  if (!o.plain) d.loadUiConfig(config);
+  if (!plain) d.loadUiConfig(config);
   d.detectRename = "rename";
   d.recursive = true;
   d.ignoreSubmodules = config.get("diff.ignoresubmodules") === "all" ? "all" : null;
@@ -70,6 +78,5 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   d.addFormat("summary");
   d.relative = null;
   const parent = c.parents[0];
-  const pairs = diffcore(diffTrees(repo, parent === undefined ? null : repo.node(parent).tree, c.tree, d), d);
-  if (pairs.length) showDiff(pairs, d, { out: ctx.stdout });
+  return { pairs: diffcore(diffTrees(repo, parent === undefined ? null : repo.node(parent).tree, c.tree, d), d), options: d };
 }
