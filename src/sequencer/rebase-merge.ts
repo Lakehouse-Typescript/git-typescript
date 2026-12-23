@@ -1,3 +1,4 @@
+import { authorOf } from "../commit/draft.js";
 import { formatIdent } from "../ident.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { runRerere } from "../merge/rerere.js";
@@ -66,7 +67,7 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
       return reword(r, t);
     }
   }
-  const author = like === null ? formatIdent(repo.ident("author")) : repo.commit(like).author;
+  const author = like === null ? formatIdent(repo.ident("author")) : authorOf(repo, like);
   const message = like !== null ? namedCommit(repo, like).message : title || `Merge branch${heads.length > 1 ? "es" : ""} '${t.arg.replace(/[ \t]+#[ \t]*$/, "")}'`;
   state.writeAuthor(author);
   writeMergeMessage(repo, message);
@@ -135,7 +136,7 @@ function unmerged(r: Rebase, t: TodoItem): StepResult {
 
 async function reword(r: Rebase, t: TodoItem): Promise<StepResult> {
   if (t.flag !== "-C") {
-    const status = await r.nested("merge", { edit: true, amend: true, verify: true }, r.repo.commit(r.head()).author);
+    const status = await r.nested("merge", { edit: true, amend: true, verify: true }, authorOf(r.repo, r.head()));
     if (status !== 0) return unmerged(r, t);
   }
   if (t.oid !== null) r.record(t.oid);

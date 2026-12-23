@@ -1,6 +1,6 @@
 import { autoMaintenance } from "../commit/maintenance.js";
 import { choosePager } from "../cli/pager.js";
-import { messageOf } from "../commit/draft.js";
+import { authorOf, messageOf } from "../commit/draft.js";
 import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, postRewrite, reflogAction } from "../commit/create.js";
 import { launchEditor, EditorError } from "../commit/editor.js";
 import { stripSpace } from "../commit/message.js";
@@ -239,7 +239,7 @@ export class Am {
     const { repo, session } = this;
     const oid = /^From ([0-9a-f]+) /.exec(text)?.[1] ?? "";
     if (oid.length !== repo.algo.hexsz || !repo.odb.has(oid)) throw fatal(`could not parse ${session.shown(session.mail)}`);
-    const who = splitIdent(repo.commit(oid).author);
+    const who = splitIdent(authorOf(repo, oid));
     const author: PatchAuthor = { name: who?.name ?? "", email: who?.email ?? "", date: who?.date ? formatDate(who.date, DATE_NORMAL, repo.ctx.clock) : "" };
     session.write("patch", changesOf(repo, oid));
     const message = messageOf(repo, oid);
@@ -307,7 +307,7 @@ export class Am {
     const parent = repo.head();
     if (parent === null && !o.quiet) ctx.err("applying to an empty history\n");
     const { original } = session;
-    const author = original !== null && !o.ignoreDate ? repo.commit(original).author : repo.ident("author", { ...by, date: o.ignoreDate ? "" : by.date });
+    const author = original !== null && !o.ignoreDate ? authorOf(repo, original) : repo.ident("author", { ...by, date: o.ignoreDate ? "" : by.date });
     const committer = repo.ident("committer", o.committerDateIsAuthorDate ? { date: o.ignoreDate ? "" : by.date } : {});
     const oid = createCommit(repo, { tree, parents: parent === null ? [] : [parent], message, author, committer, sign: o.sign });
     advanceHead(repo, oid, parent, `${reflogAction(repo, "am")}: ${firstLine(message)}`);

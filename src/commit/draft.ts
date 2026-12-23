@@ -40,11 +40,15 @@ export interface Draft {
 }
 
 /** Message of a commit in the encoding that new commits get. */
-export function messageOf(repo: Repository, oid: Oid): BStr {
-  const { message, encoding } = repo.commit(oid);
+export const messageOf = (repo: Repository, oid: Oid): BStr => forNewCommit(repo, oid, repo.commit(oid).message);
+/** Author of a commit in that encoding. */
+export const authorOf = (repo: Repository, oid: Oid): BStr => forNewCommit(repo, oid, repo.commit(oid).author);
+
+/** Text that comes from a commit, for use in another one. */
+export function forNewCommit(repo: Repository, oid: Oid, text: BStr): BStr {
   const to = repo.config.get("i18n.commitencoding") ?? "UTF-8";
-  const from = encoding ?? "UTF-8";
-  return sameEncoding(from, to) ? message : (reencode(message, from, to) ?? message);
+  const from = repo.commit(oid).encoding ?? "UTF-8";
+  return sameEncoding(from, to) ? text : (reencode(text, from, to) ?? text);
 }
 
 const subject = (repo: Repository, oid: Oid): BStr => formatCommit(repo, oid, { kind: "user", text: "%s" }, { encoding: repo.config.get("i18n.commitencoding") ?? "UTF-8" });

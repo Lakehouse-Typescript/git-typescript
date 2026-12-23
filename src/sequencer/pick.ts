@@ -1,3 +1,4 @@
+import { authorOf } from "../commit/draft.js";
 import { cleanupMode, commentPrefix, type Cleanup } from "../commit/message.js";
 import { printCommitSummary } from "../commit/summary.js";
 import { conflictNote, writeMergeMessage } from "../merge/state.js";
@@ -108,7 +109,7 @@ export class Picker {
       return null;
     }
     const made = commitDirectly(repo, {
-      tree: now, parents: head === null ? [] : [head], message: text, ...(kind === "pick" ? { author: repo.commit(oid).author } : {}), old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
+      tree: now, parents: head === null ? [] : [head], message: text, ...(kind === "pick" ? { author: authorOf(repo, oid) } : {}), old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
       ...(o.sign === null ? {} : { sign: o.sign }),
     });
     if (made === null) {

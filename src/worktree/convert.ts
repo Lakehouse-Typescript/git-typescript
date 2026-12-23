@@ -189,6 +189,15 @@ export function encodeText(s: string, encoding: string): Uint8Array | null {
         if (two !== null && [...two].length === 1 && !table.has(two)) table.set(two, [a, b]);
       }
     }
+    // The rarer characters take three bytes.
+    if (/^EUC-?JP$/.test(e)) {
+      for (let a = 0xa1; a < 0xff; a++) {
+        for (let b = 0xa1; b < 0xff; b++) {
+          const c = decodeText(Uint8Array.of(0x8f, a, b), e);
+          if (c !== null && !table.has(c)) table.set(c, [0x8f, a, b]);
+        }
+      }
+    }
     if (decodeText(Uint8Array.of(65), e) === null) table = null;
     reverse.set(e, table);
   }

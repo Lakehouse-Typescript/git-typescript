@@ -1,3 +1,4 @@
+import { authorOf } from "../commit/draft.js";
 import { runGit } from "../cli/nested.js";
 import { createCommit, postRewrite, reflogAction } from "../commit/create.js";
 import { cleanupMode, commentPrefix, type Cleanup } from "../commit/message.js";
@@ -217,10 +218,10 @@ export class Rebase {
     const before = parent === null ? "(empty tree)" : `parent of ${own}`;
     const forward = { base, theirs: tree, labels: { base: before, ours: "HEAD", theirs: own }, commits: { base: parent ?? base, theirs: oid } };
     const backward = { base: tree, theirs: base, labels: { base: own, ours: "HEAD", theirs: before }, commits: { base: oid, theirs: parent ?? base } };
-    const outcome = await site.apply(headTree, t.kind === "revert" ? backward : forward, o);
+    const outcome = await site.apply(headTree, t.kind === "revert" ? backward : forward, { ...o, quiet: true });
     if (outcome === "failed") ctx.error(`could not ${t.kind === "revert" ? "revert" : "apply"} ${c.short}... ${c.subject}`);
     if (outcome === "refused" || outcome === "failed") {
-      this.state.writeAuthor(repo.commit(oid).author);
+      this.state.writeAuthor(authorOf(repo, oid));
       return { stop: 1, again: true };
     }
     if (outcome === "conflict") return this.conflict(t, c, text, melds);
@@ -236,7 +237,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, false);
     }
     if (melds) return this.meld(t, head, now, unchanged && (base === tree || o.keepRedundant));
-    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
+    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(authorOf(repo, oid)), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
     if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
   }
@@ -307,7 +308,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, true);
     }
     if (t.kind === "reword") {
-      const status = await this.nested("reword", { edit: true, amend: true, verify: true }, this.repo.commit(this.head()).author);
+      const status = await this.nested("reword", { edit: true, amend: true, verify: true }, authorOf(this.repo, this.head()));
       if (status !== 0) {
         if (!forwarded) this.state.write("message", this.complete(c.message));
         return this.stopWith(t, c, 1, forwarded);
@@ -321,7 +322,7 @@ export class Rebase {
   private async meld(t: TodoItem, head: Oid, tree: Oid, allowEmpty: boolean): Promise<StepResult> {
     const { repo, chain } = this;
     const more = meldsNext(this.list);
-    const { author } = repo.commit(head);
+    const author = authorOf(repo, head);
     const { parents } = repo.node(head);
     const { single } = chain;
     const emptied = !allowEmpty && tree === (parents[0] === undefined ? repo.algo.emptyTree : repo.node(parents[0]).tree);
@@ -397,8 +398,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
   /** Files about the commit in question. */
   private describe(oid: Oid): void {
     const { repo, state } = this;
-    const c = repo.commit(oid);
-    state.writeAuthor(c.author);
+    state.writeAuthor(authorOf(repo, oid));
     state.write("stopped-sha", `${oid}\n`);
     this.setCurrent(oid);
     const out = new MemoryOutput();
@@ -542,7 +542,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       chain.dropLast(head);
       if (chain.length === 0 || meldsNext(this.list)) return null;
       const edit = chain.edits;
-      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, repo.commit(head).author);
+      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, authorOf(repo, head));
       if (status !== 0) {
         ctx.error("could not commit staged changes.");
         return 1;

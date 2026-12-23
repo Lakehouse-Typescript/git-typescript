@@ -8,6 +8,7 @@ import { bin, type BStr } from "../util/bytes.js";
 import { approxidate, formatTz, parseDate } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { posixRegExp } from "../util/regex.js";
+import { forNewCommit } from "./draft.js";
 
 export interface AuthorOptions {
   /** Take the person and date from this commit. */
@@ -27,7 +28,7 @@ export function chooseAuthor(repo: Repository, o: AuthorOptions): Ident {
   if (o.from) {
     const line = authorLine(repo, o.from.oid);
     if (line === null) throw fatal(`commit '${o.from.shown}' lacks author header`);
-    const who = splitIdent(line);
+    const who = splitIdent(forNewCommit(repo, o.from.oid, line));
     if (!who) throw fatal(`commit '${o.from.shown}' has malformed author line`);
     ({ name, email } = who);
     date = who.date ? `@${who.date.time} ${formatTz(who.date.tz)}` : undefined;

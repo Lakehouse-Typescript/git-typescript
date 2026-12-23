@@ -46,24 +46,25 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   const { ctx, config } = repo;
   const c = repo.commit(oid);
   const ref = repo.headRef();
-  const to = outputEncoding(repo);
-  const from = c.encoding ?? "UTF-8";
-  const shown = (s: BStr): BStr => (sameEncoding(from, to) ? s : (reencode(s, from, to) ?? s));
   const root = c.parents.length === 0 && !o.amended ? " (root-commit)" : "";
   // The change is looked at first of all: what is wrong with its settings ends the line early.
   ctx.out(`[${ref === null ? "detached HEAD" : shortBranch(ref)}${root} `);
   const change = c.parents.length > 1 ? null : changeOf(repo, c, o.plain === true);
-  let out = `${revisions(repo).abbrev(oid)}] ${shown(splitMessage(c.message).subject)}\n`;
+  const { encoding } = c;
+  const message = encoding === null ? c.message : (reencode(c.message, encoding, "UTF-8") ?? c.message);
+  let out = `${revisions(repo).abbrev(oid)}] ${splitMessage(message).subject}\n`;
   const author = splitIdent(c.author);
   const committer = splitIdent(c.committer);
   const person = (who: { name: BStr; email: BStr } | null): BStr => (who ? `${who.name} <${who.email}>` : "");
-  if (person(author) !== person(committer)) out += ` Author: ${shown(person(author))}\n`;
+  if (person(author) !== person(committer)) out += ` Author: ${person(author)}\n`;
   if (o.showDate && author?.date) out += ` Date: ${formatDate(author.date, DATE_NORMAL, ctx.clock)}\n`;
   if (committerIsGuess(ctx, config)) {
-    out += ` Committer: ${shown(person(committer))}\n`;
+    out += ` Committer: ${person(committer)}\n`;
     if (adviceOn(ctx, config, "implicitIdentity")) out += (globalSources(ctx).some((s) => s.scope === "global" && exists(ctx.fs, s.path)) ? GUESSED : GUESSED_NO_CONFIG) + "\n";
   }
-  ctx.out(out);
+  // All in one go: names that are not in UTF-8 keep the subject from being converted.
+  const to = outputEncoding(repo);
+  ctx.out(sameEncoding(to, "UTF-8") ? out : (reencode(out, "UTF-8", to) ?? out));
   if (change?.pairs.length) showDiff(change.pairs, change.options, { out: ctx.stdout });
 }
 
