@@ -26,7 +26,7 @@ export function checkAttr(c: Invocation): number {
     .str("source", "tree-ish", "which tree-ish to check attributes at", (v) => (source = v));
   const words = p.parse(c.args, { keepDashDash: true });
   const { repo } = c;
-  if (!repo.bare) repo.requireWorkTree();
+  if (!repo.bare) repo.enterWorkTree();
 
   const dashes = words.indexOf("--");
   let names: BStr[];

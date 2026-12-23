@@ -61,7 +61,7 @@ export async function filterBranch(c: Invocation): Promise<number> {
 
   const { repo } = c;
   if (!repo.bare) {
-    repo.requireWorkTree();
+    repo.enterWorkTree();
     if (repo.prefix !== "") throw refuse(ctx, "You need to run this command from the toplevel of the working tree.");
     const { files, index } = uncommittedChanges(repo);
     if (files) ctx.err("Cannot rewrite branches: You have unstaged changes.\n");

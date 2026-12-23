@@ -105,7 +105,7 @@ export function diffFiles(c: Invocation): number {
   });
   if (q.items.length) throw usage(ctx, FILES_USAGE);
   d.recursive = true;
-  repo.requireWorkTree();
+  repo.enterWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);
   const how = combines(q) ?? (stage === undefined && d.has("patch") ? { dense: true } : null);
   runDiff(compareFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
@@ -129,7 +129,7 @@ export function diffIndex(c: Invocation): number {
   const { maxCount, since, until } = q.settings;
   if (!one || q.items.length !== 1 || one.exclude || maxCount >= 0 || since !== null || until !== null) throw usage(ctx, INDEX_USAGE);
   d.recursive = true;
-  if (!cached) repo.requireWorkTree();
+  if (!cached) repo.enterWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);
   const tree = mergeBase ? repo.node(baseWithHead(c, one)).tree : repo.peelTo(one.oid, "tree");
   if (tree === null) {

@@ -131,6 +131,7 @@ class Updater {
       for (let i = 0; i < args.length; i++) {
         const a = args[i]!;
         if (plain || a === "-" || a[0] !== "-") {
+          repo.enterWorkTree();
           this.update(pathArgument(repo, a));
           continue;
         }
@@ -342,6 +343,7 @@ class Updater {
   // ---- lists
 
   private fromStdin(): void {
+    this.c.repo.enterWorkTree();
     for (const p of pathList(bin(this.c.ctx.stdin.readAll()), this.nul, "line is badly quoted")) this.update(pathArgument(this.c.repo, p));
   }
 
@@ -412,6 +414,7 @@ class Updater {
   private again(args: readonly BStr[]): void {
     const { repo } = this.c;
     const { ix } = this;
+    repo.enterWorkTree();
     const spec = Pathspec.parse(repo, args, { preferCwd: true });
     const head = repo.head();
     const tree = head === null ? null : repo.peelTo(head, "tree");
@@ -429,6 +432,7 @@ class Updater {
 
   private refreshed = false;
   private refresh(really: boolean): void {
+    this.c.repo.enterWorkTree();
     const { ix, wt } = this;
     this.refreshed = true;
     const r = wt.refresh(ix, { ignoreValid: really });

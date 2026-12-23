@@ -7,7 +7,7 @@ import { removeTree } from "../util/fsutil.js";
 export function testDirectoryTimes(repo: Repository): boolean {
   const { ctx } = repo;
   const { fs, platform } = ctx;
-  const top = repo.requireWorkTree();
+  const top = repo.enterWorkTree();
   let dir: BStr;
   try {
     dir = `${top}/mtime-test-${platform.pid()}`;

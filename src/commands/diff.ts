@@ -246,7 +246,7 @@ class RepositoryDiff {
       else if (o === "-0") stage = 0;
       else if (o !== "-q") throw this.usage(`invalid option: ${o}`);
     }
-    repo.requireWorkTree();
+    repo.enterWorkTree();
     d.nameSides("i", "w");
     const asked = mergeDiff === "combined" || mergeDiff === "dense";
     const combine = asked || (stage === undefined && d.has("patch")) ? combiner(d, cx, mergeDiff !== "combined") : undefined;
@@ -257,7 +257,7 @@ class RepositoryDiff {
     const { repo, d, q } = this;
     const opts = this.special(["--cached", "--staged", "--merge-base"]);
     const cached = opts.has("--cached") || opts.has("--staged");
-    if (!cached) repo.requireWorkTree();
+    if (!cached) repo.enterWorkTree();
     d.nameSides("c", cached ? "i" : "w");
     const { mergeDiff } = q.log;
     const combine = mergeDiff === "combined" || mergeDiff === "dense" ? combiner(d, cx, mergeDiff === "dense") : undefined;

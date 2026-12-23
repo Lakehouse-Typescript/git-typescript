@@ -89,7 +89,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     };
     if (!spec.ownPager && !help) consult();
     page();
-    if (spec.workTree && !help && !completion) repo?.requireWorkTree();
+    if (spec.workTree && !help && !completion) repo?.enterWorkTree();
     ctx.trace.command(name);
     const mod = await spec.load();
     const f = mod[spec.fn] as CommandFn | undefined;

@@ -139,7 +139,7 @@ class Lister {
     if (this.unmerged) this.stage = true;
     if (this.tag || this.stage) this.dedup = false;
     if (this.valid || this.fsmonitor) this.tag = true;
-    if (this.others || this.killed || this.modified || this.deleted) repo.requireWorkTree();
+    if (this.others || this.killed || this.modified || this.deleted) repo.enterWorkTree();
     if (this.recurse) {
       if (this.deleted || this.others || this.unmerged || this.killed || this.modified || this.resolveUndo || this.withTree !== null) throw fatal("ls-files --recurse-submodules unsupported mode");
       if (this.errorUnmatch) throw fatal("ls-files --recurse-submodules does not support --error-unmatch");

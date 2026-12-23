@@ -65,7 +65,7 @@ export async function reset(c: Invocation): Promise<number> {
     else if (how !== null) throw fatal(`Cannot do ${how} reset with paths.`);
   }
   const kind = how ?? "mixed";
-  if (kind !== "soft" && kind !== "mixed") repo.requireWorkTree();
+  if (kind !== "soft" && (kind !== "mixed" || !repo.bare)) repo.enterWorkTree();
   if (kind === "mixed" && repo.bare) throw fatal("mixed reset is not allowed in a bare repository");
   if (noteMissing && kind !== "mixed") throw fatal("the option '-N' requires '--mixed'");
   if ((kind === "soft" || kind === "keep") && (exists(ctx.fs, repo.gitPath("MERGE_HEAD")) || repo.readIndex().unmerged())) throw fatal(`Cannot do a ${kind} reset in the middle of a merge.`);

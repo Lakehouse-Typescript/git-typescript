@@ -91,7 +91,7 @@ function describeBlob(c: Invocation, d: Describer, blob: Oid): BStr {
 /** Whether files differ from HEAD. Trouble with a submodule counts as "broken" when that is allowed. */
 async function workTreeState(c: Invocation, brokenToo: boolean): Promise<"clean" | "dirty" | "broken"> {
   const { ctx, repo } = c;
-  const o = { cwd: repo.requireWorkTree(), stdout: "ignore" } as const;
+  const o = { cwd: repo.enterWorkTree(), stdout: "ignore" } as const;
   await runGit(ctx, ["update-index", "-q", "--refresh"], { ...o, stderr: "ignore" });
   const { status } = await runGit(ctx, ["diff-index", "--quiet", "HEAD", "--"], { ...o, stderr: "inherit" });
   if (status <= 1) return status ? "dirty" : "clean";

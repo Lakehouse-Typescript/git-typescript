@@ -82,7 +82,7 @@ export function readTree(c: Invocation): number {
     if ((update || indexOnly) && !some) throw fatal(`${update ? "-u" : "-i"} is meaningless without -m, --reset, or --prefix`);
     if (update && indexOnly) throw fatal("-u and -i at the same time makes no sense");
     if (merge && trees.length === 0) throw fatal("you must specify at least one tree to merge");
-    if (update) repo.requireWorkTree();
+    if (some && !indexOnly) repo.enterWorkTree();
     let under = prefix as BStr | null;
     if (under !== null) {
       if (under.startsWith("/")) throw fatal("Invalid prefix, prefix cannot start with '/'");

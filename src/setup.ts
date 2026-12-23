@@ -80,11 +80,27 @@ function real(ctx: Context, p: BStr): BStr {
   }
 }
 
+/** Links on the way are followed, the last part need not exist. */
+export function realPlace(ctx: Context, dir: BStr): BStr {
+  const { fs } = ctx;
+  try {
+    const up = fs.realpath(dirname(dir));
+    if (!isDirectory(fs, up)) throw fatal(`Invalid path '${dir}': Not a directory`, "FATAL");
+    return `${up === "/" ? "" : up}/${basename(dir)}`;
+  } catch (e) {
+    if (e instanceof GitError) throw e;
+    let gap = dirname(dir);
+    while (!fs.stat(dirname(gap))) gap = dirname(gap);
+    throw fatal(`Invalid path '${gap}': ${strerror(e)}`, "FATAL");
+  }
+}
+
 /** Only the last part of the path to a work tree may be missing. */
-function requireParents(ctx: Context, dir: BStr): void {
-  if (isDirectory(ctx.fs, dir)) return;
-  while (dir !== "/" && !isDirectory(ctx.fs, dirname(dir))) dir = dirname(dir);
-  throw fatal(`Invalid path '${dir}': No such file or directory`, "NOT_FOUND");
+function requireParents(ctx: Context, place: BStr, itself: boolean): void {
+  if (itself ? ctx.fs.stat(place) : isDirectory(ctx.fs, dirname(place))) return;
+  let gap = place;
+  while (gap !== "/" && !ctx.fs.stat(dirname(gap))) gap = dirname(gap);
+  throw fatal(`Invalid path '${gap}': ${isDirectory(ctx.fs, dirname(gap)) && !ctx.fs.stat(gap) ? "No such file or" : "Not a"} directory`, "NOT_FOUND");
 }
 
 function shownIn(ctx: Context, p: BStr): BStr {
@@ -124,7 +140,7 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
   if (envTree !== undefined) {
     workTree = ctx.abs(envTree);
-    requireParents(ctx, envTree.endsWith("/") ? workTree : dirname(workTree));
+    requireParents(ctx, workTree, envTree.endsWith("/"));
     workTree = real(ctx, workTree);
   } else if (muddled) {
     ctx.warning("core.bare and core.worktree do not make sense");

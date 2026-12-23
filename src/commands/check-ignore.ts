@@ -29,7 +29,7 @@ export function checkIgnore(c: Invocation): number {
     .bool("no-index", "ignore index when checking", (v) => (useIndex = !v))
     .parse(c.args);
   const { repo } = c;
-  repo.requireWorkTree();
+  repo.enterWorkTree();
   if (stdin && paths.length) throw fatal("cannot specify pathnames with --stdin");
   if (!stdin && nul) throw fatal("-z only makes sense with --stdin");
   if (!stdin && !paths.length) throw fatal("no path specified");

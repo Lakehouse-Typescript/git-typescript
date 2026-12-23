@@ -19,7 +19,7 @@ import { absentLayout, globalSources, loadSources, setup, type Layout, type Setu
 import { adviceOn } from "./util/advice.js";
 import { toHex, trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
-import { readText } from "./util/fsutil.js";
+import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { hookExists } from "./hook-list.js";
 import { runHook, type HookOptions } from "./hooks.js";
@@ -48,6 +48,8 @@ to convert the grafts into replace refs.
 
 Turn this message off by running
 "git config set advice.graftFileDeprecated false"`;
+
+const noWorkTree = (): GitError => fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
 
 export class Repository {
   readonly gitDir: BStr;
@@ -126,8 +128,15 @@ export class Repository {
   abs(path: BStr): BStr {
     return `${this.requireWorkTree()}/${path}`;
   }
+  /** Ends commands that need files, when the work tree does not exist. */
+  enterWorkTree(): BStr {
+    const top = this.requireWorkTree();
+    if (!isDirectory(this.ctx.fs, top)) throw noWorkTree();
+    return top;
+  }
   requireWorkTree(): BStr {
-    if (this.workTree === null) throw fatal(this.layout.muddled ? "unable to set up work tree using invalid config" : "this operation must be run in a work tree", "INVALID_ARGUMENT");
+    if (this.layout.muddled) throw fatal("unable to set up work tree using invalid config", "INVALID_ARGUMENT");
+    if (this.workTree === null) throw noWorkTree();
     return this.workTree;
   }
   /** Work-tree path for something the user typed in ctx.cwd; throws when it lies outside. */

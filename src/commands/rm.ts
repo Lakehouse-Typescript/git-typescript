@@ -3,7 +3,7 @@ import { Options } from "../cli/options.js";
 import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { MODE_TREE } from "../objects/tree.js";
 import { isDir, isGitlink, type Stat } from "../platform/types.js";
-import type { Repository } from "../repository.js";
+import { Repository } from "../repository.js";
 import { absorbGitDir } from "../submodule/absorb.js";
 import { gitmodulesClean, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { submoduleDirt } from "../submodule/dirty.js";
@@ -32,7 +32,9 @@ export async function rm(c: Invocation): Promise<number> {
     .bool("ignore-unmatch", "exit with a zero status even if nothing matched", (v) => (o.unmatched = v))
     .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v));
   const paths = from.declare(opts) && from.args(ctx, opts.parse(c.args));
-  const { repo } = c;
+  // The index alone can be changed in a bare repository too, where the directory we are in stands in for the work tree.
+  const repo = o.cached && c.repo.workTree === null ? new Repository(ctx, { ...c.repo.layout, workTree: ctx.cwd, prefix: "" }) : c.repo;
+  if (!o.cached) repo.enterWorkTree();
   if (!paths.length && repo.prefix === "") throw fatal("No pathspec was given. Which files should I remove?");
   using lock = repo.lockIndex();
   const ix = repo.readIndex();

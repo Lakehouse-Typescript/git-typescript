@@ -69,7 +69,7 @@ export function checkoutIndex(c: Invocation): number {
   };
   const writeTemp = (stem: BStr, data: Uint8Array): BStr => {
     const { fs } = ctx;
-    const root = repo.requireWorkTree();
+    const root = repo.enterWorkTree();
     for (;;) {
       const name = stem + randomLetters(ctx.platform.randomBytes(6));
       if (fs.lstat(`${root}/${name}`)) continue;
