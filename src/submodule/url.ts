@@ -1,3 +1,4 @@
+import { normalizeUrl } from "../config/urlmatch.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
@@ -61,11 +62,9 @@ export function checkSubmoduleUrl(url: BStr): boolean {
     }
     return !(ups > 0 && (rest[0] === ":" || rest[0] === "/"));
   }
-  const m = /^(?:https?::|ftps?::)?((?:https?|ftps?):.*)$/s.exec(url);
-  if (!m && !/^(https?|ftps?)::/.test(url)) return true;
-  const target = m ? m[1]! : url.replace(/^\w+::/, "");
-  const parts = /^\w+:\/\/([^/?#]*)/.exec(target);
-  if (!parts || decode(target).includes("\n")) return false;
-  const host = /^(?:[^@]*@)?(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(parts[1]!);
-  return host !== null && host[1] !== "" && /^[A-Za-z0-9.\-_[\]:%]*$/.test(host[1]!);
+  if (url.startsWith("git://")) return !decode(url).includes("\n");
+  const web = /^(?:https?|ftps?):(:|\/\/)/.exec(url);
+  if (!web) return true;
+  const n = normalizeUrl(web[1] === ":" ? url.slice(web[0].length) : url);
+  return !("error" in n) && !decode(n.url).includes("\n");
 }

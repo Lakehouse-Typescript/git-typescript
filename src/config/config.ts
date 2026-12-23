@@ -35,9 +35,8 @@ export class ConfigSyntaxError extends Error {
   }
 }
 
-/** Parse the text of a config file. */
-export function parseConfig(src: BStr): RawEntry[] {
-  const out: RawEntry[] = [];
+/** Parse the text of a config file. `out` keeps what was read before a syntax error. */
+export function parseConfig(src: BStr, out: RawEntry[] = []): RawEntry[] {
   let i = 0;
   let line = 1;
   const n = src.length;
