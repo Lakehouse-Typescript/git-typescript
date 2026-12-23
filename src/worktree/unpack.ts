@@ -64,7 +64,7 @@ export interface UnpackOptions {
  * "merge" only comes with trivialOnly.
  */
 export interface UnpackFailure {
-  kind: "modified" | "overwrite" | "directory" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "merge";
+  kind: "modified" | "overwrite" | "directory" | "current" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "merge";
   paths: BStr[];
   /** For "bind": what the tree has, when that is not the same path. */
   entry?: BStr;
@@ -127,6 +127,7 @@ class Unpacker {
     this.reportLeft();
     ix.setRows(this.out, this.out.some(isFolded));
     ix.cacheTree = good || root.children.size ? root : null;
+    if (!good) ix.recallTrees();
     ix.changed = true;
     if (!o.merge && o.prefix === undefined) ix.untracked = null;
     if (o.update && this.wt && !this.updateFiles(this.wt)) return { ok: false, failures: [] };
@@ -155,13 +156,13 @@ class Unpacker {
       const both = first!.kind === "submodule" && second?.path === first!.path;
       return (both ? [first!, second!] : [first!]).map((f) => ({ kind: f.kind, paths: [f.path], entry: f.entry }));
     }
-    const by = new Map<FailureKind, BStr[]>();
+    const by = new Map<FailureKind, Set<BStr>>();
     for (const f of failures) {
       const l = by.get(f.kind);
-      if (l) l.push(f.path);
-      else by.set(f.kind, [f.path]);
+      if (l) l.add(f.path);
+      else by.set(f.kind, new Set([f.path]));
     }
-    return [...by].map(([kind, paths]) => ({ kind, paths }));
+    return [...by].map(([kind, paths]) => ({ kind, paths: [...paths] }));
   }
 
   /** Read a tree under a directory, next to everything the index has already. */
@@ -179,7 +180,8 @@ class Unpacker {
       }
     };
     if (tree !== null) visit(prefix, tree);
-    for (const e of this.rows) if (!this.consumed.has(e.path)) this.out.push(e);
+    // Looking for things in the way may have unfolded a directory.
+    for (const e of ix.rows) if (!this.consumed.has(e.path)) this.out.push(e);
     this.out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
   }
 
@@ -520,6 +522,10 @@ class Unpacker {
       if (isLink(want.mode) && this.wt?.recurse && this.wt.isRealDir(path) && this.wt.nested(path) !== null) {
         if (!this.canMove(path, want.oid, null) || !this.canMove(path, null, want.oid)) return;
       } else if (this.sparse === null && !this.vacant(path, "untracked-overwritten", isLink(want.mode))) return;
+      if (!isLink(want.mode) && !this.blind && this.o.update && this.wt!.abs(path) === this.repo.ctx.startDir) {
+        this.fail("current", path);
+        return;
+      }
     }
     // In a sparse checkout a new file starts out absent; applySparse brings it in.
     this.push(path, want, null, this.sparse === null);
@@ -770,7 +776,7 @@ export function followSparse(repo: Repository, ix: Index, wt: WorkTree, patterns
   return new Unpacker(repo, ix, wt, { trees: [], update: true, patterns, command: "sparse-checkout", progress }).retrace();
 }
 
-const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
+const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "current", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
 
 /** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
 export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null, superPrefix: BStr = ""): void {
@@ -800,6 +806,9 @@ export function reportFailures(repo: Repository, failures: readonly UnpackFailur
       case "directory":
         ctx.error(`Updating the following directories would lose untracked files in them:\n${paths}`);
         break;
+      case "current":
+        ctx.error(`Refusing to remove the current working directory:\n${paths}`);
+        break;
       case "untracked-overwritten":
       case "untracked-removed":
         ctx.error(`The following untracked working tree files would be ${f.kind.slice(10)} by ${command}:\n${paths}${tail("move or remove")}`);
@@ -817,6 +826,7 @@ const PLAIN: Partial<Record<FailureKind, string>> = {
   overwrite: "Entry '%s' would be overwritten by merge. Cannot merge.",
   modified: "Entry '%s' not uptodate. Cannot merge.",
   directory: "Updating '%s' would lose untracked files in it",
+  current: "Refusing to remove '%s' since it is the current working directory.",
   "untracked-overwritten": "Untracked working tree file '%s' would be overwritten by merge.",
   "untracked-removed": "Untracked working tree file '%s' would be removed by merge.",
   submodule: "Submodule '%s' cannot checkout new HEAD.",

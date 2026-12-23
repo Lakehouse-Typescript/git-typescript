@@ -537,12 +537,11 @@ export class WorkTree {
     return true;
   }
   removeEmptyParents(path: BStr): void {
-    const { fs, cwd } = this.repo.ctx;
+    const { fs, startDir } = this.repo.ctx;
     let d = dirname(path);
     while (d !== "." && d !== "") {
       const abs = this.abs(d);
-      // Never pull the ground from under the user's shell.
-      if (cwd === abs) return;
+      if (abs === startDir) return;
       try {
         fs.rmdir(abs);
       } catch {

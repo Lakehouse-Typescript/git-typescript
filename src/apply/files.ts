@@ -81,6 +81,6 @@ export class PatchFiles {
         return;
       }
     }
-    if (emptied) removeEmptyParents(fs, abs, this.root);
+    if (emptied) removeEmptyParents(fs, abs, this.root, this.ctx.startDir);
   }
 }

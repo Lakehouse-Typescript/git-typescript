@@ -65,11 +65,11 @@ export async function rm(c: Invocation): Promise<number> {
   spec.items.forEach((it, i) => {
     if (used.has(i) && !it.exclude) {
       if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original || "."}' recursively without -r`);
-    } else if (unmatched.has(it)) {
+    } else if (unmatched.has(it) && !o.unmatched) {
       const here = new Set<number>();
       for (const e of outside) spec.selects(e, here);
       if (here.has(i)) beyond.push(it.original);
-      else if (!o.unmatched) throw fatal(`pathspec '${it.original}' did not match any files`);
+      else throw fatal(`pathspec '${it.original}' did not match any files`);
     }
   });
   reportSparse(repo, beyond);
@@ -90,24 +90,27 @@ export async function rm(c: Invocation): Promise<number> {
     if (!o.dryRun) ix.remove(e.path);
   }
   if (o.dryRun) return 0;
-  if (!o.cached) removeFiles(repo, ix, wt, list);
-  if (ix.changed) ix.writeTo(lock);
+  if (!o.cached) removeFiles(repo, ix, wt, list, o.force);
+  if (ix.changed) ix.writeTo(lock, { failure: "Unable to write new index file" });
   return beyond.length ? 1 : 0;
 }
 
 /** Whether a path is only selected for lying below the named directory. */
 const recursive = (match: BStr, path: BStr): boolean => match === "" || (path.length > match.length && path.startsWith(match.endsWith("/") ? match : match + "/"));
 
-function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexEntry[]): void {
-  const { fs } = repo.ctx;
+function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexEntry[], force: boolean): void {
+  const { fs, startDir } = repo.ctx;
   let done = false;
   let modules = false;
   for (const e of list) {
     if (isFolded(e)) continue;
     if (isGitlink(e.mode)) {
       const st = wt.lstat(e.path);
+      const abs = wt.abs(e.path);
+      const occupied = !force && `${startDir}/`.startsWith(`${abs}/`);
       if (st && !isDir(st.mode)) throw fatal(`could not remove '${e.path}'`);
-      if (st) removeTree(fs, wt.abs(e.path));
+      if (st) removeTree(fs, abs, occupied ? startDir : undefined);
+      if (st && occupied) throw fatal(`could not remove '${e.path}'`);
       done = true;
       if (removeFromGitmodules(repo, e.path)) modules = true;
       continue;

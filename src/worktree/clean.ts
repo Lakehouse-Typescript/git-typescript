@@ -139,8 +139,8 @@ export class Cleaner {
       if (e.kind === "dir" ? this.directory(below, top, shownTop) : this.file(below, name)) gone.push(name);
       else whole = false;
     }
-    if (whole && dir === this.here && dir !== "") {
-      if (!o.quiet) repo.ctx.out(`${o.dryRun ? "Would refuse" : "Refusing"} to remove current working directory\n`);
+    if (whole && dir !== "" && (dir === this.here || repo.abs(dir) === repo.ctx.startDir)) {
+      repo.ctx.out(`${o.dryRun ? "Would refuse" : "Refusing"} to remove current working directory\n`);
       whole = false;
     } else if (whole) whole = this.attempt(shown, () => fs.rmdir(repo.abs(dir)));
     if (!whole) for (const name of gone) this.say("Removing", "Would remove", name);

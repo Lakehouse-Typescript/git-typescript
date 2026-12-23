@@ -89,8 +89,8 @@ export function removeFile(fs: FileSystem, path: BStr): boolean {
   }
 }
 
-/** rm -rf; a missing path is fine, and so are files that somebody else removes meanwhile. */
-export function removeTree(fs: FileSystem, path: BStr): void {
+/** rm -rf; a missing path is fine, and so are files that somebody else removes meanwhile. The directory `here` stays, empty. */
+export function removeTree(fs: FileSystem, path: BStr, here?: BStr): void {
   const s = fs.lstat(path);
   if (!s) return;
   if (!isDir(s.mode)) {
@@ -98,16 +98,16 @@ export function removeTree(fs: FileSystem, path: BStr): void {
     return;
   }
   for (const e of fs.readdir(path)) {
-    if (e.kind === "dir") removeTree(fs, path + "/" + e.name);
+    if (e.kind === "dir") removeTree(fs, path + "/" + e.name, here);
     else removeFile(fs, path + "/" + e.name);
   }
-  fs.rmdir(path);
+  if (!here || !`${here}/`.startsWith(`${path}/`)) fs.rmdir(path);
 }
 
-/** Remove now-empty parents of `path`, stopping at `stop` (which is kept). */
-export function removeEmptyParents(fs: FileSystem, path: BStr, stop: BStr): void {
+/** Remove now-empty parents of `path`, stopping at `stop` (which is kept) or `here`. */
+export function removeEmptyParents(fs: FileSystem, path: BStr, stop: BStr, here?: BStr): void {
   let d = dirname(path);
-  while (d.length > stop.length && d.startsWith(stop)) {
+  while (d.length > stop.length && d.startsWith(stop) && d !== here) {
     try {
       fs.rmdir(d);
     } catch {

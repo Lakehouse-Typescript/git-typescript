@@ -46,6 +46,8 @@ export class Context implements ConfigEnvironment {
   readonly fs: FileSystem;
   env: Env;
   cwd: BStr;
+  /** Where the user is. Unlike `cwd` it does not follow -C, and it should not be taken away. */
+  readonly startDir: BStr;
   stdin: Input;
   stdout: Output;
   stderr: Output;
@@ -62,7 +64,7 @@ export class Context implements ConfigEnvironment {
     this.platform = init.platform;
     this.fs = init.platform.fs;
     this.env = { ...(init.env ?? {}) };
-    this.cwd = init.cwd;
+    this.cwd = this.startDir = init.cwd;
     this.stdin = init.stdin ?? Input.fromBytes(new Uint8Array(0));
     this.stdout = init.stdout ?? new MemoryOutput();
     this.stderr = init.stderr ?? new MemoryOutput();
