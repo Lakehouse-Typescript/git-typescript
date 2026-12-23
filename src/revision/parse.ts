@@ -629,7 +629,7 @@ export class Revisions {
     const shown = name === "" ? shortRef(ref) : name;
     if (nth !== null) {
       if (nth === 0 && !log.length) return tip;
-      if (!log.length) throw fatal(`log for '${shown}' is empty`, "REF_NOT_FOUND");
+      if (!log.length) throw fatal(`log for ${ref} is empty`, "REF_NOT_FOUND");
       const e = log[log.length - 1 - nth];
       if (e) {
         return e.new;
@@ -637,7 +637,7 @@ export class Revisions {
       if (nth === log.length && !/^0+$/.test(log[0]!.old)) return log[0]!.old;
       throw fatal(`log for '${shown}' only has ${log.length} entries`, "REF_NOT_FOUND");
     }
-    if (!log.length) throw fatal(`log for '${shown}' is empty`, "REF_NOT_FOUND");
+    if (!log.length) throw fatal(`log for ${ref} is empty`, "REF_NOT_FOUND");
     for (let i = log.length - 1; i >= 0; i--) {
       const e: ReflogEntry = log[i]!;
       if (e.time <= when) return e.new;
