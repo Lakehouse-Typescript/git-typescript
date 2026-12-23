@@ -284,6 +284,16 @@ export class Pathspec {
     return (common ?? "").replace(/\/$/, "");
   }
 
+  /** An item as it looks from the top of the work tree: ":(top,prefix:0)a". */
+  static fromTop(it: PathspecItem): BStr {
+    const long = it.original.startsWith(":(");
+    const given = long ? splitMagic(it.original.slice(2, matchingParen(it.original))) : [];
+    const short = /^:([/!^]*)/.exec(it.original)?.[1] ?? "";
+    if (!long) for (const c of short) given.push(c === "/" ? "top" : "exclude");
+    const magic = [...given.filter((m) => m !== "" && !m.startsWith("prefix:")), `prefix:${it.prefixLen}`];
+    return `:(${magic.join(",")})${it.match}`;
+  }
+
   /** Items that matched nothing, as `git add` and `ls-files --error-unmatch` report them. */
   unused(used: Set<number>): PathspecItem[] {
     const none = !this.items.some((it, i) => !it.exclude && used.has(i));
