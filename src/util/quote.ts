@@ -78,7 +78,7 @@ export function shDequoteList(s: BStr): BStr[] | null {
   const out: BStr[] = [];
   let i = 0;
   while (i < s.length) {
-    while (i < s.length && /\s/.test(s[i]!)) i++;
+    while (i < s.length && /[ \t\n\r]/.test(s[i]!)) i++;
     if (i >= s.length) break;
     let word = "";
     if (s[i] !== "'") return null;
@@ -94,7 +94,7 @@ export function shDequoteList(s: BStr): BStr[] | null {
       }
       break;
     }
-    if (i < s.length && !/\s/.test(s[i]!)) return null;
+    if (i < s.length && !/[ \t\n\r]/.test(s[i]!)) return null;
     out.push(word);
   }
   return out;
@@ -108,7 +108,7 @@ export function splitCommand(s: BStr): BStr[] | null {
   let quote = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
-    if (!quote && /\s/.test(c)) {
+    if (!quote && /[ \t\n\r]/.test(c)) {
       if (inWord) out.push(cur);
       cur = "";
       inWord = false;

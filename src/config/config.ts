@@ -50,7 +50,7 @@ export function parseConfig(src: BStr): RawEntry[] {
     if (c === "\n") {
       line++;
       i++;
-    } else if (/\s/.test(c)) {
+    } else if (/[ \t\n\r]/.test(c)) {
       i++;
     } else if (c === "#" || c === ";") {
       while (i < n && src[i] !== "\n") i++;
@@ -118,7 +118,7 @@ export function parseConfig(src: BStr): RawEntry[] {
           while (i < n && src[i] !== "\n") i++;
           continue;
         }
-        if (!quoted && /\s/.test(d)) {
+        if (!quoted && /[ \t\n\r]/.test(d)) {
           if (started) {
             value += d;
             trim++;
@@ -507,15 +507,15 @@ export function parseConfigParameters(s: BStr): [BStr, BStr | null][] {
     }
   };
   while (i < s.length) {
-    while (/\s/.test(s[i] ?? "")) i++;
+    while (/[ \t\n\r]/.test(s[i] ?? "")) i++;
     if (i >= s.length) break;
     const k = word();
     if (s[i] === "=") {
       i++;
-      if (i >= s.length || /\s/.test(s[i]!)) out.push([k, null]);
+      if (i >= s.length || /[ \t\n\r]/.test(s[i]!)) out.push([k, null]);
       else out.push([k, word()]);
     } else {
-      if (i < s.length && !/\s/.test(s[i]!)) throw bad();
+      if (i < s.length && !/[ \t\n\r]/.test(s[i]!)) throw bad();
       const eq = k.indexOf("=");
       out.push(eq < 0 ? [k, null] : [k.slice(0, eq), k.slice(eq + 1)]);
     }

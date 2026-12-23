@@ -11,7 +11,7 @@ import { openReftable } from "./refs/reftable.js";
 import type { RefBackend } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
 import { globalSources, setup, type Layout, type SetupOptions } from "./setup.js";
-import type { BStr } from "./util/bytes.js";
+import { trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
 import { isAbs, isInside, join, normalizeAbs, relative } from "./util/paths.js";
@@ -181,7 +181,7 @@ export class Repository {
     if (this.layout.refFormat === "files") {
       const t = readText(this.ctx.fs, this.gitDir + "/HEAD");
       const m = t && /^ref:\s*refs\/heads\/([^\n]*)/.exec(t);
-      return m ? m[1]!.trimEnd() : null;
+      return m ? trimEndBytes(m[1]!) : null;
     }
     const s = this.refs.symref("HEAD");
     return s?.startsWith("refs/heads/") ? s.slice(11) : null;

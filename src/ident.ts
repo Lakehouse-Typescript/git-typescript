@@ -1,6 +1,6 @@
 import type { Config } from "./config/config.js";
 import type { Context } from "./context.js";
-import { fromText, type BStr } from "./util/bytes.js";
+import { fromText, trimBytes, type BStr } from "./util/bytes.js";
 import { approxidate, formatTz, parseDate, parseTz, type GitDate } from "./util/date.js";
 import { fatal } from "./util/errors.js";
 
@@ -29,8 +29,8 @@ export function splitIdent(line: BStr): SplitIdent | null {
   if (lt < 0) return null;
   const gt = line.indexOf(">", lt + 1);
   if (gt < 0) return null;
-  const name = line.slice(0, lt).trim();
-  const email = line.slice(lt + 1, gt).trim();
+  const name = trimBytes(line.slice(0, lt));
+  const email = trimBytes(line.slice(lt + 1, gt));
   // Garbage after the address is skipped by looking from the last ">".
   const tail = line.slice(line.lastIndexOf(">") + 1);
   const m = /^\s*(\d+)\s+([+-]\d+)/.exec(tail);

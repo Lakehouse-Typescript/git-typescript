@@ -2,7 +2,7 @@ import type { ConfigEntry } from "./config/config.js";
 import { Config, ConfigSyntaxError, parseBool, parseConfig } from "./config/config.js";
 import type { Context } from "./context.js";
 import { hashAlgo, SHA1, type HashAlgo } from "./objects/hash.js";
-import type { BStr } from "./util/bytes.js";
+import { trimBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";
@@ -44,7 +44,7 @@ export function isGitDir(ctx: Context, dir: BStr): boolean {
   if (c) common = ctx.abs(c);
   else {
     const t = readText(fs, dir + "/commondir");
-    if (t !== null) common = normalizeAbs(isAbs(t.trim()) ? t.trim() : `${dir}/${t.trim()}`);
+    if (t !== null) common = normalizeAbs(join(dir, trimBytes(t)));
   }
   const objects = env["GIT_OBJECT_DIRECTORY"];
   if (objects ? !fs.access(ctx.abs(objects), 1) : !fs.access(common + "/objects", 1)) return false;

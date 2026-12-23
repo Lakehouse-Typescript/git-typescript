@@ -1,4 +1,4 @@
-import { bin, unbin, type BStr } from "../util/bytes.js";
+import { bin, trimBytes, trimEndBytes, unbin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 import { isObjectType } from "./hash.js";
@@ -137,16 +137,16 @@ export function splitMessage(message: BStr): { subject: BStr; body: BStr } {
     const n = message.indexOf("\n", i);
     return n < 0 ? message.length : n;
   };
-  while (at < message.length && message.slice(at, lineEnd(at)).trim() === "") at = lineEnd(at) + 1;
+  while (at < message.length && trimBytes(message.slice(at, lineEnd(at))) === "") at = lineEnd(at) + 1;
   const parts: BStr[] = [];
   while (at < message.length) {
     const e = lineEnd(at);
     const l = message.slice(at, e);
-    if (l.trim() === "") break;
-    parts.push(l.trimEnd());
+    if (trimBytes(l) === "") break;
+    parts.push(trimEndBytes(l));
     at = e + 1;
   }
-  while (at < message.length && message.slice(at, lineEnd(at)).trim() === "") at = lineEnd(at) + 1;
+  while (at < message.length && trimBytes(message.slice(at, lineEnd(at))) === "") at = lineEnd(at) + 1;
   return { subject: parts.join(" "), body: message.slice(Math.min(at, message.length)) };
 }
 

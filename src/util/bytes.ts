@@ -246,6 +246,25 @@ export function lines(s: BStr): BStr[] {
   return out;
 }
 
+/** Like trim(), but only for the whitespace git knows: trim() would also eat the byte 0xA0 inside UTF-8 text. */
+export function trimBytes(s: BStr): BStr {
+  return trimEndBytes(trimStartBytes(s));
+}
+export function trimStartBytes(s: BStr): BStr {
+  let i = 0;
+  while (i < s.length && isSpaceCode(s.charCodeAt(i))) i++;
+  return i ? s.slice(i) : s;
+}
+export function trimEndBytes(s: BStr): BStr {
+  let n = s.length;
+  while (n > 0 && isSpaceCode(s.charCodeAt(n - 1))) n--;
+  return n < s.length ? s.slice(0, n) : s;
+}
+/** Space, tab, newline or carriage return. */
+export function isSpaceCode(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13;
+}
+
 /** Index of the first item for which `less` is false, over sorted data. */
 export function lowerBound(n: number, less: (i: number) => boolean): number {
   let lo = 0;

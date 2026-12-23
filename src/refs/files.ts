@@ -1,14 +1,13 @@
 import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
-import { cmp, type BStr } from "../util/bytes.js";
+import { bin, cmp, trimEndBytes, type BStr } from "../util/bytes.js";
 import { formatTz, parseTz } from "../util/date.js";
 import { GitError, isErrno, isMissing } from "../util/errors.js";
 import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
 import { LockFile, lockMessage } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { bin } from "../util/bytes.js";
 import type { PackRefsOptions, Prepared, RawRef, RefBackend, RefChange, RefRecord, ReflogEntry } from "./backend.js";
 import { isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
@@ -57,7 +56,7 @@ export function parseReflogLine(line: BStr, hexsz: number): ReflogEntry | null {
 
 /** Collapse whitespace so that a message fits on one reflog line. */
 export function cleanReflogMessage(msg: BStr): BStr {
-  return msg.replace(/[ \t\n\v\f\r]+/g, " ").trimEnd();
+  return trimEndBytes(msg.replace(/[ \t\n\v\f\r]+/g, " "));
 }
 
 export function formatReflogLine(e: ReflogEntry): BStr {
@@ -146,7 +145,7 @@ export class FilesBackend implements RefBackend {
   private parse(name: BStr, text: BStr): RawRef {
     if (text.startsWith("ref:")) return { symref: text.slice(4).replace(/^[ \t\n\r]+/, "").replace(/[ \t\n\r]+$/, "") };
     const { hexsz } = this.o.algo;
-    if (/^[0-9a-f]+$/i.test(text.slice(0, hexsz)) && text.length >= hexsz && (text.length === hexsz || /\s/.test(text[hexsz]!))) {
+    if (/^[0-9a-f]+$/i.test(text.slice(0, hexsz)) && text.length >= hexsz && (text.length === hexsz || /[ \t\n\r]/.test(text[hexsz]!))) {
       return { oid: text.slice(0, hexsz).toLowerCase() };
     }
     throw new GitError("REF_INVALID", `reference broken: ${name}`);
