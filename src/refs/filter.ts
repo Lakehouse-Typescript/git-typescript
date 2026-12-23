@@ -129,13 +129,15 @@ export function byReach(repo: Repository, items: RefItem[], f: RefFilter): RefIt
 
 /** A test for "has one of `targets` in its history" that remembers what it has seen. */
 function descendants(repo: Repository, targets: readonly Oid[]): (oid: Oid) => boolean {
-  const known = new Map<Oid, boolean>(targets.map((t) => [t, true]));
+  // null while the answer is being worked out.
+  const known = new Map<Oid, boolean | null>(targets.map((t) => [t, true]));
   let lowest = Infinity;
   for (const t of targets) lowest = Math.min(lowest, repo.node(t).generation || 0);
   return (start) => {
     const stack: { node: CommitNode; next: number }[] = [];
     const enter = (oid: Oid): boolean | undefined => {
       const k = known.get(oid);
+      if (k === null) throw fatal("commit ancestry contains a cycle", "OBJECT_CORRUPT");
       if (k !== undefined) return k;
       const node = repo.tryNode(oid);
       if (!node) {
@@ -148,6 +150,7 @@ function descendants(repo: Repository, targets: readonly Oid[]): (oid: Oid) => b
         return false;
       }
       stack.push({ node, next: 0 });
+      known.set(oid, null);
       return undefined;
     };
     let result = enter(start);
@@ -202,7 +205,6 @@ interface SortKey {
 /** An order given by --sort options; the last one matters most. */
 export class RefSort {
   private readonly keys: SortKey[];
-  private readonly suffixes: readonly BStr[];
 
   constructor(
     private readonly scope: AtomScope,
@@ -214,10 +216,10 @@ export class RefSort {
       return { atom: scope.atom(m[3]!), reverse: m[1] !== "", version: m[2] !== undefined };
     });
     this.keys.reverse();
-    this.suffixes = this.keys.some((k) => k.version) ? versionSuffixes(scope) : [];
   }
 
   sort(items: readonly RefItem[]): RefItem[] {
+    const suffixes = items.length > 1 && this.keys.some((k) => k.version) ? versionSuffixes(this.scope) : [];
     const fold = (s: BStr): BStr => (this.ignoreCase ? s.replace(/[A-Z]+/g, (u) => u.toLowerCase()) : s);
     const rows = items.map((x) => ({
       x,
@@ -227,7 +229,7 @@ export class RefSort {
       for (let i = 0; i < this.keys.length; i++) {
         const k = this.keys[i]!;
         const [u, v] = [a.keys[i]!, b.keys[i]!];
-        const c = typeof u === "number" || typeof v === "number" ? Number(u) - Number(v) : k.version ? versionCompare(u, v, this.suffixes) : cmp(u, v);
+        const c = typeof u === "number" || typeof v === "number" ? Number(u) - Number(v) : k.version ? versionCompare(u, v, suffixes) : cmp(u, v);
         if (c) return k.reverse ? -c : c;
       }
       return cmp(fold(a.x.name), fold(b.x.name)) || cmp(a.x.name, b.x.name);
@@ -238,8 +240,14 @@ export class RefSort {
 
 function versionSuffixes(scope: AtomScope): BStr[] {
   const { config, ctx } = scope.repo;
-  const list = config.all("versionsort.suffix");
-  const old = config.all("versionsort.prereleasesuffix");
+  const read = (key: BStr): { value: BStr | null }[] => {
+    const all = config.all(key);
+    if (!all.some((e) => e.value === null)) return all;
+    ctx.error(`missing value for '${key}'`);
+    return [];
+  };
+  const list = read("versionsort.suffix");
+  const old = read("versionsort.prereleasesuffix");
   if (list.length && old.length) ctx.warning("ignoring versionsort.prereleasesuffix because versionsort.suffix is set");
   return (list.length ? list : old).map((e) => e.value ?? "");
 }

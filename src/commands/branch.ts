@@ -62,7 +62,7 @@ export function branch(c: Invocation): number | void {
   p.bool("unset-upstream", "unset the upstream info", (v) => (unset = v));
   colorOption(p, r, "use colored output");
   p.flag("r,remotes", "act on remote-tracking branches", () => (r.scope = "remote"));
-  containsOption(p, c, f, "print only branches that contain the commit", "print only branches that don't contain the commit");
+  containsOption(p, c, f, "print only branches that contain the commit", "print only branches that don't contain the commit", true);
   p.opt("abbrev", "n", "use <n> digits to display object names", (v, off) => {
     if (off) r.abbrev = 0;
     else if (v === null) r.abbrev = null;

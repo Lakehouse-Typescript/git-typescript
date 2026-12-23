@@ -23,7 +23,7 @@ export const newRequest = (): ListRequest => ({ filter: {}, sort: [], format: nu
 
 const push = <T>(list: T[] | undefined, x: T): T[] => (list ? (list.push(x), list) : [x]);
 
-export function containsOption(p: Options, c: Invocation, f: RefFilter, what: string, no: string): void {
+export function containsOption(p: Options, c: Invocation, f: RefFilter, what: string, no: string, aliases = false): void {
   const add = (key: "contains" | "noContains") => (v: BStr | null): void => {
     const oid = revisions(c.repo).find(v!)?.oid;
     if (oid === undefined) throw p.fail(`malformed object name ${v}`);
@@ -33,6 +33,9 @@ export function containsOption(p: Options, c: Invocation, f: RefFilter, what: st
   };
   p.str("contains", "commit", what, add("contains"), { noNeg: true, whenLast: "HEAD" });
   p.str("no-contains", "commit", no, add("noContains"), { noNeg: true, whenLast: "HEAD" });
+  if (!aliases) return;
+  p.str("with", "commit", what, add("contains"), { noNeg: true, whenLast: "HEAD", hidden: true });
+  p.str("without", "commit", no, add("noContains"), { noNeg: true, whenLast: "HEAD", hidden: true });
 }
 
 export function mergedOption(p: Options, c: Invocation, f: RefFilter, what: string, no: string): void {
@@ -47,7 +50,7 @@ export function mergedOption(p: Options, c: Invocation, f: RefFilter, what: stri
   p.str("no-merged", "commit", no, add("noMerged"), { noNeg: true, whenLast: "HEAD" });
 }
 
-export function pointsAtOption(p: Options, c: Invocation, f: RefFilter, what: string): void {
+export function pointsAtOption(p: Options, c: Invocation, f: RefFilter, what: string, whenLast?: BStr): void {
   p.str("points-at", "object", what, (v) => {
     if (v === null) {
       f.pointsAt = [];
@@ -56,7 +59,7 @@ export function pointsAtOption(p: Options, c: Invocation, f: RefFilter, what: st
     const oid = revisions(c.repo).find(v)?.oid;
     if (oid === undefined) throw p.fail(`malformed object name '${v}'`);
     f.pointsAt = push(f.pointsAt, oid);
-  });
+  }, whenLast === undefined ? {} : { whenLast });
 }
 
 export function sortOption(p: Options, r: ListRequest): void {

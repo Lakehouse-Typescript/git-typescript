@@ -12,6 +12,7 @@ import type { RawRef } from "./backend.js";
 import { commitBehind } from "./item.js";
 import { refMatcher } from "./filter.js";
 import { isValidRefName } from "./names.js";
+import { deleteTogether } from "./remove.js";
 import { shortBranch } from "./tracking.js";
 import { upstreamMatcher } from "./forked.js";
 
@@ -70,7 +71,7 @@ export function deleteBranches(repo: Repository, names: readonly BStr[], o: Dele
     }
     if (!doomed.some((d) => d.ref === ref)) doomed.push({ name, ref, raw });
   }
-  const gone = dropRefs(repo, doomed);
+  const gone = deleteTogether(repo, doomed.map((d) => d.ref)) ? doomed : [];
   for (const d of gone) {
     if (!o.quiet) ctx.out(`Deleted ${o.remote ? "remote-tracking " : ""}branch ${d.name} (was ${d.raw.symref ?? (isValidRefName(d.ref) ? revisions(repo).abbrev(d.raw.oid!) : "broken")}).\n`);
     if (!o.remote) dropSettings(repo, d.name);
@@ -85,20 +86,6 @@ function look(repo: Repository, ref: BStr): RawRef | null {
   } catch (e) {
     if (e instanceof GitError) return null;
     throw e;
-  }
-}
-
-function dropRefs(repo: Repository, doomed: Doomed[]): Doomed[] {
-  if (doomed.length === 0) return [];
-  const t = repo.refs.transaction();
-  for (const d of doomed) t.delete(d.ref, undefined, { noDeref: true });
-  try {
-    t.commit();
-    return doomed;
-  } catch (e) {
-    if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
-    repo.ctx.error(`could not delete reference${doomed.length > 1 ? "s" : ` ${doomed[0]!.ref}`}: ${e.message}`);
-    return [];
   }
 }
 
