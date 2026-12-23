@@ -53,6 +53,8 @@ export interface LogDiff {
   /** Commits without changes are listed too. */
   always: boolean;
   allPaths: boolean;
+  /** Compare with the parents a commit really has, not those it is shown with. */
+  realParents: boolean;
   follow: FileFollower | null;
 }
 
@@ -105,9 +107,14 @@ export class LogPrinter {
     return done;
   }
 
+  /** What a commit is compared with. */
+  private compared(c: WalkedCommit): readonly Oid[] {
+    return this.s.diff?.realParents ? c.parents : parentsOf(c);
+  }
+
   private combined(c: WalkedCommit): boolean {
     const merges = this.s.diff?.merges;
-    return parentsOf(c).length > 1 && (merges === "combined" || merges === "dense");
+    return this.compared(c).length > 1 && (merges === "combined" || merges === "dense");
   }
 
   private changes(c: WalkedCommit, diff: LogDiff): boolean {
@@ -124,7 +131,7 @@ export class LogPrinter {
     options.pathspec = spec;
     try {
       options.linePrefix = this.text.padding();
-      return showCommitDiff(this.repo, c.oid, parentsOf(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: this.combined(c), header, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}) });
+      return showCommitDiff(this.repo, c.oid, this.compared(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: this.combined(c), header, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}) });
     } finally {
       if (!this.combined(c)) follow?.leave(c.oid, parentsOf(c));
       options.linePrefix = user;

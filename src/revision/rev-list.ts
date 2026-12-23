@@ -1,6 +1,7 @@
 import { Options } from "../cli/options.js";
 import { addDiffOptions, type DiffOptions } from "../diff/options.js";
 import type { Oid } from "../objects/hash.js";
+import type { Pack } from "../objects/pack.js";
 import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL } from "../util/date.js";
@@ -94,7 +95,8 @@ export class RevisionQuery {
   objects = false;
   edgeHint: boolean | "aggressive" = false;
   verifyObjects = false;
-  unpacked = false;
+  /** Leave out objects in these packs. */
+  skipPacks: ((p: Pack) => boolean) | null = null;
   /** List what a commit brings right after it. */
   inCommitOrder = false;
   objectFilter: FilterSpec | null = null;
@@ -255,7 +257,7 @@ export class RevisionQuery {
           }
           this.addObject(r.oid, r.name);
         }
-        if (a === "--all") this.addHeads();
+        if (a === "--all") this.addHeads(set.takes);
       }
       return set.last;
     }
@@ -290,16 +292,16 @@ export class RevisionQuery {
       if (this.repo.odb.has(oid)) this.addObject(oid, ".alternate");
     }
   }
-  private addHeads(): void {
+  private addHeads(takes: (name: BStr) => boolean): void {
     const { repo } = this;
     const head = repo.refs.oid("HEAD");
-    if (head !== null) this.addObject(head, "HEAD");
+    if (head !== null && takes("HEAD")) this.addObject(head, "HEAD");
     if (this.singleWorktree) return;
     for (const w of listWorktrees(repo)) {
       if (w.current) continue;
-      if (w.head !== null) this.addObject(w.head, "HEAD");
+      if (w.head !== null && takes("HEAD")) this.addObject(w.head, "HEAD");
       const refs = repo.openRefs(w.gitDir);
-      for (const dir of ["refs/bisect/", "refs/worktree/", "refs/rewritten/"]) for (const r of refs.list(dir)) if (r.oid !== null) this.addObject(r.oid, r.name);
+      for (const dir of ["refs/bisect/", "refs/worktree/", "refs/rewritten/"]) for (const r of refs.list(dir)) if (r.oid !== null && takes(r.name)) this.addObject(r.oid, r.name);
     }
   }
 
@@ -491,7 +493,9 @@ export class RevisionQuery {
         this.edgeHint = "aggressive";
         break;
       case "--verify-objects": this.objects = this.verifyObjects = true; break;
-      case "--unpacked": this.unpacked = true; break;
+      case "--unpacked": this.skipPacks = () => true; break;
+      case "--no-kept-objects":
+      case "--no-kept-objects=on-disk": this.skipPacks = (p) => p.has("keep"); break;
       case "--in-commit-order": this.inCommitOrder = true; break;
       case "--no-filter": this.objectFilter = null; break;
       case "--exclude-promisor-objects": this.excludePromisor = true; break;
@@ -623,7 +627,7 @@ export class RevisionQuery {
   get plain(): boolean {
     const s = this.settings;
     const own = { ...defaults(), limited: s.limited, sort: s.sort, simplifyHistory: s.simplifyHistory, maximalOnly: s.maximalOnly };
-    return !this.walkReflogs && !this.noWalk && !this.unpacked && !this.leftRight && !this.cherryMark && !this.cherryPick && !this.filter.active && JSON.stringify(own) === JSON.stringify(s);
+    return !this.walkReflogs && !this.noWalk && !this.leftRight && !this.cherryMark && !this.cherryPick && !this.filter.active && JSON.stringify(own) === JSON.stringify(s);
   }
 
   /** The commits among the revisions, tags followed. */
@@ -642,7 +646,8 @@ export class RevisionQuery {
     const { repo, filter } = this;
     const cmp = this.settings.prune ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
     const names = this.simplifyByDecoration ? (this.decorations ?? defaultDecorations(repo)) : null;
-    const packed = this.unpacked ? (oid: Oid): boolean => repo.odb.packs().some((p) => p.index.find(oid) >= 0) : null;
+    const { skipPacks } = this;
+    const packed = skipPacks ? (oid: Oid): boolean => repo.odb.packs().some((p) => skipPacks(p) && p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {
       ...this.extraHooks,
       compare: (c, p) => {

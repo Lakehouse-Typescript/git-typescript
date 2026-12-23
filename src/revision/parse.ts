@@ -7,7 +7,7 @@ import { MODE_TREE } from "../objects/tree.js";
 import type { ReflogEntry } from "../refs/backend.js";
 import { isValidRefName, LOOKUP_RULES } from "../refs/names.js";
 import type { Index } from "../index/index.js";
-import type { Repository } from "../repository.js";
+import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL, formatDate, parseDate } from "../util/date.js";
 import { fatal, GitError } from "../util/errors.js";
@@ -492,6 +492,13 @@ export class Revisions {
     return kind === "tree" ? "treeish" : kind === "blob" ? "blob" : undefined;
   }
 
+  /** A commit on the way to another one; null, with a word about it, when it is not there. */
+  private readable(oid: Oid): CommitNode | null {
+    const n = this.repo.tryNode(oid);
+    if (!n) this.repo.ctx.error(`Could not read ${oid}`);
+    return n;
+  }
+
   /** Everything except `<tree>:<path>` and `:<path>`. */
   private single(spec: BStr, o: FindOptions): Oid | null {
     const { repo } = this;
@@ -503,10 +510,10 @@ export class Revisions {
       const base = this.single(spec.slice(0, m.index), { ...o, want: "committish" });
       const c = base === null ? null : repo.peelTo(base, "commit");
       if (c === null) return null;
-      if (op === "^") return n === 0 ? c : (repo.node(c).parents[n - 1] ?? null);
+      if (op === "^") return n === 0 ? c : (this.readable(c)?.parents[n - 1] ?? null);
       let at: Oid = c;
       for (let i = 0; i < n; i++) {
-        const p = repo.node(at).parents[0];
+        const p = this.readable(at)?.parents[0];
         if (p === undefined) return null;
         at = p;
       }
@@ -532,7 +539,7 @@ export class Revisions {
           if (r === null && !o.quiet && repo.odb.typeOf(base) !== null) {
             repo.ctx.error(`${left}: expected ${kind} type, but the object dereferences to ${repo.odb.typeOf(repo.peelTag(base) ?? base)} type`);
           }
-          return r;
+          return r !== null && kind === "tree" && !repo.odb.has(r) ? null : r;
         }
       }
     }

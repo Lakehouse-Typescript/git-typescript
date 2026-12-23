@@ -2,6 +2,7 @@ import type { Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { splitIdent } from "../ident.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal, GitError } from "../util/errors.js";
 import { CommitQueue } from "./graph.js";
 import type { ReflogStep } from "./reflog-walk.js";
 import type { TreeChange } from "./tree-same.js";
@@ -161,6 +162,27 @@ export class HistoryWalk {
     if (!e) this.entries.set(oid, (e = this.make(this.repo.node(oid))));
     return e;
   }
+  /** A parent, or an error that names the commit it was needed for. */
+  private parent(oid: Oid, child: Entry, comparing: boolean): Entry {
+    const known = this.entries.get(oid);
+    if (known) return known;
+    let node: CommitNode | null = null;
+    let why = `Could not read ${oid}`;
+    try {
+      node = this.repo.tryNode(oid);
+    } catch (e) {
+      if (!(e instanceof GitError) || e.code !== "OBJECT_TYPE_MISMATCH") throw e;
+      why = `Object ${oid} not a commit`;
+    }
+    if (!node) {
+      const c = child.node.oid;
+      this.repo.ctx.error(why);
+      throw fatal(comparing ? `cannot simplify commit ${c} (because of ${oid})` : this.s.limited ? "revision walk setup failed" : `Failed to traverse parents of commit ${c}`, "OBJECT_NOT_FOUND");
+    }
+    const e = this.make(node);
+    this.entries.set(oid, e);
+    return e;
+  }
   private make(node: CommitNode): Entry {
     const e = new Entry(node);
     if (this.doomed.delete(node.oid)) e.flags = HIDDEN;
@@ -229,7 +251,7 @@ export class HistoryWalk {
     const { parents } = e;
     for (let i = 0; i < parents.length && (i === 0 || !this.s.firstParent); i++) {
       if (this.hooks.absent?.(parents[i]!)) continue;
-      const p = this.entry(parents[i]!);
+      const p = this.parent(parents[i]!, e, false);
       p.flags |= e.flags & (LEFT | UP);
       p.source ??= e.source;
       p.flags |= REACHED;
@@ -248,8 +270,7 @@ export class HistoryWalk {
     const same: boolean[] = parents.map(() => false);
     for (let i = 0; i < parents.length; i++) {
       if (i > 0 && s.firstParent) break;
-      if (hooks.absent?.(parents[i]!)) continue;
-      const p = this.entry(parents[i]!);
+      const p = this.parent(parents[i]!, e, true);
       const how = hooks.compare(e.node, p.node);
       if (how === "same") {
         same[i] = true;

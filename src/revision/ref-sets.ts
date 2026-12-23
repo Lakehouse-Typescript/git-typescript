@@ -17,9 +17,12 @@ export class RefSets {
   /**
    * The refs `args[i]` selects: null when it is not such an option. `last` is the
    * index of the last argument used; `refs` is null for options that select nothing.
-   * Names lack what the option stands for: "main" with --branches.
+   * Names lack what the option stands for: "main" with --branches. `takes` tells
+   * whether the exclusions let pass a name that is no ordinary ref.
    */
-  option(args: readonly BStr[], i: number): { refs: RefRecord[] | null; last: number } | null {
+  option(args: readonly BStr[], i: number): { refs: RefRecord[] | null; last: number; takes: (name: BStr) => boolean } | null {
+    const { exclude } = this;
+    const takes = (name: BStr): boolean => !exclude.some((x) => wildmatch(x, name));
     const a = args[i]!;
     const eq = a.indexOf("=");
     const name = eq < 0 ? a : a.slice(0, eq);
@@ -29,9 +32,9 @@ export class RefSets {
         this.repo.ctx.error(`options '--exclude-hidden' and '${name}' cannot be used together`);
         return null;
       }
-      return { refs: this.take(kind, eq < 0 ? null : a.slice(eq + 1)), last: i };
+      return { refs: this.take(kind, eq < 0 ? null : a.slice(eq + 1)), last: i, takes };
     }
-    if (a === "--all") return { refs: this.take("refs/", null, true), last: i };
+    if (a === "--all") return { refs: this.take("refs/", null, true), last: i, takes };
     if (name !== "--glob" && name !== "--exclude" && name !== "--exclude-hidden") return null;
     let last = i;
     let v = a.slice(eq + 1);
@@ -39,10 +42,10 @@ export class RefSets {
       if (i + 1 >= args.length) throw fatal(`Option '${name}' requires a value`, "INVALID_ARGUMENT");
       v = args[(last = i + 1)]!;
     }
-    if (name === "--glob") return { refs: this.take("refs/", v, true), last };
+    if (name === "--glob") return { refs: this.take("refs/", v, true), last, takes };
     if (name === "--exclude") this.exclude.push(v);
     else this.excludeHidden(v);
-    return { refs: null, last };
+    return { refs: null, last, takes };
   }
 
   excludeHidden(section: BStr): void {

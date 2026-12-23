@@ -18,10 +18,10 @@ import { PrettyPrinter } from "../revision/pretty.js";
 import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
 import type { Entry, HistoryWalk } from "../revision/walk.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal, type GitError } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import { humanBytes } from "../util/human.js";
 import { Progress } from "../util/progress.js";
-import { quotePath } from "../util/quote.js";
+import { cEscape, quotePath } from "../util/quote.js";
 
 const HELP = `usage: git rev-list [<options>] <commit>... [--] [<path>...]
 
@@ -116,6 +116,7 @@ class RevList {
   private machine!: HistoryWalk;
   /** Commits given on the command line, which filters leave alone. */
   private readonly named = new Set<Oid>();
+  private broken: GitError | null = null;
   private promisorPacks: Pack[] | null = null;
   private readonly repeated = new Set<Oid>();
   private readonly names: Decorations;
@@ -253,6 +254,7 @@ class RevList {
     const steps = q.walk(this.machine);
     if (this.graph) for (const [w, next] of withUpcoming(steps)) this.commit(w, next);
     else for (const w of steps) this.commit(w, null);
+    if (this.broken) throw this.broken;
     if (this.objects) this.showObjects();
   }
 
@@ -300,6 +302,7 @@ class RevList {
     const { objects, query: q } = this;
     const listed = !objects || objects.commit(w, this.named.has(w.oid)) || w.boundary;
     if (listed && !this.missingOnly) this.showCommit(w, next);
+    if (this.broken) throw this.broken;
     if (objects && q.inCommitOrder) this.showObjects();
   }
 
@@ -375,6 +378,7 @@ class RevList {
     });
     for (const it of q.items) {
       const end = unwrapTags(repo, it.oid);
+      if (!this.selective()) for (const t of end.tags) walk.checkTag(t.oid, t.object, t.type, this.named.has(t.object));
       if (it.exclude) {
         for (const t of end.tags) walk.hideOne(t.oid);
         if (end.type !== null && end.type !== "commit") walk.hide(end.oid);
@@ -389,11 +393,11 @@ class RevList {
 
   private showObjects(): void {
     const { odb } = this.repo;
+    const { skipPacks } = this.query;
     const print = !this.quiet && !this.missingOnly && !this.counting && this.diskUsage === "no";
-    const unpacked = this.query.unpacked;
     const { nul, objectNames } = this;
     for (const o of this.objects!.objects()) {
-      if (unpacked && odb.packs().some((p) => p.index.find(o.oid) >= 0)) continue;
+      if (skipPacks && odb.packs().some((p) => skipPacks(p) && p.index.find(o.oid) >= 0)) continue;
       this.count();
       this.totals.right++;
       if (this.diskUsage !== "no") this.size += odb.info(o.oid).diskSize;
@@ -414,11 +418,23 @@ class RevList {
   }
   private absent(oid: Oid): boolean {
     if (this.query.excludePromisor && this.fromPromisor(oid)) return true;
-    return !this.repo.knownNode(oid) && !this.repo.odb.has(oid) && this.lose(oid, "commit", "");
+    if (this.repo.knownNode(oid) || this.repo.odb.has(oid)) return false;
+    try {
+      return this.lose(oid, "commit", "");
+    } catch (e) {
+      // The child is still to be listed.
+      if (!(e instanceof GitError)) throw e;
+      this.broken = e;
+      return true;
+    }
   }
   /** Whether to go on without an object. */
   private lose(oid: Oid, type: ObjectType | null, path: BStr): boolean {
-    if (this.query?.excludePromisor || this.missing === "allow-promisor") return (this.promised ??= promisedObjects(this.repo)).has(oid);
+    if (this.query?.excludePromisor || this.missing === "allow-promisor") {
+      const promised = (this.promised ??= promisedObjects(this.repo)).has(oid);
+      if (!promised && this.missing && type) throw fatal(`unexpected missing ${type} object '${oid}'`, "OBJECT_NOT_FOUND");
+      return promised;
+    }
     if (this.missing === null || this.missing === "error") return false;
     if (!this.lost.has(oid)) this.lost.set(oid, { type, path });
     return true;
@@ -450,7 +466,7 @@ class RevList {
   private missingLine(oid: Oid, l: { type: ObjectType | null; path: BStr }): BStr {
     const info = this.missing === "print-info";
     if (this.nul) return `${oid}\0missing=yes${info && l.path !== "" ? `\0path=${l.path}` : ""}${info && l.type ? `\0type=${l.type}` : ""}`;
-    return `${this.missingOnly ? "" : "?"}${oid}${info && l.path !== "" ? ` path=${quotePath(l.path)}` : ""}${info && l.type ? ` type=${l.type}` : ""}`;
+    return `${this.missingOnly ? "" : "?"}${oid}${info && l.path !== "" ? ` path=${l.path.includes(" ") ? `"${cEscape(l.path)}"` : quotePath(l.path)}` : ""}${info && l.type ? ` type=${l.type}` : ""}`;
   }
 
   private showVars(m: Midpoint): void {
@@ -466,17 +482,21 @@ class RevList {
   private fromBitmaps(): boolean {
     const { repo, query: q } = this;
     const { settings: s } = q;
-    if (this.bisect || this.missing !== null || q.unpacked || s.prune || s.maxCount >= 0 || !q.plain) return false;
+    if (this.bisect || this.missing !== null || s.prune || s.maxCount >= 0 || !q.plain) return false;
     if (!this.counting && this.diskUsage === "no" && !q.objects) return false;
     const index = openBitmaps(repo);
     const walk = index && BitmapWalk.run(repo, index, { include: q.include.map((x) => x.oid), exclude: q.exclude.map((x) => x.oid), filter: q.objectFilter, filterProvided: this.filterProvided });
     if (!walk) return false;
     const types: ObjectType[] = q.objects ? ["commit", "tree", "blob", "tag"] : ["commit"];
-    if (this.counting) {
+    const { skipPacks } = q;
+    if (this.counting && !skipPacks) {
       for (const t of types) this.totals.right += walk.count(t);
       return true;
     }
     for (const o of walk.objects(types)) {
+      if (skipPacks && repo.odb.packs().some((p) => skipPacks(p) && p.index.find(o.oid) >= 0)) continue;
+      this.totals.right++;
+      if (this.counting) continue;
       if (this.diskUsage !== "no") this.size += repo.odb.info(o.oid).diskSize;
       else this.out(o.oid + "\n");
     }

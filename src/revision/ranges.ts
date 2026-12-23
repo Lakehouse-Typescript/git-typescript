@@ -116,6 +116,11 @@ function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | un
   const c = repo.peelTo(f.oid, "commit");
   if (c === null) return null;
   const { parents } = repo.node(c);
+  for (const p of parents) {
+    if (repo.odb.has(p)) continue;
+    repo.ctx.error(`Could not read ${p}`);
+    throw fatal(`unable to parse commit ${base}`, "OBJECT_NOT_FOUND");
+  }
   const self: RevisionItem = { oid: f.oid, name: base, exclude, self: true };
   const list = (ps: readonly Oid[], hide: boolean): RevisionItem[] => ps.map((p) => ({ oid: p, name: base, exclude: hide, implied: true }));
   if (op === "@") return list(parents, exclude);

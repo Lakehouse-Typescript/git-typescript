@@ -167,6 +167,7 @@ export class LogCommand {
           root: log.root || repo.config.bool("log.showroot", true),
           always: log.always || (this.d.always && !selective),
           allPaths: log.combinedAllPaths,
+          realParents: log.fullDiff && !query.settings.simplifyMerges,
           follow: diff.follow ? new FileFollower(repo, diff, context) : null,
         }
       : null;

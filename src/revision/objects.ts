@@ -61,6 +61,9 @@ export interface ObjectListOptions extends ObjectWalkOptions {
 export class ObjectWalk {
   private readonly done = new Set<Oid>();
   private readonly hiddenTrees = new Set<Oid>();
+  /** Trees that were named, hidden or listed, and blobs that were named: they cannot be anything else later. */
+  private readonly trees = new Set<Oid>();
+  private readonly blobs = new Set<Oid>();
   private readonly filter: Filter | null;
   private queue: { oid: Oid; type: ObjectType | null; name: BStr; given: boolean }[] = [];
   /** Root trees of walked commits, which count as found rather than named. */
@@ -119,6 +122,7 @@ export class ObjectWalk {
       const oid = todo.pop()!;
       if (this.hiddenTrees.has(oid)) continue;
       this.hiddenTrees.add(oid);
+      this.trees.add(oid);
       this.done.add(oid);
       // Whoever has the commit is taken to have its trees, even when we lack them.
       const o = this.repo.odb.tryRead(oid);
@@ -161,12 +165,20 @@ export class ObjectWalk {
 
   /** Queue an object named directly. */
   add(o: NamedObject, type: ObjectType | null = null): void {
+    if (type === "tree") this.trees.add(o.oid);
+    else if (type === "blob") this.blobs.add(o.oid);
     this.queue.push({ oid: o.oid, type, name: o.name ?? "", given: true });
   }
 
   /** Queue what a commit holds. Returns whether the commit itself passes the filter. */
   commit(c: { oid: Oid; tree: Oid }, given = false): boolean {
     if (!this.o.commitsOnly) {
+      if (this.blobs.has(c.tree)) {
+        const { ctx } = this.repo;
+        ctx.error(`object ${c.tree} is a blob, not a tree`);
+        ctx.error(`bad tree pointer ${c.tree} in commit ${c.oid}`);
+        throw new GitError("OBJECT_TYPE_MISMATCH", `bad object ${c.oid}`);
+      }
       this.roots.add(c.tree);
       this.queue.push({ oid: c.tree, type: "tree", name: "", given: false });
     }
@@ -204,6 +216,21 @@ export class ObjectWalk {
     }
   }
 
+  /** Refuse a tag that takes its object for something else. `seen`: it was named on its own as well. */
+  checkTag(tag: Oid, object: Oid, type: ObjectType, seen: boolean): void {
+    const { ctx, odb } = this.repo;
+    const is = odb.tryInfo(object)?.type;
+    if (is === type) return;
+    const bad = (oid: Oid): GitError => new GitError("OBJECT_TYPE_MISMATCH", `bad object ${oid}`);
+    if (is && (seen || this.trees.has(object) || this.blobs.has(object))) {
+      ctx.error(`object ${object} is a ${is}, not a ${type}`);
+      ctx.error(`bad tag pointer to ${object} in ${tag}`);
+      throw bad(tag);
+    }
+    if (is) ctx.error(`object ${object} is a ${type}, not a ${is}`);
+    throw bad(object);
+  }
+
   private lost(oid: Oid, type: ObjectType | null, path: BStr): void {
     if (this.o.missing?.(oid, type, path)) {
       this.done.add(oid);
@@ -219,8 +246,20 @@ export class ObjectWalk {
       this.lost(oid, "tree", path);
       return null;
     }
-    if (o.type !== "tree") throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a tree`);
+    if (o.type !== "tree") {
+      this.repo.ctx.error(`Object ${oid} not a tree`);
+      throw new GitError("OBJECT_TYPE_MISMATCH", `bad tree object ${oid}`);
+    }
+    this.trees.add(oid);
     return o.data;
+  }
+
+  /** The mode of an entry has to go with what is known about the object. */
+  private checkEntry(kind: "tree" | "blob", oid: Oid, tree: Oid, data: Uint8Array, from: number, to: number): void {
+    const wrong = kind === "blob" ? this.trees.has(oid) : this.blobs.has(oid);
+    if (!wrong) return;
+    this.repo.ctx.error(`object ${oid} is a ${kind === "blob" ? "tree" : "blob"}, not a ${kind}`);
+    throw new GitError("OBJECT_TYPE_MISMATCH", `entry '${bin(data, from, to)}' in tree ${tree} has ${kind} mode, but is not a ${kind}`);
   }
 
   private *tree(root: Oid, name: BStr): Generator<ListedObject> {
@@ -248,7 +287,9 @@ export class ObjectWalk {
       yield { oid: it.oid, type: "tree", path: it.path };
       const lead = it.path === "" ? "" : it.path + "/";
       eachTreeEntry(data, this.repo.algo, it.oid, (kind, oid, from, to) => {
-        if (kind === "commit" || done.has(oid)) return;
+        if (kind === "commit") return;
+        this.checkEntry(kind, oid, it.oid, data, from, to);
+        if (done.has(oid)) return;
         const path = lead + bin(data, from, to);
         if (!o.select || o.select(path, kind === "tree")) block.push({ oid, kind, path });
       });
@@ -281,6 +322,7 @@ export class ObjectWalk {
       if (data) {
         eachTreeEntry(data, this.repo.algo, oid, (kind, child, from, to) => {
           if (kind === "commit") return;
+          this.checkEntry(kind, child, oid, data, from, to);
           const path = lead + bin(data, from, to);
           if (!o.select || o.select(path, kind === "tree")) items.push({ kind, oid: child, path });
         });
@@ -308,13 +350,13 @@ export class ObjectWalk {
 }
 
 /** Follow tags to what they stand for; `tags` are the tag objects on the way. */
-export function unwrapTags(repo: Repository, oid: Oid): { oid: Oid; type: ObjectType | null; tags: { oid: Oid; tag: BStr }[] } {
-  const tags: { oid: Oid; tag: BStr }[] = [];
+export function unwrapTags(repo: Repository, oid: Oid): { oid: Oid; type: ObjectType | null; tags: { oid: Oid; tag: BStr; object: Oid; type: ObjectType }[] } {
+  const tags: { oid: Oid; tag: BStr; object: Oid; type: ObjectType }[] = [];
   for (;;) {
     const type = repo.odb.tryInfo(oid)?.type ?? null;
     if (type !== "tag") return { oid, type, tags };
     const t = parseTag(repo.odb.read(oid, "tag").data, oid);
-    tags.push({ oid, tag: t.tag });
+    tags.push({ oid, tag: t.tag, object: t.object, type: t.type });
     oid = t.object;
   }
 }

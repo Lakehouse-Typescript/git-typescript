@@ -90,7 +90,7 @@ export class Pathspec {
       let exclude = false;
       let icase = icaseAll;
       let literal = literalAll;
-      let glob = globAll;
+      let glob = false;
       let attrs: AttrTest[] = [];
       let noglob = noglobAll;
       if (original === "") throw fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths");
@@ -137,6 +137,7 @@ export class Pathspec {
         const refused = Object.keys(uses).filter((m) => uses[m] && opts.reject?.includes(m));
         if (refused.length) throw fatal(`${original}: pathspec magic not supported by this command: ${refused.map((m) => `'${m}'${m in MNEMONIC ? ` (mnemonic: '${MNEMONIC[m]}')` : ""}`).join(", ")}`);
       }
+      if (globAll && !literal) glob = true;
       if (noglob && !glob) literal = true;
       const trailing = rest.endsWith("/") && rest !== "/";
       let match: BStr;
