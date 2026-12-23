@@ -95,7 +95,7 @@ export function conflictedPaths(ix: Index): { text: BStr[]; other: BStr[] } {
   const text: BStr[] = [];
   const other: BStr[] = [];
   let last: BStr | null = null;
-  for (const e of ix.entries) {
+  for (const e of ix.rows) {
     if (e.stage === 0 || e.path === last) continue;
     last = e.path;
     const [, ours, theirs] = ix.stages(e.path);

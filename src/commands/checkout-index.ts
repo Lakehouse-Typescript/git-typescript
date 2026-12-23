@@ -122,7 +122,7 @@ export function checkoutIndex(c: Invocation): number {
     }
     if (all) {
       let last: BStr | null = null;
-      for (const e of ix.entries) {
+      for (const e of skipped ? ix.entries : ix.rows) {
         if (e.skipWorktree && !skipped) continue;
         if (stage === -1) {
           if (e.stage === 0 || e.path === last) continue;

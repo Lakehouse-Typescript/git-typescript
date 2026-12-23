@@ -1,4 +1,4 @@
-import { CacheTree, copyStat, isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { CacheTree, copyStat, isFolded, makeEntry, unfold, type Index, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { isDir, S_IFGITLINK, S_IFMT } from "../platform/types.js";
@@ -83,8 +83,8 @@ const isLink = (mode: number): boolean => (mode & S_IFMT) === S_IFGITLINK;
 const file = (s: Slot): TreeEntry | null => (s === DIRECTORY ? null : s);
 
 class Unpacker {
-  /** The index as it was to begin with. */
-  private readonly rows: readonly IndexEntry[];
+  /** The index as it was to begin with, or the files of a folded directory while that is visited. */
+  private rows: readonly IndexEntry[];
   private out: IndexEntry[] = [];
   /** Files to write, being entries of the result. */
   private readonly writes = new Set<IndexEntry>();
@@ -265,24 +265,31 @@ class Unpacker {
     const { o } = this;
     const last = ids[ids.length - 1]!;
     if (!o.merge) return this.walk(row.path, ids, 0, 0, null, node);
-    if (ids.includes(DIRECTORY)) throw new NeedsFiles();
-    let oid = row.oid as Oid | null;
-    if (ids.length === 1) oid = last as Oid | null;
-    else if (ids.length === 2) {
-      if (ids[0] === oid) oid = last as Oid | null;
-      else if (ids[0] !== last && oid !== last) throw new NeedsFiles();
-    } else {
-      const [ours, theirs] = ids.slice(-2) as (Oid | null)[];
-      const bases = ids.slice(0, -2);
-      if (ours !== oid || theirs === null || bases.length > 1) throw new NeedsFiles();
-      if (bases[0] === ours) oid = theirs!;
-      else if (theirs !== ours && theirs !== bases[0]) throw new NeedsFiles();
+    const oid = this.mergeWhole(row.oid, ids);
+    if (oid === undefined || (oid !== row.oid && o.update && !this.sparse)) {
+      const outer = this.rows;
+      this.rows = unfold([row], null, (id) => this.repo.tree(id));
+      const exact = this.walk(row.path, ids, 0, this.rows.length, null, node);
+      this.rows = outer;
+      return exact;
     }
     if (oid === null) return last === null;
     this.out.push(oid === row.oid ? row : { ...row, oid });
     node.oid = oid;
     node.count = 1;
     return oid === last;
+  }
+
+  /** What becomes of a whole directory. Undefined when its files have to be looked at one by one. */
+  private mergeWhole(now: Oid, ids: (Oid | null | typeof DIRECTORY)[]): Oid | null | undefined {
+    const known = ids.filter((id) => id !== DIRECTORY);
+    if (known.length < ids.length) return undefined;
+    const theirs = known.at(-1)!;
+    if (known.length === 1) return theirs;
+    const [base, ours] = known;
+    if (known.length === 2) return base === now ? theirs : base === theirs || now === theirs ? now : undefined;
+    if (ours !== now || theirs === null || known.length > 3) return undefined;
+    return base === ours ? theirs : theirs === ours || theirs === base ? now : undefined;
   }
 
   /** A directory replaces a file of the same name and stage that was put in the result before it. */
@@ -741,16 +748,8 @@ function sameEntry(a: TreeEntry | null, b: TreeEntry | null): boolean {
 
 /** Changes `ix` in memory (the caller writes it) and, with `update`, the files. Nothing changes on failure. */
 export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o: UnpackOptions): UnpackResult {
-  try {
-    return new Unpacker(repo, ix, wt, o).run();
-  } catch (e) {
-    if (!(e instanceof NeedsFiles)) throw e;
-    ix.unfold();
-    return new Unpacker(repo, ix, wt, o).run();
-  }
+  return new Unpacker(repo, ix, wt, o).run();
 }
-/** The files of a folded directory have to be looked at one by one. */
-class NeedsFiles extends Error {}
 
 /** Check out what sparse patterns want and remove the rest. Changes `ix` in memory; false when some files could not be written. */
 export function followSparse(repo: Repository, ix: Index, wt: WorkTree, patterns: SparsePatterns, progress = false): boolean {

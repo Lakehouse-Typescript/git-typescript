@@ -13,5 +13,5 @@ export function superprojectWorkTree(repo: Repository): BStr | null {
   const outer = Repository.discover(ctx.derive({ cwd: dirname(workTree), env }), { gently: true });
   if (!outer || outer.workTree === null) return null;
   const path = workTree.slice(outer.workTree === "/" ? 1 : outer.workTree.length + 1);
-  return outer.readIndex().entries.some((e) => e.path === path && e.mode === MODE_GITLINK) ? outer.workTree : null;
+  return outer.readIndex().rows.some((e) => e.path === path && e.mode === MODE_GITLINK) ? outer.workTree : null;
 }

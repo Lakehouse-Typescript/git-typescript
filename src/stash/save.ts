@@ -73,7 +73,7 @@ export class Saver {
     const { repo, spec, o } = this;
     if (!spec || (o.untracked ?? "none") !== "none") return;
     const used = new Set<number>();
-    for (const e of this.ix.entries) spec.selects(e, used);
+    for (const e of this.ix.rowsFor(spec)) spec.selects(e, used);
     const lost = spec.unused(used);
     if (!lost.length) return;
     for (const it of lost) repo.ctx.error(`pathspec '${Pathspec.fromTop(it)}' did not match any file(s) known to git`);
@@ -95,7 +95,7 @@ export class Saver {
     const commit = (tree: Oid, parents: readonly Oid[], message: BStr): Oid => createCommit(repo, { tree, parents, message, sign: false, ...identity(repo) });
 
     if (ix.unmerged()) {
-      ctx.err(ix.entries.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})\n`).join(""));
+      ctx.err(ix.rows.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})\n`).join(""));
       throw this.refuse("Cannot save the current index state");
     }
     const indexTree = ix.writeTree();
@@ -187,7 +187,7 @@ export class Saver {
 
   /** The index with the files in place of its entries where they differ from HEAD. */
   private filesTree(ix: Index, wt: WorkTree): Oid {
-    for (const e of ix.entries) {
+    for (const e of ix.rows) {
       if (!e.intentToAdd || !wt.lstat(e.path)) continue;
       this.repo.ctx.error(`Entry '${e.path}' not uptodate. Cannot merge.`);
       throw this.refuse("Cannot save the current worktree state");

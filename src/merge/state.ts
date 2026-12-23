@@ -20,7 +20,7 @@ export function writeMergeMessage(repo: Repository, text: BStr): void {
 
 /** Comment that lists the paths in conflict, to go below the message of the coming commit. */
 export function conflictNote(ix: Index, scissors: boolean, prefix: BStr): BStr {
-  const paths = [...new Set(ix.entries.filter((e) => e.stage !== 0).map((e) => e.path))];
+  const paths = [...new Set(ix.rows.filter((e) => e.stage !== 0).map((e) => e.path))];
   const list = commentLines(`Conflicts:\n${paths.map((p) => `\t${p}\n`).join("")}`, prefix);
   return `\n${scissors ? `${scissorsNotice(prefix)}${prefix}\n` : ""}${list}`;
 }

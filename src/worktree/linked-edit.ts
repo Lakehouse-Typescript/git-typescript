@@ -59,7 +59,7 @@ function refuseSubmodules(repo: Repository, w: Linked): void {
   const refuse = (): Error => fatal("working trees containing submodules cannot be moved or removed");
   if (isDirectory(repo.ctx.fs, `${w.gitDir}/modules`)) throw refuse();
   const there = openLinked(repo, w);
-  for (const e of there.readIndex().entries) if (e.mode === S_IFGITLINK && isPopulated(there, e.path)) throw refuse();
+  for (const e of there.readIndex().rows) if (e.mode === S_IFGITLINK && isPopulated(there, e.path)) throw refuse();
 }
 
 /** Returns nothing; throws when the work tree stays where it is. */

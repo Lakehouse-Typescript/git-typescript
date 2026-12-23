@@ -52,7 +52,7 @@ export interface FoldRules {
 export function fold(rows: readonly IndexEntry[], rules: FoldRules): { rows: IndexEntry[]; dirs: { dir: BStr; rows: number }[] } {
   const out: IndexEntry[] = [];
   const dirs: { dir: BStr; rows: number }[] = [];
-  const plain = (e: IndexEntry): boolean => e.skipWorktree && e.stage === 0 && !e.intentToAdd && e.mode !== MODE_GITLINK;
+  const plain = (e: IndexEntry): boolean => e.skipWorktree && e.stage === 0 && e.mode !== MODE_GITLINK;
   const walk = (from: number, to: number, above: BStr, outside: boolean): void => {
     for (let i = from; i < to; ) {
       const e = rows[i]!;
@@ -68,15 +68,19 @@ export function fold(rows: readonly IndexEntry[], rules: FoldRules): { rows: Ind
       while (end < to && rows[end]!.path.startsWith(below)) end++;
       const wanted = outside ? "none" : rules.wanted(dir);
       let tree: Oid | null = null;
+      let pending = false;
       if (wanted === "none") {
         let all = true;
-        for (let k = i; k < end && all; k++) all = plain(rows[k]!);
-        if (all) tree = rules.tree(dir, i, end);
+        for (let k = i; k < end; k++) {
+          if (rows[k]!.intentToAdd) pending = true;
+          else if (!plain(rows[k]!)) all = false;
+        }
+        if (all && !pending) tree = rules.tree(dir, i, end);
       }
       if (tree !== null) {
         out.push(foldedRow(below, tree));
         dirs.push({ dir, rows: end - i });
-      } else if (wanted === "all") for (let k = i; k < end; k++) out.push(rows[k]!);
+      } else if (wanted === "all" || pending) for (let k = i; k < end; k++) out.push(rows[k]!);
       else walk(i, end, below, wanted === "none");
       i = end;
     }

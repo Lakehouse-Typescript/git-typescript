@@ -1,5 +1,5 @@
 import type { Context } from "../context.js";
-import type { Index, IndexEntry } from "../index/index.js";
+import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { MODE_EXEC, MODE_FILE, modeType } from "../objects/tree.js";
 import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
@@ -65,8 +65,8 @@ export class Stager {
     const { ix, wt } = this;
     const list: IndexEntry[] = [];
     let last: BStr | null = null;
-    for (const e of ix.entries) {
-      if (e.path === last || (e.stage === 0 && e.assumeValid)) continue;
+    for (const e of ix.rowsFor(spec)) {
+      if (isFolded(e) || e.path === last || (e.stage === 0 && e.assumeValid)) continue;
       last = e.path;
       if (this.outside(e.path, e) || (spec && !spec.selects(e)) || (opts.only && !opts.only(e.path))) continue;
       list.push(e);
@@ -121,7 +121,7 @@ export class Stager {
 
   /** Clean every tracked file again, whatever its stat data says. */
   renormalize(spec: Pathspec | null): void {
-    for (const e of [...this.ix.entries]) {
+    for (const e of this.o.sparse ? [...this.ix.entries] : [...this.ix.rows]) {
       if (e.stage !== 0 || modeType(e.mode) === "commit" || this.outside(e.path, e) || (spec && !spec.selects(e))) continue;
       this.guard(e.path, () => {
         const st = this.wt.lstat(e.path);
@@ -195,7 +195,7 @@ See "git help submodule" for more information.`,
   /** Set or clear the executable bit of the selected entries. */
   chmod(spec: Pathspec, on: boolean): void {
     const { ctx } = this.repo;
-    for (const e of this.ix.entries) {
+    for (const e of this.o.sparse ? this.ix.filesFor(spec) : this.ix.rows) {
       if (this.outside(e.path, e) || !spec.selects(e)) continue;
       if ((e.mode & S_IFMT) !== S_IFREG) {
         ctx.error(`cannot chmod ${on ? "+" : "-"}x '${e.path}'`);

@@ -45,7 +45,7 @@ export async function rm(c: Invocation): Promise<number> {
   const deep = new Set<number>();
   const list: IndexEntry[] = [];
   const outside: IndexEntry[] = [];
-  for (const e of ix.entries) {
+  for (const e of o.sparse ? ix.filesFor(spec) : ix.rowsFor(spec)) {
     if (stager.outside(e.path, e)) outside.push(e);
     else {
       const here = new Set<number>();

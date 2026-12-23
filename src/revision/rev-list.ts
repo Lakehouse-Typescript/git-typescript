@@ -1,5 +1,6 @@
 import { Options } from "../cli/options.js";
 import { addDiffOptions, type DiffOptions } from "../diff/options.js";
+import { isFolded } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Pack } from "../objects/pack.js";
 import { promisedObjects } from "../objects/promised.js";
@@ -339,7 +340,7 @@ export class RevisionQuery {
 
   private addIndexed(): void {
     const ix = this.repo.readIndex();
-    for (const e of ix.entries) if ((e.mode & 0o170000) !== 0o160000) this.addObject(e.oid, "", this.not, e.path);
+    for (const e of ix.rows) if ((e.mode & 0o170000) !== 0o160000 && !isFolded(e)) this.addObject(e.oid, "", this.not, e.path);
     const trees = (t: typeof ix.cacheTree, path: BStr): void => {
       if (!t) return;
       if (t.count >= 0 && t.oid !== null && this.repo.odb.has(t.oid)) this.addObject(t.oid, "", this.not, path);
@@ -614,7 +615,7 @@ export class RevisionQuery {
     const wanted = this.pathArgs.length ? Pathspec.parse(repo, this.pathArgs) : Pathspec.ALL;
     this.pathArgs.length = 0;
     const seen = new Set<BStr>();
-    for (const e of repo.readIndex().entries) {
+    for (const e of repo.readIndex().rows) {
       if (e.stage === 0 || seen.has(e.path) || !wanted.matches(e.path, false)) continue;
       seen.add(e.path);
       this.pathArgs.push(`:(top,literal)${e.path}`);

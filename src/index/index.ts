@@ -18,7 +18,7 @@ import { COLLAPSED, UntrackedCache } from "./untracked-cache.js";
 
 export type { IndexEntry } from "./entry.js";
 export { CacheTree } from "./cache-tree.js";
-export { isFolded } from "./sparse-index.js";
+export { isFolded, unfold } from "./sparse-index.js";
 export { makeEntry, fillStat, copyStat, sizeForIndex } from "./entry.js";
 
 /** What a path looked like before its conflict was resolved ("REUC" extension). */
@@ -482,7 +482,7 @@ export class Index {
   /** Swap in a whole new list, sorted here. */
   replaceAll(entries: IndexEntry[]): void {
     entries.sort(byPathAndStage);
-    this.entries = entries;
+    this.setRows(entries, entries.some(isFolded));
     this.changed = true;
     this.cacheTree = null;
   }

@@ -1,7 +1,7 @@
 import { clearOperationState } from "../commit/create.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { listTree } from "../diff/compare.js";
-import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -21,6 +21,33 @@ import { WorkTree } from "./worktree.js";
  */
 export type ResetMode = "soft" | "mixed" | "hard" | "merge" | "keep";
 
+/**
+ * Give the directories that a sparse index has in one row what they have in a
+ * tree, as far as selected. Returns those whose files need no look after that.
+ * With `keep`, files that the tree lacks have to stay.
+ */
+export function resetFolded(repo: Repository, ix: Index, tree: Oid | null, spec: Pathspec | null, keep = false): Set<BStr> {
+  const settled = new Set<BStr>();
+  if (!ix.sparse) return settled;
+  const changes: [IndexEntry, Oid][] = [];
+  for (const e of ix.rowsFor(spec)) {
+    if (!isFolded(e)) continue;
+    settled.add(e.path.slice(0, -1));
+    if (spec && !spec.selects(e)) continue;
+    const want = tree === null ? null : repo.treeEntry(tree, e.path);
+    if (want === null || (keep && want.oid !== e.oid)) {
+      ix.unfold();
+      return new Set();
+    }
+    if (want.oid !== e.oid) changes.push([e, want.oid]);
+  }
+  for (const [e, oid] of changes) {
+    e.oid = oid;
+    ix.touch(e.path);
+  }
+  return settled;
+}
+
 /** Make index entries what a tree has, without looking at files. With `noteMissing`, paths the tree lacks stay as files to be added. */
 export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: { spec?: Pathspec; noteMissing?: boolean } = {}): void {
   const { spec } = o;
@@ -28,6 +55,8 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
   const fresh: IndexEntry[] = [];
   const known = new Set<BStr>();
   const sparse = loadSparse(repo);
+  if (o.noteMissing) ix.unfold();
+  const settled = resetFolded(repo, ix, tree, spec ?? null);
   if (tree !== null) {
     const add = (path: BStr, mode: number, oid: Oid): void => {
       if (!chosen({ path, mode })) return;
@@ -38,9 +67,9 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
       e.skipWorktree = old ? old.skipWorktree : sparse !== null && !sparse.includes(path);
       fresh.push(e);
     };
-    listTree(repo, tree, add, "", (dir) => !spec || spec.mayContain(dir));
+    listTree(repo, tree, add, "", (dir) => !settled.has(dir) && (!spec || spec.mayContain(dir)));
   }
-  const gone = ix.entries.filter((e) => !known.has(e.path) && chosen(e));
+  const gone = ix.rows.filter((e) => !isFolded(e) && !known.has(e.path) && chosen(e));
   const last = new Set<BStr>();
   const drop: BStr[] = [];
   for (const e of gone) {

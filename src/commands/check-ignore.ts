@@ -76,11 +76,11 @@ export function checkIgnore(c: Invocation): number {
 /** Numbers of the items that match something in the index. */
 function trackedItems(ix: Index, spec: Pathspec): Set<number> {
   const found = new Set<number>();
-  if (spec.items.some((it) => !it.plain)) for (const e of ix.entries) spec.selects(e, found);
+  if (spec.items.some((it) => !it.plain)) for (const e of ix.rowsFor(spec)) spec.selects(e, found);
   else {
     for (const [i, it] of spec.items.entries()) {
       const path = it.match.endsWith("/") ? it.match.slice(0, -1) : it.match;
-      if (path === "" ? ix.entries.length : ix.has(path) || ix.hasDir(path)) found.add(i);
+      if (path === "" ? ix.rows.length : ix.has(path) || ix.hasDir(path)) found.add(i);
     }
   }
   return found;

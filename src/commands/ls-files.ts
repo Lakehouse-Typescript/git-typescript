@@ -157,6 +157,7 @@ class Lister {
     if (this.patterns) {
       this.ignore = new Ignore(repo, { standard: this.standard, ...(this.perDir !== null ? { perDirectory: this.perDir } : {}), extra: this.extra, files: this.files, index: () => ix });
     }
+    if (this.sparse) ix.foldRows();
     if (this.withTree !== null) this.overlay(ix, this.withTree);
     if (this.others || this.killed) this.showOthers(ix);
     if (this.cached || this.stage || this.deleted || this.modified) this.showIndex(repo, ix, "");
@@ -240,7 +241,7 @@ class Lister {
     const conv = this.eol || this.format?.includes("eol") ? new Converter(repo, new Attributes(repo, "checkin", () => ix)) : null;
     const from: Source = { repo, ix, conv, line: null };
     let last: BStr | null = null;
-    for (const e of ix.entries) {
+    for (const e of this.sparse ? ix.rows : above === "" ? ix.filesFor(this.spec) : ix.entries) {
       const path = above + e.path;
       if (this.dedup && last === path) continue;
       if (this.recurse && modeType(e.mode) === "commit" && this.spec.mayContain(path) && isActiveSubmodule(repo, e.path)) {

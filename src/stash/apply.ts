@@ -1,6 +1,6 @@
 import { listTree } from "../diff/compare.js";
 import { applyToIndex, treeChanges } from "../diff/tree-patch.js";
-import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
 import { mergeTrees, type TreeMergeOptions } from "../merge/ort.js";
@@ -8,6 +8,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { writeText } from "../util/fsutil.js";
+import { resetEntries } from "../worktree/reset.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { lockForStash, refuse, type StashEntry } from "./entry.js";
 
@@ -91,38 +92,28 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
 
 /** Changes to files that a sparse checkout leaves out would go unnoticed, so check these out. */
 function writeHidden(ix: Index, wt: WorkTree, before: Index): void {
-  if (!ix.rows.some((e) => e.skipWorktree && before.peek(e.path)?.oid !== e.oid)) return;
-  for (const e of ix.entries) {
-    if (!e.skipWorktree || before.peek(e.path)?.oid === e.oid) continue;
+  const hidden = (): IndexEntry[] => ix.rows.filter((e) => e.skipWorktree && before.peek(e.path)?.oid !== e.oid);
+  if (hidden().some(isFolded)) ix.unfold();
+  for (const e of hidden()) {
     e.skipWorktree = false;
     wt.checkout(e, { force: true });
   }
+  if (!ix.sparse) before.unfold();
 }
 
 /** Unstage what the merge staged, except for new files, or stage what was staged when the stash was made. */
 function settleIndex(repo: Repository, ix: Index, before: Index, staged: Oid | null): void {
-  const { ctx } = repo;
-  const merged = new Map(ix.entries.map((e) => [e.path, e] as const));
+  if (staged !== null) return resetEntries(repo, ix, staged);
+  const fresh = ix.rows.filter((e) => !before.peek(e.path));
+  const merged = new Map(ix.rows.map((e) => [e.path, e] as const));
   // Entries from the merge know the files best.
-  const best = (path: BStr, mode: number, oid: Oid): IndexEntry | null => {
-    const e = merged.get(path);
-    return e && e.mode === mode && e.oid === oid ? e : null;
-  };
-  if (staged !== null) {
-    const list: IndexEntry[] = [];
-    listTree(repo, staged, (path, mode, oid) => {
-      const e = best(path, mode, oid) ?? makeEntry(path, mode, oid);
-      e.skipWorktree = merged.get(path)?.skipWorktree ?? false;
-      list.push(e);
-    });
-    ix.replaceAll(list);
-    return;
-  }
-  const fresh = ix.entries.filter((e) => !before.has(e.path));
-  ix.replaceAll(before.entries.map((e) => best(e.path, e.mode, e.oid) ?? { ...e, skipWorktree: merged.get(e.path)?.skipWorktree ?? false }));
+  ix.replaceAll(before.rows.map((e) => {
+    const m = merged.get(e.path);
+    return m && m.mode === e.mode && m.oid === e.oid ? m : { ...e, skipWorktree: m?.skipWorktree ?? false };
+  }));
   for (const e of fresh) {
     if (ix.add(e, { replace: false })) continue;
-    ctx.error(`'${e.path}' appears as both a file and as a directory`);
+    repo.ctx.error(`'${e.path}' appears as both a file and as a directory`);
     ix.add(e, { replace: true });
   }
 }

@@ -48,7 +48,7 @@ export async function mergeIndex(c: Invocation): Promise<number> {
   for (const a of args) {
     if (!plain && a.startsWith("-")) {
       if (a === "--") plain = true;
-      else if (a === "-a") for (const p of new Set(ix.entries.filter((e) => e.stage !== 0).map((e) => e.path))) await merge(p);
+      else if (a === "-a") for (const p of new Set(ix.rows.filter((e) => e.stage !== 0).map((e) => e.path))) await merge(p);
       else throw fatal(`git merge-index: unknown option ${a}`);
       continue;
     }

@@ -129,9 +129,9 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
   if (spec.empty) return;
   const used = new Set<number>();
   for (const p of untracked) spec.matches(p, p.endsWith("/"), used);
-  const apart: BStr[] = [];
-  for (const e of ix.entries) {
-    if (outside(e)) apart.push(e.path);
+  const apart: IndexEntry[] = [];
+  for (const e of ix.rowsFor(spec)) {
+    if (outside(e)) apart.push(e);
     else spec.selects(e, used);
   }
   for (const it of spec.unused(used)) {
@@ -139,7 +139,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
     if (apart.length) {
       const here = new Set<number>();
       const at = spec.items.indexOf(it);
-      if (apart.some((p) => (spec.matches(p, false, here), here.has(at)))) {
+      if (apart.some((e) => (spec.selects(e, here), here.has(at)))) {
         o.beyond.add(it.original);
         continue;
       }
@@ -152,7 +152,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
 /** With --update, arguments have to name tracked files. */
 function unknownArguments(ix: Index, spec: Pathspec): PathspecItem[] {
   const used = new Set<number>();
-  for (const e of ix.entries) spec.selects(e, used);
+  for (const e of ix.rowsFor(spec)) spec.selects(e, used);
   return spec.unused(used);
 }
 
@@ -183,7 +183,7 @@ function refresh(repo: Repository, ix: Index, wt: WorkTree, spec: Pathspec, { ve
 function resolved(ix: Index, wt: WorkTree, spec: Pathspec): Set<BStr> {
   const done = new Set<BStr>();
   const open: BStr[] = [];
-  for (const e of ix.entries) {
+  for (const e of ix.rows) {
     if (e.stage === 0 || done.has(e.path) || open[open.length - 1] === e.path || !spec.selects(e)) continue;
     const st = wt.lstat(e.path);
     if (st && isReg(st.mode)) {

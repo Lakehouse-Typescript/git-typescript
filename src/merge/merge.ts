@@ -321,7 +321,7 @@ export class Merge {
     const o = new DiffOptions(repo);
     o.recursive = true;
     wt.refresh(ix);
-    return diffFiles(repo, ix, wt, o).length + new Set(ix.entries.filter((e) => e.stage !== 0).map((e) => e.path)).size;
+    return diffFiles(repo, ix, wt, o).length + new Set(ix.rows.filter((e) => e.stage !== 0).map((e) => e.path)).size;
   }
 
   // ---- the outcome

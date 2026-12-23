@@ -41,12 +41,12 @@ export function applyTreeMerge(repo: Repository, ix: Index, wt: WorkTree, head: 
 function recordConflicts(ix: Index, wt: WorkTree, r: TreeMergeResult): void {
   if (!r.conflicts.length) return;
   const paths = new Set(r.conflicts.map((c) => c.path));
-  const rest = ix.entries.filter((e) => {
-    if (!paths.has(e.path)) return true;
+  for (const path of paths) {
+    const e = ix.get(path);
     // Files outside the sparse checkout are needed to settle their conflicts.
-    if (e.skipWorktree) wt.checkout(e, { force: true });
-    return false;
-  });
+    if (e?.skipWorktree) wt.checkout(e, { force: true });
+  }
+  const rest = ix.rows.filter((e) => !paths.has(e.path));
   ix.replaceAll([...rest, ...r.conflicts.map((c) => makeEntry(c.path, c.mode, c.oid, c.stage))]);
 }
 

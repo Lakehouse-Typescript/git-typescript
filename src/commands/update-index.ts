@@ -424,7 +424,7 @@ class Updater {
     this.refreshed = true;
     const r = wt.refresh(ix, { ignoreValid: really });
     const links = new Set<BStr>();
-    if (this.ignoreSubmodules) for (const e of ix.entries) if (modeType(e.mode) === "commit") links.add(e.path);
+    if (this.ignoreSubmodules) for (const e of ix.rows) if (modeType(e.mode) === "commit") links.add(e.path);
     const lines: { path: BStr; what: string }[] = [];
     const note = (list: readonly BStr[], what: string): void => {
       for (const path of list) if (!links.has(path)) lines.push({ path, what });

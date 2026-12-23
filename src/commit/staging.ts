@@ -72,7 +72,7 @@ export class Staging {
     const ix = repo.readIndex();
     if (mode === "tracked") {
       const used = new Set<number>();
-      for (const e of ix.entries) pathspec.matches(e.path, false, used);
+      for (const e of ix.rowsFor(pathspec)) pathspec.selects(e, used);
       if (reportUnused(repo, pathspec, used)) throw new ExitError(128);
       wt.useIndex(ix);
       new Stager(repo, ix, wt, { sparse: true }).changes(pathspec);

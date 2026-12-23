@@ -1,4 +1,4 @@
-import { copyStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { copyStat, isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { listTree } from "../diff/compare.js";
 import { FileMerger, blobToMerge } from "../merge/driver.js";
 import type { Merge3Options } from "../merge/merge3.js";
@@ -11,6 +11,7 @@ import type { BStr } from "../util/bytes.js";
 import { readText } from "../util/fsutil.js";
 import type { SmudgeMeta } from "./convert.js";
 import { Pathspec } from "./pathspec.js";
+import { resetFolded } from "./reset.js";
 import { WorkTree } from "./worktree.js";
 import { EntryWriter } from "./writer.js";
 
@@ -77,7 +78,9 @@ class Restorer {
     const { repo, ix, o } = this;
     const used = new Set<number>();
     const fromTree = new Map<BStr, IndexEntry>();
+    if (o.ignoreSparse) ix.unfold();
     if (o.tree !== null) {
+      const settled = o.staged ? resetFolded(repo, ix, o.tree, this.spec, o.overlay) : new Set(ix.rows.filter(isFolded).map((e) => e.path.slice(0, -1)));
       listTree(repo, o.tree, (path, mode, oid) => {
         const old = ix.get(path);
         if (old?.skipWorktree && !o.ignoreSparse && !o.staged) return;
@@ -91,12 +94,15 @@ class Restorer {
           if (same) copyStat(e, old);
           fromTree.set(path, e);
         }
-      }, "", (dir) => this.spec.mayContain(dir));
+      }, "", (dir) => !settled.has(dir) && this.spec.mayContain(dir));
     }
     const unmerged = new Set<BStr>();
     const gone: IndexEntry[] = [];
-    for (const e of ix.entries) {
-      if (e.skipWorktree && !o.ignoreSparse) continue;
+    for (const e of ix.rows) {
+      if (e.skipWorktree && !o.ignoreSparse) {
+        if (o.tree !== null && o.staged && isFolded(e)) this.spec.selects(e, used);
+        continue;
+      }
       if (o.tree === null) {
         if (!this.spec.selects(e, used)) continue;
         if (e.stage === 0) this.writes.push(e);

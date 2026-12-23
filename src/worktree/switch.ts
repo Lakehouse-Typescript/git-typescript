@@ -142,7 +142,7 @@ function reportMissing(repo: Repository, ix: Index): void {
 /** Complain about unmerged paths; whether there are any. */
 export function reportUnmerged(repo: Repository, ix: Index): boolean {
   if (!ix.unmerged()) return false;
-  const paths = new Set(ix.entries.filter((e) => e.stage !== 0).map((e) => e.path));
+  const paths = new Set(ix.rows.filter((e) => e.stage !== 0).map((e) => e.path));
   repo.ctx.out([...paths].map((p) => `${p}: needs merge\n`).join(""));
   repo.ctx.error("you need to resolve your current index first");
   return true;

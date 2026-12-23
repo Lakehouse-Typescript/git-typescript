@@ -17,8 +17,8 @@ export function gitlinks(repo: Repository, args: readonly BStr[]): Gitlink[] {
   const spec = Pathspec.parse(repo, args, { preferFull: true });
   const used = new Set<number>();
   const out: Gitlink[] = [];
-  for (const e of repo.readIndex().entries) {
-    if (!spec.matches(e.path, isGitlink(e.mode), used)) continue;
+  for (const e of repo.readIndex().rowsFor(spec)) {
+    if (!spec.selects(e, used)) continue;
     if (!isGitlink(e.mode) || out.at(-1)?.path === e.path) continue;
     out.push({ path: e.path, oid: e.oid, unmerged: e.stage !== 0 });
   }
@@ -32,7 +32,7 @@ export function gitlinks(repo: Repository, args: readonly BStr[]): Gitlink[] {
 
 /** Paths of all submodules in the index. */
 export function gitlinkPaths(repo: Repository): BStr[] {
-  return [...new Set(repo.readIndex().entries.filter((e) => isGitlink(e.mode)).map((e) => e.path))];
+  return [...new Set(repo.readIndex().rows.filter((e) => isGitlink(e.mode)).map((e) => e.path))];
 }
 
 /** How messages name submodules: from the user's directory, or below the submodule we are in when a superproject called us. */
