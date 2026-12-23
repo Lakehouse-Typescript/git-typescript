@@ -1,0 +1,215 @@
+# Common start of scripts that work on a repository:
+#
+#	USAGE='<arguments>' [LONG_USAGE='<more text>'] [SUBDIRECTORY_OK=Yes]
+#	. "$(git --exec-path)/git-sh-setup"
+#
+# Sets GIT_DIR and GIT_OBJECT_DIRECTORY without exporting them. With
+# OPTIONS_SPEC, the text that `git rev-parse --parseopt` reads, the arguments
+# are parsed and put into order. With NONGIT_OK, no repository is looked for;
+# call git_dir_init for that.
+
+unset CDPATH
+IFS=' 	
+'
+
+if ! command -v eval_gettext >/dev/null
+then
+	. "$(git --exec-path)/git-sh-i18n"
+fi
+
+# ---- messages
+
+die_with_status () {
+	git_sh_status=$1
+	shift
+	printf '%s\n' "$*" >&2
+	exit "$git_sh_status"
+}
+
+die () {
+	die_with_status 1 "$@"
+}
+
+dashless=${0##*/}
+case "$dashless" in
+git-*)
+	dashless="git ${dashless#git-}"
+	;;
+esac
+git_sh_usage="usage: $dashless $USAGE"
+LONG_USAGE=$git_sh_usage${LONG_USAGE:+"
+
+$LONG_USAGE"}
+
+if test -n "$OPTIONS_SPEC"
+then
+	usage () {
+		"$0" -h
+		exit 1
+	}
+
+	set -- ${OPTIONS_KEEPDASHDASH:+--keep-dashdash} ${OPTIONS_STUCKLONG:+--stuck-long} -- "$@"
+	eval "$(printf '%s' "$OPTIONS_SPEC" | git rev-parse --parseopt "$@" || echo "exit $?")"
+else
+	usage () {
+		die "$git_sh_usage"
+	}
+
+	if test "$1" = -h
+	then
+		printf '%s\n' "$LONG_USAGE"
+		exit
+	fi
+fi
+
+# ---- the user's programs
+
+# Name the running command in the reflogs, unless a caller did it already.
+set_reflog_action () {
+	: "${GIT_REFLOG_ACTION:=$*}"
+	export GIT_REFLOG_ACTION
+}
+
+git_editor () {
+	: "${GIT_EDITOR:=$(git var GIT_EDITOR)}"
+	test -n "$GIT_EDITOR" || return
+	eval "$GIT_EDITOR" '"$@"'
+}
+
+# Show standard input in the user's pager, if there is a terminal.
+git_pager () {
+	if test -t 1
+	then
+		GIT_PAGER=$(git var GIT_PAGER)
+	else
+		GIT_PAGER=cat
+	fi
+	for git_sh_default in LESS=FRX LV=-c
+	do
+		eval "test -n \"\${${git_sh_default%%=*}+set}\"" || export "${git_sh_default?}"
+	done
+	eval "$GIT_PAGER" '"$@"'
+}
+
+# ---- the work tree
+
+is_bare_repository () {
+	git rev-parse --is-bare-repository
+}
+
+require_work_tree_exists () {
+	if test "$(is_bare_repository)" != false
+	then
+		die "fatal: ${0##*/} cannot be used without a working tree."
+	fi
+}
+
+require_work_tree () {
+	if test "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true
+	then
+		die "fatal: ${0##*/} cannot be used without a working tree."
+	fi
+}
+
+cd_to_toplevel () {
+	git_sh_top=$(git rev-parse --show-toplevel) &&
+	cd "$git_sh_top" ||
+	die 'Cannot chdir to $cdup, the toplevel of the working tree'
+}
+
+# require_clean_work_tree <action> [<hint>]
+require_clean_work_tree () {
+	git rev-parse --verify HEAD >/dev/null || exit 1
+	git update-index -q --ignore-submodules --refresh
+	git_sh_trouble=
+	git diff-files --quiet --ignore-submodules ||
+	git_sh_trouble="Cannot $1: You have unstaged changes."
+	if ! git diff-index --cached --quiet --ignore-submodules HEAD --
+	then
+		git_sh_trouble=${git_sh_trouble:+"$git_sh_trouble
+Additionally, your index contains uncommitted changes."}
+		: "${git_sh_trouble:=Cannot $1: Your index contains uncommitted changes.}"
+	fi
+	test -z "$git_sh_trouble" || die "$git_sh_trouble${2:+
+$2}"
+}
+
+# ---- commits
+
+# The commit behind a name; for a search like ":/text" too.
+peel_committish () {
+	case "$1" in
+	:/*)
+		git_sh_found=$(git rev-parse --verify "$1") &&
+		git rev-parse --verify "$git_sh_found^0"
+		;;
+	*)
+		git rev-parse --verify "$1^0"
+		;;
+	esac
+}
+
+# parse_ident_from_commit (<header> <NAME>)... <commit-object
+# Prints assignments of GIT_<NAME>_NAME, _EMAIL and _DATE for `eval`.
+parse_ident_from_commit () {
+	LC_ALL=C sed -n -e "$(pick_ident_script "$@")" -e '/^$/q'
+}
+
+# The sed commands for that.
+pick_ident_script () {
+	while test $# -ge 2
+	do
+		cat <<-EOF
+		/^$1 /{
+			s/'/'\\\\''/g
+			s/^$1 \(.*\) <\([^>]*\)> \([0-9]*\) \([-+0-9]*\)\$/GIT_$2_NAME='\1'\\
+		GIT_$2_EMAIL='\2'\\
+		GIT_$2_DATE='@\3 \4'/p
+		}
+		EOF
+		shift 2
+	done
+}
+
+get_author_ident_from_commit () {
+	git show -s --encoding= --format='author %an <%ae> %ad' --date=raw "$1" -- |
+	parse_ident_from_commit author AUTHOR
+}
+
+# ---- files
+
+is_absolute_path () {
+	case "$1" in
+	/*)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+# create_virtual_base <file> <other>: leave the lines in <file> that both have,
+# or none at all when they are not more than half of it.
+create_virtual_base () {
+	cmp -s "$1" "$2" && return
+	git_sh_size=$(($(wc -c <"$1")))
+	git_sh_common=$(
+		git diff --no-index --no-color --no-ext-diff -U"$git_sh_size" -- "$1" "$2" |
+		sed -n -e '/^@@/,$s/^ //p'
+		echo .
+	)
+	printf '%s' "${git_sh_common%.}" >"$1"
+	test $(($(wc -c <"$1") * 2)) -gt "$git_sh_size" || : >"$1"
+}
+
+# ---- the repository
+
+git_dir_init () {
+	GIT_DIR=$(git rev-parse --absolute-git-dir) || exit
+	if test -z "$SUBDIRECTORY_OK" && test -n "$(git rev-parse --show-cdup)"
+	then
+		die "You need to run this command from the toplevel of the working tree."
+	fi
+	: "${GIT_OBJECT_DIRECTORY:=$(git rev-parse --git-path objects)}"
+}
+
+test -n "$NONGIT_OK" || git_dir_init

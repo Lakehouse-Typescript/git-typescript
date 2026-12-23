@@ -1,0 +1,38 @@
+# Messages for shell scripts: . "$(git --exec-path)/git-sh-i18n"
+# Nothing is translated, but scripts are written as if it were.
+
+TEXTDOMAIN=git
+export TEXTDOMAIN
+GIT_INTERNAL_GETTEXT_SH_SCHEME=fallthrough
+
+# Print a text as it is.
+gettext () {
+	printf '%s' "$1"
+}
+
+gettextln () {
+	printf '%s\n' "$1"
+}
+
+# Print a text with $variable and ${variable} filled in.
+eval_gettext () {
+	case "$1" in
+	*'$'*)
+		;;
+	*)
+		printf '%s' "$1"
+		return
+		;;
+	esac
+	(
+		fill=$(command -v git-sh-i18n--envsubst) ||
+		fill=$(git --exec-path)/git-sh-i18n--envsubst
+		export PATH $("$fill" --variables "$1")
+		printf '%s' "$1" | "$fill" "$1"
+	)
+}
+
+eval_gettextln () {
+	eval_gettext "$1"
+	echo
+}

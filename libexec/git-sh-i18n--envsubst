@@ -1,0 +1,59 @@
+#!/bin/sh
+# Fill variables into a text: git-sh-i18n--envsubst '<names as $a or ${b}>' <text
+# With --variables, only list the names.
+
+if test $# -gt 2
+then
+	echo "error: too many arguments" >&2
+	exit
+elif test $# -eq 0
+then
+	echo "error: we won't substitute all variables on stdin for you" >&2
+	exit
+fi
+
+only=
+if test $# -eq 2
+then
+	if test "$1" != --variables
+	then
+		echo "error: first argument must be --variables when two are given" >&2
+		exit
+	fi
+	only=Yes
+	shift
+fi
+
+# Arguments of awk lose their backslashes, the environment does not.
+# The record separator is a character that no message has.
+exec env LC_ALL=C GIT_SH_NAMES="$1" GIT_SH_LIST="$only" awk '
+	function reference(text) {
+		if (!match(text, /[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/))
+			return ""
+		return substr(text, RSTART, RLENGTH)
+	}
+	function name(ref) {
+		gsub(/[${}]/, "", ref)
+		return ref
+	}
+	BEGIN {
+		RS = "\001"
+		rest = ENVIRON["GIT_SH_NAMES"]
+		while ((ref = reference(rest)) != "") {
+			known[name(ref)] = 1
+			if (ENVIRON["GIT_SH_LIST"] != "")
+				print name(ref)
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+		if (ENVIRON["GIT_SH_LIST"] != "")
+			exit
+	}
+	{
+		rest = $0
+		while ((ref = reference(rest)) != "") {
+			printf "%s%s", substr(rest, 1, RSTART - 1), (name(ref) in known) ? ENVIRON[name(ref)] : ref
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+		printf "%s", rest
+	}
+'
