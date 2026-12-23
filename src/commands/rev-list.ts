@@ -131,6 +131,7 @@ class RevList {
     const repo = (this.repo = c.repo);
     this.out = (s) => c.ctx.out(s);
     this.lookAhead(c.args);
+    let strange = false;
     this.diff = new DiffOptions(repo);
     this.diff.loadBasicConfig(repo.config);
     this.query = new RevisionQuery(repo, {
@@ -138,12 +139,14 @@ class RevList {
       diff: this.diff,
       own: (a) => this.option(a),
       unknown: () => {
-        throw this.usage();
+        strange = true;
+        return 1;
       },
       ...(this.missing !== null && this.missing !== "error" ? { lost: (oid) => this.lose(oid, null, "") } : {}),
     });
     this.names = new Decorations(repo, { include: [], exclude: [], softExclude: [] }, false);
     this.query.parse(c.args);
+    if (strange) throw this.usage();
     this.check();
   }
 

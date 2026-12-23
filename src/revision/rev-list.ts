@@ -181,7 +181,8 @@ export class RevisionQuery {
         continue;
       }
       if (this.revision(a)) {
-        if (!dashDash && !this.missed) refuseBoth(repo, a.replace(/^\^/, ""));
+        // Of `a^!` and `a^-` only `a` could be a file as well, and `a^@` never is one.
+        if (!dashDash && !this.missed && !a.endsWith("^@")) refuseBoth(repo, a.replace(/^\^|\^(?:!|-\d*)$/g, ""));
         continue;
       }
       if (dashDash || a.startsWith("^")) throw fatal(`bad revision '${a}'`, "REVISION_NOT_FOUND");
@@ -382,20 +383,25 @@ export class RevisionQuery {
       s.maxCount = wholeNumber(v);
       this.noWalk = null;
     };
+    // The short forms do not say which end they mean.
+    const short = (v: BStr): void => {
+      if (s.maxCountOldest < 0) return count(v);
+      s.maxCountOldest = wholeNumber(v);
+    };
     if (/^-\d/.test(a)) {
-      count(a.slice(1));
+      short(a.slice(1));
       return i;
     }
     if (a.startsWith("-n")) {
       if (a !== "-n") {
-        count(a.slice(2));
+        short(a.slice(2));
         return i;
       }
       if (i + 1 >= args.length) {
         this.repo.ctx.error("-n requires an argument");
         throw new ExitError(128);
       }
-      count(args[i + 1]!);
+      short(args[i + 1]!);
       return i + 1;
     }
     if (a.startsWith("--ancestry-path=")) {
@@ -410,6 +416,13 @@ export class RevisionQuery {
       s[name === "--min-parents" ? "minParents" : "maxParents"] = wholeNumber(a.slice(eq + 1));
       return i;
     }
+    if (name === "--max-count-oldest") {
+      // A number that stands apart is looked at once more, as a revision.
+      s.maxCountOldest = wholeNumber(optionValue(args, i, name)!.value);
+      // The oldest are only known at the end.
+      this.noWalk = null;
+      return i;
+    }
     if (a === "--default") {
       if (i + 1 >= args.length) {
         this.repo.ctx.error("bad --default argument");
@@ -421,7 +434,6 @@ export class RevisionQuery {
     const take: Record<string, (v: BStr) => void> = {
       "--max-count": count,
       "--skip": (v) => (s.skip = wholeNumber(v)),
-      "--max-count-oldest": (v) => (s.maxCountOldest = wholeNumber(v)),
       "--max-age": (v) => (s.since = seconds(v)),
       "--min-age": (v) => (s.until = seconds(v)),
       "--since": (v) => (s.since = date(v)),
@@ -564,7 +576,7 @@ export class RevisionQuery {
     if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.checkReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
-    if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
+    if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length && !this.noWalk) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
   }
 
   private refuseConflicts(): void {
@@ -642,7 +654,7 @@ export class RevisionQuery {
   get plain(): boolean {
     const s = this.settings;
     const own = { ...defaults(), limited: s.limited, sort: s.sort, simplifyHistory: s.simplifyHistory, maximalOnly: s.maximalOnly };
-    return !this.walkReflogs && !this.noWalk && !this.leftRight && !this.cherryMark && !this.cherryPick && !this.filter.active && JSON.stringify(own) === JSON.stringify(s);
+    return !this.walkReflogs && !this.leftRight && !this.cherryMark && !this.cherryPick && !this.filter.active && JSON.stringify(own) === JSON.stringify(s);
   }
 
   /** The commits among the revisions, tags followed. */

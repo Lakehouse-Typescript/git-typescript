@@ -149,7 +149,8 @@ export class HistoryWalk {
   /** Queued commits that may still be shown. */
   private open = 0;
   private readonly starts: Entry[] = [];
-  /** For --simplify-merges: what each commit is replaced by. */
+  /** Commits off the way of the walk are looked at too when a parent is rewritten. */
+  private anywhere = false;
   private readonly authorDates = new Map<Oid, number>();
   children: Map<Oid, Oid[]> | null = null;
 
@@ -487,7 +488,8 @@ export class HistoryWalk {
       e.parents = parents;
       e.same = same;
       if (parents.length !== old.length && !s.firstParent) {
-        if (parents.length) {
+        if (parents.length === 1 && !s.dense) e.flags &= ~SAME;
+        else if (parents.length) {
           if (!e.has(SAME)) this.refreshSame(e, same);
         } else if (this.hooks.compare(e.node, null) === "same") e.flags |= SAME;
         else e.flags &= ~SAME;
@@ -532,7 +534,7 @@ export class HistoryWalk {
   private rewriteParents(e: Entry): void {
     const out: Oid[] = [];
     for (let i = 0; i < e.parents.length; i++) {
-      const t = this.rewritten(e.parents[i]!, !this.s.limited);
+      const t = this.rewritten(e.parents[i]!, !this.s.limited, i > 0 && this.s.firstParent);
       if (t !== null && !out.includes(t)) out.push(t);
     }
     e.parents = out;
@@ -541,14 +543,14 @@ export class HistoryWalk {
   standIn(oid: Oid): Oid | null {
     return this.rewritten(oid, false);
   }
-  /** `ahead`: the walk may not have come here yet. */
-  private rewritten(oid: Oid, ahead: boolean): Oid | null {
+  /** `ahead`: the walk may not have come here yet. `side`: it is not going to, because of --first-parent. */
+  private rewritten(oid: Oid, ahead: boolean, side = false): Oid | null {
     for (;;) {
       const p = ahead ? this.entry(oid) : this.entries.get(oid);
       if (!p) return oid;
       if (ahead) {
         // With --first-parent some parents are not on the way. Being named here is all that happens to them, even if the walk gets there later.
-        if (!p.has(SEEN)) {
+        if (!p.has(SEEN) && (side || !this.anywhere)) {
           p.flags |= EXPANDED;
           p.unread = true;
           return oid;
@@ -605,7 +607,7 @@ export class HistoryWalk {
       let list = this.limit();
       if (s.sort !== "none") list = this.sorted(list);
       if (this.hooks.trace) list = this.trace(list, this.hooks.trace);
-      if (s.simplifyMerges) list = this.simplifyMerges(list);
+      if (s.simplifyMerges && s.prune) list = this.simplifyMerges(list);
       if (this.children) this.collectChildren(list);
       source = this.hooks.collected?.(list) ?? list;
     } else source = this.stream();
@@ -626,13 +628,15 @@ export class HistoryWalk {
 
   /** Just the commits given, without what they lead to. */
   *only(sorted: boolean): Generator<Step> {
-    const { since } = this.s;
+    const { s } = this;
+    const since = s.limited ? null : s.since;
     let list = this.starts.splice(0).filter((e) => since === null || e.node.date >= since);
+    this.anywhere = true;
     if (sorted) list = list.sort((a, b) => b.node.date - a.node.date);
     if (this.hooks.trace) list = this.trace(list, this.hooks.trace);
-    else if (this.s.prune && !this.s.limited) for (const e of list) this.simplify(e);
-    const steps = this.output(list, false);
-    yield* this.s.reverse ? [...steps].reverse() : steps;
+    else if (s.prune && !s.limited) for (const e of list) this.simplify(e);
+    const steps = this.output(list, !s.limited && s.ancestry && s.prune && s.dense);
+    yield* s.reverse ? [...steps].reverse() : steps;
   }
 
   /** The commits a reflog leads through; repeated ones count each time. */
