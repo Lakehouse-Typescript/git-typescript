@@ -30,7 +30,8 @@ export class PacketTrace {
     return new PacketTrace(this.ctx, who);
   }
   show(data: Uint8Array | BStr, out: boolean): void {
-    const head = typeof data === "string" ? data.slice(0, 5) : bin(data, 0, 5);
+    if (!this.on && !this.packs) return;
+    const head = typeof data === "string" ? data.slice(0, 5) : bin(data, 0, Math.min(5, data.length));
     if (this.packs && (this.inPack || head.startsWith("PACK") || head.startsWith("\x01PACK"))) {
       this.inPack = true;
       const s = typeof data === "string" ? data : bin(data);

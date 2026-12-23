@@ -7,6 +7,7 @@ import { alternateTips } from "../refs/alternates.js";
 import { Revisions } from "../revision/parse.js";
 import { checkConnected } from "../transport/connected.js";
 import { innerGit } from "../transport/inner.js";
+import { autoMaintenance } from "../transport/maintenance.js";
 import { drain, MAX_DATA, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -107,19 +108,20 @@ class Receiver {
       w.line(`${oid} ${name}${extra}\n`);
       extra = "";
     };
-    const shown = new Set<Oid>();
-    // Only the ids matter of what lies outside the namespace.
-    const others = new Set<Oid>();
+    const known = new Set(view.list().map((r) => r.oid!));
+    // Of what lies outside the namespace and in alternates, only the ids matter.
+    const have = (oid: Oid): void => {
+      if (known.has(oid)) return;
+      known.add(oid);
+      show(oid, ".have");
+    };
     for (const r of repo.refs.list()) {
       const name = view.strip(r.name);
       if (view.hidden(name, r.name)) continue;
-      if (name === null) others.add(r.oid!);
+      if (name === null) have(r.oid!);
+      else show(r.oid!, name);
     }
-    for (const oid of alternateTips(repo)) others.add(oid);
-    const own = view.list();
-    for (const r of own) shown.add(r.oid!);
-    for (const oid of others) if (!shown.has(oid)) show(oid, ".have");
-    for (const r of own) show(r.oid!, r.name);
+    alternateTips(repo).forEach(have);
     if (extra) show(repo.algo.nullOid, "capabilities^{}");
     for (const s of repo.shallow) w.line(`shallow ${s}\n`);
     w.flush();
@@ -219,11 +221,9 @@ class Receiver {
     for (const c of commands) c.toHook = c.problem === null && rules.covers(c);
 
     if (req.certificate !== null) this.certificate = certificateEnv(inside, req.certificate, this.nonces, !!this.o.stateless);
-    if (commands.some((c) => c.problem === null)) {
-      const { GIT_DIR: _, ...more } = env;
-      const r = await this.hook("pre-receive", [], { stdin: () => this.feed(), env: { ...more, ...this.certificate, ...this.optionEnv() } });
-      if (r) return this.failAll("pre-receive hook declined");
-    }
+    if (commands.every((c) => c.problem !== null)) return;
+    const r = await this.hook("pre-receive", [], { stdin: () => this.feed(), env: { ...env, ...this.certificate, ...this.optionEnv() } });
+    if (r) return this.failAll("pre-receive hook declined");
     this.quarantine?.release();
     this.checkAliases();
 
@@ -231,8 +231,8 @@ class Receiver {
     if (forHook) {
       for (const c of commands) c.toHook &&= c.problem === null;
       const ok = await runProcReceive(repo, commands, { atomic: this.atomic, pushOptions: this.pushOptions, hook: this.hookOptions({}), error: (m) => this.say.error(m) });
-      if (!ok) for (const c of commands) if (c.problem === null && (c.toHook || this.atomic)) c.problem = "fail to run proc-receive hook";
-      if (this.atomic && commands.some((c) => c.problem !== null)) this.failAll("atomic push failure");
+      const all = this.atomic && commands.some((c) => c.toHook && c.problem !== null);
+      if (!ok || all) for (const c of commands) if (c.problem === null && (c.toHook || this.atomic)) c.problem = "fail to run proc-receive hook";
     }
 
     const push = new PushRules(repo, base, this.say);
@@ -468,9 +468,8 @@ class Receiver {
     if (feed) await this.hook("post-receive", [], { stdin: feed, env: { ...this.certificate, ...this.optionEnv() } });
     const changed = commands.filter((c) => c.problem === null && !c.nothing).map((c) => c.ref);
     if (changed.length) await this.hook("post-update", changed, {});
-    const stderr = this.messages ?? "inherit";
-    if (config.bool("receive.autogc", true)) await innerGit(ctx, ["maintenance", "run", "--auto", "--quiet", "--detach"], { stdout: "ignore", stderr });
-    if (config.bool("receive.updateserverinfo", false)) await innerGit(ctx, ["update-server-info"], { stderr });
+    if (config.bool("receive.autogc", true)) await autoMaintenance(repo, { quiet: true, ...(this.messages ? { stderr: this.messages } : {}) });
+    if (config.bool("receive.updateserverinfo", false)) await innerGit(ctx, ["update-server-info"], { stderr: this.messages ?? "inherit" });
   }
 }
 

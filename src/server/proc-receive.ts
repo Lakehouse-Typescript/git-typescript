@@ -40,6 +40,8 @@ export class HookRules {
   }
 }
 
+const isHex = (s: BStr): boolean => /^[0-9a-f]{40,64}$/.test(s);
+
 /** The hook could not be used; what went wrong has been said already. */
 class HookFailure extends Error {}
 
@@ -63,11 +65,14 @@ export async function runProcReceive(repo: Repository, all: readonly PushCommand
   reader.errPackets = false;
   const send = (w: PacketWriter): Promise<void> => live.stdin!.write(w.take());
   let ok = false;
+  // The hook's own messages come first, whichever pipe is quicker.
+  const complaints: BStr[] = [];
+  const complain = (msg: BStr): void => void complaints.push(msg);
   try {
     const w = new PacketWriter(packets);
     const offered = [o.pushOptions && "push-options", o.atomic && "atomic"].filter((x) => x).join(" ");
     w.line(`version=1${offered ? "\0" + offered : ""}\n`).flush();
-    const features = await agree(reader, () => send(w), o.error);
+    const features = await agree(reader, () => send(w), complain);
     for (const c of all) if (c.toHook) w.line(`${c.old} ${c.new} ${c.ref}`);
     w.flush();
     if (o.pushOptions && features.has("push-options")) {
@@ -75,7 +80,7 @@ export async function runProcReceive(repo: Repository, all: readonly PushCommand
       w.flush();
     }
     await send(w);
-    await readVerdicts(reader, all, o.error);
+    await readVerdicts(reader, all, complain);
     ok = true;
   } catch (e) {
     if (!(e instanceof HookFailure || e instanceof GitError || isErrno(e, "EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED"))) throw e;
@@ -83,9 +88,10 @@ export async function runProcReceive(repo: Repository, all: readonly PushCommand
   await live.stdin!.end().catch(() => {});
   reader.close();
   await noise;
+  if (complaints.length) o.error(complaints.join("\n"));
   const { status } = await live.wait();
   trace.exit(live.pid, status);
-  return ok && status === 0;
+  return ok;
 }
 
 async function agree(reader: PacketReader, greet: () => Promise<void>, error: (msg: BStr) => void): Promise<Set<BStr>> {
@@ -118,6 +124,8 @@ async function readVerdicts(reader: PacketReader, commands: readonly PushCommand
   const open = new Set(commands.filter((c) => c.toHook));
   const verdicts = new Set<PushCommand>();
   let current: PushCommand | null = null;
+  /** Said that an option belongs to nothing. */
+  let strayed = false;
   /** An "ok" without options so far. */
   let bare = false;
   const complain = (msg: BStr): void => error(`proc-receive reported ${msg}`);
@@ -134,23 +142,23 @@ async function readVerdicts(reader: PacketReader, commands: readonly PushCommand
     const rest = text.slice(sp + 1);
     if (verb === "option") {
       if (!current) {
-        complain("'option' without a matching 'ok/ng' directive");
-        break;
+        if (!strayed) complain("'option' without a matching 'ok/ng' directive");
+        strayed = true;
+        continue;
       }
       const at = rest.indexOf(" ");
       const key = at < 0 ? rest : rest.slice(0, at);
       const value = at < 0 ? "" : rest.slice(at + 1);
       if (key === "fall-through") {
         current.toHook = false;
-        current.outcomes = [];
         continue;
       }
       if (bare) current.outcomes.push({});
       bare = false;
       const report = current.outcomes.at(-1)!;
       if (key === "refname") report.ref = value;
-      else if (key === "old-oid") report.old = value;
-      else if (key === "new-oid") report.new = value;
+      else if (key === "old-oid" && isHex(value)) report.old = value;
+      else if (key === "new-oid" && isHex(value)) report.new = value;
       else if (key === "forced-update") report.forced = true;
       continue;
     }
@@ -167,12 +175,13 @@ async function readVerdicts(reader: PacketReader, commands: readonly PushCommand
       complain(`status on ${c ? "unexpected" : "unknown"} ref: ${ref}`);
       continue;
     }
-    current = c;
     open.delete(c);
     verdicts.add(c);
-    if (verb === "ng") {
-      c.problem = at < 0 ? "failed" : rest.slice(at + 1);
-    } else bare = true;
+    if (verb === "ng") c.problem = at < 0 ? "failed" : rest.slice(at + 1);
+    else {
+      current = c;
+      bare = true;
+    }
   }
   for (const c of open) if (c.problem === null) c.problem = "proc-receive failed to report status";
 }
