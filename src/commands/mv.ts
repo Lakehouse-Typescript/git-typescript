@@ -107,6 +107,9 @@ class Mover {
     this.leaving = o.sparse && !real && this.patterns?.cone === true && (into || !this.patterns.includes(to));
     if (!into && from.length > 1) throw fatal(`destination '${to}' is not a directory`);
     if (into && to !== "" && !to.endsWith("/")) to += "/";
+    // A directory may be given its new name with a slash.
+    const only = this.lstat(from[0]!);
+    if (!into && only !== null && isDir(only.mode)) to = to.replace(/\/+$/, "");
     const queue: Move[] = from.map((f) => ({ from: f, to: into ? to + f.slice(f.lastIndexOf("/") + 1) : to, carried: false, absent: false, kind: "file" as const }));
     for (let i = 0; i < queue.length; i++) {
       const m = queue[i]!;
