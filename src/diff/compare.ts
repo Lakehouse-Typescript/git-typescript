@@ -4,7 +4,7 @@ import { isDir, S_IFDIR, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { ExitError, GitError, fatal } from "../util/errors.js";
+import { ExitError, GitError, fatal, isErrno, strerror } from "../util/errors.js";
 import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
 import { refuseSymlinks } from "../submodule/repo.js";
 import type { WorkTree } from "../worktree/worktree.js";
@@ -144,9 +144,14 @@ export function listTree(repo: Repository, tree: Oid, each: (path: BStr, mode: n
 }
 
 /** Current state of a tracked path in the work tree, relative to its entry. Null when it is gone. */
-export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions, refresh = false): { changed: boolean; side: DiffSide } | null {
+export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions, refresh = false, denied?: (why: string) => void): { changed: boolean; side: DiffSide } | null {
   if (wt.isKnown(ix, e)) return { changed: false, side: side(e.path, e.mode, e.oid) };
-  const st = wt.lstat(e.path);
+  let shut = false;
+  const st = wt.lstat(e.path, (why) => {
+    shut = true;
+    denied?.(why);
+  });
+  if (shut && denied) return { changed: false, side: side(e.path, e.mode, e.oid) };
   if (!st) return null;
   if ((st.mode & S_IFMT) === 0o040000 && (e.mode & S_IFMT) !== S_IFGITLINK) {
     // A directory took the place of the file; only a repository with a commit counts as something.
@@ -191,6 +196,7 @@ interface RefreshOption {
 /** Index against the work tree (`git diff-files`, `git diff`). */
 export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: IndexFilesOptions = {}): DiffPair[] {
   if (opts.maxDepth !== null) throw fatal("max-depth is not supported for worktree diffs");
+  const tell = (path: BStr) => (why: string): void => repo.ctx.err(`${path}: ${why}\n`);
   const out = new PairList(repo, opts);
   const entries = ix.rows;
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
@@ -206,7 +212,7 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
       for (; entries[i]?.path === path; i++) stages[entries[i]!.stage] = entries[i]!;
       i--;
       const own = stages[o.stage ?? 2];
-      const st = wt.lstat(path);
+      const st = wt.lstat(path, tell(path));
       const [, , ours, theirs] = stages;
       if (o.combine && ours && theirs) {
         const versions = [ours, theirs].map((v) => side(path, v.mode, v.oid));
@@ -221,12 +227,12 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
     }
     if ((e.mode & S_IFMT) === MODE_TREE || e.skipWorktree || e.assumeValid) continue;
     if (e.intentToAdd && opts.itaInvisible !== false) {
-      const now = worktreeSide(repo, wt, ix, e, opts, o.refresh);
+      const now = worktreeSide(repo, wt, ix, e, opts, o.refresh, tell(e.path));
       if (now) out.added(now.side);
       else out.removed(side(e.path, e.mode, e.oid));
       continue;
     }
-    const now = worktreeSide(repo, wt, ix, e, opts, o.refresh);
+    const now = worktreeSide(repo, wt, ix, e, opts, o.refresh, tell(e.path));
     if (!now) {
       out.removed(side(e.path, e.mode, e.oid));
       continue;
@@ -366,7 +372,12 @@ export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | 
   if (s.worktree && wt) {
     const st = wt.lstat(s.path);
     if (!st) throw new GitError("NOT_FOUND", `unable to read ${s.path}`);
-    return (s.data = wt.readBlob(s.path, st, { check: "warn" }));
+    try {
+      return (s.data = wt.readBlob(s.path, st, { check: "warn" }));
+    } catch (e) {
+      if (!isErrno(e, "EACCES", "EPERM", "EIO")) throw e;
+      throw new GitError("FATAL", `cannot hash ${s.path}`, { cause: e, detail: `open("${s.path}"): ${strerror(e)}` });
+    }
   }
   if (!repo) throw new GitError("OBJECT_NOT_FOUND", `unable to read ${s.path}`);
   return (s.data = repo.odb.read(s.oid, "blob").data);

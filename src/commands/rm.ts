@@ -130,12 +130,12 @@ function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly I
   if (modules) stageGitmodules(ix, wt);
 }
 
-function lookup(repo: Repository, abs: BStr): Stat | null {
+function lookup(repo: Repository, abs: BStr, path: BStr): Stat | null {
   try {
     return repo.ctx.fs.lstat(abs);
   } catch (err) {
-    if (isErrno(err, "ENOENT", "ENOTDIR")) return null;
-    throw err;
+    if (!isErrno(err, "ENOENT", "ENOTDIR")) repo.ctx.warning(`failed to stat '${path}': ${strerror(err)}`);
+    return null;
   }
 }
 
@@ -155,7 +155,7 @@ function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexE
     const link = isGitlink(e?.mode ?? 0);
     if (!e || (e.stage !== 0 && !link)) continue;
     // Symbolic links on the way are followed, as they are when the file is removed.
-    const st = lookup(repo, wt.abs(e.path));
+    const st = lookup(repo, wt.abs(e.path), e.path);
     if (!st || (isDir(st.mode) && !link)) continue;
     if (link && isDir(st.mode)) checkGitFile(repo, e.path);
     const changed = wt.isModified(ix, e, st) || (link && !cached && (submoduleDirt(repo, e.path, "always") !== 0 || holdsOthers(repo, e.path, st)));

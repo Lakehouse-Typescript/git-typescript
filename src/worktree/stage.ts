@@ -73,14 +73,12 @@ export class Stager {
     }
     for (const e of list) {
       if (wt.isKnown(ix, e)) continue;
-      let st: Stat | null;
-      try {
-        st = wt.lstat(e.path);
-      } catch (err) {
-        if (!isErrno(err, "EACCES")) throw err;
-        this.repo.ctx.err(`${e.path}: ${strerror(err)}\n`);
-        continue;
-      }
+      let shut = false;
+      const st = wt.lstat(e.path, (why) => {
+        shut = true;
+        this.repo.ctx.err(`${e.path}: ${why}\n`);
+      });
+      if (shut) continue;
       const link = modeType(e.mode) === "commit";
       if (!st && e.skipWorktree) continue;
       if (!st || (st.mode & S_IFMT) === S_IFDIR) {
@@ -145,7 +143,7 @@ export class Stager {
 
   private record(path: BStr, dir = false, into: IndexEntry[] | null = null): void {
     const { ix, wt, o } = this;
-    const st = wt.lstat(path);
+    const st = wt.lstat(path, (why) => this.repo.ctx.err(`${path}: ${why}\n`));
     if (!st) return;
     const put = (e: IndexEntry): void => void (into ? into.push(e) : ix.add(e));
     const old = ix.get(path);
@@ -154,11 +152,11 @@ export class Stager {
       throw new GitError("INVALID_ARGUMENT", `unable to add '${path}' to index`);
     }
     if (o.intent) {
-      if (!ix.has(path) && !o.dryRun) put(wt.entryFor(ix, path, st, { intent: true }));
-      this.say("add", path + (dir && o.dryRun ? "/" : ""));
+      if (old === null && !o.dryRun) put(wt.entryFor(ix, path, st, { intent: true }));
+      if (!old?.intentToAdd) this.say("add", path + (dir && o.dryRun ? "/" : ""));
       return;
     }
-    const e = wt.entryFor(ix, path, st, { write: !o.dryRun, quiet: o.dryRun });
+    const e = wt.entryFor(ix, path, st, { write: !o.dryRun });
     const same = old !== null && old.oid === e.oid && old.mode === e.mode && !old.intentToAdd;
     if (!o.dryRun) put(e);
     if (!same) this.say("add", path + (dir && o.dryRun ? "/" : ""));
@@ -256,7 +254,7 @@ export function ignoredByName(repo: Repository, ix: Index, wt: WorkTree, spec: P
     if (name === "" || name === ".git") return;
     for (const real of icase ? wt.namesLike(dir, name) : [name]) {
       const path = dir + real;
-      const st = wt.lstat(path);
+      const st = wt.lstat(path, (why) => repo.ctx.err(`${path}: ${why}\n`));
       if (!st) continue;
       const isDir = (st.mode & S_IFMT) === S_IFDIR;
       if (s >= 0 && !isDir) continue;

@@ -1,5 +1,6 @@
 import type { Repository } from "../repository.js";
 import type { Index } from "../index/index.js";
+import { lookAt } from "./attributes.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { isDirectory, readOrNull, readText } from "../util/fsutil.js";
@@ -130,7 +131,7 @@ export class Ignore {
         let t: Uint8Array | null = null;
         if (this.repo.workTree !== null) {
           const p = `${this.repo.workTree}/${rel}`;
-          const st = this.repo.ctx.fs.lstat(p);
+          const st = lookAt(this.repo.ctx, p, rel);
           if (st && (st.mode & 0o170000) === 0o120000 && n === ".gitignore") {
             this.repo.ctx.warning(`unable to access '${rel}': Too many levels of symbolic links`);
           } else if (st) t = readOrNull(this.repo.ctx.fs, p);

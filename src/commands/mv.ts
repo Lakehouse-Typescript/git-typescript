@@ -7,7 +7,7 @@ import { reconnect, gitmodulesClean, renameInGitmodules, stageGitmodules } from 
 import { checkGitFile, populatedGitDir } from "../submodule/repo.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { fatal, isErrno, strerror } from "../util/errors.js";
 import { mkdirs } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { PathRules } from "../util/path-safety.js";
@@ -85,7 +85,12 @@ class Mover {
   }
 
   private lstat(path: BStr): Stat | null {
-    return path === "" ? null : this.repo.ctx.fs.lstat(this.wt.abs(path));
+    try {
+      return path === "" ? null : this.repo.ctx.fs.lstat(this.wt.abs(path));
+    } catch (e) {
+      if (!isErrno(e, "EACCES")) throw e;
+      return null;
+    }
   }
 
   /** A directory of which the index holds files that are not checked out. */

@@ -2,6 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { isObjectType, SHA1, type ObjectType, type Oid } from "../objects/hash.js";
 import { refuseMalformed } from "../objects/store.js";
+import type { FileSystem } from "../platform/types.js";
 import { bytesSource, openSource, type Source } from "../packs/big-files.js";
 import type { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
@@ -61,7 +62,7 @@ export function hashObject(c: Invocation): void {
     }
   };
   const addFile = (abs: BStr, shown: BStr, as: BStr): void => {
-    const size = ctx.fs.stat(abs)?.size ?? 0;
+    const size = sizeOf(ctx.fs, abs);
     if (repo?.bigFiles.isBig(size) && maker.keeps(filters ? as : null)) {
       using file = openSource(ctx.fs, abs);
       ctx.out(maker.large(repo, file) + "\n");
@@ -81,6 +82,16 @@ export function hashObject(c: Invocation): void {
     const abs = resolve(repo?.prefix ? top : ctx.cwd, f);
     addFile(abs, f, placed(abs));
     ctx.stdout.flush();
+  }
+}
+
+/** 0 for what cannot be read; reading it tells why. */
+function sizeOf(fs: FileSystem, path: BStr): number {
+  try {
+    return fs.stat(path)?.size ?? 0;
+  } catch (e) {
+    if (!isErrno(e, "EACCES")) throw e;
+    return 0;
   }
 }
 

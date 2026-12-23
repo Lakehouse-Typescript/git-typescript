@@ -10,7 +10,7 @@ import { unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
-import { Attributes, type AttrDirection } from "./attributes.js";
+import { Attributes, lazyIndex, type AttrDirection, type AttributeIndex } from "./attributes.js";
 import { Converter, isCrlfText, type SmudgeMeta } from "./convert.js";
 import type { LateFiles } from "./late.js";
 import { followsAlong, moveSubmodule } from "../submodule/move.js";
@@ -65,11 +65,9 @@ export class WorkTree {
   /** Where files being written take their attributes from first; "checkout" while moving to another tree. */
   writing: AttrDirection = "checkin";
 
-  private ownIndex: Index | undefined;
-
   constructor(
     readonly repo: Repository,
-    private indexSource?: () => Index | null,
+    private indexSource?: () => AttributeIndex | null,
   ) {
     this.root = repo.requireWorkTree();
     const c = repo.config;
@@ -93,16 +91,12 @@ export class WorkTree {
     return this.converter(this.writing);
   }
   /** Take .gitattributes files that are not in the work tree from this index. */
-  useIndex(ix: Index): void {
+  useIndex(ix: AttributeIndex): void {
     this.indexSource = () => ix;
     this.resetAttributes();
   }
-  private index(): Index {
-    return (this.ownIndex ??= this.indexSource?.() ?? this.repo.readIndex());
-  }
   /** Forget cached .gitattributes, after they may have changed. */
   resetAttributes(): void {
-    this.ownIndex = undefined;
     this.converters.clear();
   }
 
@@ -152,9 +146,16 @@ export class WorkTree {
     return !!e.upToDate && e.stage === 0 && !e.intentToAdd && (e.mode & S_IFMT) !== S_IFGITLINK;
   }
 
-  lstat(path: BStr): Stat | null {
-    if (path.includes("/") && this.behindSymlink(path)) return null;
-    return this.repo.ctx.fs.lstat(this.abs(path));
+  /** `denied` is told when we may not look at the file; without it that is an error. */
+  lstat(path: BStr, denied?: (why: string) => void): Stat | null {
+    try {
+      if (path.includes("/") && this.behindSymlink(path)) return null;
+      return this.repo.ctx.fs.lstat(this.abs(path));
+    } catch (e) {
+      if (!denied || !isErrno(e, "EACCES")) throw e;
+      denied(strerror(e));
+      return null;
+    }
   }
 
   /** Mode git would record for a file, trusting the old entry where the file system cannot tell. */
@@ -234,7 +235,7 @@ export class WorkTree {
   }
 
   /** Whether the file differs from its entry. `st` may be passed when known; null means missing. */
-  isModified(ix: Index, e: IndexEntry, st: Stat | null = this.lstat(e.path), opts: { ignoreValid?: boolean } = {}): boolean {
+  isModified(ix: Index, e: IndexEntry, st: Stat | null = this.lstat(e.path, () => {}), opts: { ignoreValid?: boolean } = {}): boolean {
     if (!opts.ignoreValid) {
       if (e.skipWorktree || e.assumeValid || e.upToDate) return false;
     }
@@ -295,9 +296,10 @@ export class WorkTree {
         e.fsmonitorValid = true;
         ix.cacheChanged = true;
       };
-      const st = this.lstat(e.path);
+      let shut = false;
+      const st = this.lstat(e.path, () => (shut = true));
       if (!st) {
-        (this.blocked(e.path) ? out.modified : out.missing).push(e.path);
+        (shut || this.blocked(e.path) ? out.modified : out.missing).push(e.path);
         continue;
       }
       if (e.intentToAdd) {
@@ -334,7 +336,7 @@ export class WorkTree {
   markRacy(ix: Index): void {
     for (const e of ix.rows) {
       if (e.stage !== 0 || e.upToDate || e.size === 0 || !this.isRacy(ix, e)) continue;
-      const st = this.lstat(e.path);
+      const st = this.lstat(e.path, () => {});
       if (st && this.statMatches(e, st) && !this.contentMatches(e, st)) e.size = 0;
     }
   }
@@ -354,7 +356,7 @@ export class WorkTree {
     return this.converter().toGit(path, raw, {
       check: opts.check,
       indexHasCrlf: () => {
-        const e = opts.entry === undefined ? this.index().get(path) : opts.entry;
+        const e = opts.entry === undefined ? (this.indexSource ??= lazyIndex(this.repo))()?.peek(path) : opts.entry;
         if (!e || (e.mode & S_IFMT) !== S_IFREG) return false;
         const o = this.repo.odb.tryRead(e.oid);
         return o !== null && isCrlfText(o.data);
@@ -374,7 +376,7 @@ export class WorkTree {
   }
 
   /** Build the entry for the current state of a file, storing its blob. */
-  entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; renormalize?: boolean; quiet?: boolean } = {}): IndexEntry {
+  entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; renormalize?: boolean } = {}): IndexEntry {
     ix.askMonitor();
     const old = ix.get(path) ?? ix.get(path, 2);
     const mode = this.modeFor(st, old);
@@ -388,8 +390,9 @@ export class WorkTree {
     } else {
       const type = st.mode & S_IFMT;
       if (type !== S_IFREG && type !== S_IFLNK) throw new GitError("INVALID_ARGUMENT", `${path}: can only add regular files, symbolic links or git-directories`);
+      const write = opts.write ?? true;
       try {
-        e.oid = this.hashFile(path, st, { entry: opts.renormalize ? null : old, write: opts.write ?? true, check: !opts.renormalize && !opts.quiet });
+        e.oid = this.hashFile(path, st, { entry: opts.renormalize ? null : old, write, check: write && !opts.renormalize });
       } catch (err) {
         if (isErrno(err, "EACCES", "EPERM", "EIO", "ENOENT")) throw new GitError("NOT_FOUND", `open("${path}"): ${strerror(err)}`);
         throw err;
@@ -443,13 +446,13 @@ export class WorkTree {
     const place = lead.slice(cut) + e.path;
     const abs = root + place;
     const type = e.mode & S_IFMT;
-    const st = opts.prefix === undefined && this.behindSymlink(e.path) ? null : fs.lstat(abs);
+    const st = opts.prefix === undefined ? this.lstat(e.path, () => {}) : fs.lstat(abs);
     if (!st && opts.onlyExisting) return true;
     if (type === S_IFGITLINK && this.recurse && followsAlong(this.repo, e.path)) return this.checkoutSubmodule(e, st);
     if (st) {
       if (opts.index && this.isUnchanged(opts.index, e, st)) return true;
       if (!opts.force) {
-        if (!opts.quiet) this.repo.ctx.err(`${e.path} already exists, no checkout\n`);
+        if (!opts.quiet) this.repo.ctx.err(`${lead}${e.path} already exists, no checkout\n`);
         return false;
       }
       if (isDir(st.mode)) {

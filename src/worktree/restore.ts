@@ -87,8 +87,6 @@ class Restorer {
         const same = old !== null && !old.intentToAdd && old.oid === oid && old.mode === mode;
         if (same && old.skipWorktree && !o.ignoreSparse) return;
         this.spec.selects({ path, mode }, used);
-        // A file that a sparse checkout leaves out comes back when it changes.
-        if (old?.skipWorktree && !o.staged) old.skipWorktree = false;
         if (same && o.staged) fromTree.set(path, old);
         else {
           const e = makeEntry(path, mode, oid);
@@ -123,6 +121,7 @@ class Restorer {
       ix.addMany([...fromTree.values()].filter((e) => ix.get(e.path) !== e));
     }
     this.writes.push(...fromTree.values());
+    if (o.tree !== null) this.wt.useIndex({ peek: (path, stage = 0) => (stage === 0 && fromTree.get(path)) || ix.peek(path, stage) });
     return true;
   }
 
@@ -169,7 +168,7 @@ class Restorer {
     for (const e of this.writes) {
       const isLink = (e.mode & S_IFMT) === S_IFGITLINK;
       const link = o.recurse === true && isLink;
-      const st = wt.lstat(e.path);
+      const st = wt.lstat(e.path, () => {});
       if (st && !link && ((isLink && isDir(st.mode)) || wt.isUnchanged(ix, e, st))) continue;
       const before = writer.written;
       writer.add(e);

@@ -186,11 +186,13 @@ function takeFiles(repo: Repository, ix: Index, wt: WorkTree, paths: readonly BS
 
 function stage(repo: Repository, ix: Index, wt: WorkTree, path: BStr, st: Stat): void {
   const { ctx } = repo;
+  const old = ix.get(path);
+  if (old && wt.isUnchanged(ix, { ...old, upToDate: false }, st)) return;
   try {
     ix.add(wt.entryFor(ix, path, st), { replace: true });
   } catch (e) {
     if (e instanceof GitError) {
-      if (e.code === "FATAL") throw e;
+      if (e.code === "FATAL" || e.code === "CONFIG_INVALID") throw e;
       ctx.error(e.message);
       if (!e.message.includes("can only add")) ctx.error(`unable to index file '${path}'`);
     } else {

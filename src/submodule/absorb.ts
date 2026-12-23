@@ -1,7 +1,7 @@
 import type { Repository } from "../repository.js";
 import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, GitError, strerror } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { connect } from "./connect.js";
@@ -39,7 +39,7 @@ export function absorbGitDir(repo: Repository, path: BStr, superPrefix: BStr): v
       try {
         fs.rename(from, target);
       } catch (cause) {
-        throw fatal(`could not migrate git directory from '${from}' to '${target}': ${(cause as Error).message}`);
+        throw fatal(`could not migrate git directory from '${from}' to '${target}': ${strerror(cause)}`);
       }
     }
     connect(repo, place, target);

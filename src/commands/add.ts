@@ -204,6 +204,6 @@ function resolved(ix: Index, wt: WorkTree, spec: Pathspec): Set<BStr> {
     }
     done.add(e.path);
   }
-  if (open.length) throw fatal(`the following paths still have conflict markers:\n${open.map((p) => `\t${p}`).join("\n")}`);
+  if (open.length) throw fatal(`the following paths still have conflict markers:\n${open.map((p) => `\t${p}\n`).join("")}`);
   return done;
 }

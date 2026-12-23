@@ -1,10 +1,10 @@
 import type { Invocation } from "../cli/command.js";
 import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { makeEntry, newUntrackedCache, splitSetting, untrackedPlace, untrackedSetting, type Index, type IndexEntry } from "../index/index.js";
-import { modeType, canonMode } from "../objects/tree.js";
-import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
+import { MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
+import { isDir, S_IFDIR, S_IFGITLINK, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
 import { bin, isHex, type BStr } from "../util/bytes.js";
-import { ExitError, fatal, GitError } from "../util/errors.js";
+import { ExitError, fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
 import { freshMonitor, monitorSetting } from "../worktree/fsmonitor.js";
@@ -23,6 +23,16 @@ export function updateIndex(c: Invocation): number {
 
 const MARKS = ["assumeValid", "skipWorktree", "fsmonitorValid"] as const;
 type Mark = (typeof MARKS)[number];
+
+/** Any mode stands for one that the index knows. */
+function givenMode(mode: number): number {
+  if (mode === MODE_TREE) return mode;
+  switch (mode & S_IFMT) {
+    case S_IFLNK: return MODE_LINK;
+    case S_IFDIR: case S_IFGITLINK: return MODE_GITLINK;
+    default: return mode & 0o100 ? MODE_EXEC : MODE_FILE;
+  }
+}
 
 class Updater {
   private loaded: Index | null = null;
@@ -250,7 +260,15 @@ class Updater {
     const { ctx, repo } = this.c;
     const { ix } = this;
     let st: Stat | null = null;
-    if (this.marks.size === 0 && !this.forceRemove && path !== "") st = ctx.fs.lstat(repo.abs(path));
+    if (this.marks.size === 0 && !this.forceRemove && path !== "") {
+      try {
+        st = ctx.fs.lstat(repo.abs(path));
+      } catch (e) {
+        if (!isErrno(e, "EACCES")) throw e;
+        ctx.error(`lstat("${path}"): ${strerror(e)}`);
+        throw fatal(`Unable to process path ${path}`);
+      }
+    }
     if (!this.rules.ok(path, st?.mode ?? 0)) ctx.err(`Ignoring path ${path}\n`);
     else if (this.marks.size) {
       // One mark per run, whatever was asked for.
@@ -368,13 +386,13 @@ class Updater {
         if (!q) throw fatal("git update-index: bad quoting of path name");
         path = q.value;
       }
-      if (!this.rules.ok(path, mode)) {
+      if (!this.rules.ok(path, mode) || (mode === MODE_TREE && !path.endsWith("/"))) {
         ctx.err(`Ignoring path ${path}\n`);
         continue;
       }
       if (mode === 0) this.ix.remove(path);
       else {
-        this.ix.add(makeEntry(path, canonMode(mode), oid, stage));
+        this.ix.add(makeEntry(path, givenMode(mode), oid, stage));
         this.say(`add '${path}'`);
       }
     }
@@ -398,11 +416,11 @@ class Updater {
     }
     const n = parseInt(mode, 8);
     const cannot = (): Error => fatal(`git update-index: --cacheinfo cannot add ${path}`);
-    if (path === "" || modeType(n) === "tree" || !this.rules.ok(path, n)) {
+    if (path === "" || n === MODE_TREE || !this.rules.ok(path, n)) {
       ctx.error(`Invalid path '${path}'`);
       throw cannot();
     }
-    this.insert(makeEntry(path, canonMode(n), oid.toLowerCase()), (why) => {
+    this.insert(makeEntry(path, givenMode(n), oid.toLowerCase()), (why) => {
       ctx.error(why);
       throw cannot();
     });
