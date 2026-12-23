@@ -2,7 +2,7 @@ import { clearOperationState } from "../commit/create.js";
 import { CONFLICTS, mergeAutostash, resetHard } from "../merge/autostash.js";
 import { describeTracking } from "../commit/tracking.js";
 import { diffTreeIndex } from "../diff/compare.js";
-import { DiffOptions } from "../diff/options.js";
+import { DiffOptions, submoduleIgnore } from "../diff/options.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
 import type { Index } from "../index/index.js";
 import { clearRerere } from "../merge/rerere.js";
@@ -153,6 +153,8 @@ function showLocalChanges(repo: Repository, ix: Index, wt: WorkTree, tree: Oid |
   const o = new DiffOptions(repo);
   o.recursive = true;
   o.formats.add("name-status");
+  const ignore = repo.config.get("diff.ignoresubmodules");
+  o.submoduleDefault = ignore === null ? "none" : submoduleIgnore(ignore, "diff.ignoresubmodules");
   const cx = prepareDiff(repo, o, []);
   runDiff(diffTreeIndex(repo, tree, ix, wt, o), o, cx);
 }

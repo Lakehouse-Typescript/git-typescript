@@ -169,7 +169,8 @@ class Mover {
         if (o.verbose) this.repo.ctx.warning(`overwriting '${to}'`);
       }
     }
-    if (to.endsWith("/")) return "destination directory does not exist";
+    // Where a submodule goes is not looked at: moving it fails if there is no such directory.
+    if (to.endsWith("/") && m.kind !== "submodule") return "destination directory does not exist";
     return this.claim(m);
   }
 
@@ -181,7 +182,7 @@ class Mover {
     } else if (this.leaving && ix.get(m.to)?.skipWorktree && !o.force) return "destination exists in the index";
     if (this.targets.has(m.to)) return "multiple sources for the same target";
     this.targets.add(m.to);
-    return m.carried || m.absent || this.leaving ? null : this.parentProblem(m.to);
+    return m.carried || m.absent || this.leaving || m.kind === "submodule" ? null : this.parentProblem(m.to);
   }
 
   private parentProblem(to: BStr): BStr | null {

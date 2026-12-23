@@ -520,8 +520,9 @@ export class WorkTree {
       try {
         fs.rmdir(abs);
       } catch (e) {
+        // What is left in a submodule may stay.
         if (opts.link) this.repo.ctx.warning(`unable to rmdir '${path}': ${strerror(e)}`);
-        return false;
+        return opts.link === true;
       }
     } else {
       try {
