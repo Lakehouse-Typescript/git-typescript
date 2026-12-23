@@ -19,6 +19,8 @@ export interface CheckoutOptions {
   /** Store the stat data of what was written in the entry; by default only without a prefix. */
   refreshStat?: boolean;
   meta?: SmudgeMeta;
+  /** Write this instead of the blob. */
+  content?: Uint8Array;
   /** Put before every path, which stay relative to the work tree unless this is absolute. */
   prefix?: BStr;
   /** Leave files alone that did not change since they were entered here. */
@@ -239,6 +241,15 @@ export class WorkTree {
     return (e.upToDate = true);
   }
 
+  /** Whether something that is no directory stands above a path. */
+  blocked(path: BStr): boolean {
+    for (let s = path.lastIndexOf("/"); s > 0; s = path.lastIndexOf("/", s - 1)) {
+      const st = this.repo.ctx.fs.stat(this.abs(path.slice(0, s)));
+      if (st) return !isDir(st.mode);
+    }
+    return false;
+  }
+
   /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
   refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): Refreshed {
     const out: Refreshed = { modified: [], missing: [], unmerged: [], typed: [] };
@@ -252,7 +263,7 @@ export class WorkTree {
       }
       if (opts.paths && !opts.paths(e.path)) continue;
       if ((e.mode & S_IFMT) === S_IFDIR || e.upToDate) continue;
-      if (e.skipWorktree) continue;
+      if (e.skipWorktree || (e.assumeValid && !opts.ignoreValid)) continue;
       const link = (e.mode & S_IFMT) === S_IFGITLINK;
       const good = (): void => {
         e.upToDate = true;
@@ -260,13 +271,9 @@ export class WorkTree {
         e.fsmonitorValid = true;
         ix.cacheChanged = true;
       };
-      if (!opts.ignoreValid && e.assumeValid) {
-        e.upToDate = true;
-        continue;
-      }
       const st = this.lstat(e.path);
       if (!st) {
-        out.missing.push(e.path);
+        (this.blocked(e.path) ? out.modified : out.missing).push(e.path);
         continue;
       }
       if (e.intentToAdd) {
@@ -437,12 +444,13 @@ export class WorkTree {
       if (type === S_IFGITLINK) {
         mkdirs(fs, abs);
       } else {
-        const data = this.repo.odb.tryRead(e.oid);
-        if (!data || data.type !== "blob") {
+        const blob = opts.content === undefined ? this.repo.odb.tryRead(e.oid) : null;
+        const data = opts.content ?? (blob?.type === "blob" ? blob.data : null);
+        if (data === null) {
           this.repo.ctx.error(`unable to read sha1 file of ${e.path} (${e.oid})`);
           return false;
         }
-        this.writeBlob(abs, e.path, e.mode, data.data, { ...opts.meta, blob: e.oid });
+        this.writeBlob(abs, e.path, e.mode, data, { ...opts.meta, blob: e.oid });
       }
     } catch (err) {
       if (err instanceof GitError) throw err;

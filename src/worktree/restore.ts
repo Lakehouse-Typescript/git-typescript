@@ -1,0 +1,193 @@
+import { copyStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { listTree } from "../diff/compare.js";
+import { FileMerger, blobToMerge } from "../merge/driver.js";
+import type { Merge3Options } from "../merge/merge3.js";
+import { conflictStyle } from "../merge/options.js";
+import type { Oid } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
+import { revisions } from "../revision/parse.js";
+import type { BStr } from "../util/bytes.js";
+import { readText } from "../util/fsutil.js";
+import { Pathspec } from "./pathspec.js";
+import { WorkTree } from "./worktree.js";
+
+/** Bringing single paths back from the index or from a tree. */
+
+export interface RestoreOptions {
+  /** Tree to take the paths from; the index when null. */
+  tree: Oid | null;
+  /** Change the index too, as far as there is a tree. */
+  staged: boolean;
+  worktree: boolean;
+  /** Keep paths that the tree does not have. */
+  overlay: boolean;
+  /** For unmerged paths: write our version (2) or theirs (3). */
+  stage?: 2 | 3 | null;
+  /** For unmerged paths: do the merge of their contents again. */
+  merge?: boolean;
+  style?: Merge3Options["style"] | null;
+  /** Skip unmerged paths with a warning. */
+  skipUnmerged?: boolean;
+  /** Include paths outside the sparse checkout. */
+  ignoreSparse?: boolean;
+  /** Say how much was done. */
+  report?: boolean;
+}
+
+export type Labels = NonNullable<Merge3Options["labels"]>;
+
+/** How the sides of the conflicts in the index were called when they came about. */
+export function conflictLabels(repo: Repository): Labels {
+  const lines = (readText(repo.ctx.fs, repo.gitPath("MERGE_LABELS")) ?? "").split("\n");
+  if (lines.length < 3 || (lines.length === 3 && lines[2] === "")) return { base: "base", ours: "ours", theirs: "theirs" };
+  return { base: lines[0]!, ours: lines[1]!, theirs: lines[2]! };
+}
+
+class Restorer {
+  private readonly wt: WorkTree;
+  private readonly spec: Pathspec;
+  private writes: IndexEntry[] = [];
+  private readonly conflicts: BStr[] = [];
+  private readonly removals: BStr[] = [];
+  private failed = false;
+
+  constructor(
+    private readonly repo: Repository,
+    private readonly ix: Index,
+    paths: readonly BStr[],
+    private readonly o: RestoreOptions,
+  ) {
+    this.wt = new WorkTree(repo, () => ix);
+    this.spec = Pathspec.parse(repo, paths, {}, () => this.wt.converter().attributes);
+  }
+
+  /** Decide what to do. False when something is wrong; nothing has changed then. */
+  plan(): boolean {
+    const { repo, ix, o } = this;
+    const used = new Set<number>();
+    const fromTree = new Map<BStr, IndexEntry>();
+    if (o.tree !== null) {
+      listTree(repo, o.tree, (path, mode, oid) => {
+        const old = ix.get(path);
+        if (old?.skipWorktree && !o.ignoreSparse && !o.staged) return;
+        if (!this.spec.selects({ path, mode }, used)) return;
+        const same = old !== null && !old.intentToAdd && old.oid === oid && old.mode === mode;
+        if (same && o.staged) fromTree.set(path, old);
+        else {
+          const e = makeEntry(path, mode, oid);
+          // Without a change to the index, what is noted there about the file stays as it is.
+          if (same) copyStat(e, old);
+          fromTree.set(path, e);
+        }
+      }, "", (dir) => this.spec.mayContain(dir));
+    }
+    const unmerged = new Set<BStr>();
+    const gone: BStr[] = [];
+    for (const e of ix.entries) {
+      if (e.skipWorktree && !o.ignoreSparse) continue;
+      if (o.tree === null) {
+        if (!this.spec.selects(e, used)) continue;
+        if (e.stage === 0) this.writes.push(e);
+        else unmerged.add(e.path);
+      } else if (!o.overlay && !fromTree.has(e.path) && this.spec.selects(e, used)) {
+        if (e.stage !== 0) unmerged.add(e.path);
+        else gone.push(e.path);
+      }
+    }
+    if (o.merge) this.reopen(unmerged, used);
+    const missing = this.spec.unused(used);
+    for (const it of missing) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
+    if (missing.length) return false;
+    for (const path of unmerged) this.planUnmerged(path);
+    if (this.failed) return false;
+    this.removals.push(...gone);
+    if (o.staged && o.tree !== null) {
+      for (const path of gone) ix.remove(path);
+      ix.addMany([...fromTree.values()].filter((e) => ix.get(e.path) !== e));
+    }
+    this.writes.push(...fromTree.values());
+    return true;
+  }
+
+  /** Take resolved paths back to the conflicts they had, as far as those are known. */
+  private reopen(unmerged: Set<BStr>, used: Set<number>): void {
+    const { ix } = this;
+    for (const path of [...(ix.resolveUndo?.keys() ?? [])]) {
+      if (this.spec.matches(path, false, used) && ix.unresolve(path)) unmerged.add(path);
+    }
+    this.writes = this.writes.filter((e) => !unmerged.has(e.path));
+  }
+
+  private planUnmerged(path: BStr): void {
+    const { repo, ix, o } = this;
+    if (o.skipUnmerged) repo.ctx.warning(`path '${path}' is unmerged`);
+    const refuse = (what: string): void => {
+      this.failed = true;
+      repo.ctx.error(`path '${path}' ${what}`);
+    };
+    const [, ours, theirs] = ix.stages(path);
+    if (o.stage) {
+      const e = o.stage === 2 ? ours : theirs;
+      if (e) this.writes.push(e);
+      else if (!o.overlay) this.removals.push(path);
+      else if (!o.skipUnmerged) refuse(`does not have ${o.stage === 2 ? "our" : "their"} version`);
+    } else if (o.merge) {
+      if (ours && theirs) this.conflicts.push(path);
+      else refuse("does not have all necessary versions");
+    } else if (!o.skipUnmerged) refuse("is unmerged");
+  }
+
+  /** Change the files. Returns whether all went well. */
+  apply(): boolean {
+    const { repo, ix, wt, o } = this;
+    if (!o.worktree) return true;
+    let good = true;
+    let count = 0;
+    for (const path of this.removals) good = wt.remove(path) && good;
+    for (const e of this.writes) {
+      const st = wt.lstat(e.path);
+      if (st && wt.isUnchanged(ix, e, st)) continue;
+      if (wt.checkout(e, { force: true })) count++;
+      else good = false;
+    }
+    if (this.conflicts.length) good = this.mergeAgain() && good;
+    if (o.report) {
+      const { ctx } = repo;
+      const from = o.tree === null ? "the index" : revisions(repo).abbrev(o.tree);
+      if (this.conflicts.length) ctx.err(`Recreated ${counted(this.conflicts.length, "merge conflict")}\n`);
+      if (count || !this.conflicts.length) ctx.err(`Updated ${counted(count, "path")} from ${from}\n`);
+    }
+    return good;
+  }
+
+  private mergeAgain(): boolean {
+    const { repo, ix, wt, o } = this;
+    const merger = new FileMerger(repo, wt.converter("checkout").attributes);
+    const labels = conflictLabels(repo);
+    const style = o.style ?? conflictStyle(repo.config);
+    let good = true;
+    for (const path of this.conflicts) {
+      const [base, ours, theirs] = ix.stages(path);
+      const r = merger.merge(base ? blobToMerge(repo, base.oid) : new Uint8Array(0), blobToMerge(repo, ours!.oid), blobToMerge(repo, theirs!.oid), { path, labels, style });
+      good = wt.checkout(ours!, { force: true, content: r.text, refreshStat: false }) && good;
+    }
+    return good;
+  }
+}
+
+const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** Restore paths and report on them. False when something was refused or failed. */
+export function restorePaths(repo: Repository, paths: readonly BStr[], o: RestoreOptions): boolean {
+  const lock = repo.lockIndex();
+  try {
+    const ix = repo.readIndex();
+    const r = new Restorer(repo, ix, paths, o);
+    if (!r.plan()) return false;
+    const good = r.apply();
+    ix.writeTo(lock);
+    return good;
+  } finally {
+    lock.rollback();
+  }
+}

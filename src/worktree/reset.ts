@@ -1,0 +1,93 @@
+import { clearOperationState } from "../commit/create.js";
+import { listTree } from "../diff/compare.js";
+import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { clearRerere } from "../merge/rerere.js";
+import type { Oid } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import type { Pathspec } from "./pathspec.js";
+import { loadSparse } from "./sparse.js";
+import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
+import { WorkTree } from "./worktree.js";
+
+/** Moving a branch, the index and the files to another commit. */
+
+/**
+ * soft: only HEAD. mixed: the index as well. hard: files too, whatever they hold.
+ * merge: files too, except for changes that are not staged.
+ * keep: files that differ between the two commits, as long as they have no changes.
+ */
+export type ResetMode = "soft" | "mixed" | "hard" | "merge" | "keep";
+
+/** Make index entries what a tree has, without looking at files. With `noteMissing`, paths the tree lacks stay as files to be added. */
+export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: { spec?: Pathspec; noteMissing?: boolean } = {}): void {
+  const { spec } = o;
+  const chosen = (e: { path: BStr; mode: number }): boolean => !spec || spec.selects(e);
+  const fresh: IndexEntry[] = [];
+  const known = new Set<BStr>();
+  const sparse = loadSparse(repo);
+  if (tree !== null) {
+    const add = (path: BStr, mode: number, oid: Oid): void => {
+      if (!chosen({ path, mode })) return;
+      known.add(path);
+      const old = ix.get(path);
+      if (old && old.oid === oid && old.mode === mode && !old.intentToAdd) return;
+      const e = makeEntry(path, mode, oid);
+      e.skipWorktree = old ? old.skipWorktree : sparse !== null && !sparse.includes(path);
+      fresh.push(e);
+    };
+    listTree(repo, tree, add, "", (dir) => !spec || spec.mayContain(dir));
+  }
+  const gone = ix.entries.filter((e) => !known.has(e.path) && chosen(e));
+  const last = new Set<BStr>();
+  const drop: BStr[] = [];
+  for (const e of gone) {
+    if (last.has(e.path)) continue;
+    last.add(e.path);
+    if (!o.noteMissing) drop.push(e.path);
+    else {
+      const n = makeEntry(e.path, e.mode, repo.algo.emptyBlob);
+      n.intentToAdd = true;
+      n.skipWorktree = e.skipWorktree;
+      fresh.push(n);
+    }
+  }
+  ix.removeMany(drop);
+  ix.addMany(fresh);
+}
+
+/** Bring index and files to `to` for one of the modes that touch files. False, with nothing changed, when that would lose something. */
+export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "hard" | "merge" | "keep"): boolean {
+  const wt = new WorkTree(repo, () => ix);
+  const tree = to === null ? null : repo.node(to).tree;
+  const head = repo.head();
+  if (mode === "keep" && head === null) {
+    repo.ctx.error("You do not have a valid HEAD.");
+    return false;
+  }
+  if (mode !== "hard") wt.refresh(ix);
+  const how: Partial<UnpackOptions> =
+    mode === "hard" ? { reset: "untracked" } : mode === "keep" ? { trees: [repo.node(head!).tree, tree], keepMissing: true } : { dropUnmerged: true };
+  const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset" });
+  if (!r.ok) {
+    reportFailures(repo, r.failures, null);
+    return false;
+  }
+  ix.clearUndo();
+  if (mode === "keep") resetEntries(repo, ix, tree);
+  return true;
+}
+
+/** Let HEAD, or the branch it is on, point to a commit, and end whatever operation was in progress. */
+export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
+  if (to !== null) {
+    const { refs, ctx } = repo;
+    const action = ctx.env["GIT_REFLOG_ACTION"];
+    const old = repo.head();
+    const message = action ? `${action}: updating ` : null;
+    if (old !== null) refs.update("ORIG_HEAD", old, undefined, { noDeref: true, message: message === null ? "" : `${message}ORIG_HEAD` });
+    refs.update("HEAD", to, undefined, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
+  }
+  clearOperationState(repo);
+  clearRerere(repo);
+}

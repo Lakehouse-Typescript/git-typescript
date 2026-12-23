@@ -1,0 +1,211 @@
+import { clearOperationState } from "../commit/create.js";
+import { describeTracking } from "../commit/tracking.js";
+import { diffTreeIndex } from "../diff/compare.js";
+import { DiffOptions } from "../diff/options.js";
+import { prepareDiff, runDiff } from "../diff/run.js";
+import type { Index } from "../index/index.js";
+import { clearRerere } from "../merge/rerere.js";
+import type { Oid } from "../objects/hash.js";
+import { createBranch, type CreateBranchOptions } from "../refs/branch.js";
+import { shortBranch } from "../refs/tracking.js";
+import type { Repository } from "../repository.js";
+import { walkCommits } from "../revision/graph.js";
+import { revisions } from "../revision/parse.js";
+import { formatCommit } from "../revision/pretty.js";
+import { adviceOn } from "../util/advice.js";
+import type { BStr } from "../util/bytes.js";
+import { ExitError } from "../util/errors.js";
+import { exists } from "../util/fsutil.js";
+import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
+import { WorkTree } from "./worktree.js";
+
+/** Moving the files, the index and HEAD to another commit. */
+
+export interface Destination {
+  /** What the user called it, for messages and the reflog. */
+  name: BStr;
+  /** Null for a branch without commits. */
+  commit: Oid | null;
+  /** Short name of the branch to be on; null detaches HEAD. */
+  branch: BStr | null;
+  /** Make (or reset) the branch first. */
+  create?: CreateBranchOptions & { start: BStr };
+  /** The branch gets no commit; only HEAD names it. Files come from `commit` all the same. */
+  orphan?: { createReflog?: boolean };
+}
+export interface SwitchOptions {
+  quiet?: boolean;
+  /** Throw local changes away. */
+  force?: boolean;
+  /** Take local changes along, with conflicts if need be. */
+  merge?: boolean;
+  /** Do not overwrite ignored files. */
+  keepIgnored?: boolean;
+  /** Leave files and index as they are. */
+  headOnly?: boolean;
+  /** Stay on the branch, or detached: only look at the files again. */
+  stay?: boolean;
+  /** Explain what a detached HEAD is. */
+  explain?: boolean;
+}
+
+/** "abbrev subject", as after "HEAD is now at". */
+export function commitLine(repo: Repository, oid: Oid): BStr {
+  return `${revisions(repo).abbrev(oid)} ${formatCommit(repo, oid, { kind: "user", text: "%s" })}`;
+}
+
+export function detachedAdvice(name: BStr): BStr {
+  return `Note: switching to '${name}'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+`;
+}
+
+/** Bring index and files to `to`, keeping local changes unless forced. False, with nothing changed, when they are in the way. */
+export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored">): boolean {
+  const { ctx } = repo;
+  const lock = repo.lockIndex();
+  try {
+    const ix = repo.readIndex();
+    const wt = new WorkTree(repo, () => ix);
+    const tree = (oid: Oid | null): Oid | null => (oid === null ? null : repo.node(oid).tree);
+    const how: Partial<UnpackOptions> = o.force ? { trees: [tree(to)], reset: "untracked" } : { trees: [tree(from), tree(to)], keepIgnored: o.keepIgnored };
+    if (!o.force) {
+      wt.refresh(ix);
+      if (reportUnmerged(repo, ix)) return false;
+    }
+    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout" });
+    if (!r.ok) {
+      reportFailures(repo, r.failures, o.force ? null : "checkout");
+      if (o.force) throw new ExitError(128);
+      return false;
+    }
+    ix.clearUndo();
+    ix.writeTo(lock);
+    if (!o.force && !o.quiet) showLocalChanges(repo, ix, wt, tree(to));
+    return true;
+  } finally {
+    lock.rollback();
+  }
+}
+
+/** Complain about unmerged paths; whether there are any. */
+export function reportUnmerged(repo: Repository, ix: Index): boolean {
+  if (!ix.unmerged()) return false;
+  const paths = new Set(ix.entries.filter((e) => e.stage !== 0).map((e) => e.path));
+  repo.ctx.out([...paths].map((p) => `${p}: needs merge\n`).join(""));
+  repo.ctx.error("you need to resolve your current index first");
+  return true;
+}
+
+/** List tracked files that differ from a commit, by name. */
+function showLocalChanges(repo: Repository, ix: Index, wt: WorkTree, tree: Oid | null): void {
+  const o = new DiffOptions(repo);
+  o.recursive = true;
+  o.formats.add("name-status");
+  const cx = prepareDiff(repo, o, []);
+  runDiff(diffTreeIndex(repo, tree, ix, wt, o), o, cx);
+}
+
+/** One change of what is checked out. */
+class Switch {
+  private readonly oldRef: BStr | null;
+  private readonly old: Oid | null;
+
+  constructor(
+    private readonly repo: Repository,
+    private readonly to: Destination,
+    private readonly o: SwitchOptions,
+  ) {
+    this.oldRef = repo.headRef();
+    this.old = repo.head();
+  }
+
+  async run(): Promise<number> {
+    const { repo, to, o, old } = this;
+    if (!o.headOnly && !moveFiles(repo, old, to.commit, o)) return 1;
+    if (!o.quiet && this.oldRef === null && old !== null && to.commit !== null && old !== to.commit) this.leave(old, to.commit);
+    this.moveHead();
+    const { nullOid } = repo.algo;
+    if (old === null && to.commit === null) return 0;
+    return repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]) ? 1 : 0;
+  }
+
+  private moveHead(): void {
+    const { repo, to, o } = this;
+    const { ctx, refs } = repo;
+    const say = (text: BStr): void => {
+      if (!o.quiet) ctx.err(text + "\n");
+    };
+    const existed = to.branch !== null && refs.oid(`refs/heads/${to.branch}`) !== null;
+    if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true });
+    const was = this.oldRef === null ? (this.old ?? "(invalid)") : shortBranch(this.oldRef);
+    const message = ctx.env["GIT_REFLOG_ACTION"] || `checkout: moving from ${was} to ${to.branch ?? to.name}`;
+    if (o.stay) {
+      // HEAD is fine already.
+    } else if (to.branch === null) {
+      if (this.oldRef !== null || to.commit !== this.old || to.name !== "HEAD") refs.update("HEAD", to.commit!, undefined, { noDeref: true, message });
+      if (o.explain && this.oldRef !== null && adviceOn(ctx, repo.config, "detachedHead")) say(detachedAdvice(to.name).slice(0, -1));
+      say(`HEAD is now at ${commitLine(repo, to.commit!)}`);
+    } else {
+      const ref = `refs/heads/${to.branch}`;
+      if (to.orphan?.createReflog) refs.editReflog(ref, () => ({ entries: [] }));
+      refs.setSymref("HEAD", ref, { message });
+      const fresh = to.orphan !== undefined || !existed;
+      if (this.oldRef === ref && to.commit !== null) say(to.create?.force ? `Reset branch '${to.branch}'` : `Already on '${to.branch}'`);
+      else if (fresh) say(`Switched to a new branch '${to.branch}'`);
+      else say(`Switched to ${to.create ? "and reset " : ""}branch '${to.branch}'`);
+    }
+    this.endOperations();
+    const branch = o.stay ? (this.oldRef === null ? null : shortBranch(this.oldRef)) : to.branch;
+    if (!o.quiet && branch !== null && !to.orphan && (existed || o.stay)) ctx.out(describeTracking(repo, branch));
+  }
+
+  /** Whatever was under way ends when HEAD goes elsewhere. */
+  private endOperations(): void {
+    const { repo, o } = this;
+    for (const [ref, what] of [["CHERRY_PICK_HEAD", "cherry picking"], ["REVERT_HEAD", "revert"]] as const) {
+      if (!o.quiet && repo.refs.readRaw(ref)) repo.ctx.warning(`cancelling a ${what} in progress`);
+    }
+    clearOperationState(repo);
+    if (exists(repo.ctx.fs, repo.gitPath("MERGE_RR"))) clearRerere(repo);
+  }
+
+  /** Before a detached HEAD moves: say which commits no ref will lead to, or where it was. */
+  private leave(old: Oid, next: Oid): void {
+    const { repo } = this;
+    const { ctx } = repo;
+    const keep = repo.refs.list().flatMap((r) => r.oid ?? []);
+    const lost: Oid[] = [];
+    let count = 0;
+    for (const c of walkCommits(repo, { include: [old], exclude: [...keep, next] })) if (++count <= 4) lost.push(c.oid);
+    if (count === 0) {
+      ctx.err(`Previous HEAD position was ${commitLine(repo, old)}\n`);
+      return;
+    }
+    const lines = lost.map((c) => `  ${commitLine(repo, c)}\n`).join("");
+    const more = count > lost.length ? ` ... and ${count - lost.length} more.\n` : "";
+    ctx.err(`Warning: you are leaving ${count} ${count === 1 ? "commit" : "commits"} behind, not connected to\nany of your branches:\n\n${lines}${more}\n`);
+    if (!adviceOn(ctx, repo.config, "detachedHead")) return;
+    ctx.err(`If you want to keep ${count === 1 ? "it" : "them"} by creating a new branch, this may be a good time\nto do so with:\n\n git branch <new-branch-name> ${revisions(repo).abbrev(old)}\n\n`);
+  }
+}
+
+/** Go to another branch or commit. Returns the exit status. */
+export function switchTo(repo: Repository, to: Destination, o: SwitchOptions = {}): Promise<number> {
+  return new Switch(repo, to, o).run();
+}

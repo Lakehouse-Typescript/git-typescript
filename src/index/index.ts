@@ -426,6 +426,20 @@ export class Index {
     return true;
   }
 
+  /** `remove` for many paths at once. */
+  removeMany(paths: readonly BStr[]): void {
+    if (paths.length < 64) {
+      for (const p of paths) this.remove(p);
+      return;
+    }
+    const gone = new Set(paths);
+    for (const p of gone) {
+      this.recordUndo(p);
+      this.touch(p);
+    }
+    this.entries = this.entries.filter((e) => !gone.has(e.path));
+  }
+
   /** Remember the stages of a path that is about to be resolved. */
   recordUndo(path: BStr): void {
     const st = this.stages(path);

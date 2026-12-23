@@ -30,6 +30,10 @@ export interface UnpackOptions {
   aggressive?: boolean;
   /** Keep unmerged entries out of the way of the operation's own checks. */
   skipUnmerged?: boolean;
+  /** A missing index says that all files are deleted, not that nothing is checked out yet. */
+  keepMissing?: boolean;
+  /** Throw conflicted paths away even when local changes are kept. */
+  dropUnmerged?: boolean;
   /** Read the tree under this directory (with trailing slash). */
   prefix?: BStr;
   quiet?: boolean;
@@ -92,7 +96,7 @@ class Unpacker {
   ) {
     this.sparse = o.skipSparse || o.prefix !== undefined ? null : loadSparse(repo);
     this.rules = new PathRules(repo.config);
-    this.initial = !ix.existed;
+    this.initial = !ix.existed && !o.keepMissing;
   }
 
   run(): UnpackResult {
@@ -288,7 +292,7 @@ class Unpacker {
       for (let i = lo; i < hi; i++) this.out.push(this.ix.entries[i]!);
       return true;
     }
-    if (o.merge && !o.reset) {
+    if (o.merge && !o.reset && !o.dropUnmerged) {
       this.fail("overwrite", path);
       return false;
     }
@@ -464,7 +468,7 @@ class Unpacker {
       }
       if (isLink(cur.mode) && !this.o.reset && !((!this.o.update || this.canMove(path, cur.oid, null)) && this.settledLink(cur))) return;
       this.leaving.add(path);
-      if (!cur.skipWorktree) this.drop(path, isLink(cur.mode));
+      if (!cur.skipWorktree || this.sparse === null) this.drop(path, isLink(cur.mode));
       return;
     }
     if (this.wanted(path)) this.vacant(path, "untracked-removed");
@@ -489,19 +493,10 @@ class Unpacker {
 
   /** Whether a tracked file holds nothing that would be lost. */
   private clean(cur: IndexEntry): boolean {
-    if (this.blind || this.o.reset || cur.skipWorktree || isLink(cur.mode) || this.wt!.isKnown(this.ix, cur)) return true;
+    if (this.blind || isLink(cur.mode) || (!cur.skipWorktree && (this.o.reset || this.wt!.isKnown(this.ix, cur)))) return true;
     const st = this.wt!.lstat(cur.path);
-    return st ? this.wt!.isUnchanged(this.ix, cur, st) : !this.blocked(cur.path);
+    return st ? this.wt!.isUnchanged(this.ix, cur, st) : cur.skipWorktree || !this.wt!.blocked(cur.path);
   }
-  /** Whether something that is no directory stands above a path. */
-  private blocked(path: BStr): boolean {
-    for (let s = path.lastIndexOf("/"); s > 0; s = path.lastIndexOf("/", s - 1)) {
-      const st = this.repo.ctx.fs.stat(this.wt!.abs(path.slice(0, s)));
-      if (st) return !isDir(st.mode);
-    }
-    return false;
-  }
-
   /** Entries below a directory that has to make way for a file; they are gone before their turn comes. */
   private readonly consumed = new Set<BStr>();
   /** Entries that no tree knows. */
@@ -554,7 +549,7 @@ class Unpacker {
     for (const e of inside) {
       this.consumed.add(e.path);
       this.leaving.add(e.path);
-      if (!e.skipWorktree) this.drop(e.path, isLink(e.mode));
+      if (!e.skipWorktree || this.sparse === null) this.drop(e.path, isLink(e.mode));
     }
     return true;
   }
@@ -614,7 +609,7 @@ class Unpacker {
     }
     let good = true;
     for (const e of this.out) {
-      if (!this.writes.has(e) || e.skipWorktree) continue;
+      if (!this.writes.has(e) || (e.skipWorktree && this.sparse !== null)) continue;
       if (!wt.checkout(e, { force: true }) && wt.recurse && isLink(e.mode)) good = false;
     }
     this.ix.workTreeUpdated = true;

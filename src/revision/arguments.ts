@@ -24,7 +24,7 @@ function namesFile(repo: Repository, arg: BStr): boolean {
 }
 
 /** Whether a path argument makes sense: patterns do without a file. */
-function looksLikePath(repo: Repository, arg: BStr): boolean {
+export function looksLikePath(repo: Repository, arg: BStr): boolean {
   if (arg === ":/" || arg.startsWith(":(")) return true;
   if (/^:[!^]$/.test(arg)) return true;
   if (/^:[!^]/.test(arg)) arg = arg.slice(2);
