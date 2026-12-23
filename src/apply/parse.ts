@@ -152,11 +152,11 @@ export class PatchReader {
       if (rule && (line[0] === (rules.reverse ? "-" : "+") || (rules.context && (line[0] ?? " ") === " "))) this.checkLine(line, rule);
       text.next();
     }
-    if (added + deleted === 0 && !rules.recount) throw corrupt();
     if (text.startsWith("\\") && text.current().length >= 11) {
       this.withoutNewline(h);
       text.next();
     }
+    if (added + deleted === 0 && !rules.recount) throw corrupt();
     h.source = text.since(start);
     h.trail = trail;
     p.added += added;
