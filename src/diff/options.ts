@@ -164,6 +164,16 @@ export class DiffOptions {
   }
 
   /** Independent copy, for running another comparison with small changes. */
+  /** False when there is no such algorithm. */
+  chooseAlgorithm(name: BStr): boolean {
+    const a = algorithmName(name);
+    if (a) {
+      this.algorithm = a;
+      this.algorithmSet = true;
+    }
+    return a !== null;
+  }
+
   clone(): DiffOptions {
     const c = Object.assign(new DiffOptions(this.repo), this);
     c.formats = new Set(this.formats);
@@ -581,10 +591,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     });
   }
   p.call("diff-algorithm", "algorithm", "choose a diff algorithm", (v) => {
-    const a = algorithmName(v);
-    if (!a) throw fail('option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"');
-    d.algorithm = a;
-    d.algorithmSet = true;
+    if (!d.chooseAlgorithm(v)) throw fail('option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"');
   }, { noNeg: true });
   p.call("anchored", "text", 'generate diff using the "anchored diff" algorithm', (v) => {
     d.algorithm = "patience";

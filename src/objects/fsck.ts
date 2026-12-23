@@ -2,13 +2,14 @@ import { ConfigSyntaxError, parseConfig, type RawEntry } from "../config/config.
 import { isValidRefName } from "../refs/names.js";
 import { checkSubmoduleUrl, looksLikeOption } from "../submodule/url.js";
 import { validSubmoduleName } from "../submodule/modules.js";
-import { bin, trimBytes, type BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import type { FileSystem } from "../platform/types.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
-import { isObjectType, isOid } from "./hash.js";
+import { isObjectType } from "./hash.js";
+import { parseNameList } from "./name-list.js";
 
 /** Checks on the contents of single objects, as described by git-fsck(1). */
 
@@ -89,12 +90,7 @@ export class FsckOptions {
   loadSkipFile(fs: FileSystem, path: BStr, shown: BStr, algo: HashAlgo): void {
     const text = readText(fs, path);
     if (text === null) throw fatal(`could not open object name list: ${shown}`);
-    for (const raw of text.split("\n")) {
-      const line = trimBytes(raw.replace(/#.*/s, ""));
-      if (line === "") continue;
-      if (!isOid(line, algo)) throw fatal(`invalid object name: ${line}`);
-      this.skip.add(line);
-    }
+    for (const oid of parseNameList(text, algo)) this.skip.add(oid);
   }
 
   level(id: FsckId): Severity {

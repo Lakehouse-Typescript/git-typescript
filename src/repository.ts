@@ -501,20 +501,25 @@ export class Repository {
   /** Parent overrides from info/grafts and the shallow file. */
   get grafts(): Map<Oid, Oid[]> {
     if (!this.graftMap) {
-      const m = (this.graftMap = new Map<Oid, Oid[]>());
+      this.graftMap = new Map();
       const { ctx } = this;
       const g = readText(ctx.fs, this.graftFile);
       if (g !== null && this.graftAdvice && adviceOn(ctx, this.config, "graftFileDeprecated")) ctx.hint(GRAFT_ADVICE);
-      for (const l of g?.split("\n") ?? []) {
-        if (l === "" || l.startsWith("#")) continue;
-        const [c, ...p] = trimEndBytes(l).split(" ");
-        if (![c!, ...p].every((x) => x.length === this.algo.hexsz && /^[0-9a-f]+$/.test(x))) ctx.error(`bad graft data: ${l}`);
-        else if (m.has(c!)) ctx.error(`duplicate graft data: ${l}`);
-        else m.set(c!, p);
-      }
-      for (const c of this.shallow) m.set(c, []);
+      this.addGrafts(g ?? "");
+      for (const c of this.shallow) this.graftMap.set(c, []);
     }
     return this.graftMap;
+  }
+  /** More commits with other parents, as lines of "commit parent ...". */
+  addGrafts(text: BStr): void {
+    const { ctx, grafts, algo } = this;
+    for (const l of text.split("\n")) {
+      if (l === "" || l.startsWith("#")) continue;
+      const [c, ...p] = trimEndBytes(l).split(" ");
+      if (![c!, ...p].every((x) => x.length === algo.hexsz && /^[0-9a-f]+$/.test(x))) ctx.error(`bad graft data: ${l}`);
+      else if (grafts.has(c!)) ctx.error(`duplicate graft data: ${l}`);
+      else grafts.set(c!, p);
+    }
   }
   /** Let grafted commits have their real parents as well. */
   addTrueParents(): void {
