@@ -149,7 +149,7 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
     if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
     const head = wt.gitlinkHead(e.path);
     let dirty = 0;
-    if (head !== null && rule !== "dirty") dirty = submoduleDirt(repo, e.path, rule === "untracked" || opts.quick);
+    if (head !== null && rule !== "dirty") dirty = submoduleDirt(repo, e.path, !(rule === "untracked" || opts.quick));
     if (head !== null && head !== e.oid) dirty |= DIRTY_COMMITS;
     if (!dirty) return { changed: false, side: side(e.path, e.mode, e.oid) };
     // The commit is known unless another one is checked out.

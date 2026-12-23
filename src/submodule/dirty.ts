@@ -13,14 +13,14 @@ export function submoduleIgnoreRule(repo: Repository, path: BStr): SubmoduleIgno
   return submodules(repo).byPath(path)?.ignore ?? null;
 }
 
-/** Condition of the checked-out files of a submodule, as DIRTY_ flags without DIRTY_COMMITS. */
-export function submoduleDirt(repo: Repository, path: BStr, ignoreUntracked: boolean): number {
+/** Condition of the checked-out files of a submodule, as DIRTY_ flags without DIRTY_COMMITS. "always" looks for untracked files even where they are hidden. */
+export function submoduleDirt(repo: Repository, path: BStr, untracked: boolean | "always"): number {
   const sub = openSubmodule(repo, path);
   if (!sub || sub.workTree === null) return 0;
   try {
     const wt = new WorkTree(sub);
     const show = sub.config.get("status.showuntrackedfiles");
-    const hide = ignoreUntracked || (show !== null && /^(no|false|off|0)$/i.test(show));
+    const hide = !untracked || (untracked !== "always" && show !== null && /^(no|false|off|0)$/i.test(show));
     const s = collectStatus(sub, sub.readIndex(), wt, { untracked: hide ? "no" : "normal", renames: false });
     let flags = s.untracked.length ? DIRTY_UNTRACKED : 0;
     if (s.staged.length || s.unmerged.size) flags |= DIRTY_MODIFIED;

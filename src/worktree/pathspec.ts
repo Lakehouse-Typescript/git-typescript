@@ -1,3 +1,4 @@
+import { S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -203,6 +204,11 @@ export class Pathspec {
       }
     }
     return true;
+  }
+
+  /** `matches` for an entry of the index; submodules count as directories. */
+  selects(e: { path: BStr; mode: number }, used?: Set<number>): boolean {
+    return this.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK, used);
   }
 
   /** Whether an exclusion covers a path. */

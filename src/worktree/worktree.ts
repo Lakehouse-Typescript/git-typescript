@@ -14,7 +14,7 @@ import { openSubmodule } from "../submodule/repo.js";
 export interface CheckoutOptions {
   /** Overwrite what is there. */
   force?: boolean;
-  /** Do not write files whose content is already right. */
+  /** Store the stat data of what was written in the entry; by default only without a prefix. */
   refreshStat?: boolean;
   meta?: SmudgeMeta;
   /** Put before every path, which stay relative to the work tree unless this is absolute. */
@@ -212,7 +212,7 @@ export class WorkTree {
   }
   /** Whether stat data alone proves that the file is as it was entered. */
   isFresh(ix: Index, e: IndexEntry, st: Stat): boolean {
-    return e.upToDate || (!e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && !this.isRacy(ix, e));
+    return e.upToDate || ((e.mode & S_IFMT) !== S_IFGITLINK && !e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && !this.isRacy(ix, e));
   }
 
   /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
@@ -242,7 +242,8 @@ export class WorkTree {
         continue;
       }
       const same = this.statMatches(e, st) && !this.typeChanged(e, st) && !this.modeChanged(e, st);
-      if (same && !this.isRacy(ix, e)) {
+      const link = (e.mode & S_IFMT) === S_IFGITLINK;
+      if (same && !link && !this.isRacy(ix, e)) {
         e.upToDate = true;
         continue;
       }
@@ -255,7 +256,7 @@ export class WorkTree {
         out.modified.push(e.path);
         continue;
       }
-      if (!same || (e.mode & S_IFMT) !== S_IFGITLINK) {
+      if (!same || !link) {
         if (!same) ix.changed = true;
         fillStat(e, st);
       }
@@ -414,7 +415,7 @@ export class WorkTree {
       this.repo.ctx.error(`unable to create file ${e.path}: ${strerror(err)}`);
       return false;
     }
-    const now = opts.prefix === undefined || opts.refreshStat ? fs.lstat(abs) : null;
+    const now = (opts.refreshStat ?? opts.prefix === undefined) ? fs.lstat(abs) : null;
     if (now) {
       fillStat(e, now);
       e.upToDate = true;

@@ -10,7 +10,8 @@ import { unquoteC } from "../util/quote.js";
 
 /** A path below the work tree, with a trailing slash when it was given one. */
 export function pathArgument(repo: Repository, arg: BStr): BStr {
-  const path = repo.toRepoPath(arg);
+  const path = repo.tryRepoPath(arg);
+  if (path === null) throw fatal(`'${arg}' is outside repository at '${repo.workTree}'`, "INVALID_ARGUMENT");
   return path !== "" && !path.endsWith("/") && (arg === "" || /(^|\/)\.{0,2}$/.test(arg)) ? path + "/" : path;
 }
 

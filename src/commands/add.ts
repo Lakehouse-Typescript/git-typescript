@@ -130,7 +130,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
   const apart: BStr[] = [];
   for (const e of ix.entries) {
     if (outside(e)) apart.push(e.path);
-    else spec.matches(e.path, false, used);
+    else spec.selects(e, used);
   }
   for (const it of spec.unused(used)) {
     if (apart.length) {
@@ -149,7 +149,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
 /** With --update, arguments have to name tracked files. */
 function unknownArguments(ix: Index, spec: Pathspec): PathspecItem[] {
   const used = new Set<number>();
-  for (const e of ix.entries) spec.matches(e.path, false, used);
+  for (const e of ix.entries) spec.selects(e, used);
   return spec.unused(used);
 }
 
@@ -182,7 +182,7 @@ function resolved(ix: Index, wt: WorkTree, spec: Pathspec): Set<BStr> {
   const done = new Set<BStr>();
   const open: BStr[] = [];
   for (const e of ix.entries) {
-    if (e.stage === 0 || done.has(e.path) || open[open.length - 1] === e.path || !spec.matches(e.path)) continue;
+    if (e.stage === 0 || done.has(e.path) || open[open.length - 1] === e.path || !spec.selects(e)) continue;
     const st = wt.lstat(e.path);
     if (st && isReg(st.mode)) {
       const marker = conflictMarker(wt.converter().attributes, e.path);

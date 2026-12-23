@@ -64,7 +64,7 @@ export class Stager {
     for (const e of ix.entries) {
       if (e.path === last || (e.stage === 0 && e.assumeValid)) continue;
       last = e.path;
-      if (this.outside(e.path, e) || (spec && !spec.matches(e.path)) || (opts.only && !opts.only(e.path))) continue;
+      if (this.outside(e.path, e) || (spec && !spec.selects(e)) || (opts.only && !opts.only(e.path))) continue;
       list.push(e);
     }
     for (const e of list) {
@@ -116,7 +116,7 @@ export class Stager {
   /** Clean every tracked file again, whatever its stat data says. */
   renormalize(spec: Pathspec | null): void {
     for (const e of [...this.ix.entries]) {
-      if (e.stage !== 0 || modeType(e.mode) === "commit" || this.outside(e.path, e) || (spec && !spec.matches(e.path))) continue;
+      if (e.stage !== 0 || modeType(e.mode) === "commit" || this.outside(e.path, e) || (spec && !spec.selects(e))) continue;
       this.guard(e.path, () => {
         const st = this.wt.lstat(e.path);
         if (!st) throw missing(e.path);
@@ -186,7 +186,7 @@ See "git help submodule" for more information.`,
   chmod(spec: Pathspec, on: boolean): void {
     const { ctx } = this.repo;
     for (const e of this.ix.entries) {
-      if (this.outside(e.path, e) || !spec.matches(e.path)) continue;
+      if (this.outside(e.path, e) || !spec.selects(e)) continue;
       if ((e.mode & S_IFMT) !== S_IFREG) {
         ctx.error(`cannot chmod ${on ? "+" : "-"}x '${e.path}'`);
         this.failed = true;

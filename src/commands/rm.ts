@@ -1,3 +1,158 @@
-import { stub } from "../cli/stub.js";
+import type { Invocation } from "../cli/command.js";
+import { Options } from "../cli/options.js";
+import type { Index, IndexEntry } from "../index/index.js";
+import { MODE_TREE } from "../objects/tree.js";
+import { isDir, type Stat } from "../platform/types.js";
+import type { Repository } from "../repository.js";
+import { absorbGitDir, gitmodulesClean, isGitlink, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
+import { submoduleDirt } from "../submodule/dirty.js";
+import { adviceOn } from "../util/advice.js";
+import type { BStr } from "../util/bytes.js";
+import { fatal, isErrno, strerror } from "../util/errors.js";
+import { removeTree } from "../util/fsutil.js";
+import { PathspecFile } from "../worktree/arguments.js";
+import { Pathspec } from "../worktree/pathspec.js";
+import { reportSparse, Stager } from "../worktree/stage.js";
+import { WorkTree } from "../worktree/worktree.js";
 
-export const rm = stub("rm");
+export function rm(c: Invocation): number {
+  const { ctx } = c;
+  const o = { dryRun: false, quiet: false, cached: false, force: false, recursive: false, unmatched: false, sparse: false };
+  const from = new PathspecFile();
+  const opts = new Options(ctx, [
+    "git rm [-f | --force] [-n] [-r] [--cached] [--ignore-unmatch]\n       [--quiet] [--pathspec-from-file=<file> [--pathspec-file-nul]]\n       [--] [<pathspec>...]",
+  ])
+    .bool("n,dry-run", "dry run", (v) => (o.dryRun = v))
+    .bool("q,quiet", "do not list removed files", (v) => (o.quiet = v))
+    .bool("cached", "only remove from the index", (v) => (o.cached = v))
+    .bool("f,force", "override the up-to-date check", (v) => (o.force = v))
+    .flag("r", "allow recursive removal", () => (o.recursive = true))
+    .bool("ignore-unmatch", "exit with a zero status even if nothing matched", (v) => (o.unmatched = v))
+    .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v));
+  const paths = from.declare(opts) && from.args(ctx, opts.parse(c.args));
+  if (!paths.length) throw fatal("No pathspec was given. Which files should I remove?");
+
+  const { repo } = c;
+  using lock = repo.lockIndex();
+  const ix = repo.readIndex();
+  const wt = new WorkTree(repo, () => ix);
+  const spec = Pathspec.parse(repo, paths, { preferCwd: true }, () => wt.converter().attributes);
+  wt.refresh(ix, { paths: (p) => spec.matches(p) });
+
+  const stager = new Stager(repo, ix, wt, { sparse: o.sparse });
+  const used = new Set<number>();
+  const list: IndexEntry[] = [];
+  const outside: IndexEntry[] = [];
+  let last: BStr | null = null;
+  for (const e of ix.entries) {
+    if (stager.outside(e.path, e)) outside.push(e);
+    else if (spec.selects(e, used) && e.path !== last) {
+      list.push(ix.stages(e.path)[1] ?? e);
+      last = e.path;
+    }
+  }
+  const beyond: BStr[] = [];
+  for (const it of spec.unused(used)) {
+    const here = new Set<number>();
+    for (const e of outside) spec.selects(e, here);
+    if (here.has(spec.items.indexOf(it))) beyond.push(it.original);
+    else if (!o.unmatched) throw fatal(`pathspec '${it.original}' did not match any files`);
+  }
+  if (!o.recursive) {
+    for (const i of used) {
+      const it = spec.items[i]!;
+      if (!it.exclude && list.some((e) => recursive(it.match, e.path))) throw fatal(`not removing '${it.original || "."}' recursively without -r`);
+    }
+  }
+  reportSparse(repo, beyond);
+  if (!list.length) return beyond.length ? 1 : 0;
+
+  const links = list.filter((e) => isGitlink(e.mode));
+  if (links.length && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
+  if (!o.cached) for (const e of links) absorbGitDir(repo, e.path);
+  if (!o.force && refuse(repo, ix, wt, list, o.cached)) return 1;
+
+  for (const e of list) {
+    if (!o.quiet) ctx.out(`rm '${e.path}'\n`);
+    if (!o.dryRun) ix.remove(e.path);
+  }
+  if (o.dryRun) return 0;
+  if (!o.cached) removeFiles(repo, ix, wt, list);
+  if (ix.changed) ix.writeTo(lock);
+  return beyond.length ? 1 : 0;
+}
+
+/** Whether a path is only selected for lying below the named directory. */
+const recursive = (match: BStr, path: BStr): boolean => match === "" || (path.length > match.length && path.startsWith(match.endsWith("/") ? match : match + "/"));
+
+function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexEntry[]): void {
+  const { fs } = repo.ctx;
+  let done = false;
+  let modules = false;
+  for (const e of list) {
+    if (isGitlink(e.mode)) {
+      const st = wt.lstat(e.path);
+      if (st && isDir(st.mode)) {
+        removeTree(fs, wt.abs(e.path));
+      }
+      done = true;
+      if (removeFromGitmodules(repo, e.path)) modules = true;
+      continue;
+    }
+    try {
+      fs.unlink(wt.abs(e.path));
+      wt.removeEmptyParents(e.path);
+      done = true;
+    } catch (err) {
+      if (isErrno(err, "ENOENT", "ENOTDIR")) {
+        wt.removeEmptyParents(e.path);
+        done = true;
+      } else if (!done) throw fatal(`git rm: '${e.path}': ${strerror(err)}`);
+    }
+  }
+  if (modules) stageGitmodules(ix, wt);
+}
+
+function lookup(repo: Repository, abs: BStr): Stat | null {
+  try {
+    return repo.ctx.fs.lstat(abs);
+  } catch (err) {
+    if (isErrno(err, "ENOENT", "ENOTDIR")) return null;
+    throw err;
+  }
+}
+
+/** Refuse to lose content that is not in HEAD. */
+function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexEntry[], cached: boolean): boolean {
+  const { ctx, config } = repo;
+  const head = repo.head();
+  const both: BStr[] = [];
+  const staged: BStr[] = [];
+  const local: BStr[] = [];
+  for (const e of list) {
+    const link = isGitlink(e.mode);
+    // An unmerged file is there to be resolved, but a submodule may still hold work.
+    if (e.stage !== 0 && !link) continue;
+    // Symbolic links on the way are followed, as they are when the file is removed.
+    const st = lookup(repo, wt.abs(e.path));
+    if (!st || (isDir(st.mode) && !link)) continue;
+    const changed = wt.isModified(ix, e, st) || (link && submoduleDirt(repo, e.path, "always") !== 0);
+    const old = head === null ? null : repo.treeEntry(head, e.path);
+    const differs = !old || old.mode === MODE_TREE || old.oid !== e.oid || old.mode !== e.mode;
+    if (changed && differs) {
+      if (!cached || !e.intentToAdd) both.push(e.path);
+    } else if (!cached) {
+      if (differs) staged.push(e.path);
+      if (changed) local.push(e.path);
+    }
+  }
+  const hints = adviceOn(ctx, config, "rmHints");
+  const tell = (paths: BStr[], one: BStr, many: BStr, hint: BStr): void => {
+    if (paths.length) ctx.error(`${paths.length > 1 ? many : one}${paths.map((p) => `\n    ${p}`).join("")}${hints ? hint : ""}`);
+  };
+  const keep = "\n(use --cached to keep the file, or -f to force removal)";
+  tell(both, "the following file has staged content different from both the\nfile and the HEAD:", "the following files have staged content different from both the\nfile and the HEAD:", "\n(use -f to force removal)");
+  tell(staged, "the following file has changes staged in the index:", "the following files have changes staged in the index:", keep);
+  tell(local, "the following file has local modifications:", "the following files have local modifications:", keep);
+  return both.length + staged.length + local.length > 0;
+}
