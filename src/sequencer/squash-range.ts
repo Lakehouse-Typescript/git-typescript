@@ -118,19 +118,17 @@ const stripMarker = (title: BStr): BStr => title.replace(MARKER, "").replace(/^[
 
 /** Whether a commit with this title is meant for the first one; null when it is for none of them. `common` is what the first one is itself meant for. */
 function meantForFirst(repo: Repository, members: readonly Member[], common: BStr | null, title: BStr): boolean | null {
-  let hit: Member | undefined;
   let rest = title;
-  while (!hit && MARKER.test(rest)) {
+  while (MARKER.test(rest)) {
     rest = stripMarker(rest);
-    hit = members.findLast((m) => m.subject === rest) ?? byId(members, rest) ?? members.findLast((m) => m.kind === undefined && m.subject.startsWith(rest));
+    const hit = members.findLast((m) => m.subject === rest);
+    if (hit) return hit.first;
+    if (rest === common) return true;
+    const near = byId(members, rest) ?? members.findLast((m) => m.kind === undefined && m.subject.startsWith(rest));
+    if (near) return near.first;
+    if (common?.startsWith(rest)) return true;
   }
-  if (hit) return hit.first;
-  if (common === null) return null;
-  for (rest = title; MARKER.test(rest); ) {
-    rest = stripMarker(rest);
-    if (common.startsWith(rest)) return true;
-  }
-  const oid = /^[0-9a-f]{4,}$/.test(rest) ? revisions(repo).tryCommit(rest) : null;
+  const oid = common !== null && /^[0-9a-f]{4,}$/.test(rest) ? revisions(repo).tryCommit(rest) : null;
   return oid !== null && namedCommit(repo, oid).subject === common ? true : null;
 }
 
@@ -164,18 +162,17 @@ class OwnMessage {
     const please = "please combine them using '--edit'";
     if (c.kind === "amend") {
       if (kind === "squash") throw new HistoryError(`squashing ${what} would overwrite 'squash!' message, ${please}`);
-      this.message = kind === undefined ? text : withTitle(retitle(base.subject, "amend"), text);
+      this.message = kind === undefined ? text : `${retitle(base.subject, "amend")}\n\n${text}`;
       if (kind !== undefined) this.kind = "amend";
       return;
     }
     if (kind !== "fixup" && kind !== "squash") throw new HistoryError(`squashing ${what} would discard its message, ${please}`);
-    if (kind === "fixup") this.message = withTitle(retitle(base.subject, "squash"), text);
-    else if (text !== "") this.message += `\n${text}`;
+    if (kind === "fixup") this.message = `${retitle(base.subject, "squash")}\n\n${text}`;
+    else this.message += `\n${text}`;
     this.kind = "squash";
   }
 }
 
-const withTitle = (title: BStr, text: BStr): BStr => (text === "" ? `${title}\n` : `${title}\n\n${text}`);
 const retitle = (subject: BStr, kind: string): BStr => subject.replace(MARKER, `${kind}!`);
 
 /** All messages, each below the commit it is meant for, with notes that tell what becomes of them. */
