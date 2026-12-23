@@ -1,3 +1,4 @@
+import type { Context } from "../context.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
 import { eachTreeEntry } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
@@ -35,6 +36,14 @@ export interface PathWalkOptions {
   strict?: boolean;
 }
 
+/** Whether a filter is one that walks by path know; complains if not. */
+export function canWalkPaths(ctx: Context, f: FilterSpec): boolean {
+  const deep = (f.kind === "combine" ? f.parts : [f]).find((p) => p.kind === "tree" && p.depth > 0);
+  if (deep?.kind !== "tree") return true;
+  ctx.error(`tree:${deep.depth} filter not supported by the path-walk API`);
+  return false;
+}
+
 /** Turn a filter into options of a walk. False, after a complaint, when that cannot be done. */
 export function filterPaths(repo: Repository, f: FilterSpec, o: PathWalkOptions): boolean {
   switch (f.kind) {
@@ -46,10 +55,7 @@ export function filterPaths(repo: Repository, f: FilterSpec, o: PathWalkOptions)
       else o.limit = Math.min(o.limit ?? Infinity, f.limit);
       return true;
     case "tree":
-      if (f.depth > 0) {
-        repo.ctx.error(`tree:${f.depth} filter not supported by the path-walk API`);
-        return false;
-      }
+      if (!canWalkPaths(repo.ctx, f)) return false;
       o.trees = o.blobs = false;
       return true;
     case "type":
@@ -304,8 +310,10 @@ export class PathWalk {
       return;
     }
     const { data } = got;
+    const known = this.hidden.has(tree);
     eachTreeEntry(data, repo.algo, (kind, oid, from, to) => {
       if (kind === "commit" || (kind === "blob" && o.blobs === false)) return;
+      if (known) this.hidden.add(oid);
       const seen = this.seen.has(oid);
       if (seen && !this.outside.has(oid)) return;
       const path = lead + bin(data, from, to);

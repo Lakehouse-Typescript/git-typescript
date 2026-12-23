@@ -133,6 +133,7 @@ export class Context implements ConfigEnvironment {
     this.stderr.write(`${prefix}${text}\n`);
   }
   warning(msg: BStr): void {
+    this.trace.error(msg);
     this.report("warning: ", msg);
   }
   error(msg: BStr): void {

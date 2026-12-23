@@ -5,11 +5,13 @@ import { openBitmaps } from "../bitmap/open.js";
 import { NotClosed } from "../bitmap/reach.js";
 import { ListSource, type PackSpan } from "../bitmap/source.js";
 import { BitmapWalk, canFilter } from "../bitmap/walk.js";
-import { isOid, type Oid } from "../objects/hash.js";
+import { isOid, type ObjectType, type Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { combineFilters, parseFilter, type FilterSpec } from "../revision/filter.js";
 import { listObjects, unwrapTags, type NamedObject } from "../revision/objects.js";
+import { canWalkPaths, filterPaths, PathWalk, type PathWalkOptions } from "../revision/path-walk.js";
 import { expandRevision } from "../revision/ranges.js";
+import { RevisionQuery } from "../revision/rev-list.js";
 import { OBJ_COMMIT, packTypeName, type Pack } from "../objects/pack.js";
 import { Chooser } from "../packs/choose.js";
 import { addCruft, addFromPacks, readPackNames } from "../packs/collect.js";
@@ -258,6 +260,10 @@ export async function packObjects(c: Invocation): Promise<number> {
     s.maxPackSize = MIN_PACK_SIZE;
   }
   if (s.allProgressImplied && s.progress > 0) s.progress = 2;
+  if (s.pathWalk && s.filter && !canWalkPaths(ctx, s.filter)) {
+    ctx.warning("cannot use --filter with --path-walk");
+    s.pathWalk = false;
+  }
   return new PackCommand(repo, s, base).run();
 }
 
@@ -275,6 +281,11 @@ function indexStyle(v: BStr): IndexStyle {
     bigFrom = Number(off[1]);
   }
   return { version: version === 1 ? 1 : 2, bigFrom };
+}
+
+interface Start extends NamedObject {
+  /** Where the object was found, unless only a revision or a ref led to it. */
+  path?: BStr;
 }
 
 class PackCommand {
@@ -358,11 +369,7 @@ class PackCommand {
     let mtimes: Map<Oid, number> | null = null;
     if (s.stdinPacks) this.fromPacks();
     else if (s.cruft) mtimes = this.cruft();
-    else if (s.revs) {
-      if (s.pathWalk) ctx.trace.enter("pack-objects", "path-walk");
-      this.fromRevisions();
-      if (s.pathWalk) ctx.trace.leave("pack-objects", "path-walk");
-    }
+    else if (s.revs) this.fromRevisions();
     else this.fromList();
     if (s.includeTag) this.addTags();
     this.counting?.stop();
@@ -408,7 +415,7 @@ class PackCommand {
   private fromRevisions(): void {
     const { repo, s, plan } = this;
     const { ctx } = repo;
-    const include: NamedObject[] = [];
+    const include: Start[] = [];
     const exclude: Oid[] = [];
     let not = false;
     const shallow: Oid[] = [];
@@ -434,13 +441,13 @@ class PackCommand {
       for (const r of found) {
         if (!repo.odb.has(r.oid)) throw fatal(`bad object ${line.replace(/^\^/, "")}`, "OBJECT_NOT_FOUND");
         if (r.exclude !== not) exclude.push(r.oid);
-        else include.push({ oid: r.oid, name: "path" in r ? (r.path ?? "") : "" });
+        else include.push("path" in r && r.path !== undefined ? { oid: r.oid, name: r.path, path: r.path } : { oid: r.oid, name: "" });
       }
     }
     if (s.all) include.push(...refRoots(repo));
     if (s.reflog) include.push(...reflogRoots(repo));
-    if (s.indexed) include.push(...indexRoots(repo));
-    if (s.thin) this.known = new Outsiders(repo, plan);
+    if (s.indexed) for (const r of indexRoots(repo)) include.push({ ...r, path: r.name! });
+    if (s.thin && s.window > 0) this.known = new Outsiders(repo, plan);
 
     const packed = (oid: Oid): boolean => repo.odb.findPacked(oid) !== null;
     // What may be missing is not worth fetching either.
@@ -448,29 +455,62 @@ class PackCommand {
     if (this.fromBitmaps(include, exclude)) return;
     const promised = this.promisorRule();
     const commits: Oid[] = [];
-    const list = listObjects(repo, {
-      include,
-      exclude,
-      filter: s.filter,
-      edge: (oid) => this.known?.root(oid),
-      allEdges: s.thin && s.shallow,
-      missing: (oid, type) => this.mayMiss(oid, type),
-      want: promised ? (oid) => !promised(oid) : undefined,
-      skipCommit: s.unpacked ? packed : undefined,
-      sparse: s.sparse,
-      checkBlobs: s.missing !== "error" || s.bestEffortPromisor,
-    });
-    for (const x of list) {
-      if (x.type === "commit") commits.push(x.oid);
-      if (s.unpacked && x.type !== "commit" && packed(x.oid)) continue;
-      this.add(x.oid, x.type, x.path);
+    const take = (oid: Oid, type: ObjectType, path: BStr): void => {
+      if (type === "commit") commits.push(oid);
+      else if (s.unpacked && packed(oid)) return;
+      this.add(oid, type, path);
+    };
+    if (!s.pathWalk || !ctx.trace.region("pack-objects", "path-walk", () => this.byPath(include, exclude, promised, take))) {
+      const list = listObjects(repo, {
+        include,
+        exclude,
+        filter: s.filter,
+        edge: (oid) => this.known?.root(oid),
+        allEdges: s.thin && s.shallow,
+        missing: (oid, type) => this.mayMiss(oid, type),
+        want: promised ? (oid) => !promised(oid) : undefined,
+        skipCommit: s.unpacked ? packed : undefined,
+        sparse: s.sparse,
+        checkBlobs: s.missing !== "error" || s.bestEffortPromisor,
+      });
+      for (const x of list) take(x.oid, x.type, x.path);
     }
     if (this.islands && commits.length) {
       this.islands.spread(topoSort(commits.map((o) => repo.node(o))).map((n) => n.oid));
     }
     if (s.keepUnreachable) this.addUnreachable();
-    if (s.packLoose || s.keepUnreachable) this.addLoose();
+    if (s.packLoose) this.addLoose();
     if (s.unpackUnreachable) this.turnLoose();
+  }
+
+  /** Go through history path by path. False, after a complaint, when the usual way has to do. */
+  private byPath(include: readonly Start[], exclude: readonly Oid[], promised: ((oid: Oid) => boolean) | null, take: (oid: Oid, type: ObjectType, path: BStr) => void): boolean {
+    const { repo, s, plan } = this;
+    const q = new RevisionQuery(repo, { objects: true });
+    for (const { oid, path } of include) q.addObject(oid, "", false, path);
+    for (const oid of exclude) q.addObject(oid, "", true);
+    q.parse([]);
+    if (s.unpacked) q.skipPacks = () => true;
+    q.settings.boundary = !s.shallow;
+    q.extraHooks = { absent: (oid) => (promised?.(oid) ?? false) || (!repo.odb.has(oid) && this.mayMiss(oid, "commit")) };
+    const o: PathWalkOptions = { prune: s.sparse, aggressive: s.shallow };
+    const fits = !s.filter || filterPaths(repo, s.filter, o);
+    if (fits) {
+      const lenient = s.missing !== "error" || s.bestEffortPromisor;
+      const walk = new PathWalk(q, o);
+      for (const { path, type, oids } of walk.run()) {
+        const name = path.startsWith("/") ? "" : path;
+        for (const oid of oids) {
+          if (walk.hidden.has(oid)) {
+            this.count();
+            if (s.thin) plan.addOutside(oid, type, name);
+          } else if (!promised?.(oid) && !(lenient && type === "blob" && !repo.odb.has(oid) && this.mayMiss(oid, type))) take(oid, type, name);
+        }
+      }
+      if (!walk.failed) return true;
+    }
+    repo.ctx.warning("failed to pack objects via path-walk");
+    return false;
   }
 
   /** Bases of stored deltas that the receiver has, or gets before the objects of the plan. */

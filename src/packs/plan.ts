@@ -16,6 +16,8 @@ export class PackItem {
   /** A copy the repository has in a pack already. */
   pack: Pack | null = null;
   offset = 0;
+  /** Whoever made `pack` compared it with the others there and found nothing. */
+  settled = false;
   /** What this one is stored as a difference to. */
   base: PackItem | null = null;
   /** The delta is the one found in `pack`. */
@@ -159,6 +161,7 @@ export class PackPlan {
         if (e.code !== OBJ_OFS_DELTA && e.code !== OBJ_REF_DELTA) {
           it.type = TYPE_CODES[packTypeName(e.code)];
           it.size = e.size;
+          it.settled = reuseDelta && reuseObject;
           continue;
         }
         if (reuseDelta && reuseObject && !it.outside) {
@@ -290,12 +293,14 @@ export class PackPlan {
       return g;
     };
     for (const i of this.items) of(i).items.push(i);
-    for (const i of this.outside) if (this.fit(i)) of(i).outside.push(i);
+    for (const i of this.outside) of(i).outside.push(i);
     let done = 0;
+    const total = this.items.length + this.outside.length;
     for (const g of groups.values()) {
       const list = g.items.filter((i) => !i.base && this.fit(i));
-      if (list.length + g.outside.length > 1) searchDeltas(this.repo.odb, list, g.outside, { ...this.o, window, depth, onProgress: undefined });
-      this.o.onPathProgress?.((done += g.items.length), this.items.length);
+      const bases = g.outside.filter((i) => this.fit(i));
+      if (list.length > 0 && list.length + bases.length > 1) searchDeltas(this.repo.odb, list, bases, { ...this.o, window, depth, onProgress: undefined });
+      this.o.onPathProgress?.((done += g.items.length + g.outside.length), total);
     }
   }
 }

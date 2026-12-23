@@ -9,7 +9,7 @@ import type { Repository } from "../repository.js";
 import { CommitQueue } from "../revision/graph.js";
 import { EMPTY, type BStr } from "../util/bytes.js";
 import { approxidate } from "../util/date.js";
-import { fatal } from "../util/errors.js";
+import { fatal, type GitError } from "../util/errors.js";
 import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
@@ -150,7 +150,11 @@ export class FetchSession {
     const { repo } = this;
     const queue = new CommitQueue();
     const add = (oid: Oid): void => {
-      if (this.complete.has(oid) || !repo.odb.has(oid, true)) return;
+      if (this.complete.has(oid)) return;
+      if (!repo.odb.has(oid, true)) {
+        if (repo.commitGraph?.get(oid)) throw onlyInGraph(oid);
+        return;
+      }
       this.complete.add(oid);
       const c = commitOf(repo, oid);
       if (c === null || (c !== oid && this.complete.has(c))) return;
@@ -364,6 +368,14 @@ export function commitOf(repo: Repository, oid: Oid): Oid | null {
     cur = parseTag(odb.read(cur, "tag").data, cur).object;
   }
 }
+
+const onlyInGraph = (oid: Oid): GitError =>
+  fatal(
+    `You are attempting to fetch ${oid}, which is in the commit graph file but not in the object database.\n` +
+      "This is probably due to repo corruption.\n" +
+      "If you are attempting to repair this repo corruption by refetching the missing object, use 'git fetch --refetch' with the missing object.",
+    "OBJECT_NOT_FOUND",
+  );
 
 /** What our refs, and those of repositories we borrow from, point at. */
 function* localTips(repo: Repository): Generator<Oid> {

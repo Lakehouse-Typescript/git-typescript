@@ -4,7 +4,7 @@ import type { Context } from "../context.js";
 import { DiffOptions } from "../diff/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { FilterSpec } from "../revision/filter.js";
-import { filterPaths, PathWalk, type PathWalkOptions } from "../revision/path-walk.js";
+import { canWalkPaths, filterPaths, PathWalk, type PathWalkOptions } from "../revision/path-walk.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import { fatal } from "../util/errors.js";
 import { readSparse } from "../worktree/sparse.js";
@@ -28,7 +28,7 @@ export function backfill(c: Invocation): number {
   const q = new RevisionQuery(repo, { objects: true, diff: new DiffOptions(repo), own: (a) => a === "--quiet", ...(born ? { fallback: "HEAD" } : {}) });
   q.parse(rest);
   const walk: PathWalkOptions = { commits: false, trees: false, tags: false, aggressive: edges };
-  if (q.objectFilter) refuse(ctx, q.objectFilter);
+  if (q.objectFilter) check(ctx, q.objectFilter);
   if (sparse ?? repo.config.bool("core.sparsecheckout", false)) {
     walk.sparse = readSparse(repo);
     walk.sparseTrees = true;
@@ -53,12 +53,8 @@ export function backfill(c: Invocation): number {
 }
 
 /** Turn down filters that leave out more than whole paths. */
-function refuse(ctx: Context, f: FilterSpec): void {
-  const parts = f.kind === "combine" ? f.parts : [f];
-  for (const p of parts) {
-    if (p.kind !== "tree" || p.depth === 0) continue;
-    ctx.error(`tree:${p.depth} filter not supported by the path-walk API`);
-    throw fatal("cannot backfill with these filter options", "INVALID_ARGUMENT");
-  }
-  if (parts.some((p) => p.kind === "blob:limit" && p.limit > 0)) throw fatal("cannot backfill with blob size limits", "INVALID_ARGUMENT");
+function check(ctx: Context, f: FilterSpec): void {
+  if (!canWalkPaths(ctx, f)) throw fatal("cannot backfill with these filter options", "INVALID_ARGUMENT");
+  const sized = (f.kind === "combine" ? f.parts : [f]).some((p) => p.kind === "blob:limit" && p.limit > 0);
+  if (sized) throw fatal("cannot backfill with blob size limits", "INVALID_ARGUMENT");
 }

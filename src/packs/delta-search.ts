@@ -73,6 +73,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
       for (let i = win.length - 1; i >= 0; i--) {
         const c = win[i]!;
         const src = c.item;
+        if (target.settled && !src.outside && src.pack === target.pack) continue;
         const room = o.depth - src.depth - target.height;
         if (room <= 0) continue;
         // Just as short and with a shorter chain is better, too.
