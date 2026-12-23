@@ -3,6 +3,7 @@ import { Options } from "../cli/options.js";
 import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
+import { RecurseOption } from "../submodule/recurse-option.js";
 import { fatal } from "../util/errors.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
@@ -24,6 +25,7 @@ export function readTree(c: Invocation): number {
   let sparse = true;
   let quiet = false;
   let perDir: BStr | null = null;
+  const recurse = new RecurseOption();
   const o = new Options(ctx, [
     "git read-tree [(-m [--trivial] [--aggressive] | --reset | --prefix=<prefix>)\n              [-u | -i]] [--index-output=<file>] [--no-sparse-checkout]\n              (--empty | <tree-ish1> [<tree-ish2> [<tree-ish3>]])",
   ])
@@ -41,11 +43,11 @@ export function readTree(c: Invocation): number {
     .flag("i", "don't check the working tree after merging", () => (indexOnly = true))
     .bool("n,dry-run", "don't update the index or the work tree", (v) => (dryRun = v))
     .bool("no-sparse-checkout", "skip applying sparse checkout filter", (v) => (sparse = !v))
-    .bool("debug-unpack", "debug unpack-trees", () => {})
-    .opt("recurse-submodules", "checkout", "control recursive updating of submodules", () => {})
-    .bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
+    .bool("debug-unpack", "debug unpack-trees", () => {});
+  recurse.declare(o).bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
   const args = o.parse(c.args);
   void quiet;
+  const inside = recurse.on(repo);
 
   const lock = repo.lockIndex();
   try {
@@ -89,6 +91,7 @@ export function readTree(c: Invocation): number {
       ix.resolveUndo = null;
     } else {
       const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
+      if (wt) wt.recurse = inside;
       const r = unpackTrees(repo, ix, wt, {
         trees,
         merge,

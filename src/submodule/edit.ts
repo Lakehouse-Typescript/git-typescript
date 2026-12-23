@@ -1,5 +1,4 @@
 import { ConfigFile } from "../config/edit.js";
-import { runGit } from "../cli/nested.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -24,11 +23,6 @@ export function ownConfig(repo: Repository): ConfigFile {
 export function setOwn(repo: Repository, key: BStr, value: BStr): void {
   ownConfig(repo).set(key, value);
   repo.reloadConfig();
-}
-
-export async function stageGitmodules(repo: Repository): Promise<void> {
-  const r = await runGit(repo.ctx, ["add", "--force", "--", ".gitmodules"], { cwd: repo.requireWorkTree(), stdout: "inherit" });
-  if (r.status !== 0) throw fatal("Failed to stage .gitmodules");
 }
 
 /** Name of the submodule .gitmodules describes at a path the user gave; fails when there is none. */

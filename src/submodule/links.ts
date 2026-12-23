@@ -30,6 +30,11 @@ export function gitlinks(repo: Repository, args: readonly BStr[]): Gitlink[] {
   return out;
 }
 
+/** Paths of all submodules in the index. */
+export function gitlinkPaths(repo: Repository): BStr[] {
+  return [...new Set(repo.readIndex().entries.filter((e) => isGitlink(e.mode)).map((e) => e.path))];
+}
+
 /** How messages name submodules: from the user's directory, or below the submodule we are in when a superproject called us. */
 export class Names {
   constructor(

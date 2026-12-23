@@ -7,7 +7,7 @@ import { absorbGitDir } from "../submodule/absorb.js";
 import { addSubmodule, type AddOptions } from "../submodule/add.js";
 import { cloneDefaults, cloneSubmodule, type CloneOptions } from "../submodule/clone.js";
 import { deinitSubmodule } from "../submodule/deinit.js";
-import { editGitmodules, mappedName, stageGitmodules } from "../submodule/edit.js";
+import { editGitmodules, mappedName } from "../submodule/edit.js";
 import { checkGitDir, migrateGitDirs, shownGitDir } from "../submodule/gitdir.js";
 import { initSubmodule, submoduleRemote, syncSubmodule } from "../submodule/init.js";
 import { gitlinks, Names } from "../submodule/links.js";
@@ -270,12 +270,12 @@ function pushCheck(c: Invocation, args: BStr[]): void {
   checkPush(c.repo, head, remote, refspecs);
 }
 
-async function absorbgitdirs(c: Invocation, args: BStr[]): Promise<void> {
+function absorbgitdirs(c: Invocation, args: BStr[]): void {
   const p = new Options(c.ctx, ["git submodule absorbgitdirs [<options>] [<path>...]"]);
   const place = new Place(p);
   place.option();
   const rest = p.parse(args);
-  for (const l of gitlinks(c.repo, rest)) await absorbGitDir(c.repo, l.path, place.prefix ?? "");
+  for (const l of gitlinks(c.repo, rest)) absorbGitDir(c.repo, l.path, place.prefix ?? "");
 }
 
 function setUrl(c: Invocation, args: BStr[]): void {

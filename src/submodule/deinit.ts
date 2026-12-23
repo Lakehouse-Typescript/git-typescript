@@ -28,7 +28,7 @@ export async function deinitSubmodule(repo: Repository, link: Gitlink, names: Na
     const dot = fs.lstat(`${place}/.git`);
     if (dot && isDir(dot.mode)) {
       ctx.warning(`Submodule work tree '${shown}' contains a .git directory. This will be replaced with a .git file by using absorbgitdirs.`);
-      await absorbGitDir(repo, path, "");
+      absorbGitDir(repo, path, "");
     }
     if (!o.force) {
       const r = await runGit(ctx, ["rm", "-qn", path], { cwd: repo.requireWorkTree(), stdout: "inherit" });

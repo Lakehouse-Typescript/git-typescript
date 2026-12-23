@@ -10,6 +10,8 @@ import { PathRules } from "../util/path-safety.js";
 import { Ignore } from "./ignore.js";
 import { loadSparse, type SparsePatterns } from "./sparse.js";
 import type { WorkTree } from "./worktree.js";
+import { forgetSubmodules, submodules } from "../submodule/modules.js";
+import { moveSubmodule } from "../submodule/move.js";
 
 /** Reading trees into the index and bringing the files along. */
 
@@ -54,6 +56,7 @@ export interface UnpackFailure {
   /** For "bind": what the tree has, when that is not the same path. */
   entry?: BStr;
 }
+/** No failures listed: they have been reported already. */
 export type UnpackResult = { ok: true } | { ok: false; failures: UnpackFailure[] };
 
 type FailureKind = UnpackFailure["kind"];
@@ -70,7 +73,7 @@ class Unpacker {
   private readonly out: IndexEntry[] = [];
   /** Files to write, being entries of the result. */
   private readonly writes = new Set<IndexEntry>();
-  private readonly removals: BStr[] = [];
+  private readonly removals: { path: BStr; link: boolean }[] = [];
   private readonly failures: { kind: FailureKind; path: BStr; entry?: BStr }[] = [];
   private readonly sparse: SparsePatterns | null;
   private readonly initial: boolean;
@@ -106,7 +109,7 @@ class Unpacker {
     ix.cacheTree = good || root.children.size ? root : null;
     ix.changed = true;
     ix.extra.delete("UNTR");
-    if (o.update && this.wt) this.updateFiles(this.wt);
+    if (o.update && this.wt && !this.updateFiles(this.wt)) return { ok: false, failures: [] };
     return { ok: true };
   }
 
@@ -115,8 +118,10 @@ class Unpacker {
     const { failures } = this;
     if (this.o.stopEarly) {
       // That files need merging only matters when nothing else is in the way.
-      const f = failures.find((x) => x.kind !== "merge") ?? failures[0]!;
-      return [{ kind: f.kind, paths: [f.path], entry: f.entry }];
+      const real = failures.filter((x) => x.kind !== "merge");
+      const [first, second] = real.length ? real : failures;
+      const both = first!.kind === "submodule" && second?.path === first!.path;
+      return (both ? [first!, second!] : [first!]).map((f) => ({ kind: f.kind, paths: [f.path], entry: f.entry }));
     }
     const by = new Map<FailureKind, BStr[]>();
     for (const f of failures) {
@@ -295,7 +300,7 @@ class Unpacker {
     if (want) this.push(path, want, null, true);
     else {
       this.leaving.add(path);
-      this.drop(path);
+      this.drop(path, isLink(this.ix.entries[lo]!.mode));
     }
     return true;
   }
@@ -412,7 +417,12 @@ class Unpacker {
   private keep(cur: IndexEntry, restore = false): void {
     this.out.push(cur);
     const { o, wt } = this;
-    if (!restore || !o.reset || !o.update || !wt || cur.skipWorktree || isLink(cur.mode)) return;
+    if (!restore || !o.update || !wt || cur.skipWorktree) return;
+    if (isLink(cur.mode)) {
+      if (wt.recurse && this.settledLink(cur)) this.writes.add(cur);
+      return;
+    }
+    if (!o.reset) return;
     const st = wt.lstat(cur.path);
     if (!st || !wt.isUnchanged(this.ix, cur, st)) this.writes.add(cur);
   }
@@ -424,10 +434,15 @@ class Unpacker {
         this.fail("modified", path);
         return;
       }
+      if (isLink(cur.mode) && (!this.settledLink(cur) || (isLink(want.mode) && !this.canMove(path, cur.oid, want.oid, !!this.o.reset)))) return;
       this.push(path, want, cur, true);
       return;
     }
-    if (this.wanted(path) && !this.vacant(path, "untracked-overwritten")) return;
+    if (this.wanted(path)) {
+      if (isLink(want.mode) && this.wt?.recurse && this.wt.isRealDir(path) && this.wt.nested(path) !== null) {
+        if (!this.canMove(path, want.oid, null) || !this.canMove(path, null, want.oid)) return;
+      } else if (!this.vacant(path, "untracked-overwritten", isLink(want.mode))) return;
+    }
     this.push(path, want, null, true);
   }
   private push(path: BStr, want: TreeEntry, cur: IndexEntry | null, write: boolean): void {
@@ -447,14 +462,15 @@ class Unpacker {
         this.fail("modified", path);
         return;
       }
+      if (isLink(cur.mode) && !this.o.reset && !((!this.o.update || this.canMove(path, cur.oid, null)) && this.settledLink(cur))) return;
       this.leaving.add(path);
-      if (!cur.skipWorktree) this.drop(path);
+      if (!cur.skipWorktree) this.drop(path, isLink(cur.mode));
       return;
     }
     if (this.wanted(path)) this.vacant(path, "untracked-removed");
   }
-  private drop(path: BStr): void {
-    this.removals.push(path);
+  private drop(path: BStr, link = false): void {
+    this.removals.push({ path, link });
   }
 
   private wanted(path: BStr): boolean {
@@ -491,8 +507,8 @@ class Unpacker {
   /** Entries that no tree knows. */
   private readonly strays: BStr[] = [];
 
-  /** Whether an untracked file at or above `path` leaves room for it. */
-  private vacant(path: BStr, kind: "untracked-overwritten" | "untracked-removed"): boolean {
+  /** Whether an untracked file at or above `path` leaves room for it. A submodule can go into any directory. */
+  private vacant(path: BStr, kind: "untracked-overwritten" | "untracked-removed", link = false): boolean {
     const { wt, o } = this;
     if (this.blind || !wt || o.reset === "untracked" || !o.update) return true;
     for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
@@ -504,7 +520,7 @@ class Unpacker {
     }
     const st = this.repo.ctx.fs.lstat(wt.abs(path));
     if (!st) return true;
-    if (isDir(st.mode)) return this.clearDirectory(path);
+    if (isDir(st.mode)) return link || this.clearDirectory(path);
     return this.expendable(path, false) || this.blame(kind, path);
   }
   private blame(kind: FailureKind, path: BStr): false {
@@ -538,7 +554,7 @@ class Unpacker {
     for (const e of inside) {
       this.consumed.add(e.path);
       this.leaving.add(e.path);
-      if (!e.skipWorktree) this.drop(e.path);
+      if (!e.skipWorktree) this.drop(e.path, isLink(e.mode));
     }
     return true;
   }
@@ -574,7 +590,7 @@ class Unpacker {
         }
         e.skipWorktree = true;
         this.writes.delete(e);
-        this.drop(e.path);
+        this.drop(e.path, isLink(e.mode));
       } else {
         if (this.o.update && !this.writes.has(e) && !this.vacant(e.path, "untracked-overwritten")) continue;
         e.skipWorktree = false;
@@ -585,15 +601,40 @@ class Unpacker {
 
   // ---- files
 
-  private updateFiles(wt: WorkTree): void {
+  private updateFiles(wt: WorkTree): boolean {
     wt.useIndex(this.ix);
-    for (const p of this.removals) wt.remove(p);
+    // What leaves is looked up in .gitmodules as it was, what comes in the new one.
+    if (wt.recurse) submodules(this.repo);
+    for (const { path, link } of this.removals) wt.remove(path, { link });
     wt.forgetMade();
+    const modules = this.ix.get(".gitmodules");
+    if (modules && this.writes.delete(modules) && !modules.skipWorktree) {
+      wt.checkout(modules, { force: true });
+      forgetSubmodules(this.repo);
+    }
+    let good = true;
     for (const e of this.out) {
       if (!this.writes.has(e) || e.skipWorktree) continue;
-      wt.checkout(e, { force: true });
+      if (!wt.checkout(e, { force: true }) && wt.recurse && isLink(e.mode)) good = false;
     }
     this.ix.workTreeUpdated = true;
+    return good;
+  }
+
+  // ---- submodules
+
+  /** Whether a submodule can go from one commit to another. */
+  private canMove(path: BStr, from: Oid | "HEAD" | null, to: Oid | null, force = false): boolean {
+    const { wt } = this;
+    if (!wt?.recurse || moveSubmodule(this.repo, path, from, to, { dryRun: true, force, superPrefix: wt.superPrefix })) return true;
+    this.fail("submodule", path);
+    return false;
+  }
+  /** Whether the submodule can be moved from what it has to what the index says. */
+  private settledLink(cur: IndexEntry): boolean {
+    if (this.blind || this.o.reset || this.canMove(cur.path, "HEAD", cur.oid)) return true;
+    this.fail("modified", cur.path);
+    return false;
   }
 }
 
@@ -632,11 +673,13 @@ export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o:
 const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "sparse", "merge"];
 
 /** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
-export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null): void {
+export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null, superPrefix: BStr = ""): void {
   const { ctx } = repo;
+  if (failures.length === 0) return;
   if (command === null) {
-    const f = failures[0]!;
-    const path = f.paths[0]!;
+    if (failures.length > 1) reportFailures(repo, failures.slice(0, -1), null, superPrefix);
+    const f = failures[failures.length - 1]!;
+    const path = superPrefix + f.paths[0]!;
     if (f.kind === "merge") ctx.error("Merge requires file-level merging");
     else if (f.kind === "bind") ctx.error(`Entry '${f.entry ?? path}' overlaps with '${path}'.  Cannot bind.`);
     else ctx.error(PLAIN[f.kind]!.replace("%s", () => path));

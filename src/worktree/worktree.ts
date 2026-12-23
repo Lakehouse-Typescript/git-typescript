@@ -9,7 +9,8 @@ import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, type SmudgeMeta } from "./convert.js";
-import { openSubmodule } from "../submodule/repo.js";
+import { followsAlong, moveSubmodule } from "../submodule/move.js";
+import { isPopulated, openSubmodule } from "../submodule/repo.js";
 
 export interface CheckoutOptions {
   /** Overwrite what is there. */
@@ -44,6 +45,11 @@ export class WorkTree {
   private readonly nanoseconds: boolean;
   private readonly symlinks: boolean;
   private readonly converters = new Map<AttrDirection, Converter>();
+
+  /** Take the files of submodules along (--recurse-submodules). */
+  recurse = false;
+  /** Path of this repository in the superproject that is moving, with a trailing slash. */
+  superPrefix: BStr = "";
 
   constructor(
     readonly repo: Repository,
@@ -378,6 +384,7 @@ export class WorkTree {
     const type = e.mode & S_IFMT;
     const st = opts.prefix === undefined && this.behindSymlink(e.path) ? null : fs.lstat(abs);
     if (!st && opts.onlyExisting) return true;
+    if (type === S_IFGITLINK && this.recurse && followsAlong(this.repo, e.path)) return this.checkoutSubmodule(e, st);
     if (st) {
       if (opts.index && this.isUnchanged(opts.index, e, st)) return true;
       if (!opts.force) {
@@ -423,6 +430,20 @@ export class WorkTree {
     return true;
   }
 
+  private checkoutSubmodule(e: IndexEntry, st: Stat | null): boolean {
+    const { path } = e;
+    const { repo, superPrefix } = this;
+    const there = st !== null && isDir(st.mode) && isPopulated(repo, path);
+    // A symbolic link is refused below.
+    if (st && !isDir(st.mode) && (st.mode & S_IFMT) !== S_IFLNK) repo.ctx.fs.unlink(this.abs(path));
+    this.makeParents(path);
+    if (!moveSubmodule(repo, path, there ? "HEAD" : null, e.oid, { force: there || st === null, superPrefix })) return false;
+    const now = repo.ctx.fs.lstat(this.abs(path));
+    if (now) fillStat(e, now);
+    e.upToDate = true;
+    return true;
+  }
+
   /** Put blob content at an absolute path as a file or symlink, converted for `path`. */
   writeBlob(abs: BStr, path: BStr, mode: number, data: Uint8Array, meta?: SmudgeMeta): void {
     const { fs } = this.repo.ctx;
@@ -436,10 +457,11 @@ export class WorkTree {
     fs.writeFile(abs, out, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
   }
 
-  /** Delete a tracked file and the directories it leaves empty. */
-  remove(path: BStr, opts: { keepDirs?: boolean } = {}): boolean {
+  /** Delete a tracked file, or a submodule when there is nothing in it, and the directories it leaves empty. */
+  remove(path: BStr, opts: { keepDirs?: boolean; link?: boolean } = {}): boolean {
     const { fs } = this.repo.ctx;
     if (this.behindSymlink(path)) return true;
+    if (opts.link && this.recurse) moveSubmodule(this.repo, path, "HEAD", null, { force: true, superPrefix: this.superPrefix });
     const abs = this.abs(path);
     const st = fs.lstat(abs);
     if (!st) {
@@ -447,7 +469,8 @@ export class WorkTree {
     } else if (isDir(st.mode)) {
       try {
         fs.rmdir(abs);
-      } catch {
+      } catch (e) {
+        if (opts.link) this.repo.ctx.warning(`unable to rmdir '${path}': ${strerror(e)}`);
         return false;
       }
     } else {

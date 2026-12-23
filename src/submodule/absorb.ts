@@ -1,20 +1,20 @@
 import type { Repository } from "../repository.js";
 import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { connect } from "./connect.js";
 import { checkGitDir, submoduleGitDir } from "./gitdir.js";
+import { gitlinkPaths } from "./links.js";
 import { submodules } from "./modules.js";
-import { forgetOpened, populatedGitDir } from "./repo.js";
-import { gitInside } from "./run.js";
+import { forgetOpened, openSubmodule, populatedGitDir } from "./repo.js";
 
 /**
  * Move the git directory of a submodule from its work tree to where the
  * superproject keeps them, and do the same for the submodules inside it.
  */
-export async function absorbGitDir(repo: Repository, path: BStr, superPrefix: BStr): Promise<void> {
+export function absorbGitDir(repo: Repository, path: BStr, superPrefix: BStr): void {
   const { ctx } = repo;
   const { fs } = ctx;
   const place = `${repo.requireWorkTree()}/${path}`;
@@ -44,6 +44,13 @@ export async function absorbGitDir(repo: Repository, path: BStr, superPrefix: BS
     connect(repo, place, target);
     forgetOpened(repo);
   }
-  const r = await gitInside(repo, path, ["submodule--helper", "absorbgitdirs", `--super-prefix=${superPrefix}${path}/`], { stdout: "inherit" });
-  if (r.status !== 0) throw fatal(`could not recurse into submodule '${path}'`);
+  const sub = openSubmodule(repo, path);
+  if (!sub) return;
+  try {
+    for (const inner of gitlinkPaths(sub)) absorbGitDir(sub, inner, `${superPrefix}${path}/`);
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    ctx.err(`fatal: ${e.message}\n`);
+    throw fatal(`could not recurse into submodule '${path}'`);
+  }
 }
