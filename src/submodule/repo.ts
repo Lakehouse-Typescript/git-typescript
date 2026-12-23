@@ -2,7 +2,7 @@ import { Repository } from "../repository.js";
 import { isGitDir, readGitFile } from "../setup.js";
 import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { submoduleGitDir } from "./gitdir.js";
 import { submodules } from "./modules.js";
 
@@ -52,6 +52,13 @@ export function checkGitFile(repo: Repository, path: BStr): void {
   const dot = `${repo.requireWorkTree()}/${path}/.git`;
   const st = ctx.fs.stat(dot);
   if (st && !isDir(st.mode)) readGitFile(ctx, dot, `${path}/.git`);
+}
+/** The same, also for a ".git" directory that is no repository. */
+export function checkDotGit(repo: Repository, path: BStr): void {
+  checkGitFile(repo, path);
+  const { ctx } = repo;
+  const dot = `${repo.requireWorkTree()}/${path}/.git`;
+  if (ctx.fs.stat(dot) && populatedGitDir(repo, path) === null) throw fatal(`'${path}/.git' not recognized as a git repository`, "NOT_A_REPOSITORY");
 }
 export function isPopulated(repo: Repository, path: BStr): boolean {
   return populatedGitDir(repo, path) !== null;

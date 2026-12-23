@@ -60,6 +60,7 @@ export async function forSubmodule(repo: Repository, link: Gitlink, names: Names
   const shown = names.show(path);
   const s = submodules(repo).byPath(path);
   if (!s) throw fatal(`No url found for submodule path '${shown}' in .gitmodules`);
+  checkGitFile(repo, path);
   if (!isPopulated(repo, path)) return;
   if (!o.quiet) ctx.out(`Entering '${shown}'\n`);
   const cwd = `${repo.requireWorkTree()}/${path}`;

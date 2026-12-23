@@ -6,7 +6,7 @@ import { fatal, GitError } from "../util/errors.js";
 import { collectStatus } from "../worktree/status.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { submodules } from "./modules.js";
-import { openSubmodule } from "./repo.js";
+import { checkDotGit, openSubmodule } from "./repo.js";
 
 /** submodule.<name>.ignore for a path, from the configuration or .gitmodules. */
 export function submoduleIgnoreRule(repo: Repository, path: BStr): SubmoduleIgnore | null {
@@ -15,6 +15,7 @@ export function submoduleIgnoreRule(repo: Repository, path: BStr): SubmoduleIgno
 
 /** Condition of the checked-out files of a submodule, as DIRTY_ flags without DIRTY_COMMITS. "always" looks for untracked files even where they are hidden. */
 export function submoduleDirt(repo: Repository, path: BStr, untracked: boolean | "always"): number {
+  checkDotGit(repo, path);
   const sub = openSubmodule(repo, path);
   if (!sub || sub.workTree === null) return 0;
   try {

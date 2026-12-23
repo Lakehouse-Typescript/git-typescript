@@ -6,7 +6,7 @@ import { ownConfig, setOwn } from "./edit.js";
 import { recordGitDir } from "./gitdir.js";
 import type { Gitlink, Names } from "./links.js";
 import { isActiveSubmodule, showUpdateStrategy, submodules, type Submodule } from "./modules.js";
-import { forgetOpened, openSubmodule } from "./repo.js";
+import { checkGitFile, forgetOpened, openSubmodule } from "./repo.js";
 import { isRelativeUrl, resolveRelativeUrl } from "./url.js";
 
 /** The remote a submodule comes from: the one with the URL that .gitmodules gives, or its default. */
@@ -62,6 +62,7 @@ export function syncSubmodule(repo: Repository, link: Pick<Gitlink, "path">, nam
   const theirs = url === null ? "" : superprojectUrl(repo, url, { quiet: true, up });
   if (!quiet) repo.ctx.out(`Synchronizing submodule url for '${names.show(link.path)}'\n`);
   setOwn(repo, `submodule.${s.name}.url`, mine);
+  checkGitFile(repo, link.path);
   const sub = openSubmodule(repo, link.path);
   if (!sub) return false;
   ownConfig(sub).set(`remote.${submoduleRemote(repo, link.path, sub)}.url`, theirs);

@@ -1,7 +1,7 @@
 import { ConfigFile } from "../config/edit.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, strerror } from "../util/errors.js";
 import { mkdirs, writeText } from "../util/fsutil.js";
 import { relative } from "../util/paths.js";
 
@@ -18,6 +18,10 @@ export function connect(repo: Repository, workTree: BStr, gitDir: BStr): void {
   }
   const tree = fs.realpath(workTree);
   const dir = fs.realpath(gitDir);
-  writeText(fs, `${workTree}/.git`, `gitdir: ${relative(tree, dir)}\n`);
+  try {
+    writeText(fs, `${workTree}/.git`, `gitdir: ${relative(tree, dir)}\n`);
+  } catch (e) {
+    throw fatal(`could not open '${`${workTree}/.git`.slice(repo.requireWorkTree().length + 1)}' for writing: ${strerror(e)}`);
+  }
   new ConfigFile(ctx, config, repo.show(config)).set("core.worktree", relative(dir, tree));
 }

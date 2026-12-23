@@ -7,6 +7,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { exists, isDirectory, readText } from "../util/fsutil.js";
 import { Pathspec } from "./pathspec.js";
 import { listUntracked } from "./untracked.js";
@@ -53,6 +54,7 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
     return diffcore(list, opts, { wt });
   };
   const against = o.against === undefined ? repo.head() : o.against;
+  if (against !== null && !repo.odb.has(against)) throw fatal("bad object HEAD", "OBJECT_NOT_FOUND");
   const tree = against === null ? null : repo.peelTo(against, "tree");
   const cached = base.clone();
   // What is staged is shown unless the user said to ignore submodules altogether.

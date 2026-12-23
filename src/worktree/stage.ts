@@ -4,6 +4,7 @@ import { MODE_EXEC, MODE_FILE, modeType } from "../objects/tree.js";
 import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { submoduleIgnoreRule } from "../submodule/dirty.js";
+import { checkDotGit } from "../submodule/repo.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
@@ -90,6 +91,7 @@ export class Stager {
           this.say("remove", e.path);
           continue;
         }
+        if (link) checkDotGit(this.repo, e.path);
         if (link && e.stage === 0 && !e.intentToAdd && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
         if (link && !this.o.force && submoduleIgnoreRule(this.repo, e.path) === "all") continue;
       } else if (e.stage === 0 && !e.intentToAdd && wt.isFresh(ix, e, st)) continue;
