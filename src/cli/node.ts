@@ -74,3 +74,23 @@ export async function run(l: Launch): Promise<number> {
   });
   return main(ctx, argvBytes(l.argv));
 }
+
+/** Same as `run`, for a process that serves many invocations. Used by test tooling. */
+export async function runRequest(r: { argv: BStr[]; env: Env; cwd: BStr | null; execPath: string }): Promise<number> {
+  install.execPath = normalizeAbs(fromText(r.execPath));
+  const { fs: pfs } = nodePlatform;
+  const stderr = new FdOutput(pfs, 2, tty.isatty(2), true);
+  if (r.cwd === null) {
+    stderr.write("fatal: Unable to read current working directory: No such file or directory\n");
+    return 128;
+  }
+  const ctx = new Context({
+    platform: nodePlatform,
+    env: r.env,
+    cwd: r.cwd,
+    stdin: Input.fromFd(pfs, 0, tty.isatty(0)),
+    stdout: new FdOutput(pfs, 1, tty.isatty(1)),
+    stderr,
+  });
+  return main(ctx, r.argv);
+}

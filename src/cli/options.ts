@@ -51,6 +51,8 @@ export interface ParseFlags {
   subOptional?: boolean;
   /** No built-in -h. */
   noHelp?: boolean;
+  /** Accept abbreviations but report unknown names instead of failing. */
+  probe?: boolean;
 }
 
 const OPT_COLUMN = 26;
@@ -342,6 +344,17 @@ export class Options {
     if (hasSubs && !f.subOptional) throw this.usageError("need a subcommand");
     for (; i < args.length; i++) rest.push(args[i]!);
     return rest;
+  }
+
+  /**
+   * Handle just `args[i]`, for commands that mix several option tables. Returns
+   * the index of the last argument used, or -1 when the option is not known here.
+   */
+  tryOne(args: readonly BStr[], i: number): number {
+    const a = args[i]!;
+    if (a.length < 2 || a[0] !== "-" || a === "--") return -1;
+    const n = a[1] === "-" ? this.long(a.slice(2), args, i, { keepUnknown: false, probe: true }) : this.shorts(a, args, i, { keepUnknown: true });
+    return n;
   }
 
   /** Bundled switches. Returns the index of the last argument used, -1 when unknown, -2 to stop. */

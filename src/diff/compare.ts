@@ -1,0 +1,356 @@
+import type { Repository } from "../repository.js";
+import type { Index, IndexEntry } from "../index/index.js";
+import { S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
+import type { Oid } from "../objects/hash.js";
+import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
+import { bin, type BStr } from "../util/bytes.js";
+import { GitError } from "../util/errors.js";
+import type { WorkTree } from "../worktree/worktree.js";
+import type { DiffOptions, SubmoduleIgnore } from "./options.js";
+import { DIRTY_COMMITS, DIRTY_MODIFIED, DIRTY_UNTRACKED, type DiffPair, type DiffSide, type DiffStatus } from "./types.js";
+
+/** Finding changed paths between two trees, a tree and the index, or the index and the files. */
+
+export function side(path: BStr, mode: number, oid: Oid, more: Partial<DiffSide> = {}): DiffSide {
+  return { path, mode, oid, dirty: 0, ...more };
+}
+
+function statusOf(a: DiffSide, b: DiffSide): DiffStatus {
+  if (a.mode === 0) return "A";
+  if (b.mode === 0) return "D";
+  return (a.mode & S_IFMT) !== (b.mode & S_IFMT) ? "T" : "M";
+}
+
+export class PairList {
+  readonly pairs: DiffPair[] = [];
+  constructor(
+    readonly repo: Repository,
+    readonly opts: DiffOptions,
+  ) {}
+  private get none(): Oid {
+    return this.repo.algo.nullOid;
+  }
+  push(a: DiffSide, b: DiffSide): void {
+    const { opts } = this;
+    if (((a.mode || b.mode) & S_IFMT) === S_IFGITLINK && ((a.mode & S_IFMT) === S_IFGITLINK || a.mode === 0) && ((b.mode & S_IFMT) === S_IFGITLINK || b.mode === 0)) {
+      if (submoduleRule(this.repo, opts, a.path) === "all") return;
+    }
+    const [one, two] = opts.reverse ? [b, a] : [a, b];
+    this.pairs.push({ one, two, status: statusOf(one, two), score: 0, unmodified: a.mode === b.mode && a.oid === b.oid && !a.dirty && !b.dirty && !b.worktree && !a.worktree ? true : undefined });
+    opts.found.changes ||= !this.pairs[this.pairs.length - 1]!.unmodified;
+  }
+  added(b: DiffSide): void {
+    this.push(side(b.path, 0, this.none), b);
+  }
+  removed(a: DiffSide): void {
+    this.push(a, side(a.path, 0, this.none));
+  }
+  unmerged(path: BStr, mode = 0): DiffPair {
+    const p: DiffPair = { one: side(path, 0, this.none), two: side(path, mode, this.none), status: "U", score: 0 };
+    this.pairs.push(p);
+    this.opts.found.changes = true;
+    return p;
+  }
+}
+
+/** How changes inside a submodule are treated: option, then config, then .gitmodules. */
+export function submoduleRule(repo: Repository, opts: DiffOptions, path: BStr): SubmoduleIgnore {
+  if (opts.ignoreSubmodules !== null) return opts.ignoreSubmodules;
+  return submoduleInfo.ignore(repo, path) ?? "untracked";
+}
+
+/** Installed by the submodule layer. */
+export const submoduleInfo: {
+  ignore(repo: Repository, path: BStr): SubmoduleIgnore | null;
+  /** Condition of the checked-out files of a submodule, as DIRTY_ flags. */
+  dirty(repo: Repository, path: BStr, ignoreUntracked: boolean): number;
+} = {
+  ignore: () => null,
+  dirty: () => 0,
+};
+
+/** Entries of a tree by path order, reading subtrees only where they differ. */
+export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: DiffOptions, base: BStr = "", into = new PairList(repo, opts)): DiffPair[] {
+  const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
+  const wanted = (path: BStr, isDir: boolean): boolean => !spec || spec.matches(path, isDir);
+  const deep = (path: BStr): boolean => !spec || spec.mayContain(path) || spec.matches(path, true);
+  const limit = opts.maxDepth;
+  const read = (oid: Oid | null): TreeEntry[] => (oid === null ? [] : repo.tree(oid));
+  const depthOk = (path: BStr): boolean => {
+    if (limit === null) return true;
+    const levels = (s: BStr): number => (s === "" ? 0 : s.split("/").length);
+    if (!spec) return levels(path) <= limit + 1 - 0 && levels(path) - 1 < limit + 0 + 1 && levels(path) <= limit;
+    let best = -1;
+    for (const it of spec.items) {
+      const m = it.match.replace(/\/$/, "");
+      if (m === "" || path === m || path.startsWith(m + "/")) best = Math.max(best, limit - (levels(path) - levels(m)));
+      else if (m.startsWith(path + "/")) best = Math.max(best, limit + 1);
+    }
+    return best > 0;
+  };
+  const show = (x: TreeEntry | null, y: TreeEntry | null, dir: BStr): void => {
+    const e = (x ?? y)!;
+    const path = dir + e.name;
+    const isTree = (z: TreeEntry | null): boolean => z !== null && (z.mode & S_IFMT) === MODE_TREE;
+    const mk = (z: TreeEntry | null): DiffSide => side(path, z ? canonMode(z.mode) : 0, z ? z.oid : repo.algo.nullOid);
+    if (isTree(x) || isTree(y)) {
+      if (opts.recursive && deep(path) && depthOk(path)) {
+        if (opts.showTrees && wanted(path, true)) into.push(mk(x), mk(y));
+        walk(isTree(x) ? x!.oid : null, isTree(y) ? y!.oid : null, path + "/");
+      } else if (wanted(path, true) || (spec && spec.mayContain(path) && !opts.recursive && spec.items.some((i) => i.match.startsWith(path + "/")))) into.push(mk(x), mk(y));
+      return;
+    }
+    if (wanted(path, (e.mode & S_IFMT) === S_IFGITLINK)) into.push(mk(x), mk(y));
+  };
+  const keep = opts.copiesHarder;
+  const walk = (x: Oid | null, y: Oid | null, dir: BStr): void => {
+    if (x === y && !keep) return;
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) return;
+    const l = read(x);
+    const r = read(y);
+    let i = 0;
+    let j = 0;
+    const key = (e: TreeEntry): BStr => ((e.mode & S_IFMT) === MODE_TREE ? e.name + "/" : e.name);
+    while (i < l.length || j < r.length) {
+      const p = l[i];
+      const q = r[j];
+      if (p && q && p.name === q.name && ((p.mode & S_IFMT) === MODE_TREE) === ((q.mode & S_IFMT) === MODE_TREE)) {
+        i++;
+        j++;
+        if (p.oid === q.oid && p.mode === q.mode && !keep) continue;
+        show(p, q, dir);
+      } else if (p && (!q || key(p) < key(q))) {
+        i++;
+        show(p, null, dir);
+      } else {
+        j++;
+        show(null, q!, dir);
+      }
+    }
+  };
+  walk(a, b, base);
+  return into.pairs;
+}
+
+/** Flat list of a tree's files. */
+export function listTree(repo: Repository, tree: Oid, each: (path: BStr, mode: number, oid: Oid) => void, base: BStr = "", want?: (dir: BStr) => boolean): void {
+  for (const e of repo.tree(tree)) {
+    const path = base + e.name;
+    if ((e.mode & S_IFMT) === MODE_TREE) {
+      if (!want || want(path)) listTree(repo, e.oid, each, path + "/", want);
+    } else each(path, canonMode(e.mode), e.oid);
+  }
+}
+
+/** Current state of a tracked path in the work tree, relative to its entry. Null when it is gone. */
+export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions): { changed: boolean; side: DiffSide } | null {
+  const st = wt.lstat(e.path);
+  if (!st) return null;
+  if ((st.mode & S_IFMT) === 0o040000 && (e.mode & S_IFMT) !== S_IFGITLINK) {
+    // A directory took the place of the file; only a nested repository counts as something.
+    if (wt.nested(e.path) === null) return null;
+  }
+  const t = st.mode & S_IFMT;
+  if (t !== S_IFREG && t !== 0o120000 && t !== 0o040000) return null;
+  const mode = wt.modeFor(st, e);
+  if (mode === MODE_GITLINK && (e.mode & S_IFMT) === S_IFGITLINK) {
+    const rule = submoduleRule(repo, opts, e.path);
+    if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
+    const head = wt.gitlinkHead(e.path);
+    let dirty = 0;
+    if (head !== null && rule !== "dirty") dirty = submoduleInfo.dirty(repo, e.path, rule === "untracked" || opts.quick);
+    if (head !== null && head !== e.oid) dirty |= DIRTY_COMMITS;
+    if (!dirty) return { changed: false, side: side(e.path, e.mode, e.oid) };
+    return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true, dirty }) };
+  }
+  const changed = wt.isModified(ix, e, st, { ignoreValid: false }) || e.intentToAdd;
+  // When only the stat data is old, content is equal and the known id can be shown.
+  if (!changed) return { changed: false, side: side(e.path, e.mode, e.oid) };
+  return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true }) };
+}
+
+/** Index against the work tree (`git diff-files`, `git diff`). `stage` picks one side of unmerged paths. */
+export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: { stage?: number; silentMissing?: boolean } = {}): DiffPair[] {
+  const out = new PairList(repo, opts);
+  const { entries } = ix;
+  const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
+  for (let i = 0; i < entries.length; i++) {
+    let e = entries[i]!;
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) break;
+    if (spec && !spec.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK)) {
+      continue;
+    }
+    if (e.stage !== 0) {
+      const path = e.path;
+      let own: IndexEntry | null = null;
+      while (entries[i]?.path === path) {
+        if (entries[i]!.stage === (o.stage ?? 2)) own = entries[i]!;
+        i++;
+      }
+      i--;
+      const st = wt.lstat(path);
+      const pair = out.unmerged(path, st ? wt.modeFor(st) : 0);
+      if (opts.reverse) [pair.one, pair.two] = [pair.two, pair.one];
+      if (!own) continue;
+      e = own;
+    }
+    if ((e.mode & S_IFMT) === MODE_TREE || e.skipWorktree || e.assumeValid) continue;
+    if (e.intentToAdd && opts.itaInvisible) {
+      const now = worktreeSide(repo, wt, ix, e, opts);
+      if (now) out.added(now.side);
+      else if (!o.silentMissing) out.removed(side(e.path, e.mode, e.oid));
+      continue;
+    }
+    const now = worktreeSide(repo, wt, ix, e, opts);
+    if (!now) {
+      if (!o.silentMissing) out.removed(side(e.path, e.mode, e.oid));
+      continue;
+    }
+    if (now.changed || opts.copiesHarder) out.push(side(e.path, e.mode, e.oid), now.side);
+  }
+  return out.pairs;
+}
+
+export interface TreeIndexOptions {
+  cached?: boolean;
+  /** -m: treat files missing from the work tree as unchanged. */
+  matchMissing?: boolean;
+}
+
+/** A tree against the index, or against the work tree with the index as a guide (`git diff-index`). */
+export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt: WorkTree | null, opts: DiffOptions, o: TreeIndexOptions = {}): DiffPair[] {
+  const out = new PairList(repo, opts);
+  const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
+  const want = (path: BStr, mode: number): boolean => !spec || spec.matches(path, (mode & S_IFMT) === S_IFGITLINK);
+  const old: { path: BStr; mode: number; oid: Oid }[] = [];
+  const cacheTree = ix.cacheTree;
+  // Directories whose tree id is already known to be equal need no visit when only the index counts.
+  const same = new Set<BStr>();
+  const visit = (oid: Oid, base: BStr, node: typeof cacheTree): void => {
+    if (node && node.count >= 0 && node.oid === oid && o.cached && !opts.copiesHarder) {
+      same.add(base);
+      return;
+    }
+    for (const e of repo.tree(oid)) {
+      const path = base + e.name;
+      if ((e.mode & S_IFMT) === MODE_TREE) {
+        if (!spec || spec.mayContain(path) || spec.matches(path, true)) visit(e.oid, path + "/", node?.children.get(e.name) ?? null);
+      } else if (want(path, e.mode)) old.push({ path, mode: canonMode(e.mode), oid: e.oid });
+    }
+  };
+  if (tree !== null) visit(tree, "", cacheTree);
+  old.sort((a, b) => (a.path < b.path ? -1 : 1));
+  const skipped = (path: BStr): boolean => {
+    if (same.size === 0) return false;
+    if (same.has("")) return true;
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (same.has(path.slice(0, s + 1))) return true;
+    return false;
+  };
+  const { entries } = ix;
+  let i = 0;
+  let k = 0;
+  while (i < entries.length || k < old.length) {
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) break;
+    let e: IndexEntry | null = entries[i] ?? null;
+    const t = old[k] ?? null;
+    if (e && !want(e.path, e.mode)) {
+      i++;
+      continue;
+    }
+    if (e && skipped(e.path)) {
+      i++;
+      continue;
+    }
+    if (e && (e.mode & S_IFMT) === MODE_TREE) {
+      // Sparse directory: compare the whole subtree.
+      const dir = e.path;
+      const had = tree === null ? null : repo.treeEntry(tree, dir);
+      const sub = opts.clone();
+      sub.found = opts.found;
+      sub.recursive = true;
+      out.pairs.push(...diffTrees(repo, had?.oid ?? null, e.oid, sub, dir));
+      while (old[k]?.path.startsWith(dir)) k++;
+      i++;
+      continue;
+    }
+    if (t && (!e || t.path < e.path)) {
+      k++;
+      out.removed(side(t.path, t.mode, t.oid));
+      continue;
+    }
+    e = e!;
+    const path = e.path;
+    if (e.stage !== 0) {
+      while (entries[i]?.path === path) i++;
+      const had = t && t.path === path ? t : null;
+      if (had) k++;
+      const st = !o.cached && wt ? wt.lstat(path) : null;
+      const pair = out.unmerged(path, st && wt ? wt.modeFor(st) : 0);
+      if (had) {
+        pair.one = side(path, had.mode, had.oid);
+      }
+      if (opts.reverse) [pair.one, pair.two] = [pair.two, pair.one];
+      if (!o.cached && wt && had) {
+        const fake: IndexEntry = { ...e, mode: had.mode, oid: had.oid, stage: 0, size: 0, mtimeSec: 0 };
+        const now = worktreeSide(repo, wt, ix, fake, opts);
+        if (now?.changed) out.push(side(path, had.mode, had.oid), now.side);
+        else if (!now && !o.matchMissing) out.removed(side(path, had.mode, had.oid));
+      }
+      continue;
+    }
+    i++;
+    const had = t && t.path === path ? t : null;
+    if (had) k++;
+    if (e.intentToAdd && opts.itaInvisible && o.cached) {
+      if (had) out.removed(side(path, had.mode, had.oid));
+      continue;
+    }
+    let now: DiffSide | null = side(path, e.mode, e.oid);
+    if (!o.cached && wt && !e.skipWorktree && !e.assumeValid) {
+      const w = worktreeSide(repo, wt, ix, e, opts);
+      if (w) now = w.side;
+      else if (!o.matchMissing) now = null;
+    }
+    if (!now) {
+      if (had) out.removed(side(path, had.mode, had.oid));
+      continue;
+    }
+    if (!had) out.added(now);
+    else if (now.oid !== had.oid || now.mode !== had.mode || now.worktree || opts.copiesHarder) {
+      // Content in the work tree may be back to what the tree has.
+      if (now.worktree && now.mode === had.mode && !now.dirty && (now.mode & S_IFMT) !== S_IFGITLINK && wt) {
+        const st = wt.lstat(path);
+        if (st && opts.repo && opts.formats.size === 0 && opts.quick && wt.hashFile(path, st, { entry: e }) === had.oid) continue;
+      }
+      out.push(side(path, had.mode, had.oid), now);
+    }
+  }
+  return out.pairs;
+}
+
+/** Bytes of one side; empty when it does not exist. */
+export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | null): Uint8Array {
+  if (s.data) return s.data;
+  if (s.mode === 0) return (s.data = new Uint8Array(0));
+  if ((s.mode & S_IFMT) === S_IFGITLINK && !s.file) {
+    let text = "Subproject commit ";
+    if (s.worktree && wt) text += wt.gitlinkHead(s.path) ?? s.oid;
+    else text += s.oid;
+    if (s.dirty & (DIRTY_MODIFIED | DIRTY_UNTRACKED)) text += "-dirty";
+    return (s.data = strBytes(text + "\n"));
+  }
+  if (s.worktree && wt) {
+    const st = wt.lstat(s.path);
+    if (!st) throw new GitError("NOT_FOUND", `unable to read ${s.path}`);
+    return (s.data = wt.readBlob(s.path, st, { entry: null }));
+  }
+  if (!repo) throw new GitError("OBJECT_NOT_FOUND", `unable to read ${s.path}`);
+  return (s.data = repo.odb.read(s.oid, "blob").data);
+}
+function strBytes(s: BStr): Uint8Array {
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+  return b;
+}
+
+export { bin };
