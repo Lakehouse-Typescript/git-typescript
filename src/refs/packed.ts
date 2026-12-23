@@ -122,7 +122,7 @@ export class PackedEdit {
     this.staged = true;
     try {
       fs.write(fd, unbin(out.join("")));
-      if (this.o.fsync) fs.fsync(fd);
+      if (this.o.fsync) this.o.ctx.sync(fd);
     } finally {
       fs.close(fd);
     }

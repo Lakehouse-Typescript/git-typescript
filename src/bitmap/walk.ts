@@ -59,6 +59,8 @@ export class BitmapWalk {
   /** Null when bitmaps cannot answer this. */
   static run(repo: Repository, index: BitmapIndex, query: BitmapQuery): BitmapWalk | null {
     if (query.filter && !canFilter(query.filter)) return null;
+    if (query.exclude?.length) query = settle(query, query.exclude);
+    if (query.include.length === 0) return null;
     const walk = new BitmapWalk(repo, index, query);
     if (query.exclude?.length && !query.exclude.some((oid) => walk.knows(oid))) return null;
     walk.run();
@@ -117,25 +119,24 @@ export class BitmapWalk {
     const { odb } = repo;
     const base = new Bits(index.source.count);
     const known = (bit: number): boolean => base.has(bit) || (seen?.has(bit) ?? false);
-    const starts = new Set<Oid>();
+    const starts: { oid: Oid; commit: boolean }[] = [];
     const commits: Oid[] = [];
     const tips = new Bits();
     const trees: Oid[] = [];
     const others: { oid: Oid; type: ObjectType }[] = [];
     for (const root of roots) {
       let oid = root;
-      let type: ObjectType | null = null;
       for (;;) {
         const bit = index.source.find(oid);
-        type = bit >= 0 ? index.typeOf(bit) : (odb.tryInfo(oid)?.type ?? null);
+        const type = bit >= 0 ? index.typeOf(bit) : (odb.tryInfo(oid)?.type ?? null);
         if (type === null) {
           if (excluding) break;
           throw fatal(`bad object ${oid}`, "OBJECT_NOT_FOUND");
         }
+        starts.push({ oid, commit: type === "commit" });
         if (type === "commit") {
           if (!excluding) commits.push(oid);
           if (bit >= 0) tips.set(bit);
-          starts.add(oid);
           break;
         }
         others.push({ oid, type });
@@ -143,59 +144,50 @@ export class BitmapWalk {
         oid = parseTag(odb.read(oid, "tag").data, oid).object;
       }
     }
+    const groups = new MergeGroups(index.merges, base, stats);
+    groups.apply(tips);
 
     // Roots that have a bitmap first: they often cover the others.
-    let rest: Oid[] = [];
-    for (const oid of starts) {
-      if (this.isIn(oid, base) || (seen && this.isIn(oid, seen))) continue;
-      const bits = index.get(oid);
-      if (!bits) {
-        rest.push(oid);
-        continue;
-      }
-      stats["bitmap/hits"]++;
-      base.or(bits);
+    let rest: typeof starts = [];
+    for (let i = starts.length - 1; i >= 0; i--) {
+      const root = starts[i]!;
+      if (this.isIn(root.oid, base)) continue;
+      const bits = root.commit ? index.get(root.oid) : null;
+      if (root.commit) stats[bits ? "bitmap/hits" : "bitmap/misses"]++;
+      if (bits) base.or(bits);
+      else rest.push(root);
     }
-    const merges = index.merges.filter((m) => !m.commits.isEmpty());
-    this.applyMerges(merges, base, tips);
-    rest = rest.filter((oid) => !this.isIn(oid, base));
+    if (rest.length) groups.apply();
+    const waiting = rest.length;
+    rest = rest.filter((r) => !this.isIn(r.oid, base));
+    stats["bitmap/roots_with_bitmap"] += waiting - rest.length;
     stats["bitmap/roots_without_bitmap"] += rest.length;
 
-    if (rest.length) {
-      const queue = new CommitQueue();
-      const visited = new Set<Oid>();
-      const enter = (oid: Oid, child: Oid): void => {
-        const bit = this.bitOf(oid);
-        if (visited.has(oid) || (bit >= 0 && known(bit))) return;
-        const bits = index.get(oid);
-        if (bits) {
-          stats["bitmap/hits"]++;
-          base.or(bits);
-          return;
-        }
-        const n = excluding ? this.tryNode(oid) : repo.node(oid, child);
-        if (!n) return;
-        stats["bitmap/misses"]++;
-        visited.add(oid);
-        queue.push(n);
-      };
-      for (const oid of rest) enter(oid, oid);
-      const walked = new Bits();
-      const order: { tree: Oid; bit: number }[] = [];
-      for (let n = queue.pop(); n; n = queue.pop()) {
-        const bit = this.bitFor(n.oid, "commit", "");
-        // A bitmap found since may have it.
-        if (base.has(bit)) continue;
-        walked.set(bit);
-        order.push({ tree: n.tree, bit });
-        for (const p of n.parents) enter(p, n.oid);
+    const queue = new CommitQueue();
+    const visited = new Set<Oid>();
+    const enter = (oid: Oid, child: Oid): void => {
+      const bit = this.bitOf(oid);
+      if (visited.has(oid) || (bit >= 0 && known(bit))) return;
+      const n = excluding ? this.tryNode(oid) : repo.node(oid, child);
+      if (!n) return;
+      visited.add(oid);
+      queue.push(n);
+    };
+    for (const { oid, commit } of rest) if (commit) enter(oid, oid);
+    for (let n = queue.pop(); n; n = queue.pop()) {
+      const bit = this.bitFor(n.oid, "commit", "");
+      // What came in since may have it.
+      if (known(bit)) continue;
+      const bits = index.get(n.oid);
+      stats[bits ? "bitmap/hits" : "bitmap/misses"]++;
+      if (bits) {
+        base.or(bits);
+        continue;
       }
-      this.applyMerges(merges, base, walked);
-      for (const { tree, bit } of order) {
-        if (base.has(bit)) continue;
-        base.set(bit);
-        trees.push(tree);
-      }
+      base.set(bit);
+      trees.push(n.tree);
+      groups.applyWith(bit);
+      for (const p of n.parents) enter(p, n.oid);
     }
     for (const oid of commits) this.named.set(this.bitOf(oid));
     for (const { oid, type } of others) {
@@ -212,22 +204,6 @@ export class BitmapWalk {
     } catch (e) {
       if (e instanceof GitError) return null;
       throw e;
-    }
-  }
-
-  /** Add all groups whose commits are in `base` or among `more`, until nothing new comes in. */
-  private applyMerges(merges: readonly PseudoMerge[], base: Bits, more: Bits): void {
-    let todo = merges;
-    for (;;) {
-      const all = base.clone().or(more);
-      const ready = todo.filter((m) => m.commits.within(all));
-      if (ready.length === 0) return;
-      for (const m of ready) {
-        base.or(m.objects);
-        this.stats.pseudo_merges_satisfied++;
-      }
-      this.stats.pseudo_merges_cascades++;
-      todo = todo.filter((m) => !ready.includes(m));
     }
   }
 
@@ -307,5 +283,58 @@ export class BitmapWalk {
       const o = extra[i]!;
       if (found.has(bit) && types.includes(o.type)) yield { ...o, bit };
     }
+  }
+}
+
+/** What is on both sides is excluded, once for each time it was given. */
+function settle(query: BitmapQuery, exclude: readonly Oid[]): BitmapQuery {
+  const not = new Set(exclude);
+  const include: Oid[] = [];
+  const both = new Map<Oid, Oid[]>();
+  for (const oid of query.include) {
+    if (!not.has(oid)) include.push(oid);
+    else both.set(oid, [...(both.get(oid) ?? []), oid]);
+  }
+  if (both.size === 0) return query;
+  const all = exclude.flatMap((oid) => {
+    const more = both.get(oid) ?? [];
+    both.delete(oid);
+    return [oid, ...more];
+  });
+  return { ...query, include, exclude: all };
+}
+
+/** The groups of commits that share a bitmap, while the objects of `base` are collected. */
+class MergeGroups {
+  private left: PseudoMerge[];
+
+  constructor(
+    all: readonly PseudoMerge[],
+    private readonly base: Bits,
+    private readonly stats: { pseudo_merges_satisfied: number; pseudo_merges_cascades: number },
+  ) {
+    this.left = all.filter((m) => !m.commits.isEmpty());
+  }
+
+  /** Add all groups whose commits are in the base or among `more`, until nothing new comes in. */
+  apply(more?: Bits): void {
+    let any = false;
+    for (;;) {
+      const have = more ? this.base.clone().or(more) : this.base;
+      const ready = this.left.filter((m) => m.commits.within(have));
+      if (ready.length === 0) break;
+      any = true;
+      for (const m of ready) this.add(m);
+    }
+    if (any) this.stats.pseudo_merges_cascades++;
+  }
+  /** Add the groups that the commit with this bit completes. */
+  applyWith(bit: number): void {
+    for (const m of this.left) if (m.commits.has(bit) && m.commits.within(this.base)) this.add(m);
+  }
+  private add(m: PseudoMerge): void {
+    this.base.or(m.objects);
+    this.stats.pseudo_merges_satisfied++;
+    this.left = this.left.filter((x) => x !== m);
   }
 }

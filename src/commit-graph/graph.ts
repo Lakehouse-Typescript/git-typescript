@@ -104,6 +104,8 @@ export class CommitGraph {
     const pos = this.find(oid);
     if (pos < 0) return null;
     this.places.delete(oid);
+    // Dies when the date cannot be found, which means that the file is damaged.
+    if (this.dated) this.correctedDate(pos);
     return this.nodeAt(pos, oid);
   }
 

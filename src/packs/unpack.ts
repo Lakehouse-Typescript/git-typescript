@@ -1,3 +1,4 @@
+import { parseInteger } from "../config/config.js";
 import type { Context } from "../context.js";
 import { applyDelta, DeltaError } from "../objects/delta.js";
 import { Fsck, FsckOptions } from "../objects/fsck.js";
@@ -59,6 +60,10 @@ export class PackUnpacker {
   private readonly links: LinkCheck | null;
   /** With checks on, nothing but blobs is stored before all of it has passed. */
   private readonly held = new Map<Oid, Held>();
+  private readonly settle: () => void;
+  /** The most memory that may be used for one object that is not big. */
+  private readonly room: number;
+  private readonly big: number;
 
   constructor(
     readonly repo: Repository,
@@ -67,6 +72,9 @@ export class PackUnpacker {
     const { ctx } = repo;
     this.ctx = ctx;
     this.store = storeAt(repo, options.objectDir);
+    this.settle = options.dryRun ? () => undefined : this.store.expectMany();
+    this.room = Number(parseInteger(ctx.env["GIT_ALLOC_LIMIT"] || "0")) || Infinity;
+    this.big = repo.config.int("core.bigfilethreshold", 512 << 20);
     this.fsck = options.fsck
       ? new Fsck(
           repo.algo,
@@ -182,6 +190,7 @@ export class PackUnpacker {
 
   private keep(type: ObjectType, data: Uint8Array): Oid {
     if (this.options.dryRun) return this.store.hash(type, data);
+    if (data.length >= this.room && data.length <= this.big) throw fatal(`attempting to allocate ${data.length + 1} over limit ${this.room}`);
     let oid: Oid;
     const checked = this.links !== null || this.fsck !== null;
     if (checked && type !== "blob") {
@@ -207,6 +216,7 @@ export class PackUnpacker {
     this.guard(() => this.stream.end());
     if (this.waiting > 0) throw fatal("unresolved deltas left after unpacking");
     for (const h of this.held.values()) this.release(h.oid);
+    this.settle();
     if (this.fsck?.finish((oid) => this.store.tryRead(oid, false))) throw fatal("fsck error in pack objects");
     if (this.store !== this.repo.odb) this.store.close();
   }

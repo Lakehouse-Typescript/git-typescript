@@ -63,17 +63,14 @@ export class ChangedPaths {
   unchanged(c: CommitNode): boolean | null {
     const { counts, graph, settings } = this;
     const pos = graph.find(c.oid);
-    let filter: Uint8Array | null = null;
-    if (pos >= 0) {
-      const { layer, row } = graph.layerOf(pos);
-      filter = layer.filter(row);
-    }
+    if (pos < 0) return null;
+    const { layer, row } = graph.layerOf(pos);
+    const filter = layer.filter(row);
     if (!filter?.length) {
       counts.filter_not_present++;
       return null;
     }
-    const f = filter;
-    if (this.keys.some((own) => own.every((k) => mayHold(f, k, settings.hashes)))) {
+    if (this.keys.some((own) => own.every((k) => mayHold(filter, k, settings.hashes)))) {
       counts.maybe++;
       return false;
     }

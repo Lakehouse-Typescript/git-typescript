@@ -224,7 +224,11 @@ export class MissingOrder extends Error {
 /** The rows of one layer in the order of its bits, as the index has them. */
 export function storedOrder(midx: MultiPackIndex): Uint32Array | null {
   const c = chunkOf(midx.chunks, "RIDX");
-  if (!c || c.size !== midx.count * 4) return null;
+  if (!c) return null;
+  if (c.size !== midx.count * 4) {
+    midx.home.error("multi-pack-index reverse-index chunk is the wrong size");
+    return null;
+  }
   const b = midx.file.slice(c.at, c.size);
   const out = new Uint32Array(midx.count);
   for (let i = 0; i < out.length; i++) out[i] = u32(b, i * 4) - midx.below;

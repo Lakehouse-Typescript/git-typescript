@@ -1,6 +1,6 @@
 import type { FileSystem, Zlib } from "../platform/types.js";
 import { fromHex, toHex, u32, u64, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { GitError, isErrno } from "../util/errors.js";
 import { applyDelta, DeltaError, deltaSizes } from "./delta.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 import { WindowedFile } from "./window.js";
@@ -244,6 +244,7 @@ let packSerial = 0;
 export class Pack {
   private indexFile: PackIndex | null = null;
   private data: WindowedFile | null = null;
+  private broken = false;
   private reverse: { offsets: Float64Array; positions: Uint32Array } | null = null;
   private readonly serial = `${packSerial++}:`;
   /** Offsets that failed to unpack, so another copy is used instead. */
@@ -290,21 +291,40 @@ export class Pack {
   }
 
   get file(): WindowedFile {
-    if (!this.data) {
-      const f = new WindowedFile(this.home.fs, this.packPath);
-      const h = f.slice(0, 12);
-      if (f.size < 12 + this.algo.rawsz || u32(h, 0) !== 0x5041434b) {
-        f.close();
-        throw new GitError("OBJECT_CORRUPT", `file ${this.packPath} is not a GIT packfile`);
-      }
-      const v = u32(h, 4);
-      if (v !== 2 && v !== 3) {
-        f.close();
-        throw new GitError("OBJECT_CORRUPT", `packfile ${this.packPath} is version ${v} and not supported (try upgrading GIT to a newer version)`);
-      }
-      this.data = f;
+    return (this.data ??= this.open());
+  }
+  /** The file, if it is the pack that the index is about. */
+  private open(): WindowedFile {
+    const f = new WindowedFile(this.home.fs, this.packPath);
+    const shown = this.home.shown(this.packPath);
+    const wrong = (what: string): GitError => {
+      f.close();
+      return new GitError("OBJECT_CORRUPT", what);
+    };
+    if (f.size < 12) throw wrong(`file ${shown} is far too short to be a packfile`);
+    const h = f.slice(0, 12);
+    const [magic, version, count] = [u32(h, 0), u32(h, 4), u32(h, 8)];
+    if (magic !== 0x5041434b) throw wrong(`file ${shown} is not a GIT packfile`);
+    if (version !== 2 && version !== 3) throw wrong(`packfile ${shown} is version ${version} and not supported (try upgrading GIT to a newer version)`);
+    if (count !== this.count) throw wrong(`packfile ${shown} claims to have ${count} objects while index indicates ${this.count} objects`);
+    const { rawsz } = this.algo;
+    if (f.size < 12 + rawsz || toHex(f.slice(f.size - rawsz, rawsz)) !== this.index.packChecksum()) throw wrong(`packfile ${shown} does not match index`);
+    return f;
+  }
+
+  /** Whether the file is there and fits the index; says once what is wrong. */
+  usable(): boolean {
+    if (this.data) return true;
+    if (this.broken) return false;
+    try {
+      this.data = this.open();
+      return true;
+    } catch (e) {
+      if (!(e instanceof GitError) && !isErrno(e, "ENOENT", "EACCES", "EPERM", "ENOTDIR")) throw e;
+      this.broken = true;
+      this.home.error(e instanceof GitError ? e.message : `packfile ${this.home.shown(this.packPath)} cannot be accessed`);
+      return false;
     }
-    return this.data;
   }
 
   get count(): number {

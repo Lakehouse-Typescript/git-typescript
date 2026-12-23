@@ -81,7 +81,7 @@ export class PackFile {
     for (let at = HEAD; at < end; at += BUFFER) hasher.update(this.read(at, Math.min(end, at + BUFFER)));
     const sum: Oid = hasher.digest();
     fs.write(this.fd, fromHex(sum), 0, sum.length / 2, end);
-    if (repo.fsyncs("pack")) fs.fsync(this.fd);
+    if (repo.fsyncs("pack")) repo.ctx.sync(this.fd);
     fs.close(this.fd);
     fs.chmod(this.path, 0o444);
     repo.adjustShared(this.path, false);

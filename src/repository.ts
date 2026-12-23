@@ -8,7 +8,7 @@ import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData 
 import { hasWorktreeConfig } from "./format.js";
 import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { alternateEntries } from "./objects/alternates.js";
-import { ObjectDatabase } from "./objects/odb.js";
+import { ObjectDatabase, type OdbOptions } from "./objects/odb.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
 import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
@@ -17,7 +17,7 @@ import type { RefBackend, RefHook } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
 import { globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { adviceOn } from "./util/advice.js";
-import { trimEndBytes, type BStr } from "./util/bytes.js";
+import { toHex, trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
@@ -263,7 +263,7 @@ export class Repository {
       const level = this.config.int("core.loosecompression") ?? this.config.int("core.compression") ?? 1;
       const db = new ObjectDatabase(ctx.platform, this.objectDir, this.algo, {
         looseLevel: level,
-        fsyncLoose: this.fsyncs("loose-object"),
+        ...this.looseSafety(),
         adjust: (p, d) => this.adjustShared(p, d),
         onError: (m) => ctx.error(m),
         onWarning: (m) => ctx.warning(m),
@@ -321,6 +321,34 @@ export class Repository {
   forgetReplacements(): void {
     this.replacements = null;
     this.nodes.clear();
+  }
+
+  /**
+   * How new loose objects are made safe. There is no way here to only start
+   * the writing, which core.fsyncMethod=batch wants for all but the last, so
+   * these are flushed like others.
+   */
+  private looseSafety(): Pick<OdbOptions, "harden" | "hardenAll"> {
+    if (!this.fsyncs("loose-object")) return {};
+    const { ctx } = this;
+    if (this.config.get("core.fsyncmethod")?.toLowerCase() !== "batch") return { harden: (fd) => ctx.sync(fd) };
+    ctx.trace.data("fsync", "note", "core.fsyncMethod = batch is unsupported on this platform");
+    return {
+      harden: (fd, many) => {
+        if (many) ctx.trace.count("fsync", "writeout-only");
+        ctx.sync(fd);
+      },
+      hardenAll: () => {
+        const path = `${this.objectDir}/bulk_fsync_${toHex(ctx.platform.randomBytes(4))}`;
+        const fd = ctx.fs.open(path, "wx", 0o600);
+        try {
+          ctx.sync(fd);
+        } finally {
+          ctx.fs.close(fd);
+          ctx.fs.unlink(path);
+        }
+      },
+    };
   }
 
   fsyncs(component: string): boolean {

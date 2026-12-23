@@ -375,7 +375,7 @@ class MidxWriter {
     const place = { ctx: repo.ctx, repo };
     const { fd, path: tmp } = createTemp(place, `${dir}/${MIDX_DIR}`, "tmp_midx_", 0o444);
     fs.write(fd, data);
-    if (repo.fsyncs("pack-metadata")) fs.fsync(fd);
+    if (repo.fsyncs("pack-metadata")) repo.ctx.sync(fd);
     fs.close(fd);
     repo.adjustShared(tmp, false);
     fs.rename(tmp, `${dir}/${layerFile(checksum)}`);

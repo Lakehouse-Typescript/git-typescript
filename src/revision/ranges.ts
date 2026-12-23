@@ -68,7 +68,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
   }
   const f = rev.find(name, { want: "committish", ...o });
   if (!f) return o.ignoreMissing ? [] : null;
-  if (f.path === undefined && !repo.odb.tryInfo(f.oid)) {
+  if (f.path === undefined && !repo.odb.tryInfo(f.oid) && !repo.tryNode(f.oid)) {
     if (o.ignoreMissing) return [];
     if (o.promised?.(f.oid)) return null;
     if (!o.lost?.(f.oid, name)) throw fatal(`bad object ${name}`, "OBJECT_NOT_FOUND");

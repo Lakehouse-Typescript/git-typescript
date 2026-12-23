@@ -115,7 +115,7 @@ export function installFile(at: Place, path: BStr, data: Uint8Array, prefix: str
   const { fd, path: tmp } = createTemp(at, path.slice(0, slash), prefix, 0o444);
   try {
     fs.write(fd, data);
-    if (at.repo?.fsyncs("pack-metadata")) fs.fsync(fd);
+    if (at.repo?.fsyncs("pack-metadata")) at.repo.ctx.sync(fd);
   } finally {
     fs.close(fd);
   }

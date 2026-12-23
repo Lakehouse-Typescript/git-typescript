@@ -62,7 +62,7 @@ export function writePackFiles(repo: Repository, w: PackWriter, items: readonly 
       }
       bytes += out.size;
       w.bytes = bytes;
-      if (repo.fsyncs("pack")) fs.fsync(fd);
+      if (repo.fsyncs("pack")) repo.ctx.sync(fd);
       const rows: IndexRow[] = sortRows(mine.map((i) => ({ oid: i.oid, offset: i.at, crc: i.crc })));
       const base = `${o.base}-${sum}`;
       repo.adjustShared(tmp, false);

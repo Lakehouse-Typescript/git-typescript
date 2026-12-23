@@ -508,7 +508,7 @@ export class GraphWriter {
     const { fd, path } = createTemp({ ctx, repo }, `${o.objectDir}/${GRAPH_DIR}`, "tmp_graph_", 0o444);
     try {
       fs.write(fd, data);
-      if (repo.fsyncs("commit-graph")) fs.fsync(fd);
+      if (repo.fsyncs("commit-graph")) repo.ctx.sync(fd);
     } finally {
       fs.close(fd);
     }

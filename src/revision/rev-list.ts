@@ -652,7 +652,7 @@ export class RevisionQuery {
     const { repo, filter } = this;
     const cmp = this.settings.prune ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
     const names = this.simplifyByDecoration ? (this.decorations ?? defaultDecorations(repo)) : null;
-    const filters = cmp && !this.comparer ? ChangedPaths.of(repo, this.paths) : null;
+    const filters = cmp && !this.comparer && !this.walkReflogs ? ChangedPaths.of(repo, this.paths) : null;
     const { skipPacks } = this;
     const packed = skipPacks ? (oid: Oid): boolean => repo.odb.packs().some((p) => skipPacks(p) && p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {

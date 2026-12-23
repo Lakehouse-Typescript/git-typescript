@@ -24,7 +24,9 @@ export interface FullObjectInfo extends ObjectInfo {
 export interface OdbOptions {
   /** zlib level for loose objects; git's default is 1. */
   looseLevel?: number;
-  fsyncLoose?: boolean;
+  /** Makes a new loose object safe. `many`: more follow, and `hardenAll` comes in the end. */
+  harden?: (fd: number, many: boolean) => void;
+  hardenAll?: () => void;
   /** Permission fix-up for shared repositories. */
   adjust?: (path: BStr, isDirectory: boolean) => void;
   onError?: (message: string) => void;
@@ -78,7 +80,7 @@ class Store {
 
   scan(): Pack[] {
     if (this.packs) return this.packs;
-    return (this.packs = this.rescan([]));
+    return (this.packs = this.list([]));
   }
 
   get midx(): MultiPackIndex | null {
@@ -100,8 +102,11 @@ class Store {
   }
 
   rescan(old: Pack[]): Pack[] {
-    const { platform } = this.odb;
     this.closeMidx();
+    return this.list(old);
+  }
+  private list(old: Pack[]): Pack[] {
+    const { platform } = this.odb;
     const covered = new Set(this.midx?.layers().flatMap((l) => l.packs));
     const known = new Map(old.map((p) => [p.idxPath, p]));
     const dir = this.dir + "/pack";
@@ -268,13 +273,13 @@ export class ObjectDatabase implements PackHome {
 
   private inPacks(oid: Oid): { pack: Pack; offset: number } | null {
     const last = this.lastPack;
-    if (last) {
+    if (last && !last.covered) {
       const offset = last.index.offset(oid);
       if (offset >= 0 && !last.bad.has(offset)) return { pack: last, offset };
     }
     for (const s of this.all()) {
       const hit = s.viaMidx(oid);
-      if (hit?.pack && !hit.pack.bad.has(hit.offset) && this.usable(s, hit.pack)) {
+      if (hit?.pack && !hit.pack.bad.has(hit.offset) && this.usable(s, hit.pack) && hit.pack.usable()) {
         this.lastPack = hit.pack;
         return { pack: hit.pack, offset: hit.offset };
       }
@@ -282,7 +287,7 @@ export class ObjectDatabase implements PackHome {
         // An index over many packs has all there is in them, but may be out of date about where.
         if (pack === last || (pack.covered && !hit) || !this.usable(s, pack)) continue;
         const offset = pack.index.offset(oid);
-        if (offset >= 0 && !pack.bad.has(offset)) {
+        if (offset >= 0 && !pack.bad.has(offset) && pack.usable()) {
           this.lastPack = pack;
           return { pack, offset };
         }
@@ -600,6 +605,18 @@ export class ObjectDatabase implements PackHome {
     return `${prefix}${toHex(this.platform.randomBytes(4))}${(this.tmpCounter++).toString(36)}`;
   }
 
+  private many = false;
+  private unsafe = false;
+  /** Announce many loose objects; call the result when they are all there. */
+  expectMany(): () => void {
+    this.many = true;
+    return () => {
+      this.many = false;
+      if (this.unsafe) this.options.hardenAll?.();
+      this.unsafe = false;
+    };
+  }
+
   writeLoose(oid: Oid, full: Uint8Array): void {
     const { fs, zlib } = this.platform;
     const packed = zlib.deflate(full, this.options.looseLevel ?? 1);
@@ -620,7 +637,8 @@ export class ObjectDatabase implements PackHome {
     }
     try {
       fs.write(fd, packed);
-      if (this.options.fsyncLoose) fs.fsync(fd);
+      this.options.harden?.(fd, this.many);
+      this.unsafe = this.many;
     } finally {
       fs.close(fd);
     }

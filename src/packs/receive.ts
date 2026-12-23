@@ -448,7 +448,7 @@ export class PackIndexer {
     const { fs } = ctx;
     if (this.file === null) {
       this.flush();
-      if (this.place.repo?.fsyncs("pack")) fs.fsync(this.fd);
+      if (this.place.repo?.fsyncs("pack")) this.ctx.sync(this.fd);
     }
     const pack = names.pack ?? base + ".pack";
     const index = names.index ?? base + ".idx";
