@@ -259,6 +259,8 @@ export class Repository {
         fsyncLoose: this.fsyncs("loose-object"),
         adjust: (p, d) => this.adjustShared(p, d),
         onError: (m) => ctx.error(m),
+        onWarning: (m) => ctx.warning(m),
+        multiPackIndex: this.config.bool("core.multipackindex", true),
         shownDir: ctx.env["GIT_OBJECT_DIRECTORY"] || (this.commonDir === this.gitDir ? `${this.layout.shownGitDir}/objects` : undefined),
         cwd: this.top,
         fetchMissing: (oids) => (this.promisorFetch ?? fetchOnDemand)(this, oids),

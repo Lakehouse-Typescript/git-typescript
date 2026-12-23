@@ -253,6 +253,8 @@ export class Pack {
   /** "pack-<hash>" */
   readonly name: BStr;
   private readonly marks = new Map<string, boolean>();
+  /** Listed by an index over many packs. */
+  covered = false;
 
   readonly algo: HashAlgo;
 
@@ -265,6 +267,10 @@ export class Pack {
     this.algo = home.algo;
     this.packPath = idxPath.slice(0, -4) + ".pack";
     this.name = this.packPath.slice(this.packPath.lastIndexOf("/") + 1, -5);
+  }
+
+  get indexName(): BStr {
+    return this.name + ".idx";
   }
 
   /** Whether a sidecar such as "keep", "promisor" or "mtimes" exists. */

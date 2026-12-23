@@ -5,6 +5,7 @@ import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { join, normalizeAbs, isAbs } from "../util/paths.js";
 import { findAlternates } from "./alternates.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
+import { openMidx, type MultiPackIndex } from "./midx.js";
 import { BadEntry, BaseCache, Pack, type PackHome } from "./pack.js";
 
 export interface ObjectInfo {
@@ -27,6 +28,9 @@ export interface OdbOptions {
   /** Permission fix-up for shared repositories. */
   adjust?: (path: BStr, isDirectory: boolean) => void;
   onError?: (message: string) => void;
+  onWarning?: (message: string) => void;
+  /** Use indexes over many packs; on by default. */
+  multiPackIndex?: boolean;
   /** Where relative paths of extra alternates start. */
   cwd?: BStr;
   /** How messages show the object directory. */
@@ -47,6 +51,8 @@ export function parseLooseHeader(b: Uint8Array): { type: BStr; size: number; at:
 /** One "objects" directory. */
 class Store {
   packs: Pack[] | null = null;
+  /** Finds objects of many packs at once; undefined before the first look. */
+  private midxFile: MultiPackIndex | null | undefined;
   private readonly looseDirs = new Map<string, Set<string>>();
   constructor(
     private readonly odb: ObjectDatabase,
@@ -63,8 +69,28 @@ class Store {
     return (this.packs = this.rescan([]));
   }
 
+  get midx(): MultiPackIndex | null {
+    if (this.midxFile === undefined) this.midxFile = this.odb.options.multiPackIndex === false ? null : openMidx(this.odb, this.dir + "/pack");
+    return this.midxFile;
+  }
+  closeMidx(): void {
+    this.midxFile?.close();
+    this.midxFile = undefined;
+  }
+
+  /** The pack that the index over many packs names for an object. */
+  viaMidx(oid: Oid): { pack: Pack | null; offset: number } | null {
+    const hit = this.midx?.find(oid);
+    if (!hit) return null;
+    const { pack, offset } = hit.layer.entryAt(hit.i);
+    const name = hit.layer.packs[pack]!;
+    return { pack: this.scan().find((p) => p.indexName === name) ?? null, offset };
+  }
+
   rescan(old: Pack[]): Pack[] {
     const { platform } = this.odb;
+    this.closeMidx();
+    const covered = new Set(this.midx?.layers().flatMap((l) => l.packs));
     const known = new Map(old.map((p) => [p.idxPath, p]));
     const dir = this.dir + "/pack";
     const names = new Set(readDirOrEmpty(platform.fs, dir).map((e) => e.name));
@@ -73,12 +99,11 @@ class Store {
       if (!n.endsWith(".idx") || !names.has(n.slice(0, -4) + ".pack")) continue;
       const path = dir + "/" + n;
       const have = known.get(path);
-      if (have) {
-        out.push(have);
-        continue;
-      }
-      const st = platform.fs.stat(path.slice(0, -4) + ".pack");
-      if (st) out.push(new Pack(this.odb, path, st.mtimeSec + st.mtimeNsec / 1e9, this.local));
+      const st = have ? null : platform.fs.stat(path.slice(0, -4) + ".pack");
+      const pack = have ?? (st && new Pack(this.odb, path, st.mtimeSec + st.mtimeNsec / 1e9, this.local));
+      if (!pack) continue;
+      pack.covered = covered.has(n);
+      out.push(pack);
     }
     out.sort((a, b) => b.mtime - a.mtime || (a.idxPath < b.idxPath ? -1 : 1));
     return out;
@@ -138,6 +163,9 @@ export class ObjectDatabase implements PackHome {
   error(msg: string): void {
     this.options.onError?.(msg);
   }
+  warning(msg: string): void {
+    this.options.onWarning?.(msg);
+  }
   shown(path: BStr): BStr {
     const { shownDir } = this.options;
     return shownDir !== undefined && path.startsWith(this.dir + "/") ? shownDir + path.slice(this.dir.length) : path;
@@ -181,8 +209,16 @@ export class ObjectDatabase implements PackHome {
   }
 
   close(): void {
-    for (const s of this.stores ?? []) for (const p of s.packs ?? []) p.close();
+    for (const s of this.stores ?? []) {
+      for (const p of s.packs ?? []) p.close();
+      s.closeMidx();
+    }
     this.lastPack = null;
+  }
+
+  /** The index over the packs of our own directory, or null. */
+  get midx(): MultiPackIndex | null {
+    return this.all()[0]!.midx;
   }
 
   /** All packs with a sound index, newest first, our own directory's before those of others. */
@@ -196,6 +232,7 @@ export class ObjectDatabase implements PackHome {
     } catch (e) {
       if (!(e instanceof GitError) && !isMissing(e)) throw e;
       if (e instanceof GitError) this.error(e.message);
+      if (pack.covered) this.error(`packfile ${this.shown(pack.packPath)} index unavailable`);
       s.packs = s.packs!.filter((p) => p !== pack);
       return false;
     }
@@ -210,9 +247,14 @@ export class ObjectDatabase implements PackHome {
       if (offset >= 0 && !last.bad.has(offset)) return { pack: last, offset };
     }
     for (const s of this.all()) {
+      const hit = s.viaMidx(oid);
+      if (hit?.pack && !hit.pack.bad.has(hit.offset) && this.usable(s, hit.pack)) {
+        this.lastPack = hit.pack;
+        return { pack: hit.pack, offset: hit.offset };
+      }
       for (const pack of s.scan()) {
-        if (pack === last) continue;
-        if (!this.usable(s, pack)) continue;
+        // An index over many packs has all there is in them, but may be out of date about where.
+        if (pack === last || (pack.covered && !hit) || !this.usable(s, pack)) continue;
         const offset = pack.index.offset(oid);
         if (offset >= 0 && !pack.bad.has(offset)) {
           this.lastPack = pack;
