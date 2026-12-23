@@ -224,7 +224,7 @@ export class HistoryWalk {
 
   private relevant(oid: Oid): boolean {
     const e = this.entries.get(oid);
-    return !e || (e.flags & (HIDDEN | BOTTOM)) !== HIDDEN;
+    return e ? (e.flags & (HIDDEN | BOTTOM)) !== HIDDEN : !this.doomed.has(oid);
   }
 
   /** Look at the parents of a commit: queue them, unless the paths show that they do not matter. */
@@ -471,7 +471,7 @@ export class HistoryWalk {
           same.push(was);
         } else same[at] ||= was;
       });
-      if (parents.length > 1) {
+      if (parents.length > 1 && !s.firstParent) {
         const drop = this.redundant(parents);
         // Keep something that explains where the content came from.
         if (same.some((x) => x) && parents.every((p, i) => !same[i] || drop.has(p))) {
@@ -529,7 +529,7 @@ export class HistoryWalk {
   private rewriteParents(e: Entry): void {
     const out: Oid[] = [];
     for (let i = 0; i < e.parents.length; i++) {
-      const t = this.rewritten(e.parents[i]!, !this.s.limited && (i === 0 || !this.s.firstParent));
+      const t = this.rewritten(e.parents[i]!, !this.s.limited);
       if (t !== null && !out.includes(t)) out.push(t);
     }
     e.parents = out;
@@ -543,7 +543,15 @@ export class HistoryWalk {
     for (;;) {
       const p = ahead ? this.entry(oid) : this.entries.get(oid);
       if (!p) return oid;
-      if (ahead) this.expand(p);
+      if (ahead) {
+        // With --first-parent some parents are not on the way. Being named here is all that happens to them, even if the walk gets there later.
+        if (!p.has(SEEN)) {
+          p.flags |= EXPANDED;
+          p.unread = true;
+          return oid;
+        }
+        this.expand(p);
+      }
       if (p.hidden || !p.has(SAME) || (this.s.showPulls && !this.s.simplifyMerges && p.has(PULLED | SIDE))) return oid;
       if (!p.parents.length) return null;
       const next = this.onlyRelevant(p);

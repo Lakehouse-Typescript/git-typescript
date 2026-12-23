@@ -2,7 +2,7 @@ import type { Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { Context } from "../context.js";
 import { isSpaceCode, trimBytes, trimEndBytes, type BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { GitError } from "../util/errors.js";
 import { commentPrefix } from "./message.js";
 
 /** Trailers: the "Signed-off-by: ..." lines at the end of a message. */
@@ -452,8 +452,4 @@ export function addTrailers(repo: Repository, message: BStr, trailers: readonly 
     throw new GitError("INVALID_ARGUMENT", "unable to pass trailers to --trailers", { detail });
   }
   return trailers.length ? editTrailers(repo, repo.ctx, message, { add: trailers.map((text) => ({ text })), divider: false }) : message;
-}
-
-export function badTrailerOption(name: string, v: BStr): Error {
-  return fatal(`unknown value '${v}' for --${name}`);
 }

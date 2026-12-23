@@ -209,6 +209,7 @@ export class LogCommand {
       diff: logDiff,
       nul: diff.nul,
       linePrefix: diff.linePrefix,
+      reverse: query.settings.reverse,
     };
   }
 
@@ -255,6 +256,7 @@ export class LogCommand {
     if (!query.noWalk) return this.run(p);
     const w = query.machine();
     if (query.walkReflogs) return;
+    p.apart = true;
     for (const it of query.items) {
       const { name } = it;
       const { oid, tags } = unwrapTags(repo, it.oid);

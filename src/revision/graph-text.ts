@@ -21,7 +21,7 @@ export function graphColors(repo: Repository): string[] {
 }
 
 export function graphStyle(repo: Repository, o: { color: boolean; limit: number; indent: boolean | null }): GraphStyle {
-  return { colors: o.color ? graphColors(repo) : [], reset: RESET, limit: o.limit, indent: o.indent ?? repo.config.bool("log.graphindent", true) };
+  return { colors: o.color ? graphColors(repo) : [], reset: RESET, limit: o.limit, indent: o.indent ?? repo.config.bool("log.graphIndent", true) };
 }
 
 /** Text next to a graph: every line is led in by the next row of the graph. */

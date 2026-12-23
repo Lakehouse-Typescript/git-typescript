@@ -53,6 +53,8 @@ export interface LogSetup {
   nul: boolean;
   /** Starts every line. */
   linePrefix: BStr;
+  /** Oldest commits come first. */
+  reverse?: boolean;
 }
 
 export interface LogDiff {
@@ -79,6 +81,10 @@ export class LogPrinter {
   /** Records end with something, instead of having it between them. */
   private readonly terminated: boolean;
   private shown = false;
+  private previous: WalkedCommit | null = null;
+  private broken = false;
+  /** Commits were named one by one: none goes on from another. */
+  apart = false;
   /** The last message ended in the middle of a line. */
   private openLine = false;
   /** Notes in a mail have the line that ends the message before them. */
@@ -118,6 +124,7 @@ export class LogPrinter {
   /** `next` tells the graph about the commit after this one. Returns whether anything was printed. */
   show(c: WalkedCommit, next: Upcoming | null = null): boolean {
     const { diff } = this.s;
+    this.markBreak(c);
     this.graph?.next(c.oid, c.links ?? { edges: c.shown, root: false }, c.mark === "" ? "*" : c.boundary ? "o" : c.mark, next);
     let done = false;
     if (diff && !(diff.mergesOnly && this.compared(c).length < 2)) done = this.changes(c, diff);
@@ -127,6 +134,19 @@ export class LogPrinter {
     }
     if (done) this.finish();
     return done;
+  }
+
+  /** With --show-linear-break, point out that a commit does not go on from the one before. */
+  private markBreak(c: WalkedCommit): void {
+    const { options: o, out, reverse } = this.s;
+    if (o.linearBreak === null) return;
+    // Commits at the border are not looked at themselves.
+    if (!c.boundary) {
+      const [younger, older] = reverse ? [c, this.previous] : [this.previous, c];
+      this.broken = this.previous !== null && (this.apart || !parentsOf(younger!).includes(older!.oid));
+      this.previous = c;
+    }
+    if (this.broken) out.write(`\n${o.linearBreak}\n`);
   }
 
   /** An annotated tag. */
