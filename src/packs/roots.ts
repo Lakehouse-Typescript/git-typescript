@@ -6,7 +6,7 @@ import type { NamedObject } from "../revision/objects.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { readDirOrEmpty } from "../util/fsutil.js";
+import { readDirOrEmpty, readText } from "../util/fsutil.js";
 import { MODE_GITLINK, MODE_TREE } from "../objects/tree.js";
 
 /** Everything in a repository, with all its work trees, that keeps objects alive. */
@@ -51,6 +51,16 @@ export function* refRoots(repo: Repository): Generator<Root> {
     }
     const oid = refs.oid("HEAD");
     if (oid) yield* sound(repo, [{ oid, name: "HEAD" }]);
+  }
+}
+
+/** Local changes that a rebase put aside; only a file knows them. */
+export function* autostashRoots(repo: Repository): Generator<Root> {
+  for (const dir of gitDirs(repo)) {
+    for (const kind of ["merge", "apply"]) {
+      const oid = readText(repo.ctx.fs, `${dir}/rebase-${kind}/autostash`)?.slice(0, repo.algo.hexsz);
+      if (oid && repo.odb.has(oid)) yield { oid, name: "" };
+    }
   }
 }
 

@@ -6,7 +6,7 @@ import { readDirOrEmpty, removeTree } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { Progress } from "../util/progress.js";
 import { Reach } from "./reach.js";
-import { indexRoots, reflogRoots, refRoots } from "./roots.js";
+import { autostashRoots, indexRoots, reflogRoots, refRoots } from "./roots.js";
 import { objectTimes, recentObjects } from "./stray.js";
 
 export interface PruneOptions {
@@ -68,6 +68,7 @@ export function liveObjects(repo: Repository, o: LiveOptions = {}): Set<Oid> {
   for (const r of indexRoots(repo)) reach.add(r.oid, r.type ?? null, r.name);
   for (const r of refRoots(repo)) reach.add(r.oid);
   for (const r of reflogRoots(repo)) reach.add(r.oid);
+  for (const r of autostashRoots(repo)) reach.add(r.oid);
   for (const oid of o.heads ?? []) reach.add(oid);
   if (o.recent !== undefined) {
     const { recent } = o;
