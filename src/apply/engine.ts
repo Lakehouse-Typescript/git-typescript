@@ -377,7 +377,7 @@ export class Applier {
 
   private agrees(ix: Index, e: IndexEntry, st: Stat): boolean {
     if (e.mode === MODE_GITLINK) return isDir(st.mode);
-    return e.skipWorktree || e.assumeValid || this.wt!.isUnchanged(ix, e, st);
+    return e.skipWorktree || this.wt!.isUnchanged(ix, e, st);
   }
 
   private load(p: FilePatch, name: BStr, mode: number, st: Stat | null, entry: IndexEntry | null): BStr | null {
