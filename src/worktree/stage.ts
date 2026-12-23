@@ -168,7 +168,7 @@ export class Stager {
     try {
       run();
     } catch (e) {
-      if (!(e instanceof GitError) || e.code === "FATAL") throw e;
+      if (!(e instanceof GitError) || e.code === "FATAL" || e.code === "CONFIG_INVALID") throw e;
       this.repo.ctx.error(e.message);
       if (e.code !== "INVALID_ARGUMENT") this.repo.ctx.error(`unable to index file '${path}'`);
       if (!this.o.ignoreErrors) throw fatal(summary);

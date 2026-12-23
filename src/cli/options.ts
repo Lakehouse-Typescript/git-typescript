@@ -255,7 +255,7 @@ export class Options {
       const plainNo = o.long?.startsWith("no-") ?? false;
       if (o.long) l += o.noNeg || plainNo ? "--" + o.long : "--[no-]" + o.long;
       if (o.aliasOf && this.parsed) l += " ...";
-      else if (o.arg !== undefined) {
+      else if ((o.hint ?? o.arg) !== undefined) {
         const a = o.hint ?? o.arg;
         l += o.kind === "optional" ? (o.long ? `[=${a}]` : `[${a}]`) : ` ${a}`;
       }

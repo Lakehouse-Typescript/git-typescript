@@ -50,8 +50,8 @@ class Updater {
   private fsmonitor: boolean | null = null;
   private forceWrite = false;
   private failed = false;
-  /** An option that wants the rest of the command line, or none of it. */
-  private last: "stdin" | "index-info" | null = null;
+  /** The option just read, when it deals with what comes after it. */
+  private last: "stdin" | "index-info" | "cacheinfo" | "unresolve" | "again" | null = null;
 
   constructor(private readonly c: Invocation) {
     this.rules = new PathRules(c.repo.config);
@@ -81,7 +81,7 @@ class Updater {
       .bool("unmerged", "refresh even if index contains unmerged entries", (v) => (this.unmerged = v))
       .flag("refresh", "refresh stat information", () => this.refresh(false))
       .flag("really-refresh", "like --refresh, but ignore assume-unchanged setting", () => this.refresh(true))
-      .str("cacheinfo", "<mode>,<object>,<path>", "add the specified entry to the index", () => {}, { noNeg: true, complete: "bare" })
+      .flag("cacheinfo", "add the specified entry to the index", () => (this.last = "cacheinfo"), { hint: "<mode>,<object>,<path>" })
       .str("chmod", "(+|-)x", "override the executable bit of the listed files", (v) => {
         if (v !== "+x" && v !== "-x") throw o.fail(`option 'chmod' expects "+x" or "-x"`);
         this.chmod = v[0] as "+" | "-";
@@ -96,8 +96,8 @@ class Updater {
       .flag("z", "with --stdin: input lines are terminated by null bytes", () => (this.nul = true))
       .flag("stdin", "read list of paths to be updated from standard input", () => (this.last = "stdin"))
       .flag("index-info", "add entries from standard input to the index", () => (this.last = "index-info"))
-      .flag("unresolve", "repopulate stages #2 and #3 for the listed paths", () => {})
-      .flag("g,again", "only update entries that differ from HEAD", () => {})
+      .flag("unresolve", "repopulate stages #2 and #3 for the listed paths", () => (this.last = "unresolve"))
+      .flag("g,again", "only update entries that differ from HEAD", () => (this.last = "again"))
       .bool("ignore-missing", "ignore files missing from worktree", (v) => (this.ignoreMissing = v))
       .bool("verbose", "report actions to standard output", (v) => (this.verbose = v))
       .flag("clear-resolve-undo", "(for porcelains) forget saved unresolved conflicts", () => this.ix.clearUndo())
@@ -128,6 +128,7 @@ class Updater {
     } catch (e) {
       lockError = e;
     }
+    using big = repo.bigFiles.begin();
     try {
       let plain = false;
       for (let i = 0; i < args.length; i++) {
@@ -141,29 +142,24 @@ class Updater {
           plain = true;
           continue;
         }
-        if (a === "--cacheinfo" || a.startsWith("--cacheinfo=")) {
-          i = this.cacheInfo(o, args, i);
-          continue;
-        }
-        if (a === "--unresolve") {
-          this.failed = false;
-          for (const p of args.slice(i + 1)) ix.unresolve(repo.toRepoPath(p));
-          break;
-        }
-        if (a === "-g" || a === "--again") {
-          this.failed = false;
-          this.again(args.slice(i + 1));
-          break;
-        }
+        this.last = null;
         const n = o.tryOne(args, i);
         if (n < 0) throw o.usageError(a.startsWith("--") ? `unknown option '${a.slice(2)}'` : `unknown switch '${a[1]}'`);
         i = n;
-        if (this.last !== null) {
+        if (this.last === "cacheinfo") i = this.cacheInfo(o, args, i);
+        else if (this.last === "unresolve" || this.last === "again") {
+          this.failed = false;
+          const rest = args.slice(i + 1);
+          if (this.last === "again") this.again(rest);
+          else for (const p of rest) ix.unresolve(repo.toRepoPath(p));
+          break;
+        } else if (this.last !== null) {
           if (i + 1 < args.length) throw o.fail(`option '${this.last}' must be the last argument`);
           if (this.last === "stdin") this.fromStdin();
           else this.indexInfo();
         }
       }
+      big.finish();
       this.settings();
       this.setSplitIndex();
       this.setUntrackedCache();
@@ -390,20 +386,18 @@ class Updater {
     let oid: BStr;
     let path: BStr;
     let end = i + 1;
-    const inline = args[i]!.startsWith("--cacheinfo=") ? args[i]!.slice(12) : null;
-    const m = /^([0-7]+),([0-9a-fA-F]+),([^]+)$/.exec(inline ?? args[i + 1] ?? "");
-    if (m && m[2]!.length === repo.algo.hexsz) {
-      [, mode, oid, path] = m as unknown as [BStr, BStr, BStr, BStr];
-      if (inline !== null) end = i;
-    } else {
-      if (inline !== null || i + 3 >= args.length) throw bad();
+    const m = /^([0-7]+),([0-9a-fA-F]+),([^]*)$/.exec(args[i + 1] ?? "");
+    if (m && m[2]!.length === repo.algo.hexsz) [, mode, oid, path] = m as unknown as [BStr, BStr, BStr, BStr];
+    else {
+      if (i + 3 >= args.length) throw bad();
       [mode, oid, path] = [args[i + 1]!, args[i + 2]!, args[i + 3]!];
-      if (!/^[0-7]+$/.test(mode) || !isHex(oid) || oid.length !== repo.algo.hexsz) throw bad();
+      const wrong = !/^[0-7]+$/.test(mode) ? mode : !isHex(oid) || oid.length !== repo.algo.hexsz ? oid : null;
+      if (wrong !== null) throw fatal(`git update-index: --cacheinfo cannot add ${wrong}`);
       end = i + 3;
     }
     const n = parseInt(mode, 8);
     const cannot = (): Error => fatal(`git update-index: --cacheinfo cannot add ${path}`);
-    if (!this.rules.ok(path, n)) {
+    if (path === "" || modeType(n) === "tree" || !this.rules.ok(path, n)) {
       ctx.error(`Invalid path '${path}'`);
       throw cannot();
     }
