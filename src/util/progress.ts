@@ -4,6 +4,8 @@ import { humanBytes } from "./human.js";
 /** Throughput is averaged over this many samples. */
 const SAMPLES = 8;
 const SAMPLE_MS = 500;
+/** How often a callback is told. */
+const TELL_MS = 100;
 
 /** A line such as "Receiving objects:  45% (9/20)" on stderr, redrawn as work goes on. */
 export class Progress {
@@ -18,6 +20,7 @@ export class Progress {
   private rate = "";
   private samples: { at: number; bytes: number }[] = [];
   private ended = false;
+  private told = 0;
 
   constructor(
     readonly ctx: Context,
@@ -26,9 +29,16 @@ export class Progress {
     readonly total: number,
     /** Wait this long before showing anything. */
     readonly delayMs = 0,
+    /** Without a line, only the callback of the context hears about it. */
+    readonly visible = true,
   ) {
     this.start = this.lastDraw = ctx.platform.now();
     ctx.trace.enter("progress", title);
+  }
+
+  /** Null when there is nobody to tell. */
+  static open(ctx: Context, visible: boolean, title: string, total: number): Progress | null {
+    return visible || ctx.onProgress ? new Progress(ctx, title, total, 0, visible) : null;
   }
 
   /** For work that is usually quick: silent unless it takes a while. */
@@ -40,6 +50,8 @@ export class Progress {
   update(done: number, bytes?: number): void {
     this.done = done;
     if (bytes !== undefined) this.sample(bytes);
+    if (this.ctx.onProgress && this.ctx.platform.now() - this.told >= TELL_MS) this.tell(false);
+    if (!this.visible) return;
     if (this.total > 0) {
       const p = Math.floor((done * 100) / this.total);
       if (p !== this.percent) {
@@ -51,6 +63,12 @@ export class Progress {
     }
     const now = this.ctx.platform.now();
     if (now - this.lastDraw >= 1000 && now - this.start >= this.delayMs) this.draw("\r");
+  }
+
+  private tell(finished: boolean): void {
+    this.told = this.ctx.platform.now();
+    const { title, done, total, bytes } = this;
+    this.ctx.onProgress?.({ title, done, total, ...(bytes === null ? {} : { bytes }), finished, remote: false });
   }
 
   private waiting(): boolean {
@@ -101,7 +119,8 @@ export class Progress {
     if (this.total > 0) trace.data("progress", "total_objects", this.total);
     if (this.bytes !== null) trace.data("progress", "total_bytes", this.bytes);
     trace.leave("progress", this.title);
-    if (this.waiting()) return;
+    this.tell(true);
+    if (!this.visible || this.waiting()) return;
     if (this.bytes !== null) this.rate = this.speed(0, this.start, this.ctx.platform.now());
     if (this.total > 0) this.percent = Math.floor((this.done * 100) / this.total);
     this.draw(`, ${message}.\n`);

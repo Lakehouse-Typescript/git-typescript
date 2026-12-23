@@ -43,6 +43,7 @@ function convert(s: fs.BigIntStats): Stat {
     uid: Number(s.uid),
     gid: Number(s.gid),
     nlink: Number(s.nlink),
+    blocks: Number(s.blocks),
   };
 }
 

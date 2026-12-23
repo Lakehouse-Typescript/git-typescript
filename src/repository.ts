@@ -6,6 +6,7 @@ import { identFor, type Ident, type IdentOptions } from "./ident.js";
 import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
 import { hasWorktreeConfig } from "./format.js";
 import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
+import { alternateEntries } from "./objects/alternates.js";
 import { ObjectDatabase } from "./objects/odb.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
@@ -259,10 +260,11 @@ export class Repository {
         adjust: (p, d) => this.adjustShared(p, d),
         onError: (m) => ctx.error(m),
         shownDir: ctx.env["GIT_OBJECT_DIRECTORY"] || (this.commonDir === this.gitDir ? `${this.layout.shownGitDir}/objects` : undefined),
+        cwd: this.top,
         fetchMissing: (oids) => (this.promisorFetch ?? fetchOnDemand)(this, oids),
       });
       const alt = ctx.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"];
-      if (alt) db.extraAlternates = splitAlternates(alt).map((p) => ctx.abs(p));
+      if (alt) db.extraAlternates = [...alternateEntries(alt, ":")];
       if (!ctx.env["GIT_NO_REPLACE_OBJECTS"] && this.config.bool("core.usereplacerefs", true)) db.replacements = () => this.replaceMap();
       this.db = db;
     }
@@ -634,37 +636,4 @@ export function parseSharedMode(v: BStr | null): number {
   if (["true", "yes", "on"].includes(s)) return 0o660;
   if (["false", "no", "off", ""].includes(s)) return 0;
   throw fatal(`bad boolean config value '${v}' for 'core.sharedrepository'`, "CONFIG_INVALID");
-}
-
-/** GIT_ALTERNATE_OBJECT_DIRECTORIES: colon-separated, entries may be C-quoted. */
-export function splitAlternates(s: BStr): BStr[] {
-  const out: BStr[] = [];
-  let i = 0;
-  while (i < s.length) {
-    if (s[i] === '"') {
-      let j = i + 1;
-      let v = "";
-      while (j < s.length && s[j] !== '"') {
-        if (s[j] === "\\") {
-          const o = /^[0-7]{3}/.exec(s.slice(j + 1));
-          if (o) {
-            v += String.fromCharCode(parseInt(o[0], 8));
-            j += 4;
-            continue;
-          }
-          j++;
-        }
-        v += s[j++];
-      }
-      out.push(v);
-      i = j + 1;
-      if (s[i] === ":") i++;
-      continue;
-    }
-    let e = s.indexOf(":", i);
-    if (e < 0) e = s.length;
-    if (e > i) out.push(s.slice(i, e));
-    i = e + 1;
-  }
-  return out;
 }

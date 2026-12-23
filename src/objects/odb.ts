@@ -3,6 +3,7 @@ import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, isMissing } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { join, normalizeAbs, isAbs } from "../util/paths.js";
+import { findAlternates } from "./alternates.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
 import { BadEntry, BaseCache, Pack, type PackHome } from "./pack.js";
 
@@ -26,6 +27,8 @@ export interface OdbOptions {
   /** Permission fix-up for shared repositories. */
   adjust?: (path: BStr, isDirectory: boolean) => void;
   onError?: (message: string) => void;
+  /** Where relative paths of extra alternates start. */
+  cwd?: BStr;
   /** How messages show the object directory. */
   shownDir?: BStr;
   /** Fetches missing objects of a partial clone; true when something new may be available. */
@@ -110,7 +113,7 @@ export class ObjectDatabase implements PackHome {
   private readonly virtual = new Map<Oid, RawObject>();
   /** Replacement map from refs/replace, installed by the repository. */
   replacements: (() => Map<Oid, Oid>) | null = null;
-  /** Extra alternates, e.g. a quarantine or GIT_ALTERNATE_OBJECT_DIRECTORIES. */
+  /** Extra alternates, e.g. of a quarantine or from GIT_ALTERNATE_OBJECT_DIRECTORIES. */
   extraAlternates: BStr[] = [];
   options: OdbOptions;
   checkEntries = false;
@@ -151,46 +154,9 @@ export class ObjectDatabase implements PackHome {
 
   private all(): Store[] {
     if (this.stores) return this.stores;
-    const out: Store[] = [new Store(this, this.dir, true)];
-    this.stores = out;
-    const real = (dir: BStr): BStr => {
-      try {
-        return this.platform.fs.realpath(dir);
-      } catch {
-        return dir;
-      }
-    };
-    const seen = new Set([real(this.dir)]);
-    const add = (dir: BStr, depth: number): void => {
-      const st = this.platform.fs.stat(dir);
-      if (!st || (st.mode & 0o170000) !== 0o040000) {
-        this.error(`object directory ${dir} does not exist; check .git/objects/info/alternates`);
-        return;
-      }
-      if (seen.has(real(dir))) return;
-      seen.add(real(dir));
-      out.push(new Store(this, dir, false));
-      link(dir, depth + 1);
-    };
-    const link = (dir: BStr, depth: number): void => {
-      const text = readText(this.platform.fs, dir + "/info/alternates");
-      if (text === null) return;
-      if (depth > 5) {
-        this.error(`${dir}: ignoring alternate object stores, nesting too deep`);
-        return;
-      }
-      for (const line of text.split("\n")) {
-        if (line === "" || line.startsWith("#")) continue;
-        if (!isAbs(line) && depth > 0) {
-          this.error(`${dir}: ignoring relative alternate object store ${line}`);
-          continue;
-        }
-        add(normalizeAbs(isAbs(line) ? line : dir + "/" + line), depth);
-      }
-    };
-    for (const d of this.extraAlternates) add(normalizeAbs(d), 0);
-    link(this.dir, 0);
-    return out;
+    const { extraAlternates: extra, options } = this;
+    const others = findAlternates(this.fs, { own: this.dir, extra, cwd: options.cwd ?? "/" }, (m) => this.error(m));
+    return (this.stores = [new Store(this, this.dir, true), ...others.map((d) => new Store(this, d, false))]);
   }
 
   /** Directories searched, ours first. */
@@ -219,10 +185,20 @@ export class ObjectDatabase implements PackHome {
     this.lastPack = null;
   }
 
+  /** All packs with a sound index, newest first, our own directory's before those of others. */
   packs(): Pack[] {
-    const out: Pack[] = [];
-    for (const s of this.all()) out.push(...s.scan());
-    return out;
+    return this.all().flatMap((s) => s.scan().filter((p) => this.usable(s, p)));
+  }
+  /** Complain about an index that cannot be read and forget its pack. */
+  private usable(s: Store, pack: Pack): boolean {
+    try {
+      return pack.index.count >= 0;
+    } catch (e) {
+      if (!(e instanceof GitError) && !isMissing(e)) throw e;
+      if (e instanceof GitError) this.error(e.message);
+      s.packs = s.packs!.filter((p) => p !== pack);
+      return false;
+    }
   }
 
   // ---- lookup
@@ -236,15 +212,8 @@ export class ObjectDatabase implements PackHome {
     for (const s of this.all()) {
       for (const pack of s.scan()) {
         if (pack === last) continue;
-        let offset: number;
-        try {
-          offset = pack.index.offset(oid);
-        } catch (e) {
-          if (!(e instanceof GitError) && !isMissing(e)) throw e;
-          if (e instanceof GitError) this.error(e.message);
-          s.packs = s.packs!.filter((p) => p !== pack);
-          return this.inPacks(oid);
-        }
+        if (!this.usable(s, pack)) continue;
+        const offset = pack.index.offset(oid);
         if (offset >= 0 && !pack.bad.has(offset)) {
           this.lastPack = pack;
           return { pack, offset };

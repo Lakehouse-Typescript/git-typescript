@@ -19,6 +19,8 @@ export interface Stat {
   uid: number;
   gid: number;
   nlink: number;
+  /** Space taken on disk in units of 512 bytes, where the system tells. */
+  blocks?: number;
 }
 
 export const S_IFMT = 0o170000;

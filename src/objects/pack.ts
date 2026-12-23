@@ -37,19 +37,20 @@ export class PackIndex {
     fs: FileSystem,
     readonly path: BStr,
     readonly algo: HashAlgo,
+    shown: BStr = path,
   ) {
     this.raw = algo.rawsz;
     this.file = new WindowedFile(fs, path);
     const head = this.file.slice(0, 8 + 1024);
     if (this.file.size < 4 * 256 + 2 * this.raw) {
       this.close();
-      throw new GitError("OBJECT_CORRUPT", `index file ${path} is too small`);
+      throw new GitError("OBJECT_CORRUPT", `index file ${shown} is too small`);
     }
     if (u32(head, 0) === 0xff744f63) {
       const v = u32(head, 4);
       if (v !== 2) {
         this.close();
-        throw new GitError("OBJECT_CORRUPT", `index file ${path} is version ${v} and is not supported by this binary (try upgrading GIT to a newer version)`);
+        throw new GitError("OBJECT_CORRUPT", `index file ${shown} is version ${v} and is not supported by this binary (try upgrading GIT to a newer version)`);
       }
       this.version = 2;
       this.fanout = head.subarray(8, 8 + 1024);
@@ -74,14 +75,15 @@ export class PackIndex {
       const n = u32(this.fanout, i * 4);
       if (n < prev) {
         this.close();
-        throw new GitError("OBJECT_CORRUPT", `non-monotonic index ${path}`);
+        throw new GitError("OBJECT_CORRUPT", `non-monotonic index ${shown}`);
       }
       prev = n;
     }
     const min = this.version === 2 ? this.bigBase + 2 * this.raw : 1024 + this.count * this.stride + 2 * this.raw;
-    if (this.file.size < min) {
+    const max = this.version === 2 ? min + Math.max(0, this.count - 1) * 8 : min;
+    if (this.file.size < min || this.file.size > max) {
       this.close();
-      throw new GitError("OBJECT_CORRUPT", `wrong index v${this.version} file size in ${path}`);
+      throw new GitError("OBJECT_CORRUPT", `wrong index v${this.version} file size in ${shown}`);
     }
   }
 
@@ -279,7 +281,7 @@ export class Pack {
   }
 
   get index(): PackIndex {
-    return (this.indexFile ??= new PackIndex(this.home.fs, this.idxPath, this.algo));
+    return (this.indexFile ??= new PackIndex(this.home.fs, this.idxPath, this.algo, this.home.shown(this.idxPath)));
   }
 
   get file(): WindowedFile {
