@@ -239,13 +239,15 @@ class Lister {
         }
       }
       const isDir = path.endsWith("/");
-      if (!this.spec.empty && !this.spec.matches(path, isDir || modeType(e.mode) === "commit")) continue;
+      const listed = (this.cached || this.stage) && (!this.unmerged || e.stage !== 0);
+      // An excluded path still counts as a match for the argument that names it.
+      if (!this.spec.empty && !this.spec.matches(path, isDir || modeType(e.mode) === "commit", listed && this.errorUnmatch ? this.used : undefined)) continue;
       if (this.onlyIgnored && !this.ignore!.ignored(path, isDir)) continue;
       const hit = (): void => {
         last = path;
         if (this.errorUnmatch) this.spec.matches(path, isDir, this.used);
       };
-      if ((this.cached || this.stage) && (!this.unmerged || e.stage !== 0)) {
+      if (listed) {
         this.entry(repo, ix, conv, e, path, e.stage !== 0 ? "M" : e.skipWorktree ? "S" : "H");
         hit();
         if (this.dedup) continue;

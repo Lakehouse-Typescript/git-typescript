@@ -133,6 +133,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
     else spec.selects(e, used);
   }
   for (const it of spec.unused(used)) {
+    if (it.exclude) continue;
     if (apart.length) {
       const here = new Set<number>();
       const at = spec.items.indexOf(it);

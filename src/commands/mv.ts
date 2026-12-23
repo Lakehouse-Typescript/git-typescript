@@ -1,9 +1,9 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import type { Index } from "../index/index.js";
-import { isDir, isLnk, isReg, type FileSystem, type Stat } from "../platform/types.js";
+import { isDir, isGitlink, isLnk, isReg, type FileSystem, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
-import { connectWorkTree, gitmodulesClean, isGitlink, renameInGitmodules, stageGitmodules } from "../submodule/relocate.js";
+import { reconnect, gitmodulesClean, renameInGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { populatedGitDir } from "../submodule/repo.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
@@ -221,8 +221,10 @@ class Mover {
     const { repo, ix, wt, o, dirty } = this;
     const { ctx } = repo;
     const left: BStr[] = [];
+    const failed: BStr[] = [];
     let modules = false;
     for (const m of this.moves) {
+      if (m.carried && failed.some((d) => m.from.startsWith(d))) continue;
       if (o.verbose || o.dryRun) ctx.out(`Renaming ${m.from} to ${m.to}\n`);
       if (o.dryRun) continue;
       if (this.leaving && m.kind === "directory") {
@@ -234,12 +236,15 @@ class Mover {
         try {
           ctx.fs.rename(wt.abs(m.from.replace(/\/$/, "")), wt.abs(m.to.replace(/\/$/, "")));
         } catch (e) {
-          if (o.skip) continue;
+          if (o.skip) {
+            failed.push(m.from + "/");
+            continue;
+          }
           throw fatal(`renaming '${m.from}' to '${m.to}' failed: ${strerror(e)}`);
         }
       }
       if (m.kind === "submodule") {
-        if (m.gitDir !== undefined) connectWorkTree(repo, m.to, m.gitDir);
+        if (m.gitDir !== undefined) reconnect(repo, m.to, m.gitDir);
         if (renameInGitmodules(repo, m.from, m.to)) modules = true;
       }
       if (m.kind === "directory") continue;

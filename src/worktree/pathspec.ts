@@ -271,7 +271,8 @@ export class Pathspec {
 
   /** Items that matched nothing, as `git add` and `ls-files --error-unmatch` report them. */
   unused(used: Set<number>): PathspecItem[] {
-    return this.items.filter((it, i) => !it.exclude && !used.has(i) && it.original !== "");
+    const none = !this.items.some((it, i) => !it.exclude && used.has(i));
+    return this.items.filter((it, i) => (it.exclude ? none : !used.has(i)) && it.original !== "");
   }
 }
 

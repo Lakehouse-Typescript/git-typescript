@@ -2,9 +2,10 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import type { Index, IndexEntry } from "../index/index.js";
 import { MODE_TREE } from "../objects/tree.js";
-import { isDir, type Stat } from "../platform/types.js";
+import { isDir, isGitlink, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
-import { absorbGitDir, gitmodulesClean, isGitlink, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
+import { absorbGitDir } from "../submodule/absorb.js";
+import { gitmodulesClean, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { submoduleDirt } from "../submodule/dirty.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
@@ -15,7 +16,7 @@ import { Pathspec } from "../worktree/pathspec.js";
 import { reportSparse, Stager } from "../worktree/stage.js";
 import { WorkTree } from "../worktree/worktree.js";
 
-export function rm(c: Invocation): number {
+export async function rm(c: Invocation): Promise<number> {
   const { ctx } = c;
   const o = { dryRun: false, quiet: false, cached: false, force: false, recursive: false, unmatched: false, sparse: false };
   const from = new PathspecFile();
@@ -30,9 +31,8 @@ export function rm(c: Invocation): number {
     .bool("ignore-unmatch", "exit with a zero status even if nothing matched", (v) => (o.unmatched = v))
     .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v));
   const paths = from.declare(opts) && from.args(ctx, opts.parse(c.args));
-  if (!paths.length) throw fatal("No pathspec was given. Which files should I remove?");
-
   const { repo } = c;
+  if (!paths.length && repo.prefix === "") throw fatal("No pathspec was given. Which files should I remove?");
   using lock = repo.lockIndex();
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);
@@ -41,35 +41,42 @@ export function rm(c: Invocation): number {
 
   const stager = new Stager(repo, ix, wt, { sparse: o.sparse });
   const used = new Set<number>();
+  const deep = new Set<number>();
   const list: IndexEntry[] = [];
   const outside: IndexEntry[] = [];
   let last: BStr | null = null;
   for (const e of ix.entries) {
     if (stager.outside(e.path, e)) outside.push(e);
-    else if (spec.selects(e, used) && e.path !== last) {
+    else {
+      const here = new Set<number>();
+      const take = spec.selects(e, here);
+      for (const i of here) {
+        used.add(i);
+        if (recursive(spec.items[i]!.match, e.path)) deep.add(i);
+      }
+      if (!take || e.path === last) continue;
       list.push(ix.stages(e.path)[1] ?? e);
       last = e.path;
     }
   }
   const beyond: BStr[] = [];
-  for (const it of spec.unused(used)) {
-    const here = new Set<number>();
-    for (const e of outside) spec.selects(e, here);
-    if (here.has(spec.items.indexOf(it))) beyond.push(it.original);
-    else if (!o.unmatched) throw fatal(`pathspec '${it.original}' did not match any files`);
-  }
-  if (!o.recursive) {
-    for (const i of used) {
-      const it = spec.items[i]!;
-      if (!it.exclude && list.some((e) => recursive(it.match, e.path))) throw fatal(`not removing '${it.original || "."}' recursively without -r`);
+  const unmatched = new Set(spec.unused(used));
+  spec.items.forEach((it, i) => {
+    if (used.has(i) && !it.exclude) {
+      if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original || "."}' recursively without -r`);
+    } else if (unmatched.has(it)) {
+      const here = new Set<number>();
+      for (const e of outside) spec.selects(e, here);
+      if (here.has(i)) beyond.push(it.original);
+      else if (!o.unmatched) throw fatal(`pathspec '${it.original}' did not match any files`);
     }
-  }
+  });
   reportSparse(repo, beyond);
   if (!list.length) return beyond.length ? 1 : 0;
 
   const links = list.filter((e) => isGitlink(e.mode));
   if (links.length && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
-  if (!o.cached) for (const e of links) absorbGitDir(repo, e.path);
+  if (!o.cached) for (const e of links) await absorbGitDir(repo, e.path, "");
   if (!o.force && refuse(repo, ix, wt, list, o.cached)) return 1;
 
   for (const e of list) {
