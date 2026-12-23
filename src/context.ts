@@ -9,7 +9,19 @@ import { Trace, type ChildTrace } from "./util/trace.js";
 
 export type Env = Record<string, BStr>;
 
+/** Asked for a login before any configured credential helper. Return null to go on to the helpers. */
+export type CredentialCallback = (request: {
+  url: string;
+  realm: string | null;
+  /** The answer that was just refused, when this is a second try. */
+  rejected: { username: string; password: string } | null;
+}) => Promise<{ username: string; password: string } | null> | { username: string; password: string } | null;
+/** Told how far long work has come, whether or not a progress line is shown. */
+export type ProgressCallback = (p: { title: string; done: number; total: number; bytes?: number; finished: boolean; remote: boolean }) => void;
+
 export interface ContextInit {
+  onCredential?: CredentialCallback;
+  onProgress?: ProgressCallback;
   platform: Platform;
   /** Environment variables, as byte strings. */
   env?: Env;
@@ -33,6 +45,10 @@ export class Context implements ConfigEnvironment {
   stderr: Output;
   readonly clock: Clock;
   readonly trace: Trace;
+  readonly onCredential: CredentialCallback | null;
+  readonly onProgress: ProgressCallback | null;
+  /** What made the last command fail, for callers that want more than its message. */
+  lastError: Error | null = null;
   /** Work to do when the invocation ends, e.g. removing lock files. */
   private readonly atExit: (() => void)[] = [];
 
@@ -50,6 +66,8 @@ export class Context implements ConfigEnvironment {
       offset: (t) => clockFor(this.platform, this.env).offset(t),
     };
     this.trace = new Trace(this);
+    this.onCredential = init.onCredential ?? null;
+    this.onProgress = init.onProgress ?? null;
   }
 
   /** The same invocation seen from another directory or with other variables; output, traces and clean-up are shared. */

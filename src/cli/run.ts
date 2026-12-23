@@ -19,6 +19,7 @@ export interface RunOptions {
 export function reportFailure(ctx: Context, e: unknown): number {
   if (e instanceof PipeClosed) return 141;
   if (e instanceof ExitError) return e.status;
+  ctx.lastError = e instanceof Error ? e : null;
   if (e instanceof GitError) {
     ctx.trace.error(e.message);
     try {

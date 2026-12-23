@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Hooks, aliases and scripts started by git-ts find this one first when they call "git".
+import "../bin/git-ts.cjs";

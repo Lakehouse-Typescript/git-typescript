@@ -1,0 +1,722 @@
+import { Repository } from "../repository.js";
+import { revisions } from "../revision/parse.js";
+import { fromText, textBytes, toText } from "../util/bytes.js";
+import { GitError } from "../util/errors.js";
+import { resolve } from "../util/paths.js";
+import { compareTreeEntries, encodeTree } from "../objects/tree.js";
+import type { Git, RunOptions } from "./git.js";
+import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus } from "./parse.js";
+import type {
+  BlameLine,
+  Branch,
+  CommandResult,
+  Commit,
+  FileDiff,
+  GitObject,
+  GrepMatch,
+  MergeOutcome,
+  Person,
+  Ref,
+  RefUpdate,
+  ReflogItem,
+  Remote,
+  SequenceOutcome,
+  StashEntry,
+  Status,
+  Submodule,
+  Tag,
+  TreeItem,
+  Worktree,
+} from "./types.js";
+
+export interface LogOptions {
+  /** Revisions and ranges: "main", "v1.0..HEAD", ["main", "^release"]. HEAD by default. */
+  revisions?: string | readonly string[];
+  paths?: readonly string[];
+  maxCount?: number;
+  skip?: number;
+  since?: Date | string;
+  until?: Date | string;
+  author?: string;
+  /** Pattern the message has to match. */
+  grep?: string;
+  firstParent?: boolean;
+  noMerges?: boolean;
+  /** Every ref instead of just the given revisions. */
+  all?: boolean;
+  /** Follow one file across renames. */
+  follow?: boolean;
+  order?: "date" | "topo" | "author-date";
+  reverse?: boolean;
+}
+export interface DiffRequest {
+  /** Compare this revision... */
+  from?: string;
+  /** ...with this one, or with the files when missing. */
+  to?: string;
+  /** HEAD (or `from`) against the index. */
+  staged?: boolean;
+  paths?: readonly string[];
+  context?: number;
+  /** Detect renames; on by default. */
+  renames?: boolean;
+  copies?: boolean;
+  algorithm?: "myers" | "minimal" | "patience" | "histogram";
+  ignoreWhitespace?: "all" | "change" | "at-eol";
+}
+export interface CommitOptions {
+  message?: string;
+  author?: Person & { date?: Date };
+  /** Commit time; defaults to now. */
+  date?: Date;
+  amend?: boolean;
+  /** Stage changes of tracked files first. */
+  all?: boolean;
+  allowEmpty?: boolean;
+  /** Commit only these paths. */
+  paths?: readonly string[];
+  /** Sign with the configured key, or the one given. */
+  sign?: boolean | string;
+  signoff?: boolean;
+  /** Skip the pre-commit and commit-msg hooks. */
+  noVerify?: boolean;
+  trailers?: Record<string, string>;
+}
+export interface MergeOptions {
+  message?: string;
+  fastForward?: "allow" | "never" | "only";
+  squash?: boolean;
+  noCommit?: boolean;
+  strategy?: string;
+  strategyOptions?: readonly string[];
+  allowUnrelatedHistories?: boolean;
+}
+export interface FetchOptions {
+  remote?: string;
+  refspecs?: readonly string[];
+  prune?: boolean;
+  tags?: boolean;
+  depth?: number;
+  unshallow?: boolean;
+  all?: boolean;
+  force?: boolean;
+}
+export interface PushOptions {
+  remote?: string;
+  refspecs?: readonly string[];
+  /** "lease" refuses when the remote moved since the last fetch. */
+  force?: boolean | "lease";
+  tags?: boolean;
+  setUpstream?: boolean;
+  delete?: boolean;
+  atomic?: boolean;
+  dryRun?: boolean;
+  pushOptions?: readonly string[];
+}
+
+const list = (v: string | readonly string[] | undefined): string[] => (v === undefined ? [] : typeof v === "string" ? [v] : [...v]);
+const when = (d: Date | string): string => (typeof d === "string" ? d : `@${Math.floor(d.getTime() / 1000)}`);
+const paths = (p: readonly string[] | undefined): string[] => (p?.length ? ["--", ...p] : []);
+const rows = (s: string): string[] => s.split("\n").filter((l) => l !== "");
+
+/** One repository. Paths are relative to the directory it was opened in. */
+export class Repo {
+  private constructor(
+    readonly git: Git,
+    readonly directory: string,
+    readonly gitDir: string,
+    /** Null for bare repositories. */
+    readonly workTree: string | null,
+    readonly objectFormat: "sha1" | "sha256",
+  ) {}
+
+  static open(git: Git, directory: string): Repo {
+    const ctx = git.context({ cwd: directory });
+    if (!ctx.fs.stat(ctx.cwd)) throw new GitError("NOT_FOUND", `no such directory: ${directory}`);
+    const r = Repository.discover(ctx);
+    const repo = new Repo(git, directory, toText(r.gitDir), r.workTree === null ? null : toText(r.workTree), r.algo.name);
+    r.close();
+    return repo;
+  }
+
+  /** Run any git command here. */
+  run(args: readonly string[], o: RunOptions = {}): Promise<CommandResult> {
+    return this.git.run(args, { cwd: this.directory, ...o });
+  }
+  private async text(...args: string[]): Promise<string> {
+    return (await this.run(args)).stdout;
+  }
+  /** Fresh view of the repository for direct object access. */
+  private with<T>(f: (r: Repository) => T): T {
+    const r = Repository.discover(this.git.context({ cwd: this.directory }));
+    try {
+      return f(r);
+    } finally {
+      r.close();
+    }
+  }
+
+  // ---- work tree and index
+
+  async status(o: { untracked?: "no" | "normal" | "all"; ignored?: boolean; paths?: readonly string[] } = {}): Promise<Status> {
+    const args = ["status", "--porcelain=v2", "-z", "--branch", "--show-stash", "--ahead-behind", `--untracked-files=${o.untracked ?? "normal"}`];
+    if (o.ignored) args.push("--ignored");
+    return parseStatus(await this.text(...args, ...paths(o.paths)));
+  }
+  /** Stage files; without paths, everything that changed. */
+  async add(what?: string | readonly string[], o: { force?: boolean; intentToAdd?: boolean; updateOnly?: boolean } = {}): Promise<void> {
+    const args = ["add"];
+    if (o.force) args.push("--force");
+    if (o.intentToAdd) args.push("--intent-to-add");
+    if (o.updateOnly) args.push("--update");
+    else if (what === undefined) args.push("--all");
+    await this.run([...args, ...paths(list(what))]);
+  }
+  async remove(what: string | readonly string[], o: { cached?: boolean; force?: boolean; recursive?: boolean } = {}): Promise<void> {
+    await this.run(["rm", "--quiet", ...(o.cached ? ["--cached"] : []), ...(o.force ? ["--force"] : []), ...(o.recursive ? ["-r"] : []), ...paths(list(what))]);
+  }
+  async move(from: string | readonly string[], to: string, o: { force?: boolean } = {}): Promise<void> {
+    await this.run(["mv", ...(o.force ? ["--force"] : []), "--", ...list(from), to]);
+  }
+  /** Bring files back from the index, or with `source` from a revision. */
+  async restore(what: string | readonly string[], o: { staged?: boolean; workTree?: boolean; source?: string } = {}): Promise<void> {
+    const args = ["restore"];
+    if (o.staged) args.push("--staged");
+    if (o.workTree ?? !o.staged) args.push("--worktree");
+    if (o.source) args.push(`--source=${o.source}`);
+    await this.run([...args, ...paths(list(what))]);
+  }
+  async reset(to = "HEAD", mode: "soft" | "mixed" | "hard" | "merge" | "keep" = "mixed"): Promise<void> {
+    await this.run(["reset", "--quiet", `--${mode}`, to, "--"]);
+  }
+  /** Remove untracked files; returns what was removed. */
+  async clean(o: { directories?: boolean; ignored?: boolean; dryRun?: boolean; paths?: readonly string[] } = {}): Promise<string[]> {
+    const args = ["-c", "core.quotePath=false", "clean", o.dryRun ? "--dry-run" : "--force", ...(o.directories ? ["-d"] : []), ...(o.ignored ? ["-x"] : [])];
+    return rows(await this.text(...args, ...paths(o.paths))).map((l) => l.replace(/^(Would remove|Removing) /, ""));
+  }
+  /** Tracked files. */
+  async listFiles(o: { paths?: readonly string[] } = {}): Promise<string[]> {
+    return (await this.text("ls-files", "-z", ...paths(o.paths))).split("\0").filter(Boolean);
+  }
+
+  // ---- history
+
+  async commit(o: CommitOptions | string): Promise<Commit> {
+    const c = typeof o === "string" ? { message: o } : o;
+    const args = ["commit", "--quiet"];
+    if (c.message !== undefined) args.push("--file=-");
+    else if (c.amend) args.push("--no-edit");
+    if (c.amend) args.push("--amend");
+    if (c.all) args.push("--all");
+    if (c.allowEmpty) args.push("--allow-empty");
+    if (c.sign) args.push(c.sign === true ? "--gpg-sign" : `--gpg-sign=${c.sign}`);
+    if (c.signoff) args.push("--signoff");
+    if (c.noVerify) args.push("--no-verify");
+    for (const [k, v] of Object.entries(c.trailers ?? {})) args.push(`--trailer=${k}: ${v}`);
+    if (c.author) args.push(`--author=${c.author.name} <${c.author.email}>`);
+    const date = c.author?.date ?? c.date;
+    if (date) args.push(`--date=${when(date)} +0000`);
+    const env = c.date ? { GIT_COMMITTER_DATE: `${when(c.date)} +0000` } : undefined;
+    await this.run([...args, ...paths(c.paths)], { stdin: c.message ?? "", ...(env ? { env } : {}) });
+    return this.show("HEAD");
+  }
+
+  private logArgs(o: LogOptions): string[] {
+    const args = ["log", `--format=${COMMIT_FORMAT}`, "--date=raw", "--decorate=full", "--no-show-signature", "--no-color"];
+    if (o.maxCount !== undefined) args.push(`--max-count=${o.maxCount}`);
+    if (o.skip) args.push(`--skip=${o.skip}`);
+    if (o.since) args.push(`--since=${when(o.since)}`);
+    if (o.until) args.push(`--until=${when(o.until)}`);
+    if (o.author) args.push(`--author=${o.author}`);
+    if (o.grep) args.push(`--grep=${o.grep}`);
+    if (o.firstParent) args.push("--first-parent");
+    if (o.noMerges) args.push("--no-merges");
+    if (o.all) args.push("--all");
+    if (o.follow) args.push("--follow");
+    if (o.order) args.push(`--${o.order}-order`);
+    if (o.reverse) args.push("--reverse");
+    return [...args, "--end-of-options", ...list(o.revisions), "--", ...(o.paths ?? [])];
+  }
+  /** Commits, newest first. */
+  async log(o: LogOptions = {}): Promise<Commit[]> {
+    return parseCommits(await this.text(...this.logArgs(o)));
+  }
+  /** Like `log`, a page at a time, for long histories. */
+  async *walk(o: LogOptions = {}, pageSize = 500): AsyncGenerator<Commit> {
+    let left = o.maxCount ?? Infinity;
+    let skip = o.skip ?? 0;
+    while (left > 0) {
+      const page = await this.log({ ...o, skip, maxCount: Math.min(left, pageSize) });
+      yield* page;
+      if (page.length < Math.min(left, pageSize)) return;
+      left -= page.length;
+      skip += page.length;
+    }
+  }
+  async show(revision = "HEAD"): Promise<Commit> {
+    const [c] = await this.log({ revisions: `${revision}^{commit}`, maxCount: 1 });
+    if (!c) throw new GitError("REVISION_NOT_FOUND", `no such commit: ${revision}`);
+    return c;
+  }
+
+  private diffArgs(o: DiffRequest): string[] {
+    const args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--default-prefix", "--submodule=short"];
+    args.push(o.copies ? "--find-copies" : o.renames === false ? "--no-renames" : "--find-renames");
+    if (o.context !== undefined) args.push(`--unified=${o.context}`);
+    if (o.algorithm) args.push(`--diff-algorithm=${o.algorithm}`);
+    if (o.ignoreWhitespace) args.push(o.ignoreWhitespace === "all" ? "--ignore-all-space" : o.ignoreWhitespace === "change" ? "--ignore-space-change" : "--ignore-space-at-eol");
+    if (o.staged) args.push("--cached");
+    return args;
+  }
+  private diffTail(o: DiffRequest): string[] {
+    return ["--end-of-options", ...list(o.from), ...list(o.to), "--", ...(o.paths ?? [])];
+  }
+  /** Changes as data. Defaults to unstaged changes, like `git diff`. */
+  async diff(o: DiffRequest = {}): Promise<FileDiff[]> {
+    const args = this.diffArgs(o);
+    const raw = await this.text(...args, "--raw", "-z", ...this.diffTail(o));
+    if (raw === "") return [];
+    return parseDiff(raw, await this.text(...args, "--patch", ...this.diffTail(o)));
+  }
+  /** Changes as a patch that `apply` understands. */
+  async patch(o: DiffRequest = {}): Promise<string> {
+    return this.text(...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o));
+  }
+  async apply(patch: string | Uint8Array, o: { index?: boolean; cached?: boolean; reverse?: boolean; threeWay?: boolean; check?: boolean } = {}): Promise<void> {
+    const args = ["apply"];
+    if (o.index) args.push("--index");
+    if (o.cached) args.push("--cached");
+    if (o.reverse) args.push("--reverse");
+    if (o.threeWay) args.push("--3way");
+    if (o.check) args.push("--check");
+    await this.run([...args, "-"], { stdin: patch });
+  }
+  async blame(path: string, o: { revision?: string; from?: number; to?: number; ignoreWhitespace?: boolean; detectMoves?: boolean } = {}): Promise<BlameLine[]> {
+    const args = ["blame", "--line-porcelain"];
+    if (o.ignoreWhitespace) args.push("-w");
+    if (o.detectMoves) args.push("-M");
+    if (o.from !== undefined || o.to !== undefined) args.push("-L", `${o.from ?? 1},${o.to ?? ""}`);
+    const text = await this.text(...args, ...list(o.revision), "--", path);
+    const out: BlameLine[] = [];
+    let head: RegExpExecArray | null = null;
+    let f: Record<string, string> = {};
+    for (const l of text.split("\n")) {
+      if (!head) {
+        head = /^([0-9a-f]{40,64}) (\d+) (\d+)/.exec(l);
+        f = {};
+      } else if (l.startsWith("\t")) {
+        out.push({
+          oid: head[1]!,
+          originalLine: Number(head[2]),
+          line: Number(head[3]),
+          text: l.slice(1),
+          path: f["filename"] ?? path,
+          author: parseSignature(f["author"] ?? "", (f["author-mail"] ?? "").replace(/^<|>$/g, ""), `${f["author-time"]} ${f["author-tz"]}`),
+          summary: f["summary"] ?? "",
+          boundary: "boundary" in f,
+        });
+        head = null;
+      } else {
+        const sp = l.indexOf(" ");
+        f[sp < 0 ? l : l.slice(0, sp)] = sp < 0 ? "" : l.slice(sp + 1);
+      }
+    }
+    return out;
+  }
+  async grep(pattern: string, o: { revision?: string; paths?: readonly string[]; ignoreCase?: boolean; fixed?: boolean; extended?: boolean; word?: boolean } = {}): Promise<GrepMatch[]> {
+    const args = ["grep", "-z", "--line-number", "--column", "--no-color", "-I", "--full-name"];
+    if (o.ignoreCase) args.push("--ignore-case");
+    if (o.word) args.push("--word-regexp");
+    args.push(o.fixed ? "--fixed-strings" : o.extended === false ? "--basic-regexp" : "--extended-regexp");
+    const r = await this.run([...args, "-e", pattern, ...list(o.revision), ...paths(o.paths)], { accept: [0, 1] });
+    return rows(r.stdout).map((l) => {
+      const [name, line, column, ...text] = l.split("\0");
+      const rev = o.revision !== undefined ? { revision: o.revision } : {};
+      return { path: o.revision !== undefined ? name!.slice(o.revision.length + 1) : name!, line: Number(line), column: Number(column), text: text.join("\0"), ...rev };
+    });
+  }
+  async mergeBase(a: string, b: string): Promise<string | null> {
+    return (await this.run(["merge-base", a, b], { accept: [0, 1] })).stdout.trim() || null;
+  }
+  async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    return (await this.run(["merge-base", "--is-ancestor", ancestor, descendant], { accept: [0, 1] })).exitCode === 0;
+  }
+  /** Readable name such as "v1.2-4-gabc1234". */
+  async describe(revision = "HEAD", o: { tags?: boolean; always?: boolean; dirty?: boolean } = {}): Promise<string> {
+    const args = ["describe", ...(o.tags ? ["--tags"] : []), ...(o.always ? ["--always"] : [])];
+    return (await this.text(...args, ...(o.dirty ? ["--dirty"] : [revision]))).trim();
+  }
+  async reflog(ref = "HEAD"): Promise<ReflogItem[]> {
+    return this.with((r) => {
+      const name = ref === "HEAD" ? "HEAD" : (revisions(r).findLog(fromText(ref))?.ref ?? fromText(ref));
+      return r.refs
+        .reflog(name)
+        .map((e): ReflogItem => {
+          const m = /^(.*?) ?<([^>]*)>$/.exec(e.who);
+          return { oid: e.new, previous: e.old, message: toText(e.message), who: { name: toText(m?.[1] ?? e.who), email: toText(m?.[2] ?? ""), date: new Date(e.time * 1000), timezoneOffset: Math.sign(e.tz) * (Math.floor(Math.abs(e.tz) / 100) * 60 + (Math.abs(e.tz) % 100)) } };
+        })
+        .reverse();
+    });
+  }
+
+  // ---- branches, tags, refs
+
+  /** Switch to a branch; `create` starts it here or at `startPoint`. */
+  async switch(branch: string, o: { create?: boolean; startPoint?: string; force?: boolean; detach?: boolean; orphan?: boolean } = {}): Promise<void> {
+    const args = ["switch", "--quiet"];
+    if (o.force) args.push("--discard-changes");
+    if (o.detach) args.push("--detach");
+    if (o.orphan) args.push("--orphan");
+    else if (o.create) args.push("--create");
+    await this.run([...args, branch, ...list(o.startPoint)]);
+  }
+  async currentBranch(): Promise<string | null> {
+    return this.with((r) => {
+      const h = r.headRef();
+      return h?.startsWith("refs/heads/") ? toText(h.slice(11)) : null;
+    });
+  }
+  async branches(o: { remote?: boolean; all?: boolean } = {}): Promise<Branch[]> {
+    const where = o.all ? ["refs/heads", "refs/remotes"] : [o.remote ? "refs/remotes" : "refs/heads"];
+    const fmt = ["%(refname)", "%(objectname)", "%(HEAD)", "%(upstream)", "%(upstream:track,nobracket)", "%(symref)"].join("%00");
+    return rows(await this.text("for-each-ref", `--format=${fmt}`, ...where)).flatMap((l) => {
+      const [ref, oid, head, upstream, track, symref] = l.split("\0") as [string, string, string, string, string, string];
+      if (symref) return [];
+      const n = (what: string): number => Number(new RegExp(`${what} (\\d+)`).exec(track)?.[1] ?? 0);
+      return [{ name: ref.replace(/^refs\/(heads|remotes)\//, ""), ref, oid, current: head === "*", remote: ref.startsWith("refs/remotes/"), upstream: upstream || null, ahead: n("ahead"), behind: n("behind"), upstreamGone: track === "gone" }];
+    });
+  }
+  async createBranch(name: string, o: { startPoint?: string; force?: boolean; track?: boolean } = {}): Promise<void> {
+    await this.run(["branch", ...(o.force ? ["--force"] : []), ...(o.track === undefined ? [] : [o.track ? "--track" : "--no-track"]), "--", name, ...list(o.startPoint)]);
+  }
+  async deleteBranch(name: string | readonly string[], o: { force?: boolean; remote?: boolean } = {}): Promise<void> {
+    await this.run(["branch", "--quiet", o.force ? "-D" : "-d", ...(o.remote ? ["--remotes"] : []), "--", ...list(name)]);
+  }
+  async renameBranch(from: string, to: string, o: { force?: boolean } = {}): Promise<void> {
+    await this.run(["branch", o.force ? "-M" : "-m", "--", from, to]);
+  }
+  /** Set the upstream of a branch, or clear it with null. */
+  async setUpstream(branch: string, upstream: string | null): Promise<void> {
+    await this.run(upstream === null ? ["branch", "--quiet", "--unset-upstream", branch] : ["branch", "--quiet", `--set-upstream-to=${upstream}`, branch]);
+  }
+  async tags(o: { pattern?: string } = {}): Promise<Tag[]> {
+    const fmt = ["%(refname)", "%(objectname)", "%(objecttype)", "%(*objectname)", "%(taggername)", "%(taggeremail:trim)", "%(taggerdate:raw)", "%(contents)"].join("%00") + "%00%01";
+    const text = await this.text("for-each-ref", `--format=${fmt}`, o.pattern ? `refs/tags/${o.pattern}` : "refs/tags");
+    return text
+      .split("\0\x01")
+      .map((t) => t.replace(/^\n/, ""))
+      .filter((t) => t !== "")
+      .map((t) => {
+        const [ref, oid, type, peeled, name, email, date, ...msg] = t.split("\0") as [string, string, string, string, string, string, string, ...string[]];
+        const full = type === "tag";
+        return { name: ref.slice(10), target: full ? peeled : oid, object: full ? oid : null, tagger: full && date ? parseSignature(name, email, date) : null, message: full ? msg.join("\0").replace(/\n$/, "") : null };
+      });
+  }
+  async createTag(name: string, o: { target?: string; message?: string; sign?: boolean | string; force?: boolean } = {}): Promise<void> {
+    const args = ["tag"];
+    if (o.force) args.push("--force");
+    if (o.sign) args.push(o.sign === true ? "--sign" : `--local-user=${o.sign}`);
+    if (o.message !== undefined) args.push("--annotate", "--file=-");
+    await this.run([...args, "--", name, ...list(o.target)], { stdin: o.message ?? "" });
+  }
+  async deleteTag(name: string | readonly string[]): Promise<void> {
+    await this.run(["tag", "--delete", "--", ...list(name)]);
+  }
+  /** Every ref below `prefix`, "refs/" by default. */
+  async refs(prefix = "refs/"): Promise<Ref[]> {
+    return this.with((r) => r.refs.list(fromText(prefix)).flatMap((x) => (x.oid === null ? [] : [{ name: toText(x.name), oid: x.oid, symbolicTarget: x.symref === undefined ? null : toText(x.symref) }])));
+  }
+  async updateRef(name: string, oid: string, o: { expected?: string | null; message?: string } = {}): Promise<void> {
+    const old = o.expected === undefined ? [] : [o.expected ?? ""];
+    await this.run(["update-ref", ...(o.message ? ["-m", o.message] : []), name, oid, ...old]);
+  }
+  async deleteRef(name: string, expected?: string): Promise<void> {
+    await this.run(["update-ref", "-d", name, ...list(expected)]);
+  }
+  /** Full id of any revision expression; null when it names nothing. */
+  async resolve(revision: string): Promise<string | null> {
+    return this.with((r) => revisions(r).find(fromText(revision), { quiet: true })?.oid ?? null);
+  }
+
+  // ---- combining work
+
+  private async conflicted(): Promise<string[]> {
+    return (await this.text("diff", "--name-only", "--diff-filter=U", "-z", "--no-relative")).split("\0").filter(Boolean);
+  }
+  async merge(revision: string | readonly string[], o: MergeOptions = {}): Promise<MergeOutcome> {
+    const args = ["merge", "--no-edit", "--no-stat"];
+    if (o.message !== undefined) args.push("-m", o.message);
+    if (o.fastForward === "never") args.push("--no-ff");
+    if (o.fastForward === "only") args.push("--ff-only");
+    if (o.squash) args.push("--squash");
+    if (o.noCommit) args.push("--no-commit");
+    if (o.strategy) args.push(`--strategy=${o.strategy}`);
+    for (const x of o.strategyOptions ?? []) args.push(`--strategy-option=${x}`);
+    if (o.allowUnrelatedHistories) args.push("--allow-unrelated-histories");
+    const before = await this.resolve("HEAD");
+    const r = await this.run([...args, ...list(revision)], { accept: "any" });
+    const head = await this.resolve("HEAD");
+    if (r.exitCode === 0) {
+      const status = o.squash ? "squashed" : head === before ? (o.noCommit && (await this.resolve("MERGE_HEAD")) !== null ? "merged" : "up-to-date") : (await this.show("HEAD")).parents.length > 1 ? "merged" : "fast-forward";
+      return { status, head, conflicts: [] };
+    }
+    const conflicts = await this.conflicted();
+    if (conflicts.length) return { status: "conflicts", head, conflicts };
+    throw await this.failure(args, r);
+  }
+  private async failure(args: string[], r: CommandResult): Promise<Error> {
+    const { GitCommandError } = await import("./git.js");
+    const text = `${r.stderr}${r.stdout}`.trim();
+    return new GitCommandError(args, r, "FATAL", text.replace(/^(fatal|error): /, "") || `git ${args[0]} exited with status ${r.exitCode}`);
+  }
+  private async sequence(args: string[]): Promise<SequenceOutcome> {
+    const r = await this.run(args, { accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" } });
+    const head = await this.resolve("HEAD");
+    if (r.exitCode === 0) return { status: "done", head, conflicts: [] };
+    const conflicts = await this.conflicted();
+    if (conflicts.length) return { status: "conflicts", head, conflicts };
+    throw await this.failure(args, r);
+  }
+  rebase(upstream: string, o: { onto?: string; branch?: string; autosquash?: boolean; rebaseMerges?: boolean; updateRefs?: boolean; exec?: string } = {}): Promise<SequenceOutcome> {
+    const args = ["rebase", "--quiet"];
+    if (o.onto) args.push(`--onto=${o.onto}`);
+    if (o.autosquash) args.push("--autosquash");
+    if (o.rebaseMerges) args.push("--rebase-merges");
+    if (o.updateRefs) args.push("--update-refs");
+    if (o.exec) args.push(`--exec=${o.exec}`);
+    return this.sequence([...args, upstream, ...list(o.branch)]);
+  }
+  cherryPick(revision: string | readonly string[], o: { recordOrigin?: boolean; mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
+    return this.sequence(["cherry-pick", ...(o.recordOrigin ? ["-x"] : []), ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
+  }
+  revert(revision: string | readonly string[], o: { mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
+    return this.sequence(["revert", "--no-edit", ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
+  }
+  /** Go on with, skip a step of, or give up an operation that stopped on conflicts. */
+  resume(what: "merge" | "rebase" | "cherry-pick" | "revert" | "am", action: "continue" | "skip" | "abort" | "quit" = "continue"): Promise<SequenceOutcome> {
+    return this.sequence([what, `--${action}`]);
+  }
+
+  async stash(o: { message?: string; includeUntracked?: boolean; keepIndex?: boolean; staged?: boolean; paths?: readonly string[] } = {}): Promise<void> {
+    const args = ["stash", "push", "--quiet"];
+    if (o.message !== undefined) args.push("--message", o.message);
+    if (o.includeUntracked) args.push("--include-untracked");
+    if (o.keepIndex) args.push("--keep-index");
+    if (o.staged) args.push("--staged");
+    await this.run([...args, ...paths(o.paths)]);
+  }
+  async stashes(): Promise<StashEntry[]> {
+    if ((await this.resolve("refs/stash")) === null) return [];
+    return rows(await this.text("stash", "list", "--format=%H%x00%ct%x00%gs")).map((l, index) => {
+      const [oid, time, message] = l.split("\0") as [string, string, string];
+      return { index, oid, message, date: new Date(Number(time) * 1000) };
+    });
+  }
+  async stashApply(index = 0, o: { drop?: boolean; restoreIndex?: boolean } = {}): Promise<SequenceOutcome> {
+    return this.sequence(["stash", o.drop ? "pop" : "apply", "--quiet", ...(o.restoreIndex ? ["--index"] : []), `stash@{${index}}`]);
+  }
+  async stashDrop(index = 0): Promise<void> {
+    await this.run(["stash", "drop", "--quiet", `stash@{${index}}`]);
+  }
+
+  // ---- other repositories
+
+  async remotes(): Promise<Remote[]> {
+    const names = rows(await this.text("remote"));
+    return Promise.all(
+      names.map(async (name) => ({
+        name,
+        url: (await this.text("remote", "get-url", name)).trim(),
+        pushUrl: (await this.text("remote", "get-url", "--push", name)).trim(),
+        fetch: await this.getConfigAll(`remote.${name}.fetch`),
+      })),
+    );
+  }
+  async addRemote(name: string, url: string): Promise<void> {
+    await this.run(["remote", "add", "--", name, url]);
+  }
+  async removeRemote(name: string): Promise<void> {
+    await this.run(["remote", "remove", name]);
+  }
+  async setRemoteUrl(name: string, url: string, o: { push?: boolean } = {}): Promise<void> {
+    await this.run(["remote", "set-url", ...(o.push ? ["--push"] : []), "--", name, url]);
+  }
+  async fetch(o: FetchOptions = {}): Promise<RefUpdate[]> {
+    const args = ["fetch", "--porcelain", "--no-progress"];
+    if (o.prune) args.push("--prune");
+    if (o.tags !== undefined) args.push(o.tags ? "--tags" : "--no-tags");
+    if (o.depth) args.push(`--depth=${o.depth}`);
+    if (o.unshallow) args.push("--unshallow");
+    if (o.force) args.push("--force");
+    if (o.all) args.push("--all");
+    else if (o.refspecs?.length) args.push(o.remote ?? "origin", ...o.refspecs);
+    else if (o.remote) args.push(o.remote);
+    const r = await this.run(args, { accept: [0, 1] });
+    const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
+    const out = rows(r.stdout).map((l): RefUpdate => {
+      const [oldOid, newOid, to] = l.slice(2).split(" ") as [string, string, string];
+      return { from: "", to, status: flags[l[0]!] ?? "updated", oldOid, newOid };
+    });
+    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw await this.failure(args, r);
+    return out;
+  }
+  async pull(o: { remote?: string; branch?: string; rebase?: boolean; fastForwardOnly?: boolean } = {}): Promise<SequenceOutcome> {
+    const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
+    if (o.remote || o.branch) args.push(o.remote ?? "origin", ...list(o.branch));
+    return this.sequence(args);
+  }
+  /** Send refs. Refused updates come back with status "rejected" and a reason. */
+  async push(o: PushOptions = {}): Promise<RefUpdate[]> {
+    const args = ["push", "--porcelain", "--no-progress"];
+    if (o.force) args.push(o.force === "lease" ? "--force-with-lease" : "--force");
+    if (o.tags) args.push("--tags");
+    if (o.setUpstream) args.push("--set-upstream");
+    if (o.delete) args.push("--delete");
+    if (o.atomic) args.push("--atomic");
+    if (o.dryRun) args.push("--dry-run");
+    for (const p of o.pushOptions ?? []) args.push(`--push-option=${p}`);
+    if (o.remote || o.refspecs?.length) args.push(o.remote ?? "origin", ...(o.refspecs ?? []));
+    const r = await this.run(args, { accept: [0, 1] });
+    const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", "*": "new", "!": "rejected", "=": "up-to-date" };
+    const out = rows(r.stdout).flatMap((l): RefUpdate[] => {
+      const m = /^([ +*=!-])\t([^:\t]*):([^\t]*)\t(.*)$/.exec(l);
+      if (!m) return [];
+      const reason = /\((.*)\)$/.exec(m[4]!)?.[1];
+      return [{ from: m[2]!, to: m[3]!, status: flags[m[1]!]!, ...(reason !== undefined ? { reason } : {}) }];
+    });
+    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw await this.failure(args, r);
+    return out;
+  }
+
+  // ---- configuration
+
+  /** Last value of a setting, from every configuration file that applies. */
+  async getConfig(key: string): Promise<string | null> {
+    return this.with((r) => {
+      const v = r.config.get(fromText(key));
+      return v === null ? null : toText(v);
+    });
+  }
+  async getConfigAll(key: string): Promise<string[]> {
+    return this.with((r) => r.config.all(fromText(key)).map((e) => toText(e.value ?? "")));
+  }
+  async setConfig(key: string, value: string | number | boolean, o: { global?: boolean } = {}): Promise<void> {
+    await this.run(["config", "set", ...(o.global ? ["--global"] : []), "--", key, String(value)]);
+  }
+  async unsetConfig(key: string, o: { global?: boolean } = {}): Promise<void> {
+    await this.run(["config", "unset", "--all", ...(o.global ? ["--global"] : []), "--", key], { accept: [0, 5] });
+  }
+
+  // ---- objects
+
+  async readObject(revision: string): Promise<GitObject> {
+    return this.with((r) => {
+      const oid = revisions(r).get(fromText(revision));
+      const o = r.odb.read(oid);
+      return { oid, type: o.type, data: o.data };
+    });
+  }
+  /** A file's content in a revision; use "" for the staged version. */
+  async readFile(revision: string, path: string): Promise<Uint8Array> {
+    const o = await this.readObject(`${revision}:${path}`);
+    if (o.type !== "blob") throw new GitError("OBJECT_TYPE_MISMATCH", `${path} is not a file in ${revision}`);
+    return o.data;
+  }
+  async readTextFile(revision: string, path: string): Promise<string> {
+    return new TextDecoder().decode(await this.readFile(revision, path));
+  }
+  /** Entries of a directory in a revision. */
+  async listTree(revision = "HEAD", o: { path?: string; recursive?: boolean; sizes?: boolean } = {}): Promise<TreeItem[]> {
+    return this.with((r) => {
+      const out: TreeItem[] = [];
+      const spec = o.path ? `${revision}:${o.path.replace(/\/$/, "")}` : revision;
+      const visit = (oid: string, base: string): void => {
+        for (const e of r.tree(oid)) {
+          const kind = e.mode & 0o170000;
+          const type = kind === 0o040000 ? "tree" : kind === 0o160000 ? "commit" : "blob";
+          const path = base + toText(e.name);
+          if (type === "tree" && o.recursive) visit(e.oid, path + "/");
+          else out.push({ path, mode: e.mode, type, oid: e.oid, size: type === "blob" && o.sizes ? r.odb.info(e.oid).size : null });
+        }
+      };
+      visit(revisions(r).tree(fromText(spec)), o.path ? o.path.replace(/\/$/, "") + "/" : "");
+      return out;
+    });
+  }
+  async writeBlob(data: string | Uint8Array): Promise<string> {
+    return this.with((r) => r.odb.write("blob", typeof data === "string" ? textBytes(data) : data));
+  }
+  /** Store one directory level; `path` is a plain name here. */
+  async writeTree(items: readonly { path: string; mode?: number; oid: string }[]): Promise<string> {
+    const entries = items.map((i) => ({ name: fromText(i.path), mode: i.mode ?? 0o100644, oid: i.oid })).sort(compareTreeEntries);
+    return this.with((r) => r.odb.write("tree", encodeTree(entries)));
+  }
+
+  // ---- the rest
+
+  async worktrees(): Promise<Worktree[]> {
+    const out: Worktree[] = [];
+    for (const block of (await this.text("worktree", "list", "--porcelain", "-z")).split("\0\0")) {
+      if (block === "") continue;
+      const w: Worktree = { path: "", head: null, branch: null, bare: false, detached: false, locked: null, prunable: null };
+      for (const l of block.split("\0")) {
+        const sp = l.indexOf(" ");
+        const key = sp < 0 ? l : l.slice(0, sp);
+        const v = sp < 0 ? "" : l.slice(sp + 1);
+        if (key === "worktree") w.path = v;
+        else if (key === "HEAD") w.head = isNull(v) ? null : v;
+        else if (key === "branch") w.branch = v.replace(/^refs\/heads\//, "");
+        else if (key === "bare" || key === "detached") w[key] = true;
+        else if (key === "locked" || key === "prunable") w[key] = v;
+      }
+      out.push(w);
+    }
+    return out;
+  }
+  async addWorktree(path: string, o: { branch?: string; create?: boolean; startPoint?: string; detach?: boolean } = {}): Promise<Repo> {
+    const args = ["worktree", "add", "--quiet", ...(o.detach ? ["--detach"] : []), ...(o.create && o.branch ? ["-b", o.branch] : []), path];
+    if (o.startPoint) args.push(o.startPoint);
+    else if (o.branch && !o.create) args.push(o.branch);
+    await this.run(args);
+    return Repo.open(this.git, toText(resolve(fromText(this.directory), fromText(path))));
+  }
+  async removeWorktree(path: string, o: { force?: boolean } = {}): Promise<void> {
+    await this.run(["worktree", "remove", ...(o.force ? ["--force"] : []), path]);
+  }
+  async submodules(): Promise<Submodule[]> {
+    const lines = rows(await this.text("submodule", "status"));
+    const file = `${this.workTree ?? "."}/.gitmodules`;
+    const { stdout } = await this.run(["config", "get", "--all", "--show-names", "--null", "--regexp", "--file", file, "^submodule\\..*\\.path$"], { accept: "any" });
+    const names = new Map(
+      stdout
+        .split("\0")
+        .filter(Boolean)
+        .map((l) => [l.slice(l.indexOf("\n") + 1), l.slice("submodule.".length, l.indexOf("\n") - ".path".length)]),
+    );
+    return Promise.all(
+      lines.map(async (l) => {
+        const m = /^([ +U-])([0-9a-f]+) (.*?)(?: \(.*\))?$/.exec(l)!;
+        const path = m[3]!;
+        const name = names.get(path) ?? path;
+        const states = { " ": "current", "+": "different", "-": "uninitialized", U: "conflicted" } as const;
+        return { name, path, url: await this.getConfig(`submodule.${name}.url`), recorded: (await this.resolve(`:${path}`)) ?? m[2]!, state: states[m[1] as " " | "+" | "-" | "U"] };
+      }),
+    );
+  }
+  async updateSubmodules(o: { init?: boolean; recursive?: boolean; paths?: readonly string[] } = {}): Promise<void> {
+    await this.run(["submodule", "--quiet", "update", ...(o.init ? ["--init"] : []), ...(o.recursive ? ["--recursive"] : []), ...paths(o.paths)]);
+  }
+  /** Files of a revision as a tar or zip archive. */
+  async archive(revision = "HEAD", o: { format?: "tar" | "zip" | "tar.gz"; prefix?: string; paths?: readonly string[] } = {}): Promise<Uint8Array> {
+    return (await this.run(["archive", `--format=${o.format ?? "tar"}`, ...(o.prefix ? [`--prefix=${o.prefix}`] : []), revision, ...(o.paths ?? [])])).stdoutBytes;
+  }
+  /** Tidy up: pack loose objects and drop what nothing needs. */
+  async gc(o: { aggressive?: boolean; prune?: string } = {}): Promise<void> {
+    await this.run(["gc", "--quiet", ...(o.aggressive ? ["--aggressive"] : []), ...(o.prune ? [`--prune=${o.prune}`] : [])]);
+  }
+  /** Check every object; the list is empty for a healthy repository. */
+  async fsck(): Promise<string[]> {
+    const r = await this.run(["fsck", "--full", "--no-dangling", "--no-progress"], { accept: "any" });
+    return rows(r.stdout + r.stderr);
+  }
+}
