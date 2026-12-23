@@ -65,9 +65,11 @@ export function fatal(message: string, code: GitErrorCode = "FATAL"): GitError {
   return new GitError(code, message);
 }
 
+/** A failed system call, one of `codes` when there are any. */
 export function isErrno(e: unknown, ...codes: string[]): boolean {
+  if (e instanceof GitError) return false;
   const c = (e as { code?: unknown } | null)?.code;
-  return typeof c === "string" && codes.includes(c);
+  return typeof c === "string" && (codes.length ? codes.includes(c) : /^E[A-Z0-9]+$/.test(c));
 }
 
 /** File missing, or a parent of it is not a directory. */

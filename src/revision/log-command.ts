@@ -110,7 +110,7 @@ export class LogCommand {
       .bool("q,quiet", "suppress diff output", (v) => (this.quiet = v))
       .bool("source", "show source", (v) => (this.source = v))
       .bool("use-mailmap", "use mail map file", (v) => (this.mailmap = v))
-      .bool("mailmap", "alias of --use-mailmap", (v) => (this.mailmap = v))
+      .bool("mailmap", "alias of --use-mailmap", (v) => (this.mailmap = v), { complete: "never" })
       .flag("clear-decorations", "clear all previously-defined decoration filters", () => {
         this.include.length = this.exclude.length = 0;
         this.allRefs = true;

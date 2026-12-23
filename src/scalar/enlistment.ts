@@ -10,13 +10,17 @@ export interface Enlistment {
   repo: Repository;
   workTree: BStr;
   root: BStr;
+  /** What was asked for: the root or only the work tree in it. */
+  named: BStr;
 }
 
 /** The enlistment in a directory, or in its "src". */
 export function findEnlistment(ctx: Context, dir: BStr | null): Enlistment {
   const base = dir === null ? ctx.cwd : ctx.abs(dir);
   if (!ctx.fs.stat(base)) throw fatal(`'${base}' does not exist`);
-  return enlistmentAt(ctx, isDirectory(ctx.fs, `${base}/src`) ? `${base}/src` : base);
+  const whole = isDirectory(ctx.fs, `${base}/src`);
+  const e = enlistmentAt(ctx, whole ? `${base}/src` : base);
+  return whole ? e : { ...e, named: e.workTree };
 }
 
 export function enlistmentAt(ctx: Context, dir: BStr): Enlistment {
@@ -24,5 +28,6 @@ export function enlistmentAt(ctx: Context, dir: BStr): Enlistment {
   const repo = Repository.discover(ctx.derive({ cwd }));
   const { workTree } = repo;
   if (workTree === null || !isInside(workTree, cwd) || isInside(repo.gitDir, cwd)) throw fatal("Scalar enlistments require a worktree", "INVALID_ARGUMENT");
-  return { repo, workTree, root: basename(workTree) === "src" ? dirname(workTree) : workTree };
+  const root = basename(workTree) === "src" ? dirname(workTree) : workTree;
+  return { repo, workTree, root, named: root };
 }

@@ -21,9 +21,9 @@ export async function gc(c: Invocation): Promise<void> {
     .bool("cruft", "pack unreferenced objects separately", (v) => (cruft = v))
     .int("max-cruft-size", "n", "with --cruft, limit the size of new cruft packs", (v) => (maxCruftSize = v), { noNeg: true, unsigned: true })
     .bool("aggressive", "be more thorough (increased runtime)", (v) => (s.aggressive = v))
-    .bool("auto", "enable auto-gc mode", (v) => (s.auto = v))
+    .bool("auto", "enable auto-gc mode", (v) => (s.auto = v), { complete: "never" })
     .bool("detach", "perform garbage collection in the background", (v) => (detach = v))
-    .bool("force", "force running gc even if there may be another gc running", (v) => (s.force = v))
+    .bool("force", "force running gc even if there may be another gc running", (v) => (s.force = v), { complete: "never" })
     .bool("keep-largest-pack", "repack all other packs except the largest pack", (v) => (s.keepLargest = v))
     .str("expire-to", "dir", "pack prefix to store a pack containing pruned objects", (v) => (expireTo = v))
     .bool("skip-foreground-tasks", "skip maintenance tasks typically done in the foreground", (v) => (s.skipForeground = v), { hidden: true });

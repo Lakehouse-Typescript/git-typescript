@@ -87,17 +87,17 @@ export function removeFile(fs: FileSystem, path: BStr): boolean {
   }
 }
 
-/** rm -rf; a missing path is fine. */
+/** rm -rf; a missing path is fine, and so are files that somebody else removes meanwhile. */
 export function removeTree(fs: FileSystem, path: BStr): void {
   const s = fs.lstat(path);
   if (!s) return;
   if (!isDir(s.mode)) {
-    fs.unlink(path);
+    removeFile(fs, path);
     return;
   }
   for (const e of fs.readdir(path)) {
     if (e.kind === "dir") removeTree(fs, path + "/" + e.name);
-    else fs.unlink(path + "/" + e.name);
+    else removeFile(fs, path + "/" + e.name);
   }
   fs.rmdir(path);
 }

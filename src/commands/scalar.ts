@@ -190,13 +190,12 @@ async function remove(ctx: Context, args: BStr[]): Promise<boolean> {
   tellDaemon(e.repo, "quit");
   e.repo.close();
   try {
-    if (e.root === ctx.cwd) removeTree(ctx.fs, e.workTree);
-    else removeTree(ctx.fs, e.root);
+    removeTree(ctx.fs, e.named === ctx.cwd ? e.workTree : e.named);
   } catch (f) {
     if (!isErrno(f)) throw f;
     return complain(ctx, "failed to delete enlistment directory");
   }
-  return e.root === ctx.cwd ? complain(ctx, "failed to delete enlistment directory") : true;
+  return e.named === ctx.cwd ? complain(ctx, "failed to delete enlistment directory") : true;
 }
 
 function diagnose(ctx: Context, args: BStr[]): boolean {
