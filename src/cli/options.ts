@@ -1,4 +1,5 @@
 import type { Context } from "../context.js";
+import type { ColorWhen } from "../util/color.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 
@@ -149,6 +150,14 @@ export class Options {
       set(off ? 0 : v === null ? null : this.digits(v, how));
     });
   }
+  /** `--color[=<when>]`. */
+  color(help: string, set: (when: ColorWhen) => void): this {
+    return this.opt("color", "when", help, (v, off, how) => {
+      const when = off ? "never" : (v ?? "always");
+      if (when !== "always" && when !== "auto" && when !== "never") throw this.fail(`${how.described} expects "always", "auto", or "never"`);
+      set(when);
+    }, { hint: "<when>" });
+  }
   /** `-<n>`. */
   num(help: string, set: (n: number) => void): this {
     return this.add({ kind: "number", help, noNeg: true, apply: (v) => set(Number(v)) });
@@ -263,7 +272,8 @@ export class Options {
       if (first) l = l.length < OPT_COLUMN ? l.padEnd(OPT_COLUMN) : l + "\n" + " ".repeat(OPT_COLUMN);
       out += l + first! + "\n";
       for (const m of more) out += " ".repeat(OPT_COLUMN) + m + "\n";
-      if (plainNo && !o.noNeg) out += `    --${o.long!.slice(3)}`.padEnd(OPT_COLUMN) + `opposite of --${o.long}\n`;
+      const opposite = plainNo && !o.noNeg ? o.long!.slice(3) : null;
+      if (opposite !== null && !this.opts.some((x) => x.long === opposite)) out += `    --${opposite}`.padEnd(OPT_COLUMN) + `opposite of --${o.long}\n`;
     }
     return out + "\n";
   }
@@ -405,7 +415,7 @@ export class Options {
       const c = a[at]!;
       const o = this.opts.find((x) => x.short === c && !x.noDash && x.kind !== "sub");
       if (!o) {
-        const num = first ? this.opts.find((x) => x.kind === "number") : undefined;
+        const num = this.opts.find((x) => x.kind === "number");
         const digits = num ? /^\d+/.exec(a.slice(at)) : null;
         if (num && digits) {
           num.apply(digits[0], false, { described: `switch \`${digits[0]}'`, dashed: a });
@@ -414,7 +424,6 @@ export class Options {
           continue;
         }
         if (first) this.typo(a.slice(1));
-        if (f.keepUnknown && first) return -1;
         if (f.keepUnknown) return -1;
         if (c.charCodeAt(0) > 127) throw this.usageError(`unknown non-ascii option in string: \`${a}'`);
         throw this.usageError(`unknown switch \`${c}'`);

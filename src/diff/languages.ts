@@ -173,7 +173,7 @@ export const LANGUAGES: Readonly<Record<string, Language>> = {
       /^ {0,2}(\(def.*)$/i,
       /^[ \t]*(\(((define|def(alias|class|method|proto|record|rules|struct|syntax)?)[-*/ \t]|(class|library|module|struct)[*+ \t]).*)$/,
     ],
-    words: bySyntax([/[^()[\]{} \t\n]+/y, /\|[^\\]*\|/y]),
+    words: bySyntax([/[^()[\]{} \t\n]+/y, /\|(?:[^|\\\n]|\\[^\n])*\|/y]),
   },
   swift: {
     heads: [

@@ -418,9 +418,9 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   const fail = (m: string): Error => p.fail(m);
   p.group("Diff output format options");
   p.flag("p,patch", "generate patch", () => d.addFormat("patch"));
-  p.flag("s,no-patch", "suppress diff output", () => {
+  p.bool("s,no-patch", "suppress diff output", (v) => {
     d.formats.clear();
-    d.formats.add("no-output");
+    d.formats.add(v ? "no-output" : "patch");
   });
   p.flag("u", "generate patch", () => d.addFormat("patch"));
   p.opt("U,unified", "n", "generate diffs with <n> lines context", (v, _off, how) => {
@@ -478,12 +478,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.addFormat("patch");
   });
   p.bool("full-index", "show full pre- and post-image object names on the \"index\" lines", (v) => (d.fullIndex = v));
-  p.opt("color", "when", "show colored diff", (v, off, how) => {
-    if (off) d.color = "never";
-    else if (v === null) d.color = "always";
-    else if (["always", "never", "auto"].includes(v)) d.color = v as ColorWhen;
-    else throw fail(`${how.described} expects "always", "auto", or "never"`);
-  });
+  p.color("show colored diff", (when) => (d.color = when));
   p.call("ws-error-highlight", "kind", "highlight whitespace errors in the 'context', 'old' or 'new' lines in the diff", (v) => {
     const h = wsHighlight(v);
     if (typeof h === "number") throw fail(`unknown value after ws-error-highlight=${v.slice(0, h)}`);

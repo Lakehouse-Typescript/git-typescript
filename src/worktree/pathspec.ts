@@ -61,6 +61,8 @@ export class Pathspec {
   private constructor(
     readonly items: PathspecItem[],
     private readonly attributes: (() => Attributes) | null,
+    /** How many directories below what an item names its files may be. */
+    private readonly depth = Infinity,
   ) {}
 
   static readonly ALL = new Pathspec([], null);
@@ -166,6 +168,18 @@ export class Pathspec {
     return new Pathspec(items, attributes);
   }
 
+  /** The same, but without what lies more than so many directories below the names; wildcards are not held back. */
+  limitedTo(depth: number): Pathspec {
+    if (depth < 0) return this;
+    const all: PathspecItem = { ...Pathspec.exact("").items[0]!, literal: false };
+    return new Pathspec(this.items.length ? this.items : [all], this.attributes, depth);
+  }
+  private isTooDeep(it: PathspecItem, path: BStr): boolean {
+    if (this.depth === Infinity || it.exclude) return false;
+    const rest = path.slice(it.match === "" || it.dirOnly ? it.match.length : it.match.length + 1);
+    return rest.split("/").length - 1 > this.depth;
+  }
+
   get empty(): boolean {
     return this.items.length === 0;
   }
@@ -175,9 +189,9 @@ export class Pathspec {
   }
   private textMatches(it: PathspecItem, path: BStr, isDir: boolean): boolean {
     const m = it.match;
-    if (m === "") return true;
+    if (m === "") return !this.isTooDeep(it, path);
     const eq = (a: BStr, b: BStr): boolean => (it.icase ? a.slice(0, it.prefixLen) === b.slice(0, it.prefixLen) && a.toLowerCase() === b.toLowerCase() : a === b);
-    if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/")) return true;
+    if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/") && !this.isTooDeep(it, path)) return true;
     if (it.dirOnly && isDir && eq(path, m.slice(0, -1))) return true;
     // What comes after plain text is a pattern of its own: "a**" matches all that begins with "a".
     const from = Math.max(it.prefixLen, it.lead.length);

@@ -1,5 +1,8 @@
 import type { BStr } from "./bytes.js";
+import { classSet, wordEdge, wordSet } from "./char-classes.js";
+import { CharSet, charAt } from "./charset.js";
 import { GitError } from "./errors.js";
+import { perlSource } from "./perl-regex.js";
 
 /** POSIX regular expressions, translated to JavaScript ones. */
 
@@ -12,22 +15,14 @@ export interface RegexOptions {
   /** `^` and `$` match at line ends, and `.` stops there. On by default. */
   multiline?: boolean;
   global?: boolean;
+  /** A character may be several bytes, see `usesUtf8`. */
+  utf8?: boolean;
 }
 
-const CLASSES: Record<string, string> = {
-  alpha: "a-zA-Z",
-  digit: "0-9",
-  alnum: "a-zA-Z0-9",
-  upper: "A-Z",
-  lower: "a-z",
-  space: " \\t\\n\\r\\f\\v",
-  blank: " \\t",
-  punct: "!-\\/:-@\\[-`{-~",
-  print: " -~",
-  graph: "!-~",
-  cntrl: "\\x00-\\x1f\\x7f",
-  xdigit: "0-9A-Fa-f",
-};
+/** Whether the user's locale has characters of more than one byte. */
+export function usesUtf8(env: Readonly<Record<string, BStr | undefined>>): boolean {
+  return /\.utf-?8(?:@|$)/i.test(env["LC_ALL"] || env["LC_CTYPE"] || env["LANG"] || "");
+}
 
 class PatternError extends GitError {
   constructor(p: BStr, readonly why: string) {
@@ -49,53 +44,69 @@ export function regexProblem(p: BStr, o: RegexOptions = {}): string | null {
 
 const UNCLOSED = "Unmatched [, [^, [:, [., or [=";
 
-/** One bracket expression starting at `i`; returns the translation and the index after it. */
-function bracket(p: BStr, i: number): { out: string; next: number } {
+/** One bracket expression starting at `i`, and the index after it. */
+function bracket(p: BStr, i: number, utf8: boolean, fold: boolean): { set: CharSet; next: number } {
   let j = i + 1;
   const neg = p[j] === "^";
   if (neg) j++;
   if (p[j] === undefined) throw bad(p, "Invalid regular expression");
-  let body = "";
+  const sets: CharSet[] = [];
   /** One member: a character, or null after adding a class. */
-  const member = (inRange: boolean): string | null => {
-    const c = p[j++];
-    if (c === undefined) throw bad(p, UNCLOSED);
+  const member = (inRange: boolean): number | null => {
+    if (j >= p.length) throw bad(p, UNCLOSED);
+    const c = charAt(p, j, utf8);
+    j += c.size;
     const kind = p[j];
-    if (c !== "[" || (kind !== ":" && kind !== "." && kind !== "=")) return c;
+    if (p[j - 1] !== "[" || (kind !== ":" && kind !== "." && kind !== "=")) return c.code;
     const end = p.indexOf(kind + "]", j + 1);
     if (end < 0) throw bad(p, UNCLOSED);
     const name = p.slice(j + 1, end);
     j = end + 2;
     if (kind === ":") {
       if (inRange) throw bad(p, "Invalid range end");
-      const set = CLASSES[name];
+      const set = classSet(fold && (name === "upper" || name === "lower") ? "alpha" : name, utf8);
       if (set === undefined) throw bad(p, "Invalid character class name");
-      body += set;
+      sets.push(set);
       return null;
     }
-    if (name.length !== 1) throw bad(p, "Invalid collation character");
-    return name;
+    const only = charAt(name + " ", 0, utf8);
+    if (name.length !== only.size) throw bad(p, "Invalid collation character");
+    return only.code;
   };
   for (let first = true; first || p[j] !== "]"; first = false) {
     const from = member(false);
     if (from === null) continue;
-    body += inSet(from);
-    if (p[j] !== "-" || p[j + 1] === "]" || p[j + 1] === undefined) continue;
-    j++;
-    const to = member(true)!;
-    if (to < from) throw bad(p, "Invalid range end");
-    body += "-" + inSet(to);
+    let to = from;
+    if (p[j] === "-" && p[j + 1] !== "]" && p[j + 1] !== undefined) {
+      j++;
+      to = member(true)!;
+      if (to < from) throw bad(p, "Invalid range end");
+    }
+    sets.push(new CharSet([[from, to]]));
   }
+  let set = new CharSet([]).plus(...sets);
+  if (fold) set = set.folded(utf8);
   // Bracket expressions that negate never cross a line.
-  return { out: neg ? `[^${body}\\n]` : `[${body}]`, next: j + 1 };
+  if (neg) set = set.plus(NEWLINE).except(utf8 ? undefined : 0xff);
+  return { set, next: j + 1 };
 }
-const inSet = (c: string): string => (/[\\\]^[-]/.test(c) ? "\\" + c : c);
+const NEWLINE = CharSet.of("\n");
 
 const NO_ATOM = "Invalid preceding regular expression";
 
-/** JavaScript source for a POSIX pattern. With `lines`, "^" and "$" match around newlines; the "m" flag would also stop at carriage returns. */
-export function translateRegex(p: BStr, extended: boolean, lines = false): string {
-  const start = lines ? "(?<![^\\n])" : "^";
+interface Translation {
+  extended: boolean;
+  /** "^" and "$" match around newlines; the "m" flag would also stop at carriage returns. */
+  lines: boolean;
+  utf8: boolean;
+  fold: boolean;
+  /** The text goes on from something else, so that nothing is at its beginning. */
+  inside?: boolean;
+}
+
+/** JavaScript source for a POSIX pattern. */
+function translate(p: BStr, { extended, lines, utf8, fold, inside }: Translation): string {
+  const start = inside ? "[]" : lines ? "(?<![^\\n])" : "^";
   const end = lines ? "(?![^\\n])" : "$";
   let out = "";
   /** Groups that are open, by number, and how many there are at all. */
@@ -153,8 +164,8 @@ export function translateRegex(p: BStr, extended: boolean, lines = false): strin
   for (let i = 0; i < p.length; ) {
     const c = p[i]!;
     if (c === "[") {
-      const b = bracket(p, i);
-      add(b.out);
+      const b = bracket(p, i, utf8, fold);
+      add(b.set.source(utf8));
       i = b.next;
       continue;
     }
@@ -171,16 +182,20 @@ export function translateRegex(p: BStr, extended: boolean, lines = false): strin
         const n = Number(d);
         if (n > groups || open.includes(n)) throw bad(p, "Invalid back reference");
         add(`(?:\\${d})`);
-      } else if (d === "<") assertion("\\b(?=\\w)");
-      else if (d === ">") assertion("\\b(?<=\\w)");
-      else if (d === "`") assertion("(?<![\\s\\S])");
+      } else if ("<>bB".includes(d)) assertion(wordEdge(d, utf8));
+      else if (d === "`") assertion(inside ? "[]" : "(?<![\\s\\S])");
       else if (d === "'") assertion("(?![\\s\\S])");
-      else if (d === "b" || d === "B") assertion("\\" + d);
-      else if ("wWsS".includes(d)) add("\\" + d);
-      else add(/[A-Za-z0-9_]/.test(d) ? d : "\\" + d);
+      else if ("wWsS".includes(d)) add(escapedSet(d, utf8).source(utf8));
+      else {
+        const c = charAt(p, i - 1, utf8);
+        i += c.size - 1;
+        add(one(c.code, utf8, fold));
+      }
       continue;
     }
-    i++;
+    const at = charAt(p, i, utf8);
+    const itself = (): void => add(c === "." ? anyChar(utf8) : one(at.code, utf8, fold));
+    i += at.size;
     if (extended) {
       if (c === "(") begin();
       else if (c === ")" && open.length) finish();
@@ -189,7 +204,7 @@ export function translateRegex(p: BStr, extended: boolean, lines = false): strin
       else if (c === "{") i = braces(i, "}");
       else if (c === "^") assertion(start);
       else if (c === "$") assertion(end);
-      else add(plain(c));
+      else itself();
       continue;
     }
     if (c === "*" && atom >= 0) {
@@ -198,17 +213,23 @@ export function translateRegex(p: BStr, extended: boolean, lines = false): strin
     }
     else if (c === "^" && out.length === fresh) assertion(start);
     else if (c === "$" && (i === p.length || p.startsWith("\\)", i) || p.startsWith("\\|", i))) assertion(end);
-    else add(plain(c));
+    else itself();
   }
   if (open.length) throw bad(p, "Unmatched ( or \\(");
   return out;
 }
 
-/** One character that stands for itself, or ".". */
-function plain(c: string): string {
-  if (c === ".") return "[^\\n]";
-  if (c === "\n") return "\\n";
-  return /[(){}|+?\]/^$*]/.test(c) ? "\\" + c : c;
+const one = (code: number, utf8: boolean, fold: boolean): string => {
+  const set = new CharSet([[code, code]]);
+  return (fold ? set.folded(utf8) : set).source(utf8);
+};
+/** NUL is the only other character that "." does not take. */
+const ANY = [false, true].map((utf8) => CharSet.of("\0\n").except(utf8 ? undefined : 0xff).source(utf8));
+const anyChar = (utf8: boolean): string => ANY[+utf8]!;
+
+function escapedSet(letter: string, utf8: boolean): CharSet {
+  const set = letter.toLowerCase() === "w" ? wordSet(utf8) : classSet("space", utf8)!;
+  return letter === "W" || letter === "S" ? set.plus(NEWLINE).except(utf8 ? undefined : 0xff) : set;
 }
 
 function interval(p: BStr, s: string): string {
@@ -225,13 +246,27 @@ export function escapeRegex(s: string): string {
   return s.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 }
 
-/** Works on byte strings: one character is one byte unless the pattern is handled as text. */
+/** JavaScript source for a pattern that is looked for in byte strings. `inside`: "^" has nothing to match. */
+export function regexSource(p: BStr, o: RegexOptions, inside = false): string {
+  const utf8 = o.utf8 ?? false;
+  const fold = o.ignoreCase ?? false;
+  if (o.perl) return perlSource(p, { utf8, fold, inside, bad: (why) => bad(p, why) });
+  if (!o.fixed) return translate(p, { extended: !!o.extended, lines: o.multiline !== false, utf8, fold, inside });
+  if (!fold) return escapeRegex(p);
+  let out = "";
+  for (let i = 0; i < p.length; ) {
+    const c = charAt(p, i, utf8);
+    out += one(c.code, utf8, true);
+    i += c.size;
+  }
+  return out;
+}
+
+/** Works on byte strings. */
 export function posixRegExp(p: BStr, o: RegexOptions = {}): RegExp {
-  const lines = o.multiline !== false;
-  const src = o.fixed ? escapeRegex(p) : o.perl ? p : translateRegex(p, !!o.extended, lines);
-  const flags = (o.ignoreCase ? "i" : "") + (lines && o.perl ? "m" : "") + (o.global ? "g" : "");
+  const src = regexSource(p, o);
   try {
-    return new RegExp(src, flags);
+    return new RegExp(src, o.global ? "g" : "");
   } catch (e) {
     throw bad(p, (e as Error).message);
   }

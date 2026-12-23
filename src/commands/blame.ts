@@ -144,11 +144,11 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
     .call("diff-algorithm", "algorithm", "choose a diff algorithm", (v) => {
       if (!diff.chooseAlgorithm(v)) throw p.fail('option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"');
     }, { noNeg: true })
-    .bool("minimal", "spend extra cycles to find a better match", (v) => diff.chooseAlgorithm(v ? "minimal" : "myers"), { hidden: true })
     .str("ignore-rev", "rev", "ignore <rev> when blaming", (v) => (ignore = v === null ? [] : [...ignore, v]))
     .str("ignore-revs-file", "file", "ignore revisions from <file>", (v) => o.ignoreFiles.push(v ?? ""))
     .bool("color-lines", "color redundant metadata from previous line differently", (v) => (o.repeated = v ? repeated : null))
     .bool("color-by-age", "color lines by age", (v) => (o.ages = v ? recent : null))
+    .bool("minimal", "spend extra cycles to find a better match", (v) => diff.chooseAlgorithm(v ? "minimal" : "myers"), { hidden: true })
     .call("S", "file", "use revisions from <file> instead of calling git-rev-list", (v) => (grafts = v))
     .str("contents", "file", "use <file>'s contents as the final image", (v) => (contents = v))
     .opt("C", "score", "find line copies within and across files", (v) => {

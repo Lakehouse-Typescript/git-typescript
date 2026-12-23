@@ -70,11 +70,7 @@ export function sortOption(p: Options, r: ListRequest): void {
 }
 
 export function colorOption(p: Options, r: ListRequest, help = "respect format colors"): void {
-  p.opt("color", "when", help, (v, off) => {
-    const when = off ? "never" : (v ?? "always");
-    if (when !== "always" && when !== "auto" && when !== "never") throw p.fail('option `color\' expects "always", "auto", or "never"');
-    r.color = when;
-  }, { hint: "<when>" });
+  p.color(help, (when) => (r.color = when));
 }
 
 /** Settle on color; `keys` are configuration variables in order of preference. */
