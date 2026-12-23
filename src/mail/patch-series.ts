@@ -54,7 +54,7 @@ export class PatchSeries {
     if (o.signOff) {
       const me = repo.ident("committer");
       const trailers = new TrailerConfig(repo.config, repo.ctx);
-      this.email.sign = (message) => signOff(message, me, trailers);
+      this.email.sign = (message) => signOff(message, me, trailers, { once: true });
     }
   }
 

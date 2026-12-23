@@ -13,7 +13,6 @@ export function formatPatch(c: Invocation): number {
   diff.loadUiConfig(config);
   diff.color = "never";
   diff.extDiff = diff.textconv = diff.mnemonicPrefix = false;
-  diff.relative = null;
   diff.srcPrefixSet = diff.dstPrefixSet = false;
   [diff.srcPrefix, diff.dstPrefix] = config.bool("format.noprefix", false) ? ["", ""] : ["a/", "b/"];
   const o = new SeriesOptions(repo);
@@ -30,6 +29,7 @@ export function formatPatch(c: Invocation): number {
   }
   query.parse(rest);
   if (query.items.length === 1 && query.settings.maxCount < 0 && !query.log.root) query.rangeFromOnly();
+  if (o.stdout) c.page(true);
   const series = new PatchSeries(c, query, o);
   series.prepareDirectory();
   return series.run();

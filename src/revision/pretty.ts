@@ -900,7 +900,7 @@ export class PrettyPrinter {
     const encode = e.encodeHeaders ?? true;
     const charset = this.encoding;
     const message = e.sign ? e.sign(v.message) : v.message;
-    const { subject, rest } = emailSubject(message, e.preserveSubject ?? false);
+    const { subject, rest } = /^[ \t\n\r]*$/.test(v.message) ? { subject: "", rest: messageLines(message, false) } : emailSubject(message, e.preserveSubject ?? false);
     let out = "";
     let inBody = "";
     if (v.author) {
