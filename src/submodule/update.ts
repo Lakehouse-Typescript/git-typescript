@@ -72,7 +72,7 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
   const jobs = o.jobs ?? repo.config.int("submodule.fetchjobs") ?? list.fetchJobs ?? 1;
   ctx.trace.log("GIT_TRACE", `run_processes_parallel: preparing to run up to ${jobs || ctx.platform.cpus()} tasks`);
   const targets: Target[] = [];
-  const again: { shown: BStr; args: BStr[] }[] = [];
+  const again: { path: BStr; args: BStr[] }[] = [];
   for (const link of links) {
     const shown = names.show(link.path);
     if (link.unmerged) {
@@ -94,12 +94,12 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
     if (!fresh) continue;
     const clone = cloneArguments(repo, sub, link.path, o);
     if (await runClone(repo, clone)) continue;
-    ctx.err(`Failed to clone '${shown}'. Retry scheduled\n`);
-    again.push({ shown, args: clone });
+    ctx.err(`Failed to clone '${link.path}'. Retry scheduled\n`);
+    again.push({ path: link.path, args: clone });
   }
-  for (const { shown, args } of again) {
+  for (const { path, args } of again) {
     if (await runClone(repo, args)) continue;
-    ctx.err(`Failed to clone '${shown}' a second time, aborting\n`);
+    ctx.err(`Failed to clone '${path}' a second time, aborting\n`);
     ctx.trace.log("GIT_TRACE", "run_processes_parallel: done");
     return null;
   }
@@ -189,7 +189,7 @@ class OneUpdate {
       if (ref === null) throw fatal(`Submodule (${this.path}) branch configured to inherit branch from superproject, but the superproject is not on any branch`);
       branch = ref.replace(/^refs\/heads\//, "");
     }
-    if (!o.noFetch && (await this.fetch()) !== 0) throw fatal(`Unable to fetch in submodule path '${this.path}'`);
+    if (!o.noFetch && (await this.fetch(false)) !== 0) throw fatal(`Unable to fetch in submodule path '${this.path}'`);
     forgetOpened(repo);
     const ref = `refs/remotes/${remote}/${branch}`;
     const tip = this.open().refs.resolve(ref)?.oid ?? null;
@@ -197,10 +197,10 @@ class OneUpdate {
     return tip;
   }
 
-  private async fetch(oid: Oid | null = null): Promise<number> {
+  private async fetch(quiet: boolean, oid: Oid | null = null): Promise<number> {
     const { o } = this;
     const args: BStr[] = ["fetch"];
-    if (o.quiet) args.push("--quiet");
+    if (quiet) args.push("--quiet");
     if (o.depth) args.push(`--depth=${o.depth}`);
     if (oid !== null) args.push(submoduleRemote(this.repo, this.path, this.open()), oid);
     return (await this.git(args, { stdout: "inherit" })).status;
@@ -215,9 +215,10 @@ class OneUpdate {
   private async obtainCommit(oid: Oid): Promise<void> {
     if (await this.reachable(oid)) return;
     const { ctx } = this.repo;
-    if ((await this.fetch()) !== 0) ctx.err(`Unable to fetch in submodule path '${this.shown}'; trying to directly fetch ${oid}:\n`);
+    const { quiet } = this.o;
+    if ((await this.fetch(quiet)) !== 0) ctx.err(`Unable to fetch in submodule path '${this.shown}'; trying to directly fetch ${oid}:\n`);
     if (await this.reachable(oid)) return;
-    if ((await this.fetch(oid)) !== 0) throw fatal(`Fetched in submodule path '${this.shown}', but it did not contain ${oid}. Direct fetching of that commit failed.`);
+    if ((await this.fetch(quiet, oid)) !== 0) throw fatal(`Fetched in submodule path '${this.shown}', but it did not contain ${oid}. Direct fetching of that commit failed.`);
   }
 
   private async move(oid: Oid): Promise<number> {

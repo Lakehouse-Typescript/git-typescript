@@ -56,16 +56,16 @@ export function isGitDir(ctx: Context, dir: BStr): boolean {
 }
 
 /** Target of a ".git" file. `null` when it is not one. */
-export function readGitFile(ctx: Context, path: BStr): BStr | null {
+export function readGitFile(ctx: Context, path: BStr, shown = path): BStr | null {
   const st = ctx.fs.stat(path);
   if (!st || (st.mode & 0o170000) !== 0o100000) return null;
-  if (st.size > 1 << 20) throw fatal(`too large to be a .git file: '${path}'`, "INVALID_ARGUMENT");
+  if (st.size > 1 << 20) throw fatal(`too large to be a .git file: '${shown}'`, "INVALID_ARGUMENT");
   const t = readText(ctx.fs, path) ?? "";
-  if (!t.startsWith("gitdir: ")) throw fatal(`invalid gitfile format: ${path}`, "INVALID_ARGUMENT");
+  if (!t.startsWith("gitdir: ")) throw fatal(`invalid gitfile format: ${shown}`, "INVALID_ARGUMENT");
   const target = t.slice(8).replace(/[\r\n]+$/, "");
-  if (target === "") throw fatal(`no path in gitfile: ${path}`, "INVALID_ARGUMENT");
+  if (target === "") throw fatal(`no path in gitfile: ${shown}`, "INVALID_ARGUMENT");
   const abs = normalizeAbs(isAbs(target) ? target : `${dirname(path)}/${target}`);
-  if (!isGitDir(ctx, abs)) throw fatal(`gitfile does not point to a valid repository: ${path}`, "INVALID_ARGUMENT");
+  if (!isGitDir(ctx, abs)) throw fatal(`gitfile does not point to a valid repository: ${shown}`, "INVALID_ARGUMENT");
   return real(ctx, abs);
 }
 
@@ -278,7 +278,7 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
     const st = ctx.fs.stat(dir);
     let shown = envDir;
     if (st && (st.mode & 0o170000) === 0o100000) {
-      const t = readGitFile(ctx, dir);
+      const t = readGitFile(ctx, dir, envDir);
       if (t !== null) {
         dir = t;
         shown = t;

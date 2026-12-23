@@ -76,6 +76,7 @@ export async function cloneSubmodule(repo: Repository, name: BStr, path: BStr, u
     if (r.status !== 0) throw fatal(`clone of '${url}' into submodule path '${place}' failed`);
   } else removeFile(fs, `${gitDir}/index`);
   connect(repo, place, gitDir);
+  if (!isGitDir(ctx, gitDir)) throw fatal(`gitfile does not point to a valid repository: ${place}/.git`);
   // Submodules of the submodule find their alternates the same way.
   const own = new ConfigFile(ctx, `${gitDir}/config`, repo.show(`${gitDir}/config`));
   for (const key of ["alternateLocation", "alternateErrorStrategy"]) {

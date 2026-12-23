@@ -2,6 +2,7 @@ import { modeType } from "../objects/tree.js";
 import type { Index } from "../index/index.js";
 import type { Repository } from "../repository.js";
 import { isDir, S_IFLNK, S_IFMT, type DirEntry, type EntryKind, type Stat } from "../platform/types.js";
+import { isGitDir, readGitFile } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { isErrno, isMissing, strerror } from "../util/errors.js";
 import { Ignore } from "./ignore.js";
@@ -104,8 +105,11 @@ class Walker {
     if (dot === this.repo.gitDir || dot === this.repo.commonDir) return false;
     const st = fs.lstat(dot);
     if (!st) return false;
-    if (!isDir(st.mode)) return (st.mode & S_IFMT) === 0o100000;
-    return fs.lstat(dot + "/HEAD") !== null && fs.lstat(dot + "/objects") !== null;
+    try {
+      return isDir(st.mode) ? isGitDir(this.repo.ctx, dot) : readGitFile(this.repo.ctx, dot) !== null;
+    } catch {
+      return false;
+    }
   }
 
   /** Go straight to the directory that all pathspecs share, then look around there. */

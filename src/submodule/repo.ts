@@ -46,6 +46,13 @@ export function populatedGitDir(repo: Repository, path: BStr): BStr | null {
     throw e;
   }
 }
+/** Fail when the ".git" file of a submodule leads nowhere. */
+export function checkGitFile(repo: Repository, path: BStr): void {
+  const { ctx } = repo;
+  const dot = `${repo.requireWorkTree()}/${path}/.git`;
+  const st = ctx.fs.stat(dot);
+  if (st && !isDir(st.mode)) readGitFile(ctx, dot, `${path}/.git`);
+}
 export function isPopulated(repo: Repository, path: BStr): boolean {
   return populatedGitDir(repo, path) !== null;
 }
@@ -76,17 +83,13 @@ function openAt(repo: Repository, path: BStr, gitDir: BStr): Repository {
   let r = memo.get(key);
   if (!r) {
     const at = repo.workTree === null ? null : `${repo.workTree}/${path}`;
-    const inside = at !== null && isDirectory(repo, at);
+    const inside = at !== null && repo.ctx.fs.stat(`${at}/.git`) !== null;
     const ctx = repo.ctx.derive({ cwd: inside ? at : gitDir, env: submoduleEnv(repo.ctx.env, inside ? ".git" : gitDir) });
     r = Repository.discover(ctx);
     memo.set(key, r);
   }
   return r;
 }
-const isDirectory = (repo: Repository, p: BStr): boolean => {
-  const st = repo.ctx.fs.stat(p);
-  return st !== null && isDir(st.mode);
-};
 /** Forget opened submodules after their configuration or layout changed. */
 export function forgetOpened(repo: Repository): void {
   open.delete(repo);

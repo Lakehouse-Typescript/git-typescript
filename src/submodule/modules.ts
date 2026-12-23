@@ -216,11 +216,8 @@ export function isActiveSubmodule(repo: Repository, path: BStr, name: BStr | nul
   const own = c.bool(`submodule.${name}.active`);
   if (own !== null) return own;
   const all = c.all("submodule.active");
-  if (all.length) {
-    for (const e of all) if (e.value === null) {
-      repo.ctx.error("missing value for 'submodule.active'");
-      return false;
-    }
+  if (all.some((e) => e.value === null)) repo.ctx.error("missing value for 'submodule.active'");
+  else if (all.length) {
     return Pathspec.parse(repo, all.map((e) => e.value!), { preferFull: true }).matches(path, true);
   }
   return c.has(`submodule.${name}.url`);

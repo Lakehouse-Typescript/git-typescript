@@ -5,7 +5,7 @@ import { fatal } from "../util/errors.js";
 import type { Oid } from "../objects/hash.js";
 import type { Gitlink, Names } from "./links.js";
 import { isActiveSubmodule, submodules } from "./modules.js";
-import { isPopulated, openSubmodule, submoduleEnv } from "./repo.js";
+import { checkGitFile, isPopulated, openSubmodule, submoduleEnv } from "./repo.js";
 import { askInside, gitInside } from "./run.js";
 
 /** A readable name for a submodule's commit: a tag near it, or whatever ref leads to it. */
@@ -39,7 +39,9 @@ export async function submoduleStatus(repo: Repository, link: Gitlink, names: Na
     ctx.out(`${mark}${oid} ${shown}${name === null ? "" : ` (${name})`}\n`);
   };
   if (link.unmerged) return print("U", repo.algo.nullOid, false);
-  if (!isActiveSubmodule(repo, path, s.name) || !isPopulated(repo, path)) return print("-", link.oid, false);
+  const active = isActiveSubmodule(repo, path, s.name);
+  if (active) checkGitFile(repo, path);
+  if (!active || !isPopulated(repo, path)) return print("-", link.oid, false);
   const head = openSubmodule(repo, path)?.head() ?? null;
   if (head === null || head === link.oid) await print(" ", link.oid, true);
   else await print("+", o.cached ? link.oid : head, true);

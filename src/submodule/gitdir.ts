@@ -1,3 +1,4 @@
+import { parseBool } from "../config/config.js";
 import { ConfigFile } from "../config/edit.js";
 import type { Repository } from "../repository.js";
 import { isGitDir } from "../setup.js";
@@ -8,7 +9,10 @@ import { join } from "../util/paths.js";
 
 /** Where the superproject keeps the git directories of its submodules. */
 
-const managed = (repo: Repository): boolean => repo.layout.extensions.has("submodulepathconfig");
+const managed = (repo: Repository): boolean => {
+  const { extensions } = repo.layout;
+  return extensions.has("submodulepathconfig") && parseBool(extensions.get("submodulepathconfig")!) === true;
+};
 
 /** Absolute git directory a submodule has, or will have, inside the superproject. */
 export function submoduleGitDir(repo: Repository, name: BStr): BStr {

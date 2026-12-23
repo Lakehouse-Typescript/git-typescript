@@ -2,7 +2,7 @@ import type { Repository } from "../repository.js";
 import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { mkdirs, readDirOrEmpty } from "../util/fsutil.js";
+import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { connect } from "./connect.js";
 import { checkGitDir, submoduleGitDir } from "./gitdir.js";
@@ -27,6 +27,8 @@ export async function absorbGitDir(repo: Repository, path: BStr, superPrefix: BS
     const s = submodules(repo).byPath(path);
     if (!s) throw fatal(`could not lookup name for submodule '${path}'`);
     const target = submoduleGitDir(repo, s.name);
+    if (found === null && inside) throw fatal(`could not open '${path}/.git' for writing: Is a directory`);
+    if (!inside && !readText(fs, dot)?.startsWith("gitdir: ")) throw fatal(`invalid gitfile format: ${path}`);
     if (found !== null) {
       if (readDirOrEmpty(fs, `${dot}/worktrees`).length) throw fatal(`relocate_gitdir for submodule '${path}' with more than one worktree not supported`);
       checkGitDir(repo, s.name);
@@ -39,7 +41,6 @@ export async function absorbGitDir(repo: Repository, path: BStr, superPrefix: BS
         throw fatal(`could not migrate git directory from '${from}' to '${target}': ${(cause as Error).message}`);
       }
     }
-    if (found === null) mkdirs(fs, target);
     connect(repo, place, target);
     forgetOpened(repo);
   }

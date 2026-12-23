@@ -12,7 +12,7 @@ import { checkGitDir, migrateGitDirs, shownGitDir } from "../submodule/gitdir.js
 import { initSubmodule, submoduleRemote, syncSubmodule } from "../submodule/init.js";
 import { gitlinks, Names } from "../submodule/links.js";
 import { checkPush } from "../submodule/push.js";
-import { openSubmodule } from "../submodule/repo.js";
+import { openSubmoduleStore } from "../submodule/repo.js";
 import { gitInside } from "../submodule/run.js";
 import { submoduleSummary } from "../submodule/summary.js";
 import { toInit, updateSubmodules, type UpdateOptions } from "../submodule/update.js";
@@ -313,13 +313,11 @@ function getDefaultRemote(c: Invocation, args: BStr[]): void {
   const [given, ...more] = p.parse(args);
   if (given === undefined || more.length) throw p.usageError();
   const path = repo.toRepoPath(given);
-  const sub = openSubmodule(repo, path);
+  const sub = openSubmoduleStore(repo, path);
   if (!sub) throw fatal(`could not get a repository handle for submodule '${path}'`);
   c.ctx.out(`${submoduleRemote(repo, path, sub)}\n`);
 }
 
-function migrate(c: Invocation, args: BStr[]): void {
-  const p = new Options(c.ctx, ["git submodule--helper migrate-gitdir-configs"]);
-  if (p.parse(args).length) throw p.usageError();
+function migrate(c: Invocation): void {
   migrateGitDirs(c.repo);
 }

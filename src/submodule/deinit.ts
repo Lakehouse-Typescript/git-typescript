@@ -6,6 +6,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
 import { absorbGitDir } from "./absorb.js";
+import { refuseSymlinks } from "./clone.js";
 import { ownConfig } from "./edit.js";
 import { submoduleGitDir } from "./gitdir.js";
 import type { Gitlink, Names } from "./links.js";
@@ -21,6 +22,7 @@ export async function deinitSubmodule(repo: Repository, link: Gitlink, names: Na
   if (!s) return;
   const shown = names.show(path);
   const place = `${repo.requireWorkTree()}/${path}`;
+  refuseSymlinks(repo, path);
   const st = fs.lstat(place);
   if (st && isDir(st.mode)) {
     const dot = fs.lstat(`${place}/.git`);

@@ -7,7 +7,7 @@ import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { exists, isDirectory } from "../util/fsutil.js";
 import { isAbs, isInside, normalizeAbs, resolve } from "../util/paths.js";
-import { cloneSubmodule, type CloneOptions } from "./clone.js";
+import { cloneSubmodule, refuseSymlinks, type CloneOptions } from "./clone.js";
 import { editGitmodules, gitmodulesFile, setOwn } from "./edit.js";
 import { recordGitDir, submoduleGitDir } from "./gitdir.js";
 import { superprojectUrl } from "./init.js";
@@ -43,12 +43,13 @@ export async function addSubmodule(repo: Repository, url: BStr, place: BStr | nu
   let from = url;
   if (isRelativeUrl(url)) {
     if (repo.prefix !== "") throw fatal("Relative path can only be used from the toplevel of the working tree");
-    from = superprojectUrl(repo, url);
+    from = superprojectUrl(repo, url, { quiet: true });
   } else if (!url.includes(":") && !isAbs(url)) throw fatal(`repo URL: '${url}' must be absolute or begin with ./|../`);
   path = isAbs(path) ? normalizeAbs(path) : tidy(path);
 
   // An absolute path stays as it is in messages and in .gitmodules.
   const inside = refuseTracked(repo, path, o.force);
+  refuseSymlinks(repo, inside);
   const present = isDirectory(fs, `${top}/${inside}`);
   const existing = present ? openSubmodule(repo, inside) : null;
   if (existing?.head() === null) throw fatal(`'${path}' does not have a commit checked out`);

@@ -43,7 +43,7 @@ export function submoduleSummary(repo: Repository, o: SummaryOptions): BStr {
   for (const p of pairs) {
     if (!isGitlink(p.one.mode) && !isGitlink(p.two.mode)) continue;
     const { path } = p.two;
-    if (o.honorIgnore && submodules(repo).byPath(path)?.ignore === "all") continue;
+    if (o.honorIgnore && p.one.mode !== 0 && submodules(repo).byPath(path)?.ignore === "all") continue;
     const gone = p.two.mode === 0 || (p.one.mode !== 0 && isGitlink(p.one.mode) !== isGitlink(p.two.mode));
     const sub = openSubmodule(repo, path);
     if (!gone && !sub) continue;
@@ -75,7 +75,7 @@ function describe(repo: Repository, p: DiffPair, sub: Repository | null, o: Summ
     ? `${short(a, from)}(${from ? "submodule" : "blob"})->${short(b, to)}(${to ? "submodule" : "blob"})`
     : `${short(a, from || p.one.mode === 0)}...${short(b, to || p.two.mode === 0)}`;
   const head = `* ${shown} ${range}`;
-  if (!sub || p.two.mode === 0) return `${head}:\n\n`;
+  if (!sub || p.status === "D") return `${head}:\n\n`;
   const missing = [from ? a : null, to ? b : null].filter((oid): oid is Oid => oid !== null && sub.odb.tryInfo(oid)?.type !== "commit");
   if (missing.length) return `${head}:\n  Warn: ${shown} doesn't contain commit${missing.length > 1 ? "s" : ""} ${missing.join(" and ")}\n\n`;
   const { lines, total } = from && to ? between(sub, a, b, o.limit) : single(sub, to ? b : a, to ? ">" : "<");
