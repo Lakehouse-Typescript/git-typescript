@@ -3,7 +3,7 @@ import type { Index, IndexEntry } from "../index/index.js";
 import { MODE_EXEC, MODE_FILE, modeType } from "../objects/tree.js";
 import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
-import { submoduleIgnoreRule } from "../submodule/dirty.js";
+import { submodules } from "../submodule/modules.js";
 import { checkDotGit } from "../submodule/repo.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
@@ -93,7 +93,7 @@ export class Stager {
         }
         if (link) checkDotGit(this.repo, e.path);
         if (link && e.stage === 0 && !e.intentToAdd && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
-        if (link && !this.o.force && submoduleIgnoreRule(this.repo, e.path) === "all") continue;
+        if (link && !this.o.force && submodules(this.repo).byPath(e.path)?.ignore === "all") continue;
       } else if (e.stage === 0 && !e.intentToAdd && wt.isFresh(ix, e, st)) continue;
       this.guard(e.path, () => this.record(e.path), "updating files failed");
     }

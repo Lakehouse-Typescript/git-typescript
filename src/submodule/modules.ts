@@ -24,6 +24,8 @@ export interface Submodule {
   branch: BStr | null;
   update: UpdateStrategy | null;
   ignore: SubmoduleIgnore | null;
+  /** What the configuration says instead, when it makes no sense. */
+  badIgnore: BStr | null;
   fetchRecurse: RecurseMode | null;
   shallow: boolean | null;
 }
@@ -68,7 +70,7 @@ export class SubmoduleList {
 
   private at(name: BStr): Submodule {
     let s = this.names.get(name);
-    if (!s) this.names.set(name, (s = { name, path: null, url: null, branch: null, update: null, ignore: null, fetchRecurse: null, shallow: null }));
+    if (!s) this.names.set(name, (s = { name, path: null, url: null, branch: null, update: null, ignore: null, badIgnore: null, fetchRecurse: null, shallow: null }));
     return s;
   }
 
@@ -80,7 +82,7 @@ export class SubmoduleList {
     for (const e of c.entries) this.entry(e, shown, blob);
   }
 
-  private entry(e: ConfigEntry, shown: BStr, blob: boolean): void {
+  private entry(e: ConfigEntry, shown: BStr, blob: boolean, own = false): void {
     if (e.key === "submodule.fetchjobs") this.fetchJobs = Number(e.value) || 0;
     if (!e.key.startsWith("submodule.")) return;
     const last = e.key.lastIndexOf(".");
@@ -129,8 +131,10 @@ export class SubmoduleList {
       }
       case "ignore": {
         const v = need();
-        if (v === "none" || v === "untracked" || v === "dirty" || v === "all") s.ignore = v;
-        else ctx.warning(`Invalid parameter '${v}' for config option 'submodule.${name}.ignore'`);
+        const known = v === "none" || v === "untracked" || v === "dirty" || v === "all";
+        if (known) s.ignore = v;
+        if (own) s.badIgnore = known ? null : v;
+        else if (!known) ctx.warning(`Invalid parameter '${v}' for config option 'submodule.${name}.ignore'`);
         return;
       }
       case "fetchrecursesubmodules": {
@@ -150,7 +154,7 @@ export class SubmoduleList {
     for (const e of config.entries) {
       if (!e.key.startsWith("submodule.")) continue;
       const m = /^submodule\.([^]*)\.(ignore|fetchrecursesubmodules)$/.exec(e.key);
-      if (m && this.names.has(m[1]!)) this.entry(e, e.file, false);
+      if (m && this.names.has(m[1]!)) this.entry(e, e.file, false, true);
     }
   }
 }

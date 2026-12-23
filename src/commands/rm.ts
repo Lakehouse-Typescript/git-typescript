@@ -127,6 +127,9 @@ function lookup(repo: Repository, abs: BStr): Stat | null {
   }
 }
 
+/** Whether something is in the directory of a submodule that is not checked out. */
+const holdsOthers = (repo: Repository, path: BStr, st: Stat): boolean => isDir(st.mode) && !isPopulated(repo, path) && repo.ctx.fs.readdir(repo.workTree + "/" + path).length > 0;
+
 /** Refuse to lose content that is not in HEAD. */
 function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexEntry[], cached: boolean): boolean {
   const { ctx, config } = repo;
@@ -143,7 +146,7 @@ function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexE
     const st = lookup(repo, wt.abs(e.path));
     if (!st || (isDir(st.mode) && !link)) continue;
     if (link) checkDotGit(repo, e.path);
-    const changed = wt.isModified(ix, e, st) || (link && submoduleDirt(repo, e.path, "always") !== 0);
+    const changed = wt.isModified(ix, e, st) || (link && (submoduleDirt(repo, e.path, "always") !== 0 || holdsOthers(repo, e.path, st)));
     const old = head === null ? null : repo.treeEntry(head, e.path);
     const differs = !old || old.mode === MODE_TREE || old.oid !== e.oid || old.mode !== e.mode;
     if (changed && differs) {

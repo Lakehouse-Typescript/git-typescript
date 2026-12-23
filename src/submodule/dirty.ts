@@ -10,7 +10,9 @@ import { checkDotGit, openSubmodule } from "./repo.js";
 
 /** submodule.<name>.ignore for a path, from the configuration or .gitmodules. */
 export function submoduleIgnoreRule(repo: Repository, path: BStr): SubmoduleIgnore | null {
-  return submodules(repo).byPath(path)?.ignore ?? null;
+  const s = submodules(repo).byPath(path);
+  if (s?.badIgnore != null) throw fatal(`bad --ignore-submodules argument: ${s.badIgnore}`);
+  return s?.ignore ?? null;
 }
 
 /** Condition of the checked-out files of a submodule, as DIRTY_ flags without DIRTY_COMMITS. "always" looks for untracked files even where they are hidden. */

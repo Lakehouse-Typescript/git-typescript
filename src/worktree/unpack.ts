@@ -434,7 +434,7 @@ class Unpacker {
     const { o, wt } = this;
     if (!restore || !o.update || !wt || cur.skipWorktree) return;
     if (isLink(cur.mode)) {
-      if (wt.recurse ? this.settledLink(cur) : o.reset && !wt.isRealDir(cur.path)) this.writes.add(cur);
+      if (wt.recurse ? this.settledLink(cur) : o.reset && !isDir(wt.lstat(cur.path)?.mode ?? 0)) this.writes.add(cur);
       return;
     }
     if (!o.reset || wt.isKnown(this.ix, cur)) return;
