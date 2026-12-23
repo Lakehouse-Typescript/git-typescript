@@ -10,7 +10,7 @@ export async function uploadPack(c: Invocation): Promise<void> {
   let stateless = false;
   let advertiseOnly = false;
   let strict = false;
-  const o = new Options(ctx, ["git-upload-pack [--[no-]strict] [--timeout=<n>] [--stateless-rpc]\n                       [--advertise-refs] <directory>"])
+  const o = new Options(ctx, ["git-upload-pack [--[no-]strict] [--timeout=<n>] [--stateless-rpc]\n                [--advertise-refs] <directory>"])
     .bool("stateless-rpc", "quit after a single request/response exchange", (v) => (stateless = v))
     .bool("http-backend-info-refs", "serve up the info/refs for git-http-backend", (v) => (advertiseOnly = v), { hidden: true })
     .bool("advertise-refs", "alias of --http-backend-info-refs", (v) => (advertiseOnly = v), { aliasOf: "http-backend-info-refs", hint: "..." })
