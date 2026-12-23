@@ -10,6 +10,8 @@ import { prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { S_IFDIR } from "../platform/types.js";
+import type { Repository } from "../repository.js";
+import { FileFollower } from "../revision/follow.js";
 import { mergeBases } from "../revision/graph.js";
 import { Decorations, decorationFilter } from "../revision/decorations.js";
 import { LogPrinter } from "../revision/log-print.js";
@@ -72,6 +74,10 @@ export function combiner(d: DiffOptions, cx: ShowContext, dense: boolean) {
   return (two: DiffSide, sides: DiffSide[]): void => {
     if (d.relative === null || two.path.startsWith(d.relative)) showCombinedFile(two, sides, d, { ...cx, dense });
   };
+}
+
+export function betweenTrees(repo: Repository, a: Oid, b: Oid, d: DiffOptions, cx: ShowContext): DiffPair[] {
+  return d.follow ? new FileFollower(repo, d, cx).compare(a, b) : diffTrees(repo, a, b, d);
 }
 
 export function finish(d: DiffOptions): number {
@@ -173,20 +179,21 @@ export function diffTree(c: Invocation): number {
   const cx = prepareDiff(repo, d, q.pathArgs);
   const { out } = cx;
   const end = d.nul ? "\0" : "\n";
+  const follow = d.follow ? new FileFollower(repo, d, cx) : null;
   const shown = { merges, root: log.root, always: log.always, allPaths: log.combinedAllPaths };
   const printer =
     pretty && !log.noCommitId
       ? new LogPrinter(repo, {
           out, options: log, format: pretty, date: log.date ?? undefined, color: d.useColor(out), mailmap: false,
           decorations: new Decorations(repo, decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
-          children: false, notes: log.usesNotes(false) ? log.notes.open(repo) : null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, ...shown }, nul: d.nul,
+          children: false, notes: log.usesNotes(false) ? log.notes.open(repo) : null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, follow, ...shown }, nul: d.nul, linePrefix: d.linePrefix,
         })
       : null;
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {
     if (printer) printer.show({ ...repo.node(oid), parents, shown: parents, unread: false, mark: "", boundary: false, left: false, twin: false });
-    else showCommitDiff(repo, oid, parents, d, cx, { ...shown, header: () => void (log.noCommitId || out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end)) });
+    else showCommitDiff(repo, oid, parents, d, cx, { ...shown, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}), header: () => void (log.noCommitId || out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end)) });
   };
-  const compare = (x: Oid, y: Oid): void => runDiff(diffTrees(repo, treeOf(c, x), treeOf(c, y), d), d, cx);
+  const compare = (x: Oid, y: Oid): void => runDiff(betweenTrees(repo, treeOf(c, x), treeOf(c, y), d, cx), d, cx);
 
   const revs = q.items;
   if (mergeBase) {

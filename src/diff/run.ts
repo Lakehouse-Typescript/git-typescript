@@ -3,6 +3,7 @@ import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { strerror, fatal } from "../util/errors.js";
 import { FdOutput, type Output } from "../util/io.js";
+import { followable } from "../revision/follow.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { diffcore } from "./diffcore.js";
@@ -34,6 +35,7 @@ export function diffOutput(ctx: Context, opts: DiffOptions): Output {
 export function prepareDiff(repo: Repository, opts: DiffOptions, paths: readonly BStr[]): ShowContext {
   const wt = repo.workTree === null ? null : new WorkTree(repo);
   if (paths.length) opts.pathspec = Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : null);
+  if (opts.follow) followable(repo, paths, true);
   opts.finish();
   return { wt, out: diffOutput(repo.ctx, opts) };
 }

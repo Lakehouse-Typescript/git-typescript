@@ -2,7 +2,7 @@ import { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
 import type { Config } from "../config/config.js";
 import { showCombined } from "../diff/combined.js";
-import { diffFiles, diffTreeIndex, diffTrees, side } from "../diff/compare.js";
+import { diffFiles, diffTreeIndex, side } from "../diff/compare.js";
 import { FileComparison } from "../diff/no-index.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
@@ -20,7 +20,7 @@ import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { writeIfPossible } from "../worktree/status-settings.js";
-import { baseWithHead, combiner } from "./diff-plumbing.js";
+import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
 import { COMMON_DIFF_HELP } from "./diff-usage.js";
 
 const DIFF_USAGE = `usage: git diff [<options>] [<commit>] [--] [<path>...]
@@ -187,7 +187,7 @@ class RepositoryDiff {
       const base = trees.filter((t) => t.implied);
       if (base.length > 1) this.c.ctx.warning(`${this.rangeText()}: multiple merge bases, using ${base[0]!.oid}`);
       if (!base.length) throw fatal(`${this.rangeText()}: no merge base`);
-      this.pairs(this.betweenTrees(base[0]!.oid, trees.find((t) => t.side === "right")!.oid), cx);
+      this.compareTrees(base[0]!.oid, trees.find((t) => t.side === "right")!.oid, cx);
     } else if (trees.length === 0) this.files(cx);
     else if (trees.length === 1) this.index(trees[0]!, cx);
     else if (trees.length === 2) {
@@ -195,7 +195,7 @@ class RepositoryDiff {
       let [a, b] = trees as [RevisionItem, RevisionItem];
       if (b.exclude) [a, b] = [b, a];
       const from = opts.has("--merge-base") ? baseWithHead(this.c, a, b) : a.oid;
-      this.pairs(this.betweenTrees(from, b.oid), cx);
+      this.compareTrees(from, b.oid, cx);
     } else {
       this.special([]);
       this.combined(cx);
@@ -230,8 +230,9 @@ class RepositoryDiff {
     if (t === null) throw fatal(`unable to read tree (${oid})`);
     return t;
   }
-  private betweenTrees(a: Oid, b: Oid): DiffPair[] {
-    return diffTrees(this.repo, this.treeOf(a), this.treeOf(b), this.d);
+
+  private compareTrees(a: Oid, b: Oid, cx: ShowContext): void {
+    this.pairs(betweenTrees(this.repo, this.treeOf(a), this.treeOf(b), this.d, cx), cx);
   }
 
   private files(cx: ShowContext): void {

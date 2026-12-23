@@ -175,13 +175,6 @@ export class DiffOptions {
     return this.pickaxe.needle !== null || this.pickaxe.touches !== null || this.pickaxe.objects.length > 0;
   }
 
-  private checkFollow(): void {
-    const [item, ...more] = this.pathspec?.items ?? [];
-    if (!item || more.length) throw fatal("--follow requires exactly one pathspec");
-    const magic = [item.glob && "glob", item.icase && "icase", item.attrs.length > 0 && "attr"].filter(Boolean);
-    if (magic.length) throw fatal(`pathspec magic not supported by --follow: ${magic.map((m) => `'${m}'`).join(", ")}`);
-  }
-
   /** Whether some changes in contents do not count. */
   get forgives(): boolean {
     return this.wsAll || this.wsChange || this.wsAtEol || this.wsCrAtEol || this.ignoreBlankLines || this.ignoreRegex.length > 0;
@@ -304,7 +297,7 @@ export class DiffOptions {
       this.quick = true;
     }
     if (this.formats.has("no-output") || this.exitCode) this.recursive = true;
-    if (this.follow) this.checkFollow();
+    if (this.maxDepth !== null && this.pathspec?.items.some((it) => !it.literal && it.lead !== it.match)) throw fatal("max-depth cannot be used with wildcard pathspecs");
   }
 }
 
@@ -684,6 +677,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.call("max-depth", "depth", "maximum tree depth to recurse", (v) => {
     if (!/^[+-]?\d+$/.test(v)) throw fail(`invalid value for '--max-depth': '${v}'`);
     d.maxDepth = Number(v) < 0 ? null : Number(v);
+    d.recursive = true;
   }, { noNeg: true });
   p.call("output", "file", "output to a specific file", (v) => (d.outputFile = v), { noNeg: true });
 }

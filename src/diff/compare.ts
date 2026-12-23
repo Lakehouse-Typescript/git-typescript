@@ -4,7 +4,7 @@ import { isDir, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { GitError, fatal } from "../util/errors.js";
 import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import type { DiffOptions, SubmoduleIgnore } from "./options.js";
@@ -64,20 +64,28 @@ export function submoduleRule(repo: Repository, opts: DiffOptions, path: BStr): 
 export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: DiffOptions, base: BStr = "", into = new PairList(repo, opts)): DiffPair[] {
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   const wanted = (path: BStr, isDir: boolean): boolean => !spec || spec.matches(path, isDir);
-  const deep = (path: BStr): boolean => !spec || spec.mayContain(path) || spec.matches(path, true);
-  const limit = opts.maxDepth;
+  /** With -t and wildcards every directory is looked at, and shown. */
+  const wild = opts.showTrees && spec !== null && spec.items.some((i) => !i.exclude && !i.plain);
+  const deep = (path: BStr): boolean => !spec || wild || spec.mayContain(path) || spec.matches(path, true);
   const read = (oid: Oid | null): TreeEntry[] => (oid === null ? [] : repo.tree(oid));
-  const depthOk = (path: BStr): boolean => {
+  const limit = opts.maxDepth;
+  const levels = (path: BStr): number => (path === "" ? 0 : path.split("/").length);
+  /** --max-depth counts from the paths given, or from the entries of the top. */
+  const enters = (path: BStr): boolean => {
     if (limit === null) return true;
-    const levels = (s: BStr): number => (s === "" ? 0 : s.split("/").length);
-    if (!spec) return levels(path) <= limit + 1 - 0 && levels(path) - 1 < limit + 0 + 1 && levels(path) <= limit;
-    let best = -1;
-    for (const it of spec.items) {
-      const m = it.match.replace(/\/$/, "");
-      if (m === "" || path === m || path.startsWith(m + "/")) best = Math.max(best, limit - (levels(path) - levels(m)));
-      else if (m.startsWith(path + "/")) best = Math.max(best, limit + 1);
-    }
-    return best > 0;
+    if (!spec) return levels(path) <= limit;
+    return spec.items.some(({ match }) => {
+      if (match.startsWith(path + "/")) return true;
+      const top = match.replace(/\/$/, "");
+      return (top === "" || path === top || path.startsWith(top + "/")) && levels(path) - levels(top) < limit;
+    });
+  };
+  /** A directory that leads to a path that was given; also one that is excluded itself. */
+  const leads = (path: BStr): boolean => {
+    if (!spec) return false;
+    if (spec.excludes(path, true)) return !path.includes("/") || !spec.excludes(path.slice(0, path.lastIndexOf("/")), true);
+    const dir = path + "/";
+    return spec.items.some((i) => !i.exclude && (i.lead.startsWith(dir) || (i.icase && i.lead.toLowerCase().startsWith(dir.toLowerCase()))));
   };
   const show = (x: TreeEntry | null, y: TreeEntry | null, dir: BStr): void => {
     const e = (x ?? y)!;
@@ -85,10 +93,10 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
     const isTree = (z: TreeEntry | null): boolean => z !== null && (z.mode & S_IFMT) === MODE_TREE;
     const mk = (z: TreeEntry | null): DiffSide => side(path, z ? canonMode(z.mode) : 0, z ? z.oid : repo.algo.nullOid);
     if (isTree(x) || isTree(y)) {
-      if (opts.recursive && deep(path) && depthOk(path)) {
-        if (opts.showTrees && wanted(path, true)) into.push(mk(x), mk(y));
+      if (opts.recursive && deep(path) && enters(path)) {
+        if (opts.showTrees && (wild || wanted(path, true) || leads(path))) into.push(mk(x), mk(y));
         walk(isTree(x) ? x!.oid : null, isTree(y) ? y!.oid : null, path + "/");
-      } else if (wanted(path, true) || (spec && spec.mayContain(path) && !opts.recursive && spec.items.some((i) => i.match.startsWith(path + "/")))) into.push(mk(x), mk(y));
+      } else if (wanted(path, true) || (!(opts.recursive && limit === null) && leads(path))) into.push(mk(x), mk(y));
       return;
     }
     if (wanted(path, (e.mode & S_IFMT) === S_IFGITLINK)) into.push(mk(x), mk(y));
@@ -177,6 +185,7 @@ interface RefreshOption {
 
 /** Index against the work tree (`git diff-files`, `git diff`). */
 export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: IndexFilesOptions = {}): DiffPair[] {
+  if (opts.maxDepth !== null) throw fatal("max-depth is not supported for worktree diffs");
   const out = new PairList(repo, opts);
   const { entries } = ix;
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
@@ -232,6 +241,7 @@ export interface TreeIndexOptions extends RefreshOption {
 
 /** A tree against the index, or against the work tree with the index as a guide (`git diff-index`). */
 export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt: WorkTree | null, opts: DiffOptions, o: TreeIndexOptions = {}): DiffPair[] {
+  if (opts.maxDepth !== null) throw fatal("max-depth is not supported for index diffs");
   const out = new PairList(repo, opts);
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   const want = (path: BStr, mode: number): boolean => !spec || spec.matches(path, (mode & S_IFMT) === S_IFGITLINK);
@@ -247,7 +257,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     for (const e of repo.tree(oid)) {
       const path = base + e.name;
       if ((e.mode & S_IFMT) === MODE_TREE) {
-        if (!spec || spec.mayContain(path) || spec.matches(path, true)) visit(e.oid, path + "/", node?.children.get(e.name) ?? null);
+        if (!spec || wild || spec.mayContain(path) || spec.matches(path, true)) visit(e.oid, path + "/", node?.children.get(e.name) ?? null);
       } else if (want(path, e.mode)) old.push({ path, mode: canonMode(e.mode), oid: e.oid });
     }
   };
