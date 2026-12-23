@@ -127,6 +127,8 @@ export class RefStore {
     if (raw === null) throw new GitError("REF_NOT_FOUND", `refname ${from} not found`);
     if (raw.symref !== undefined) throw new GitError("REF_INVALID", `refname ${from} is a symbolic ref, ${verb} it is not supported`);
     const { oid } = raw;
+    const pinned = this.backend.pinned?.(from) ?? null;
+    if (pinned !== null) throw new GitError("REF_INVALID", pinned);
     if (from !== to) {
       const why = new NameRoom(this.backend, [], false, opts.copy ? undefined : from).blocker(to);
       if (why !== null) throw new GitError("REF_CONFLICT", why);
@@ -138,7 +140,14 @@ export class RefStore {
       return;
     }
     const log = this.hasReflog(from) ? this.reflog(from) : null;
-    if (!opts.copy) this.delete(from, oid, { message, noDeref: true });
+    if (!opts.copy) {
+      try {
+        this.delete(from, oid, { message, noDeref: true });
+      } catch (e) {
+        if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
+        throw new GitError(e.code, `${e.message}\nerror: unable to delete old ${from}`, { cause: e });
+      }
+    }
     if (from !== to && this.readRaw(to) !== null) this.delete(to, undefined, { noDeref: true });
     try {
       if (log !== null) this.backend.editReflog(to, () => ({ entries: [...log, entry(oid)] }));

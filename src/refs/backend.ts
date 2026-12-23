@@ -59,6 +59,13 @@ export interface RefChange {
 /** Runs the reference-transaction hook with lines of "<old> <new> <ref>"; false means that it refuses. */
 export type RefHook = (state: "preparing" | "prepared" | "committed" | "aborted", lines: () => BStr) => boolean;
 
+/** Ask the hook, and give up when it refuses. */
+export function askHook(hook: RefHook | undefined, state: "preparing" | "prepared", lines: () => BStr, undo: () => void = () => void hook?.("aborted", lines)): void {
+  if (hook?.(state, lines) !== false) return;
+  undo();
+  throw new GitError("HOOK_REJECTED", `in '${state}' phase, update aborted by the reference-transaction hook`);
+}
+
 export interface SessionOptions {
   /** Nobody else sees the repository yet and there are no refs: write many quickly. */
   initial?: boolean;
@@ -100,6 +107,8 @@ export interface RefBackend {
   listRoot(): RefRecord[];
   begin(o: SessionOptions): RefSession;
   hasReflog(name: BStr): boolean;
+  /** Why a ref cannot be renamed or copied, or null. */
+  pinned?(name: BStr): string | null;
   readReflog(name: BStr): ReflogEntry[];
   /** Change a log while nobody else can touch the ref. */
   editReflog(name: BStr, edit: ReflogEdit): void;

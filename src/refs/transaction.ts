@@ -2,7 +2,7 @@ import type { Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import { RefRejected, type RawRef, type RefChange, type RefSession, type RejectReason } from "./backend.js";
+import { askHook, RefRejected, type RawRef, type RefChange, type RefSession, type RejectReason } from "./backend.js";
 import { isPseudoRef, isSafeRefName, isValidRefName } from "./names.js";
 import { NameRoom } from "./room.js";
 import type { RefStore, RefStoreOptions } from "./store.js";
@@ -266,12 +266,8 @@ export class RefTransaction {
     if (this.state !== "open") throw fatal("transaction is not open");
     if (this.twice !== null) throw new GitError("REF_CONFLICT", `multiple updates for ref '${this.twice}' not allowed`);
     const lines = (): BStr => this.hookLines();
-    const ask = (state: "preparing" | "prepared"): void => {
-      if (this.o.hook?.(state, lines) ?? true) return;
-      this.abort();
-      throw new GitError("HOOK_REJECTED", `in '${state}' phase, update aborted by the reference-transaction hook`);
-    };
-    ask("preparing");
+    const undo = (): void => this.abort();
+    askHook(this.o.hook, "preparing", lines, undo);
     try {
       if (this.updates.length) this.lockAll(opts.initial ?? false);
     } catch (e) {
@@ -279,7 +275,7 @@ export class RefTransaction {
       this.session?.abort();
       throw e;
     }
-    ask("prepared");
+    askHook(this.o.hook, "prepared", lines, undo);
     this.state = "prepared";
   }
 

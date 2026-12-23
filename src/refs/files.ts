@@ -3,11 +3,12 @@ import type { HashAlgo, Oid } from "../objects/hash.js";
 import { bin, cmp, trimEndBytes, type BStr } from "../util/bytes.js";
 import { formatTz, parseTz } from "../util/date.js";
 import { GitError, isErrno, isMissing } from "../util/errors.js";
-import { appendText, exists, followLinks, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
+import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { askHook, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { PackedRefs, type PackedEdit, type PackedRef } from "./packed.js";
 import { isPseudoRef, isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
 export interface FilesBackendOptions {
@@ -31,19 +32,22 @@ export interface FilesBackendOptions {
   symlinks?: () => boolean;
 }
 
-interface PackedRefs {
-  /** Sorted by name. */
-  list: { name: BStr; oid: Oid; peeled: Oid | null | undefined }[];
-  map: Map<BStr, number>;
-  stamp: string;
-}
-
 interface Held {
   lock: LockFile;
   /** Directories came into being for the lock, so they may be left empty. */
   madeDirs: boolean;
   value: RawRef | null;
 }
+
+const SYMLINK_ADVICE = `hint: The use of symbolic links for symbolic refs is deprecated
+hint: and will be removed in Git 3.0. The configuration that
+hint: tells Git to use them is thus going away. You can unset
+hint: it with:
+hint:
+hint:\tgit config unset core.preferSymlinkRefs
+hint:
+hint: Git will then use the textual symref format instead.
+`;
 
 const conflict = (msg: string): GitError => new GitError("REF_CONFLICT", msg);
 const unresolved = (name: BStr): RefRejected => new RefRejected("reference does not exist", `unable to resolve reference '${name}'`);
@@ -77,8 +81,11 @@ export function formatReflogLine(e: ReflogEntry, tab = false): BStr {
 
 export class FilesBackend implements RefBackend {
   readonly format = "files";
-  private packed: PackedRefs | null = null;
-  constructor(private readonly o: FilesBackendOptions) {}
+  private readonly packed: PackedRefs;
+  private warned = false;
+  constructor(private readonly o: FilesBackendOptions) {
+    this.packed = new PackedRefs(o);
+  }
 
   private get fs(): Context["fs"] {
     return this.o.ctx.fs;
@@ -100,9 +107,6 @@ export class FilesBackend implements RefBackend {
     const b = this.base(name);
     return `${b.dir}/logs/${b.name}`;
   }
-  private get packedPath(): BStr {
-    return this.o.commonDir + "/packed-refs";
-  }
 
   init(): void {
     mkdirs(this.fs, this.o.commonDir);
@@ -111,45 +115,6 @@ export class FilesBackend implements RefBackend {
   }
 
   // ---- reading
-
-  private loadPacked(): PackedRefs {
-    const st = this.fs.stat(this.packedPath);
-    const stamp = st ? `${st.ino}:${st.size}:${st.mtimeSec}.${st.mtimeNsec}:${st.ctimeSec}.${st.ctimeNsec}` : "none";
-    if (this.packed && this.packed.stamp === stamp) return this.packed;
-    const list: PackedRefs["list"] = [];
-    const text = st ? readText(this.fs, this.packedPath) : null;
-    if (text) {
-      const hexsz = this.o.algo.hexsz;
-      let fully = false;
-      let sorted = true;
-      let at = 0;
-      const bad = (l: BStr): GitError => new GitError("REF_INVALID", `unexpected line in ${this.o.show(this.packedPath)}: ${l}`);
-      while (at < text.length) {
-        let nl = text.indexOf("\n", at);
-        if (nl < 0) throw new GitError("REF_INVALID", `unterminated line in ${this.o.show(this.packedPath)}: ${text.slice(at)}`);
-        const c = text.charCodeAt(at);
-        if (c === 35) {
-          const l = text.slice(at, nl);
-          if (l.startsWith("# pack-refs with:")) fully = / fully-peeled /.test(l + " ");
-        } else if (c === 94) {
-          const last = list[list.length - 1];
-          if (!last || nl - at !== hexsz + 1) throw bad(text.slice(at, nl));
-          last.peeled = text.slice(at + 1, nl);
-        } else {
-          if (text.charCodeAt(at + hexsz) !== 32) throw bad(text.slice(at, nl));
-          const name = text.slice(at + hexsz + 1, nl);
-          if (list.length && list[list.length - 1]!.name >= name) sorted = false;
-          list.push({ name, oid: text.slice(at, at + hexsz), peeled: fully ? null : undefined });
-        }
-        at = nl + 1;
-        nl = -1;
-      }
-      if (!sorted) list.sort((a, b) => cmp(a.name, b.name));
-    }
-    const map = new Map<BStr, number>();
-    list.forEach((e, i) => map.set(e.name, i));
-    return (this.packed = { list, map, stamp });
-  }
 
   private parse(name: BStr, text: BStr): RawRef {
     if (text.startsWith("ref:")) return { symref: text.slice(4).replace(/^[ \t\n\r]+/, "").replace(/[ \t\n\r]+$/, "") };
@@ -193,7 +158,7 @@ export class FilesBackend implements RefBackend {
     if (loose) return loose;
     const at = locateRef(name);
     if (at.kind !== "shared") return null;
-    const p = this.loadPacked();
+    const p = this.packed.load();
     const i = p.map.get(at.name);
     return i === undefined ? null : { oid: p.list[i]!.oid };
   }
@@ -238,7 +203,7 @@ export class FilesBackend implements RefBackend {
         else if (prefix.startsWith(d)) this.walk(this.o.gitDir, start, prefix, loose);
       }
     }
-    const { list } = this.loadPacked();
+    const { list } = this.packed.load();
     const out: RefRecord[] = [];
     if (list.length) {
       let lo = 0;
@@ -275,17 +240,17 @@ export class FilesBackend implements RefBackend {
 
   begin(o: SessionOptions): RefSession {
     const locks = new Map<BStr, Held>();
-    let packedLock: LockFile | null = null;
-    let packedNext: PackedRefs["list"] | null = null;
+    let packing: PackedEdit | null = null;
     let changes: readonly RefChange[] = [];
     let dropped: (() => BStr) | null = null;
+    let announced = false;
     const release = (): void => {
       for (const [name, h] of locks) {
         h.lock.rollback();
         if (h.madeDirs) this.prune(name);
       }
       locks.clear();
-      packedLock?.rollback();
+      packing?.rollback();
     };
     return {
       lock: (name, needed) => {
@@ -296,28 +261,32 @@ export class FilesBackend implements RefBackend {
       prepare: (list) => {
         changes = list;
         const shared = list.filter((c) => c.value === null && locateRef(c.name).kind === "shared");
-        const drop = shared.filter((c) => this.isPacked(c.name));
+        const drop = shared.filter((c) => this.packed.has(c.name));
         // Removing packed refs counts as a transaction of its own for the hook.
         const zero = this.o.algo.nullOid;
         const lines = (): BStr => shared.map((c) => `${zero} ${zero} ${c.name}\n`).join("");
         if (drop.length) {
           dropped = lines;
-          this.o.hook?.("preparing", lines);
+          askHook(this.o.hook, "preparing", lines);
         } else if (shared.length) this.o.hook?.("aborted", lines);
         const direct = o.initial ? list.filter((c) => c.value?.oid && c.name.startsWith("refs/")) : [];
+        // Holding the lock keeps others from packing a ref just as it goes away.
+        if (shared.length || direct.length) packing = this.packed.edit();
         if (!drop.length && !direct.length) return;
-        packedLock = this.lockPacked();
         const gone = new Set(drop.map((c) => locateRef(c.name).name));
         const add = new Map(direct.map((c) => [c.name, c.value!.oid!]));
-        packedNext = this.loadPacked().list.filter((e) => !gone.has(e.name) && !add.has(e.name));
-        for (const [name, oid] of add) packedNext.push({ name, oid, peeled: this.o.peel(oid) });
-        packedNext.sort((a, b) => cmp(a.name, b.name));
-        if (dropped) this.o.hook?.("prepared", dropped);
+        const next = this.packed.load().list.filter((e) => !gone.has(e.name) && !add.has(e.name));
+        for (const [name, oid] of add) next.push({ name, oid, peeled: this.o.peel(oid) });
+        packing!.write(next);
+        if (dropped) {
+          askHook(this.o.hook, "prepared", dropped);
+          announced = true;
+        }
       },
       commit: () => {
         try {
           for (const c of changes) if (c.log) this.addLog(c);
-          if (packedLock && packedNext) this.writePacked(packedLock, packedNext);
+          packing?.commit();
           if (dropped) this.o.hook?.("committed", dropped);
           for (const c of changes) {
             const h = locks.get(c.name)!;
@@ -333,16 +302,13 @@ export class FilesBackend implements RefBackend {
           }
         } finally {
           release();
-          this.packed = null;
         }
       },
-      abort: release,
+      abort: () => {
+        release();
+        if (announced) this.o.hook?.("aborted", dropped!);
+      },
     };
-  }
-
-  private isPacked(name: BStr): boolean {
-    const at = locateRef(name);
-    return at.kind === "shared" && this.loadPacked().map.has(at.name);
   }
 
   private writeLoose(name: BStr, value: RawRef, lock: LockFile): void {
@@ -351,6 +317,7 @@ export class FilesBackend implements RefBackend {
       removeFile(this.fs, path);
       try {
         this.fs.symlink(value.symref, path);
+        this.warnSymlinks();
         return;
       } catch {
         // fall back to a plain file
@@ -366,6 +333,13 @@ export class FilesBackend implements RefBackend {
       lock.commit();
     }
     this.o.adjust?.(path, false);
+  }
+
+  private warnSymlinks(): void {
+    if (this.warned) return;
+    this.warned = true;
+    this.o.ctx.warning("'core.preferSymlinkRefs=true' is nominated for removal.");
+    this.o.ctx.err(SYMLINK_ADVICE);
   }
 
   private removeLoose(path: BStr): void {
@@ -421,26 +395,6 @@ export class FilesBackend implements RefBackend {
     throw new RefRejected("refname conflict", blocker(name) ?? `there is a non-empty directory '${this.o.show(path)}' blocking reference '${name}'`);
   }
 
-  private lockPacked(): LockFile {
-    const l = LockFile.take(this.o.ctx, this.packedPath, { timeoutMs: this.o.packedLockTimeout() });
-    this.packed = null;
-    return l;
-  }
-
-  private writePacked(lock: LockFile, list: PackedRefs["list"]): void {
-    const out: BStr[] = ["# pack-refs with: peeled fully-peeled sorted \n"];
-    for (const e of list) {
-      out.push(`${e.oid} ${e.name}\n`);
-      const peeled = e.peeled === undefined ? this.o.peel(e.oid) : e.peeled;
-      if (peeled) out.push(`^${peeled}\n`);
-    }
-    lock.write(out.join(""));
-    if (this.o.fsync) lock.sync();
-    lock.commit(followLinks(this.fs, this.packedPath) ?? this.packedPath);
-    this.o.adjust?.(this.packedPath, false);
-    this.packed = null;
-  }
-
   private prune(name: BStr): void {
     const b = this.base(name);
     if (!b.name.startsWith("refs/")) return;
@@ -457,34 +411,39 @@ export class FilesBackend implements RefBackend {
     for (const r of loose.values()) {
       if (r.broken || r.symref !== undefined || !r.oid || !isValidRefName(r.name) || locateRef(r.name).kind !== "shared") continue;
       if (match(o.exclude, r.name)) continue;
-      if (o.all || this.isPacked(r.name) || (o.include?.length ? match(o.include, r.name) : r.name.startsWith("refs/tags/"))) out.push({ name: r.name, oid: r.oid });
+      if (o.all || this.packed.has(r.name) || (o.include?.length ? match(o.include, r.name) : r.name.startsWith("refs/tags/"))) out.push({ name: r.name, oid: r.oid });
     }
     return out;
   }
 
   /** The bigger the packed file, the more loose refs it takes to rewrite it. */
   needsPacking(o: PackRefsOptions): boolean {
-    const size = this.fs.stat(this.packedPath)?.size ?? 0;
+    const size = this.fs.stat(this.packed.path)?.size ?? 0;
     const limit = Math.max(16, 5 * Math.floor(Math.log2(Math.max(1, size / 100))));
     return this.packable(o).length >= limit;
   }
 
   pack(o: PackRefsOptions): void {
-    const lock = this.lockPacked();
+    const packing = this.packed.edit();
     const { hook } = this.o;
     const zero = this.o.algo.nullOid;
     let moved: { name: BStr; oid: Oid }[];
     try {
       moved = this.packable(o).sort((a, b) => cmp(a.name, b.name)).filter((r) => this.o.exists(r));
-      const merged = new Map(this.loadPacked().list.map((e) => [e.name, e]));
+      const merged = new Map(this.packed.load().list.map((e) => [e.name, e]));
       for (const r of moved) merged.set(r.name, { ...r, peeled: this.o.peel(r.oid) });
       const lines = (): BStr => moved.map((r) => `${zero} ${r.oid} ${r.name}\n`).join("");
-      hook?.("preparing", lines);
-      hook?.("prepared", lines);
-      this.writePacked(lock, [...merged.values()].sort((a, b) => cmp(a.name, b.name)));
+      askHook(hook, "preparing", lines);
+      askHook(hook, "prepared", lines);
+      try {
+        packing.write([...merged.values()]);
+      } catch (e) {
+        throw e instanceof GitError ? new GitError(e.code, `unable to write new packed-refs: ${e.message}`, { cause: e }) : e;
+      }
+      packing.commit();
       hook?.("committed", lines);
     } finally {
-      lock.rollback();
+      packing.rollback();
     }
     if (o.prune !== false) for (const r of moved.reverse()) this.pruneLoose(r.name, r.oid);
   }
@@ -499,11 +458,14 @@ export class FilesBackend implements RefBackend {
       return;
     }
     const lines = (): BStr => `${oid} ${this.o.algo.nullOid} ${name}\n`;
-    this.o.hook?.("preparing", lines);
-    this.o.hook?.("prepared", lines);
-    const now = readText(this.fs, path);
-    if (now !== null && trimEndBytes(now) === oid) removeFile(this.fs, path);
-    l.rollback();
+    try {
+      askHook(this.o.hook, "preparing", lines);
+      askHook(this.o.hook, "prepared", lines);
+      const now = readText(this.fs, path);
+      if (now !== null && trimEndBytes(now) === oid) removeFile(this.fs, path);
+    } finally {
+      l.rollback();
+    }
     this.o.hook?.("committed", lines);
     this.prune(name);
   }
@@ -515,8 +477,14 @@ export class FilesBackend implements RefBackend {
     return s !== null && (s.mode & 0o170000) === 0o100000;
   }
 
+  pinned(name: BStr): string | null {
+    const mode = this.fs.lstat(this.logPath(name))?.mode ?? 0;
+    return (mode & 0o170000) === 0o120000 ? `reflog for ${name} is a symlink` : null;
+  }
+
   readReflog(name: BStr): ReflogEntry[] {
-    const data = readOrNull(this.fs, this.logPath(name));
+    const path = this.logPath(name);
+    const data = readOrNull(this.fs, path);
     if (!data) return [];
     const out: ReflogEntry[] = [];
     for (const l of bin(data).split("\n")) {
@@ -589,7 +557,7 @@ export class FilesBackend implements RefBackend {
   }
 
   fill(refs: readonly RefRecord[], logs: Iterable<readonly [BStr, ReflogEntry[]]>): void {
-    const packed: PackedRefs["list"] = [];
+    const packed: PackedRef[] = [];
     const session = this.begin({ blocker: () => null });
     try {
       const loose: RefChange[] = [];
@@ -606,14 +574,22 @@ export class FilesBackend implements RefBackend {
     } finally {
       session.abort();
     }
-    if (packed.length) this.writePacked(this.lockPacked(), packed.sort((x, y) => cmp(x.name, y.name)));
+    if (packed.length) {
+      const packing = this.packed.edit();
+      try {
+        packing.write(packed);
+        packing.commit();
+      } finally {
+        packing.rollback();
+      }
+    }
     for (const [name, entries] of logs) this.writeLog(name, entries);
   }
 
   destroy(): void {
     const { commonDir } = this.o;
     for (const r of this.listRoot()) if (!isPseudoRef(r.name)) removeFile(this.fs, this.path(r.name));
-    removeFile(this.fs, this.packedPath);
+    removeFile(this.fs, this.packed.path);
     for (const d of ["refs", "logs"]) removeTree(this.fs, `${commonDir}/${d}`);
   }
 
