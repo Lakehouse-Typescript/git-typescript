@@ -14,6 +14,8 @@ export interface RevisionItem {
   side?: "left" | "right";
   /** Added by the notation, like the merge bases of `a...b`, not named by the person. */
   implied?: boolean;
+  /** The commit itself in `a^!` and `a^-n`. */
+  self?: boolean;
   mode?: number;
   path?: BStr;
   tree?: Oid;
@@ -84,19 +86,19 @@ function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; 
       { oid: b, name: r.right, exclude: false },
     ];
   }
-  const commits: Oid[] = [];
-  for (const oid of [a, b]) {
+  const [left, right] = [a, b].map((oid) => {
     const c = repo.peelTo(oid, "commit");
-    if (c !== null) {
-      commits.push(c);
-      continue;
-    }
-    repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(oid)}, not a commit`);
+    if (c !== null) return c;
+    const end = repo.peelTo(oid, "tree") ?? repo.peelTo(oid, "blob") ?? oid;
+    repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(end)}, not a commit`);
+    return null;
+  });
+  if (!left || !right) {
     if (o.ignoreMissing) return [];
     throw bad();
   }
-  const items: RevisionItem[] = mergeBases(repo, commits[0]!, commits[1]!).map((m) => ({ oid: m, name: m, exclude: true, implied: true }));
-  items.push({ oid: commits[0]!, name: r.left, exclude: false, side: "left" }, { oid: commits[1]!, name: r.right, exclude: false, side: "right" });
+  const items: RevisionItem[] = mergeBases(repo, left, right).map((m) => ({ oid: m, name: m, exclude: true, implied: true }));
+  items.push({ oid: a, name: r.left, exclude: false, side: "left" }, { oid: b, name: r.right, exclude: false, side: "right" });
   return items;
 }
 
@@ -110,7 +112,7 @@ function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | un
   const c = repo.peelTo(f.oid, "commit");
   if (c === null) return null;
   const { parents } = repo.node(c);
-  const self: RevisionItem = { oid: f.oid, name: base, exclude };
+  const self: RevisionItem = { oid: f.oid, name: base, exclude, self: true };
   const list = (ps: readonly Oid[], hide: boolean): RevisionItem[] => ps.map((p) => ({ oid: p, name: base, exclude: hide, implied: true }));
   if (op === "@") return list(parents, exclude);
   if (op === "!") return [...list(parents, !exclude), self];

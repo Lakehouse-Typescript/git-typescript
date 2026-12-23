@@ -502,6 +502,10 @@ export class HistoryWalk {
     }
     e.parents = out;
   }
+  /** After the walk: the commit listed in place of one that the paths leave out. Null when nothing is left of its history. */
+  standIn(oid: Oid): Oid | null {
+    return this.rewritten(oid, false);
+  }
   /** `ahead`: the walk may not have come here yet. */
   private rewritten(oid: Oid, ahead: boolean): Oid | null {
     for (;;) {
@@ -617,7 +621,7 @@ export class HistoryWalk {
       for (const e of last) yield this.show(e, border);
     }
     if (!s.boundary) return;
-    const edge = border.filter((e) => !e.has(SHOWN)).reverse();
+    const edge = border.filter((e) => !e.has(SHOWN | DROPPED)).reverse();
     // Commits the walk never came to are listed without parents.
     for (const e of edge) if (e.unread) e.parents = [];
     const sorted = this.sorted(edge);
