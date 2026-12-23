@@ -26,7 +26,7 @@ import { readText } from "../util/fsutil.js";
 import { Progress } from "../util/progress.js";
 import { WorkTree } from "../worktree/worktree.js";
 
-const USAGE = ["git blame [<options>] [<rev-opts>] [<rev>] [--] <file>", "", "<rev-opts> are documented in git-rev-list(1)"];
+const usage = (name: string): string[] => [`git ${name} [<options>] [<rev-opts>] [<rev>] [--] <file>`, "", "<rev-opts> are documented in git-rev-list(1)"];
 const MOVED_LEAST = 20;
 const COPIED_LEAST = 40;
 const REPEATED = "\x1b[36m";
@@ -124,7 +124,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   let abbrev: number | null = null;
   const ranges: BStr[] = [];
   let ignore: BStr[] = [];
-  const p = new Options(ctx, USAGE)
+  const p = new Options(ctx, usage(name))
     .bool("incremental", "show blame entries as we find them, incrementally", (v) => (format = v ? "incremental" : "table"))
     .bool("b", "do not show object names of boundary commits (Default: off)", (v) => (o.blankBoundary = v))
     .bool("root", "do not treat root commits as boundaries (Default: off)", (v) => (o.showRoot = v))
@@ -144,7 +144,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
     .call("diff-algorithm", "algorithm", "choose a diff algorithm", (v) => {
       if (!diff.chooseAlgorithm(v)) throw p.fail('option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"');
     }, { noNeg: true })
-    .bool("minimal", "", (v) => diff.chooseAlgorithm(v ? "minimal" : "myers"), { hidden: true })
+    .bool("minimal", "spend extra cycles to find a better match", (v) => diff.chooseAlgorithm(v ? "minimal" : "myers"), { hidden: true })
     .str("ignore-rev", "rev", "ignore <rev> when blaming", (v) => (ignore = v === null ? [] : [...ignore, v]))
     .str("ignore-revs-file", "file", "ignore revisions from <file>", (v) => o.ignoreFiles.push(v ?? ""))
     .bool("color-lines", "color redundant metadata from previous line differently", (v) => (o.repeated = v ? repeated : null))
@@ -234,7 +234,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   texts.drop(top);
   const text = new FinalText(lines);
   const blamer = new Blamer(text, { xdiff: lineOptions(diff), moves: copies ? (moves ?? MOVED_LEAST) : moves, copies, parents, reverse, ignored }, versions, texts);
-  const wanted = readRanges(ranges, lines, path, repo, cx);
+  const wanted = readRanges(name, ranges, lines, path, repo, cx);
 
   const report = new Report(repo, o, ctx.stdout, draft, isBoundary);
   const total = wanted.reduce((n, r) => n + r.to - r.from, 0);
@@ -295,14 +295,14 @@ function childrenOf(list: readonly CommitNode[]): (n: CommitNode) => CommitNode[
   return (n) => children.get(n.oid) ?? [];
 }
 
-function readRanges(specs: readonly BStr[], lines: readonly BStr[], path: BStr, repo: Repository, cx: ShowContext): LineRange[] {
+function readRanges(name: string, specs: readonly BStr[], lines: readonly BStr[], path: BStr, repo: Repository, cx: ShowContext): LineRange[] {
   if (!specs.length) return lines.length ? [{ from: 0, to: lines.length }] : [];
   const reader = new LineRangeReader(lines, DriverSet.of(repo, cx).forPath(path).func);
   let anchor = 1;
   const list = specs.map((spec) => {
     const r = reader.read(spec, anchor);
     if (!r) {
-      repo.ctx.err(`usage: ${USAGE[0]!}\n`);
+      repo.ctx.err(`usage: ${usage(name)[0]!}\n`);
       throw new ExitError(USAGE_STATUS);
     }
     if (r.from >= lines.length) throw fatal(`file ${path} has only ${lines.length} line${lines.length === 1 ? "" : "s"}`);
