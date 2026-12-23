@@ -67,6 +67,7 @@ export function add(c: Invocation): number {
   }
 
   if (chmod !== null && chmod !== "+x" && chmod !== "-x") throw fatal(`--chmod param '${chmod}' must be either -x or +x`);
+  if (o.update && all === true && o.resolved) throw fatal("options '-u/--update', '-A/--all', and '--resolved' cannot be used together");
   if (o.update && all === true) throw fatal("options '-u/--update' and '-A/--all' cannot be used together");
   if (o.resolved && o.update) throw fatal("options '-u/--update' and '--resolved' cannot be used together");
   if (o.resolved && all === true) throw fatal("options '-A/--all' and '--resolved' cannot be used together");

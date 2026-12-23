@@ -89,7 +89,7 @@ export class Stager {
           this.say("remove", e.path);
           continue;
         }
-        if (link && e.stage === 0 && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
+        if (link && e.stage === 0 && !e.intentToAdd && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
         if (link && !this.o.force && submoduleIgnoreRule(this.repo, e.path) === "all") continue;
       } else if (e.stage === 0 && !e.intentToAdd && wt.isFresh(ix, e, st)) continue;
       this.guard(e.path, () => this.record(e.path), "updating files failed");

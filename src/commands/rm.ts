@@ -44,19 +44,16 @@ export async function rm(c: Invocation): Promise<number> {
   const deep = new Set<number>();
   const list: IndexEntry[] = [];
   const outside: IndexEntry[] = [];
-  let last: BStr | null = null;
   for (const e of ix.entries) {
     if (stager.outside(e.path, e)) outside.push(e);
     else {
       const here = new Set<number>();
-      const take = spec.selects(e, here);
+      // A path in several stages is listed for each of them, unless it was named outright.
+      if (spec.selects(e, here) && [...here].some((i) => spec.items[i]!.match !== e.path || !used.has(i))) list.push(e);
       for (const i of here) {
         used.add(i);
         if (recursive(spec.items[i]!.match, e.path)) deep.add(i);
       }
-      if (!take || e.path === last) continue;
-      list.push(ix.stages(e.path)[1] ?? e);
-      last = e.path;
     }
   }
   const beyond: BStr[] = [];
@@ -74,9 +71,9 @@ export async function rm(c: Invocation): Promise<number> {
   reportSparse(repo, beyond);
   if (!list.length) return beyond.length ? 1 : 0;
 
-  const links = list.filter((e) => isGitlink(e.mode));
-  if (links.length && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
-  if (!o.cached) for (const e of links) await absorbGitDir(repo, e.path, "");
+  const links = new Map(list.filter((e) => isGitlink(e.mode)).map((e) => [e.path, e]));
+  if (links.size && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
+  if (!o.cached) for (const e of links.values()) await absorbGitDir(repo, e.path, "");
   if (!o.force && refuse(repo, ix, wt, list, o.cached)) return 1;
 
   for (const e of list) {
