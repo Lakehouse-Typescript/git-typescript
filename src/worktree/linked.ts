@@ -1,7 +1,11 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
-import { pending } from "../util/pending.js";
+import { trimEndBytes, type BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
+import { exists, readDirOrEmpty, readText } from "../util/fsutil.js";
+import { basename, isAbs, normalizeAbs } from "../util/paths.js";
+
+/** The work trees of one repository: the main one, and those made by `git worktree add`. */
 
 export interface LinkedWorktree {
   /** Name under $GIT_DIR/worktrees; null for the main one. */
@@ -18,11 +22,134 @@ export interface LinkedWorktree {
   prunable: BStr | null;
   current: boolean;
 }
-/** Every work tree of the repository, the main one first. */
-export function listWorktrees(_repo: Repository): LinkedWorktree[] {
-  return pending("worktree listing");
+
+/** Text of a one-line file, or null. */
+function line(repo: Repository, path: BStr): BStr | null {
+  const t = readText(repo.ctx.fs, path);
+  return t === null ? null : trimEndBytes(t);
 }
+
+/** Path of the ".git" file a linked work tree is registered with; null when the record is broken. */
+export function registeredGitFile(repo: Repository, id: BStr): BStr | null {
+  const dir = `${repo.commonDir}/worktrees/${id}`;
+  const t = line(repo, dir + "/gitdir");
+  if (t === null || t === "") return null;
+  return normalizeAbs(isAbs(t) ? t : `${dir}/${t}`);
+}
+
+export type PruneVerdict = { prune: true; reason: BStr } | { prune: false; path: BStr | null; reason?: BStr };
+
+/** Whether the record of a linked work tree has lost its files. `expire`: only records unused since then. */
+export function pruneVerdict(repo: Repository, id: BStr, expire: number): PruneVerdict {
+  const { fs } = repo.ctx;
+  const dir = `${repo.commonDir}/worktrees/${id}`;
+  const st = fs.stat(dir);
+  if (!st || (st.mode & 0o170000) !== 0o040000) return { prune: true, reason: "not a valid directory" };
+  if (exists(fs, dir + "/locked")) return { prune: false, path: null };
+  if (!fs.stat(dir + "/gitdir")) return { prune: true, reason: "gitdir file does not exist" };
+  const path = registeredGitFile(repo, id);
+  if (path === null) return { prune: true, reason: "invalid gitdir file" };
+  if (!exists(fs, path)) {
+    const reason = "gitdir file points to non-existent location";
+    const ix = fs.stat(dir + "/index");
+    // A fresh index means the tree was in use not long ago.
+    if (ix && ix.mtimeSec > expire) return { prune: false, path, reason };
+    return { prune: true, reason };
+  }
+  return { prune: false, path };
+}
+
+/** Where the files of the main work tree are; the git directory itself when there are none. */
+export function mainPath(repo: Repository): BStr {
+  const { commonDir } = repo;
+  return basename(commonDir) === ".git" ? commonDir.slice(0, -5) || "/" : commonDir;
+}
+
+function describe(repo: Repository, id: BStr | null, path: BStr, expire: number): LinkedWorktree {
+  const gitDir = id === null ? repo.commonDir : `${repo.commonDir}/worktrees/${id}`;
+  const w: LinkedWorktree = { id, path, gitDir, head: null, branch: null, detached: false, bare: false, locked: null, prunable: null, current: gitDir === repo.gitDir };
+  if (id === null && repo.config.bool("core.bare", false) && !(w.current && repo.workTree !== null)) w.bare = true;
+  const refs = w.current ? repo.refs : repo.openRefs(gitDir);
+  try {
+    const target = refs.symref("HEAD");
+    if (target !== null) w.branch = target;
+    else w.detached = true;
+    w.head = refs.oid("HEAD");
+  } catch {
+    // A damaged HEAD is shown as missing.
+  }
+  if (id !== null) {
+    w.locked = line(repo, gitDir + "/locked");
+    if (w.locked === null) {
+      const v = pruneVerdict(repo, id, expire);
+      if (v.prune) w.prunable = v.reason;
+    }
+  }
+  return w;
+}
+
+/** Every work tree of the repository, the main one first, the others by path. */
+export function listWorktrees(repo: Repository, o: { expire?: number } = {}): LinkedWorktree[] {
+  const expire = o.expire ?? Number.MAX_SAFE_INTEGER;
+  const linked: LinkedWorktree[] = [];
+  for (const d of readDirOrEmpty(repo.ctx.fs, repo.commonDir + "/worktrees")) {
+    const file = registeredGitFile(repo, d.name);
+    if (file === null) continue;
+    linked.push(describe(repo, d.name, file.endsWith("/.git") ? file.slice(0, -5) : file, expire));
+  }
+  linked.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return [describe(repo, null, mainPath(repo), expire), ...linked];
+}
+
+/** Branches that some work tree has checked out, or will return to after a rebase or bisect. */
+export function branchesInUse(repo: Repository, o: { ignoreCurrent?: boolean } = {}): Map<BStr, LinkedWorktree> {
+  const out = new Map<BStr, LinkedWorktree>();
+  const claim = (ref: BStr | null, w: LinkedWorktree): void => {
+    if (ref !== null && ref !== "" && !out.has(ref)) out.set(ref, w);
+  };
+  const full = (name: BStr | null): BStr | null => (name === null || name === "detached HEAD" ? null : name.startsWith("refs/") ? name : `refs/heads/${name}`);
+  for (const w of listWorktrees(repo)) {
+    if (w.current && o.ignoreCurrent) continue;
+    if (!w.bare) claim(w.branch, w);
+    const at = (f: BStr): BStr => `${w.gitDir}/${f}`;
+    claim(full(line(repo, at("rebase-merge/head-name"))), w);
+    claim(full(line(repo, at("rebase-apply/head-name"))), w);
+    if (exists(repo.ctx.fs, at("BISECT_LOG"))) {
+      const start = line(repo, at("BISECT_START"));
+      if (start !== null && !(start.length === repo.algo.hexsz && /^[0-9a-f]+$/.test(start))) claim(full(start), w);
+    }
+    // Triples of ref, old id and new id for `rebase --update-refs`.
+    const updates = readText(repo.ctx.fs, at("rebase-merge/update-refs"))?.split("\n") ?? [];
+    for (let i = 0; i + 2 < updates.length; i += 3) claim(updates[i]!, w);
+  }
+  return out;
+}
+
 /** The work tree that has a branch checked out or in the middle of a rebase or bisect. */
-export function worktreeUsing(_repo: Repository, _ref: BStr, _o: { ignoreCurrent?: boolean } = {}): LinkedWorktree | null {
-  return pending("worktree listing");
+export function worktreeUsing(repo: Repository, ref: BStr, o: { ignoreCurrent?: boolean } = {}): LinkedWorktree | null {
+  return branchesInUse(repo, o).get(ref) ?? null;
+}
+
+/** Fail when a branch is taken by another work tree. */
+export function refuseIfUsed(repo: Repository, ref: BStr, o: { ignoreCurrent?: boolean } = {}): void {
+  const w = worktreeUsing(repo, ref, o);
+  if (w) throw fatal(`'${ref.replace(/^refs\/heads\//, "")}' is already used by worktree at '${w.path}'`);
+}
+
+/** The work tree a user means by a path or by its unique last components. */
+export function findWorktree(repo: Repository, list: readonly LinkedWorktree[], arg: BStr): LinkedWorktree | null {
+  if (!isAbs(arg)) {
+    const want = arg.replace(/\/+$/, "");
+    const hits = list.filter((w) => want !== "" && (w.path === want || w.path.endsWith("/" + want)));
+    if (hits.length === 1) return hits[0]!;
+  }
+  const real = (p: BStr): BStr => {
+    try {
+      return repo.ctx.fs.realpath(p);
+    } catch {
+      return normalizeAbs(p);
+    }
+  };
+  const abs = real(repo.ctx.abs(arg));
+  return list.find((w) => w.path === abs || real(w.path) === abs) ?? null;
 }
