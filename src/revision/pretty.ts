@@ -167,7 +167,7 @@ class View {
     /** Encoding to have the text in; "" for no conversion. */
     encoding: BStr,
   ) {
-    let raw = bin(repo.odb.read(oid, "commit").data);
+    let raw = bin(repo.commitBytes(oid));
     this.encoding = header(raw, "encoding");
     const from = this.encoding ?? UTF8;
     if (encoding !== "") {
@@ -203,7 +203,7 @@ class View {
     return (this.parts ??= splitMessage(this.message));
   }
   get signature(): SignatureCheck {
-    return (this.sig ??= checkCommitSignature(this.repo, bin(this.repo.odb.read(this.oid, "commit").data)));
+    return (this.sig ??= checkCommitSignature(this.repo, bin(this.repo.commitBytes(this.oid))));
   }
   get parents(): readonly Oid[] {
     return this.x.parents ?? this.repo.node(this.oid).parents;

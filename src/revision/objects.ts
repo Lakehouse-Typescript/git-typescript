@@ -37,6 +37,8 @@ export interface ObjectWalkOptions {
   select?: (path: BStr, tree: boolean) => boolean;
   /** Blobs are taken on trust unless this asks for a check that they exist. */
   checkBlobs?: boolean;
+  /** Get missing blobs from a promisor when they are checked. */
+  fetch?: boolean;
   /** List only commits and tags. */
   commitsOnly?: boolean;
 }
@@ -235,6 +237,11 @@ export class ObjectWalk {
     throw bad(object);
   }
 
+  /** Looking at an object fetches it, if a promisor has it. */
+  private has(oid: Oid): boolean {
+    const { odb } = this.repo;
+    return odb.has(oid) || (this.o.fetch === true && odb.tryInfo(oid) !== null);
+  }
   private lost(oid: Oid, type: ObjectType | null, path: BStr): void {
     if (this.o.missing?.(oid, type, path)) {
       this.done.add(oid);
@@ -278,7 +285,7 @@ export class ObjectWalk {
       if (o.want && !o.want(it.oid)) continue;
       if (it.kind === "blob") {
         done.add(it.oid);
-        if (o.checkBlobs && !this.repo.odb.has(it.oid)) {
+        if (o.checkBlobs && !this.has(it.oid)) {
           this.lost(it.oid, "blob", it.path);
           continue;
         }
@@ -341,7 +348,7 @@ export class ObjectWalk {
         if (b & SETTLED) done.add(i.oid);
         if (!(b & SHOW)) continue;
         done.add(i.oid);
-        if (o.checkBlobs && !this.repo.odb.has(i.oid)) {
+        if (o.checkBlobs && !this.has(i.oid)) {
           this.lost(i.oid, "blob", i.path);
           continue;
         }

@@ -381,6 +381,7 @@ class RevList {
       filterProvided: this.filterProvided,
       collectOmitted: this.printOmitted,
       checkBlobs: true,
+      fetch: !this.selective(),
       missing: (oid, type, path) => this.lose(oid, type, path),
       ...(q.excludePromisor ? { want: (oid: Oid) => !this.fromPromisor(oid) } : {}),
       ...(paths.empty ? {} : { select: (path: BStr, tree: boolean) => paths.matches(path, tree) || (tree && paths.passes(path)) }),
@@ -427,7 +428,7 @@ class RevList {
   }
   private absent(oid: Oid): boolean {
     if (this.query.excludePromisor && this.fromPromisor(oid)) return true;
-    if (this.repo.knownNode(oid) || this.repo.odb.has(oid)) return false;
+    if (this.repo.knownNode(oid) || this.repo.commitGraph?.get(oid) || this.repo.odb.has(oid)) return false;
     try {
       return this.lose(oid, "commit", "");
     } catch (e) {

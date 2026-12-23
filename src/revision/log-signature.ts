@@ -13,7 +13,7 @@ export function signatureLines(repo: Repository, c: CommitNode, color: boolean):
       return start + (nl ? l.slice(0, -1) : l) + colors.reset + (nl ? "\n" : "");
     });
   };
-  const raw = bin(repo.odb.read(c.oid, "commit").data);
+  const raw = bin(repo.commitBytes(c.oid));
   const own = checkCommitSignature(repo, raw);
   let out = own.result === "N" && own.output === "" ? "" : paint(own.output, own.valid);
   for (const tag of mergedTags(raw)) {

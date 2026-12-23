@@ -564,7 +564,13 @@ export class Repository {
   }
 
   commit(oid: Oid): CommitData {
-    return parseCommit(this.odb.read(oid, "commit").data, oid);
+    return parseCommit(this.commitBytes(oid), oid);
+  }
+  commitBytes(oid: Oid): Uint8Array {
+    const o = this.odb.tryRead(oid);
+    // Walks go on without the object where the commit-graph has the links.
+    if (!o && this.nodes.has(oid)) throw fatal(`cannot read commit object ${oid}`, "OBJECT_NOT_FOUND");
+    return (o?.type === "commit" ? o : this.odb.read(oid, "commit")).data;
   }
   tree(oid: Oid): TreeEntry[] {
     if (oid === this.algo.emptyTree) return [];
@@ -596,7 +602,7 @@ export class Repository {
     let cur = oid;
     for (;;) {
       const o = this.odb.tryInfo(cur);
-      if (!o) return null;
+      if (!o) return want === "commit" && this.storedNode(cur) ? cur : null;
       if (o.type === want) return cur;
       if (o.type === "tag") cur = parseTag(this.odb.read(cur, "tag").data, cur).object;
       else if (o.type === "commit" && want === "tree") return this.commit(cur).tree;
