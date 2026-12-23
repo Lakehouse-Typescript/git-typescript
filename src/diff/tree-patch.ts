@@ -1,12 +1,12 @@
 import { makeEntry, type Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import type { Pathspec } from "../worktree/pathspec.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
 import { MemoryOutput } from "../util/io.js";
 import { applyHunks, type TextHunk } from "./apply-hunks.js";
 import { diffTrees } from "./compare.js";
 import { makeHunks } from "./hunks.js";
-import type { Pathspec } from "../worktree/pathspec.js";
 import { DiffOptions } from "./options.js";
 import { prepareDiff, runDiff } from "./run.js";
 import type { DiffPair } from "./types.js";

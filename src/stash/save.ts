@@ -46,6 +46,7 @@ interface Saved {
   message: BStr;
   indexTree: Oid;
   tree: Oid;
+  untracked: readonly BStr[];
 }
 
 export class Saver {
@@ -61,12 +62,12 @@ export class Saver {
     private readonly status = 128,
   ) {
     this.spec = o.spec && !o.spec.empty ? o.spec : null;
+    this.checkPaths();
     this.ix = this.refreshed();
     const head = repo.head();
     if (head === null) throw this.refuse("You do not have the initial commit yet");
     this.head = head;
     this.headTree = repo.node(head).tree;
-    this.checkPaths();
   }
 
   private refuse(text: string): ExitError {
@@ -78,7 +79,7 @@ export class Saver {
     const { repo, spec, o } = this;
     if (!spec || (o.untracked ?? "none") !== "none") return;
     const used = new Set<number>();
-    for (const e of this.ix.rowsFor(spec)) spec.selects(e, used);
+    for (const e of repo.readIndex().rowsFor(spec)) spec.selects(e, used);
     const lost = spec.unused(used);
     if (!lost.length) return;
     for (const it of lost) repo.ctx.error(`pathspec '${Pathspec.fromTop(it)}' did not match any file(s) known to git`);
@@ -92,7 +93,8 @@ export class Saver {
     const wt = new WorkTree(repo, () => ix);
     const staged = this.staged(ix).length > 0;
     const strays = this.strays(ix);
-    if (!staged && !strays.length && !ix.unmerged() && !this.unstaged(ix, wt)) return null;
+    const torn = ix.rows.some((e) => e.stage !== 0 && (!this.spec || this.spec.selects(e)));
+    if (!staged && !strays.length && !torn && !this.unstaged(ix, wt)) return null;
 
     const ref = repo.headRef();
     const branch = ref === null ? "(no branch)" : shortBranch(ref);
@@ -117,7 +119,7 @@ export class Saver {
     } else tree = this.filesTree(ix, wt);
 
     const message = o.message ? `On ${branch}: ${o.message}` : `WIP on ${about}`;
-    return { oid: commit(tree, [this.head, index, ...extra], message), message, indexTree, tree };
+    return { oid: commit(tree, [this.head, index, ...extra], message), message, indexTree, tree, untracked: strays };
   }
 
   /** Save, put the result on the list and clean up. */
@@ -131,12 +133,13 @@ export class Saver {
     }
     storeStash(repo, s.oid, s.message);
     if (!o.quiet) ctx.out(`Saved working directory and index state ${s.message}\n`);
+    ctx.stdout.flush();
     if (o.staged || o.choose) {
       if (!this.takeBack(s)) return this.status;
     } else {
       if (this.spec) this.restoreSome(this.spec);
       else {
-        this.removeStrays();
+        this.removeStrays(new Set(s.untracked));
         if (!this.restoreAll()) return this.status;
       }
     }
@@ -153,6 +156,7 @@ export class Saver {
       const ix = repo.readIndex();
       const r = new WorkTree(repo, () => ix).refresh(ix);
       repo.ctx.out(r.unmerged.map((p) => `${p}: needs merge\n`).join(""));
+      repo.ctx.stdout.flush();
       try {
         ix.writeTo(lock);
       } catch (e) {
@@ -230,15 +234,29 @@ export class Saver {
     const gone: BStr[] = [];
     const found = [];
     using big = this.repo.bigFiles.begin();
-    for (const p of paths) {
-      if (wt.beyondLink(p)) {
-        this.repo.ctx.error(`'${p}' is beyond a symbolic link`);
-        this.repo.ctx.err(`fatal: Unable to process path ${p}\n`);
-        throw this.refuse(failure);
+    const stop = (why: string): never => {
+      this.repo.ctx.err(`fatal: ${why}\n`);
+      throw this.refuse(failure);
+    };
+    const entry = (p: BStr, st: Stat): IndexEntry => {
+      try {
+        return wt.entryFor(ix, p, st, { write: true });
+      } catch (e) {
+        if (e instanceof GitError && e.code === "FATAL") return stop(e.message);
+        throw e;
       }
-      const st = wt.behindSymlink(p) ? null : wt.lstat(p);
+    };
+    for (const p of paths) {
+      const refuse = (why: string): never => {
+        this.repo.ctx.error(why);
+        return stop(`Unable to process path ${p}`);
+      };
+      if (wt.beyondLink(p)) refuse(`'${p}' is beyond a symbolic link`);
+      const st = wt.lstat(p, (why) => refuse(`lstat("${p}"): ${why}`));
       if (!st && ix.get(p)?.skipWorktree) continue;
-      if (st && !wt.isRealDir(p)) found.push(this.entryFor(ix, wt, p, st, failure));
+      const old = ix.get(p);
+      if (st && old && wt.isUnchanged(ix, old, st)) continue;
+      if (st && !wt.isRealDir(p)) found.push(entry(p, st));
       else if (!st) gone.push(p);
     }
     big.finish();
@@ -247,24 +265,14 @@ export class Saver {
     return ix;
   }
 
-  private entryFor(ix: Index, wt: WorkTree, path: BStr, st: Stat, failure: string): IndexEntry {
-    try {
-      return wt.entryFor(ix, path, st, { write: true });
-    } catch (e) {
-      if (!(e instanceof GitError) || e.code !== "FATAL") throw e;
-      this.repo.ctx.err(`fatal: ${e.message}\n`);
-      throw this.refuse(failure);
-    }
-  }
-
   // ---- cleaning up
 
-  private removeStrays(): void {
+  private removeStrays(stored: ReadonlySet<BStr>): void {
     const { repo, o } = this;
     const how = o.untracked ?? "none";
     if (how === "none") return;
     const cleaner = new Cleaner(repo, { quiet: true });
-    for (const p of findCleanable(repo, repo.readIndex(), { dirs: true, ignored: how === "all" ? "too" : "keep", spec: null })) cleaner.remove(p);
+    for (const p of findCleanable(repo, repo.readIndex(), { dirs: true, ignored: how === "all" ? "too" : "keep", spec: null, only: stored })) cleaner.remove(p);
   }
 
   /** Take what is a directory by now out of an index, or replace it by the repository there. */
@@ -273,7 +281,7 @@ export class Saver {
       const e = ix.get(p);
       const st = e && !isGitlink(e.mode) ? wt.lstat(p) : null;
       if (!st || !isDir(st.mode)) continue;
-      if (wt.nested(p) !== null) ix.add(wt.entryFor(ix, p, st, { quiet: true }), { replace: true });
+      if (wt.nested(p) !== null) ix.add(wt.entryFor(ix, p, st), { replace: true });
       else ix.remove(p);
     }
   }
@@ -293,7 +301,10 @@ export class Saver {
 
   private restoreAll(): boolean {
     const { repo, head } = this;
-    if (!this.withIndex((ix) => resetFiles(repo, ix, head, "hard", { origin: originOf(repo, "HEAD", head) }))) return false;
+    if (!this.withIndex((ix) => resetFiles(repo, ix, head, "hard", { origin: originOf(repo, "HEAD", head) }))) {
+      repo.ctx.err("fatal: Could not reset index file to revision 'HEAD'.\n");
+      return false;
+    }
     moveHead(repo, head, "HEAD");
     return true;
   }

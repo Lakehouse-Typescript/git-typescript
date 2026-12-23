@@ -81,7 +81,7 @@ async function save_(c: Invocation, args: BStr[], how: "push" | "implied" | "sav
     .bool("a,all", "include ignore files", (v) => (o.untracked = v ? "all" : "none"))
     .str("m,message", "message", "stash message", (v) => (o.message = v));
   if (how !== "save") file.declare(p);
-  let words = p.parse(args, { keepDashDash: how === "implied" });
+  let words = p.parse(args, { keepDashDash: how !== "push" });
   if (how === "save") {
     if (words.length) o.message = words.join(" ");
     words = [];

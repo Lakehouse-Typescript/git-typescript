@@ -19,6 +19,8 @@ export interface CleanRequest {
   /** Other repositories too. */
   repositories?: boolean;
   spec?: Pathspec | null;
+  /** Files that may go; all others stay. */
+  only?: ReadonlySet<BStr>;
 }
 
 /** Patterns as they would stand in an ignore file. */
@@ -30,22 +32,26 @@ export function findCleanable(repo: Repository, ix: Index, r: CleanRequest): BSt
   const ignored = r.ignored ?? "keep";
   const ignore = new Ignore(repo, { standard: ignored !== "too", extra: patterns(r.exclude ?? []), index: () => ix });
   const only = ignored === "only";
+  const stays = (top: BStr, path: BStr): boolean => {
+    if (r.only) return !path.endsWith("/") && !r.only.has(path);
+    return spec?.byAttribute === true && !spec.matchesWithin(top, path);
+  };
   const o = { collapse: true, ...(only ? {} : { emptyDirs: r.dirs ?? false }), ignored: only ? ("traditional" as const) : ("no" as const), onlyIgnored: only, ignore, pathspec: spec, overFiles: true };
   const found = listUntracked(repo, ix, o);
   const walker = new Walker(repo, ix, o);
   const out: BStr[] = [];
 
   /** The parts of a directory that can go; whether that is all of it. */
-  const parts = (dir: BStr): { all: boolean; list: BStr[] } => {
+  const parts = (dir: BStr, top = dir.slice(0, -1)): { all: boolean; list: BStr[] } => {
     const list: BStr[] = [];
     let all = true;
     for (const { path, dir: isDir } of walker.list(dir)) {
-      if (ignore.ignored(path, isDir)) all = false;
+      if (ignore.ignored(path, isDir) || stays(top, isDir ? path + "/" : path)) all = false;
       else if (!isDir) list.push(path);
       else if (walker.isRepository(path)) {
         if (r.repositories) list.push(path + "/");
       } else {
-        const p = parts(path + "/");
+        const p = parts(path + "/", top);
         if (p.all) list.push(path + "/");
         else {
           all = false;
@@ -58,7 +64,7 @@ export function findCleanable(repo: Repository, ix: Index, r: CleanRequest): BSt
 
   for (const path of only ? found.ignored : found.untracked) {
     if (!path.endsWith("/")) {
-      out.push(path);
+      if (!r.only || r.only.has(path)) out.push(path);
       continue;
     }
     if (!r.dirs || (!r.repositories && walker.isRepository(path.slice(0, -1)))) continue;
