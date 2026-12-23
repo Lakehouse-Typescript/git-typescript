@@ -178,7 +178,9 @@ const clean: Sub = (c, args) => {
   }
   const word = o.dryRun ? "Would remove" : "Removing";
   const patterns = readPatterns(repo, storedPatterns(repo) ?? "", true);
-  cleanOutside(repo, repo.readIndex(), patterns, { dryRun: o.dryRun, files: o.verbose, each: (path) => ctx.out(`${word} ${path}\n`) });
+  const ix = repo.readIndex();
+  if (ix.unmerged()) throw fatal("failed to convert index to a sparse index; resolve merge conflicts and try again");
+  cleanOutside(repo, ix, patterns, { dryRun: o.dryRun, files: o.verbose, each: (path) => ctx.out(`${word} ${path}\n`) });
   return 0;
 };
 

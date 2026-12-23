@@ -265,6 +265,8 @@ class Unpacker {
     const { o } = this;
     const last = ids[ids.length - 1]!;
     if (!o.merge) return this.walk(row.path, ids, 0, 0, null, node);
+    // Two trees, and a file takes the place of the directory: that settles it.
+    if (ids.length === 2 && last === DIRECTORY && this.sparse) return false;
     const oid = this.mergeWhole(row.oid, ids);
     if (oid === undefined || (oid !== row.oid && o.update && !this.sparse)) {
       const outer = this.rows;
