@@ -786,6 +786,8 @@ export class Index {
     return LockFile.take(this.repo.ctx, this.path, { timeoutMs });
   }
 
+  /** Write entries without a proper object too, with no more than a warning. */
+  allowNull = false;
   /** Hook run before entries are written, e.g. to mark racy entries. Installed by the work-tree layer. */
   beforeWrite: ((ix: Index) => void) | null = null;
 
@@ -831,7 +833,7 @@ export class Index {
     const bad = this.list.find((e) => e.oid === algo.nullOid);
     if (!bad) return;
     const why = `cache entry has null sha1: ${bad.path}`;
-    if (!ctx.envBool("GIT_ALLOW_NULL_SHA1", false)) throw new GitError("INVALID_ARGUMENT", failure, { detail: why });
+    if (!this.allowNull && !ctx.envBool("GIT_ALLOW_NULL_SHA1", false)) throw new GitError("INVALID_ARGUMENT", failure, { detail: why });
     ctx.warning(why);
     this.cacheTree = null;
   }

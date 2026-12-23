@@ -214,14 +214,20 @@ export class Rewriter {
   // ---- files and index of the filters
 
   private newTree(): Oid {
-    const ix = this.inner.readIndex();
-    const empty = ix.entries.find((e) => e.oid === this.repo.algo.nullOid);
-    if (empty) throw fatal(`'${empty.path}' has no object in the index`);
-    return ix.writeTree();
+    try {
+      return this.inner.readIndex().writeTree();
+    } catch (e) {
+      if (!(e instanceof GitError) || (e.code !== "OBJECT_NOT_FOUND" && e.code !== "INDEX_CONFLICT")) throw e;
+      if (e.code === "OBJECT_NOT_FOUND") this.repo.ctx.error(e.message);
+      this.repo.ctx.report("fatal: ", "git-write-tree: error building trees");
+      throw this.unwritten(fatal("not a valid object name "));
+    }
   }
 
   private loadIndex(tree: Oid): void {
     unpackTrees(this.inner, this.ix, null, { trees: [tree], skipSparse: true });
+    // A filter may be there to take broken entries out.
+    this.ix.allowNull = true;
     this.ix.write();
   }
 

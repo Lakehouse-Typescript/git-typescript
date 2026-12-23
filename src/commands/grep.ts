@@ -194,7 +194,6 @@ class Grep {
     if (show.most === 0) return 1;
 
     const attributes = new Attributes(repo, "checkin", lazyIndex(repo));
-    if (show.binary !== "text") attributes.checkSource();
     const spec = Pathspec.parse(repo, paths, { preferCwd: true, anyTree: this.noIndex }, () => attributes).limitedTo(this.maxDepth);
     const chosen = this.pager === "" ? pagerCommand(ctx, this.config, null) : this.pager;
     // What only prints is done here, with all the lines.
@@ -219,6 +218,7 @@ class Grep {
         },
       },
       (f) => {
+        if (show.binary !== "text") attributes.checkSource();
         if (search.file(f)) hit = true;
         return !(hit && show.quiet);
       },
