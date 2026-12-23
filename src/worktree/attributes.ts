@@ -189,7 +189,7 @@ export class Attributes {
     if (name === null || !repo) return (this.tree = null);
     const f = revisions(repo).find(name, { want: "treeish", quiet: true });
     const tree = f ? repo.peelTo(f.oid, "tree") : null;
-    if (tree === null && named !== undefined) throw fatal("bad --attr-source or GIT_ATTR_SOURCE", "REVISION_NOT_FOUND");
+    if (tree === null && named !== undefined) throw fatal("bad --attr-source or GIT_ATTR_SOURCE");
     return (this.tree = tree);
   }
 

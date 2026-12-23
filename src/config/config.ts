@@ -536,11 +536,11 @@ export class Config {
   }
 }
 
-/** GIT_CONFIG_PARAMETERS: 'key'='value' pairs, or the older 'key=value'. */
 const envError = (detail: string): GitError => new GitError("CONFIG_INVALID", "unable to parse command-line config", { detail });
 
+/** GIT_CONFIG_PARAMETERS: 'key'='value' pairs, or the older 'key=value'. */
 export function parseConfigParameters(s: BStr): [BStr, BStr | null][] {
-  const bad = (): GitError => new GitError("CONFIG_INVALID", "bogus format in GIT_CONFIG_PARAMETERS");
+  const bad = (): GitError => envError("bogus format in GIT_CONFIG_PARAMETERS");
   const out: [BStr, BStr | null][] = [];
   let i = 0;
   const word = (): BStr => {

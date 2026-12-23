@@ -123,8 +123,14 @@ export class Repository {
     }
     return abs;
   }
+  /** Where relative names in the environment start: at the top of the files, or where the user is when there are none. */
+  get workDir(): BStr {
+    return this.workTree !== null && this.layout.prefix !== null ? this.workTree : this.ctx.cwd;
+  }
   /** A file in complaints about it, where those of a bare repository start with "./". */
   showFile(abs: BStr): BStr {
+    const index = this.ctx.env["GIT_INDEX_FILE"];
+    if (index && abs === this.indexPath) return index;
     const s = this.show(abs);
     return s !== abs && this.layout.shownGitDir === "." ? `./${s}` : s;
   }
@@ -248,7 +254,7 @@ export class Repository {
     const inc = includes ? this.includeContext : null;
     const c = new Config();
     const sources: { scope: "system" | "global" | "local" | "worktree"; path: BStr; shown: BStr }[] = [
-      ...globalSources(this.ctx),
+      ...globalSources(this.ctx, this.workDir),
       { scope: "local", path: this.configPath, shown: this.show(this.configPath) },
     ];
     if (this.worktreeConfigEnabled) {
@@ -718,7 +724,7 @@ export class Repository {
 
   get indexPath(): BStr {
     const e = this.ctx.env["GIT_INDEX_FILE"];
-    return e ? this.ctx.abs(e) : this.gitDir + "/index";
+    return e ? resolve(this.workDir, e) : this.gitDir + "/index";
   }
   /** The user knows that a sparse index had to be unfolded. */
   sparseHintGiven = false;

@@ -91,15 +91,15 @@ export class Pathspec {
 
   static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = attributesOf(repo)): Pathspec {
     const { ctx } = repo;
-    const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
-    const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
-    const noglobAll = ctx.envBool("GIT_NOGLOB_PATHSPECS", false);
-    const icaseAll = ctx.envBool("GIT_ICASE_PATHSPECS", false);
     if (args.length === 0) {
       if (!opts.preferCwd || repo.prefix === "") return Pathspec.ALL;
       const it: PathspecItem = { original: repo.prefix, match: repo.prefix, exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: repo.prefix.length, attrs: [], dirOnly: true, lead: repo.prefix };
       return new Pathspec([it], attributes);
     }
+    const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
+    const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
+    const noglobAll = ctx.envBool("GIT_NOGLOB_PATHSPECS", false);
+    const icaseAll = ctx.envBool("GIT_ICASE_PATHSPECS", false);
     if (globAll && noglobAll) throw fatal("global 'glob' and 'noglob' pathspec settings are incompatible");
     if (literalAll && (globAll || noglobAll || icaseAll)) throw fatal("global 'literal' pathspec setting is incompatible with all other global pathspec settings");
     const items: PathspecItem[] = [];

@@ -2,7 +2,7 @@ import { parseBool, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { encodeTree, MODE_TREE, modeStr, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
-import { S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
+import { isDir, S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
 import { bin, ByteWriter, toHex, u32, type BStr } from "../util/bytes.js";
 import { advise } from "../util/advice.js";
 import { fatal, GitError } from "../util/errors.js";
@@ -111,6 +111,7 @@ export class Index {
     const st = fs.stat(path);
     const data = readOrNull(fs, path);
     if (data === null) {
+      if (st && isDir(st.mode)) throw fatal(`${repo.showFile(path)}: unable to map index file: No such device`);
       followSettings(ix);
       return ix;
     }

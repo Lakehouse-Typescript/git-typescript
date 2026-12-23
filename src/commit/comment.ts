@@ -3,6 +3,7 @@ import type { Repository } from "../repository.js";
 import { globalSources } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { resolve } from "../util/paths.js";
 import { shQuotePretty } from "../util/quote.js";
 import { commentIsAuto, commentPrefix } from "./message.js";
 import { bodyEnd } from "./trailers.js";
@@ -61,10 +62,10 @@ where '<comment string>' is the string you wish to use.
 /** The options that make `git config` change the file of an entry, with a space behind. */
 function where(repo: Repository, e: ConfigEntry): string {
   const { ctx } = repo;
-  const file = ctx.abs(e.file);
+  const file = resolve(repo.workDir, e.file);
   if (file === repo.configPath) return "";
   if (file === repo.gitDir + "/config.worktree") return "--worktree ";
-  const g = globalSources(ctx).find((s) => s.path === file);
+  const g = globalSources(ctx, repo.workDir).find((s) => s.path === file);
   if (g) return `--${g.scope} `;
   const home = ctx.home();
   return `--file ${home !== null && file.startsWith(home + "/") ? "~/" + shQuotePretty(file.slice(home.length + 1)) : shQuotePretty(file)} `;

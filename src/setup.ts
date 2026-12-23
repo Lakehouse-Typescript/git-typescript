@@ -7,7 +7,7 @@ import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
-import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";
+import { basename, dirname, isAbs, isInside, join, normalizeAbs, resolve } from "./util/paths.js";
 
 /** Finding the repository: which git directory, which work tree, and where in it we stand. */
 
@@ -139,6 +139,9 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   const muddled = envTree === undefined && f.bare === true && f.workTree !== null;
   let workTree: BStr | null;
   let configured = true;
+  if (envTree === "") throw fatal("The empty string is not a valid path");
+  // Said even when nothing has to be fetched.
+  ctx.envBool("GIT_NO_LAZY_FETCH", false);
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
   if (envTree !== undefined) {
     workTree = ctx.abs(envTree);
@@ -239,10 +242,10 @@ export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSou
   if (all) c.loadCommandLine(ctx.env, ctx, inc);
 }
 
-/** The files of the machine and of the user, in the order they are read. */
-export function globalSources(ctx: Context, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
+/** The files of the machine and of the user, in the order they are read. Relative names start at `base`. */
+export function globalSources(ctx: Context, base = ctx.cwd, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
   const out: { scope: "system" | "global"; path: BStr; shown: BStr }[] = [];
-  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: p === "" ? "" : ctx.abs(p), shown: p });
+  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: p === "" ? "" : resolve(base, p), shown: p });
   if (system && !ctx.envBool("GIT_CONFIG_NOSYSTEM", false)) add("system", ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig");
   const g = ctx.env["GIT_CONFIG_GLOBAL"];
   if (g !== undefined) {
@@ -257,8 +260,8 @@ export function globalSources(ctx: Context, system = true): { scope: "system" | 
 }
 
 /** The one of the user's own files that is to be changed. */
-export function userConfigFile(ctx: Context): { path: BStr; shown: BStr } {
-  const list = globalSources(ctx, false);
+export function userConfigFile(ctx: Context, base = ctx.cwd): { path: BStr; shown: BStr } {
+  const list = globalSources(ctx, base, false);
   if (!list.length && ctx.env["GIT_CONFIG_GLOBAL"] === undefined) throw fatal("$HOME not set", "CONFIG_INVALID");
   const home = list[list.length - 1] ?? { path: ctx.cwd, shown: "" };
   const { path, shown } = ctx.fs.stat(home.path) ? home : (list.find((s) => s !== home && ctx.fs.access(s.path, 4)) ?? home);
@@ -359,6 +362,7 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
   }
 
   const ceilings = ceilingDirs(ctx);
+  const across = ctx.envBool("GIT_DISCOVERY_ACROSS_FILESYSTEM", false);
   const start = ctx.cwd;
   let device: number | null = null;
   let dir = start;
@@ -383,7 +387,7 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
     if (up === dir || ceilings.has(up)) {
       throw fatal("not a git repository (or any of the parent directories): .git", "NOT_A_REPOSITORY");
     }
-    if (!ctx.envBool("GIT_DISCOVERY_ACROSS_FILESYSTEM", false)) {
+    if (!across) {
       device ??= ctx.fs.stat(dir)?.dev ?? null;
       const next = ctx.fs.stat(up)?.dev ?? null;
       if (device !== null && next !== null && next !== device) {

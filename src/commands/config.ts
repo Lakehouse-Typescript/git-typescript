@@ -12,7 +12,7 @@ import { bin, type BStr } from "../util/bytes.js";
 import { autoColor, colorWhen, parseColor } from "../util/color.js";
 import { ExitError, fatal, GitError, isMissing, strerror } from "../util/errors.js";
 import { readDirOrEmpty, writeText } from "../util/fsutil.js";
-import { dirname, isAbs } from "../util/paths.js";
+import { dirname, isAbs, resolve } from "../util/paths.js";
 import { quotePath, shQuotePretty } from "../util/quote.js";
 import { posixRegExp, usesUtf8 } from "../util/regex.js";
 
@@ -142,11 +142,11 @@ class Call {
     }
     if (file === "-") return { kind: "stdin" };
     if (at.global) {
-      return { kind: "file", scope: "global", ...userConfigFile(ctx) };
+      return { kind: "file", scope: "global", ...userConfigFile(ctx, repo?.workDir) };
     }
     if (at.system) {
       const shown = ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig";
-      return { kind: "file", scope: "system", path: ctx.abs(shown), shown };
+      return { kind: "file", scope: "system", path: resolve(repo?.workDir ?? ctx.cwd, shown), shown };
     }
     if (at.worktree || at.local) {
       const r = c.repo;

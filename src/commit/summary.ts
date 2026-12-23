@@ -60,7 +60,7 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   if (o.showDate && author?.date) out += ` Date: ${formatDate(author.date, DATE_NORMAL, ctx.clock)}\n`;
   if (committerIsGuess(ctx, config)) {
     out += ` Committer: ${person(committer)}\n`;
-    if (adviceOn(ctx, config, "implicitIdentity")) out += (globalSources(ctx).some((s) => s.scope === "global" && exists(ctx.fs, s.path)) ? GUESSED : GUESSED_NO_CONFIG) + "\n";
+    if (adviceOn(ctx, config, "implicitIdentity")) out += (globalSources(ctx, repo.workDir).some((s) => s.scope === "global" && exists(ctx.fs, s.path)) ? GUESSED : GUESSED_NO_CONFIG) + "\n";
   }
   // All in one go: names that are not in UTF-8 keep the subject from being converted.
   const to = outputEncoding(repo);
