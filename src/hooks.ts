@@ -1,33 +1,26 @@
+import { eventDisabled, hookJobs, hookScript, listHooks, type Hook, type HookHost } from "./hook-list.js";
 import type { Repository } from "./repository.js";
 import type { StdioSpec } from "./platform/types.js";
-import { unbin, type BStr } from "./util/bytes.js";
-import { isAbs, join } from "./util/paths.js";
+import { toHex, unbin, type BStr } from "./util/bytes.js";
+import { fatal, strerror } from "./util/errors.js";
+import { removeTree } from "./util/fsutil.js";
+import { shQuote } from "./util/quote.js";
 
 export interface HookOptions {
-  /** Input for the hook, built only when a hook exists. */
-  stdin?: BStr | (() => BStr);
+  /** Input for the hooks, built only when one exists. Each gets all of it. */
+  stdin?: BStr | Uint8Array | (() => BStr);
   env?: Record<string, BStr>;
-  /** Where the hook's standard output goes; hooks write to stderr by default so that they cannot spoil ours. */
+  /** Where standard output goes; hooks write to stderr by default so that they cannot spoil ours. */
   stdout?: StdioSpec;
-  /** Set to receive what the hook printed. */
+  /** Set to receive what the hooks printed. */
   onOutput?: (out: Uint8Array) => void;
+  /** From -j: overrules the configuration. */
+  jobs?: number | null;
 }
 
-/** Path of a runnable hook, or null. */
+/** Path of a runnable hook script, or null. */
 export function findHook(repo: Repository, name: string): BStr | null {
-  const { ctx } = repo;
-  const dir = repo.config.path("core.hookspath", ctx);
-  const base = dir === null ? repo.commonDir + "/hooks" : isAbs(dir) ? dir : join(repo.workTree ?? repo.gitDir, dir);
-  const path = `${base}/${name}`;
-  const st = ctx.fs.stat(path);
-  if (!st || (st.mode & 0o170000) === 0o040000) return null;
-  if (!ctx.fs.access(path, 1)) {
-    if (repo.config.bool("advice.ignoredhook", true)) {
-      ctx.hint(`The '${path.startsWith(repo.gitDir) ? repo.show(path) : path}' hook was ignored because it's not set as executable.\nYou can disable this warning with \`git config set advice.ignoredHook false\`.`);
-    }
-    return null;
-  }
-  return path;
+  return hookScript({ ctx: repo.ctx, config: repo.config, repo }, name);
 }
 
 /** Environment every hook sees. */
@@ -37,24 +30,100 @@ export function hookEnv(repo: Repository, extra: Record<string, BStr> = {}): Rec
   return env;
 }
 
-/** Run a hook. Null when there is none, otherwise its exit status. */
+/** Run everything set up for an event. Null when there is nothing, otherwise the exit statuses taken together. */
 export function runHook(repo: Repository, name: string, args: readonly BStr[], opts: HookOptions = {}): number | null {
-  const { ctx } = repo;
-  if (!ctx.canSpawn) return null;
-  const path = findHook(repo, name);
-  if (path === null) return null;
-  const input = typeof opts.stdin === "function" ? opts.stdin() : opts.stdin;
-  const r = ctx.run([path, ...args], {
-    cwd: repo.workTree ?? repo.gitDir,
-    env: hookEnv(repo, opts.env),
-    stdin: input === undefined ? "ignore" : unbin(input),
+  if (!repo.ctx.canSpawn) return null;
+  return runHooks({ ctx: repo.ctx, config: repo.config, repo }, name, args, opts);
+}
+
+/** The same without a repository. */
+export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opts: HookOptions = {}): number | null {
+  const all = listHooks(host, event);
+  if (all.length === 0) return null;
+  if (eventDisabled(host, event)) return 0;
+  const hooks = all.filter((x) => !x.disabled);
+  if (hooks.length === 0) return 0;
+  const { ctx } = host;
+  const jobs = hookJobs(host, event, hooks, opts.jobs ?? null);
+  const given = typeof opts.stdin === "function" ? opts.stdin() : opts.stdin;
+  const input = typeof given === "string" ? unbin(given) : given;
+  ctx.trace.enter("hook", event, `max:${jobs}`);
+  try {
+    if (jobs > 1) return runParallel(host, event, hooks, args, jobs, input, opts);
+    let status = 0;
+    for (const h of hooks) status |= runOne(host, event, h, args, input, opts);
+    return status;
+  } finally {
+    ctx.trace.leave("hook", event);
+  }
+}
+
+function surroundings({ ctx, repo }: HookHost, opts: HookOptions): { cwd: BStr; env: Record<string, BStr> } {
+  return repo ? { cwd: repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) } : { cwd: ctx.cwd, env: { ...ctx.env, ...opts.env } };
+}
+
+function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): number {
+  const { ctx } = host;
+  const r = ctx.run([h.command, ...args], {
+    ...surroundings(host, opts),
+    shell: h.name !== null,
+    stdin: input ?? "ignore",
     stdout: opts.onOutput ? "pipe" : (opts.stdout ?? (ctx.stderr.fd !== null ? { fd: ctx.stderr.fd } : "pipe")),
+    traceAs: { cls: "hook", hook: event },
   });
   if (r.error !== undefined) {
-    ctx.error(`cannot exec '${repo.show(path)}': ${r.error}`);
+    complain(host, h, strerror({ code: r.error }));
     return 1;
   }
   if (opts.onOutput) opts.onOutput(r.stdout);
   else if (r.stdout.length) ctx.stderr.write(r.stdout);
+  if (r.signal !== null) ctx.error(`${shownCommand(host, h)} died of signal ${r.status - 128}`);
   return r.status;
+}
+
+function shownCommand({ repo }: HookHost, h: Hook): BStr {
+  return h.name === null && repo ? repo.show(h.command) : h.command;
+}
+function complain(host: HookHost, h: Hook, why: string): void {
+  const what = shownCommand(host, h);
+  if (what.includes("/")) host.ctx.err(`fatal: cannot exec '${what}': ${why}\n`);
+  else host.ctx.error(`cannot run ${what}: ${why}`);
+}
+
+/** Runs every job in $@ at most once, whichever worker gets to it first, and keeps their output apart. */
+const WORKER = `d=$1; n=$2; shift 2
+work() { for i; do mkdir "$d/$i.lock" 2>/dev/null || continue; sh "$d/$i.sh" >"$d/$i.out" 2>&1 <"$d/$i.in"; echo $? >"$d/$i.rc"; done; }
+while [ "$n" -gt 0 ]; do work "$@" & n=$((n - 1)); done
+wait`;
+
+function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: readonly BStr[], jobs: number, input: Uint8Array | undefined, opts: HookOptions): number {
+  const { ctx } = host;
+  const dir = `${ctx.env["TMPDIR"] || "/tmp"}/git-hooks-${toHex(ctx.platform.randomBytes(6))}`;
+  const forget = ctx.onExit(() => removeTree(ctx.fs, dir));
+  try {
+    ctx.fs.mkdir(dir, 0o700);
+    const more = args.map((a) => " " + shQuote(a)).join("");
+    hooks.forEach((h, i) => {
+      const line = h.name === null ? `exec ${shQuote(h.command)}${more}` : `exec sh -c ${shQuote(`${h.command} "$@"`)} ${shQuote(h.command)}${more}`;
+      ctx.fs.writeFile(`${dir}/${i}.sh`, unbin(line + "\n"));
+      ctx.fs.writeFile(`${dir}/${i}.in`, input ?? new Uint8Array(0));
+    });
+    const traces = hooks.map((h) => ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null }));
+    const r = ctx.platform.processes!.runSync(["sh", "-c", WORKER, "sh", dir, String(Math.min(jobs, hooks.length)), ...hooks.map((_, i) => String(i))], { ...surroundings(host, opts), stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+    if (r.error !== undefined) throw fatal(`cannot run sh: ${strerror({ code: r.error })}`);
+    let status = 0;
+    hooks.forEach((h, i) => {
+      const out = ctx.fs.readFile(`${dir}/${i}.out`);
+      if (opts.onOutput) opts.onOutput(out);
+      else ctx.stderr.write(out);
+      const rc = Number(new TextDecoder().decode(ctx.fs.readFile(`${dir}/${i}.rc`)));
+      if (rc > 128 && rc < 160) ctx.error(`${shownCommand(host, h)} died of signal ${rc - 128}`);
+      traces[i]!.exit(0, rc);
+      status |= rc;
+    });
+    return status;
+  } finally {
+    forget();
+    removeTree(ctx.fs, dir);
+  }
 }
