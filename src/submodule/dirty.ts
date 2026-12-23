@@ -21,7 +21,9 @@ export function submoduleDirt(repo: Repository, path: BStr, untracked: boolean |
     const wt = new WorkTree(sub);
     const show = sub.config.get("status.showuntrackedfiles");
     const hide = !untracked || (untracked !== "always" && show !== null && /^(no|false|off|0)$/i.test(show));
-    const s = collectStatus(sub, sub.readIndex(), wt, { untracked: hide ? "no" : "normal", renames: false });
+    const ix = sub.readIndex();
+    wt.refresh(ix);
+    const s = collectStatus(sub, ix, wt, { untracked: hide ? "no" : "normal", renames: false });
     let flags = s.untracked.length ? DIRTY_UNTRACKED : 0;
     if (s.staged.length || s.unmerged.size) flags |= DIRTY_MODIFIED;
     for (const p of s.unstaged) {
