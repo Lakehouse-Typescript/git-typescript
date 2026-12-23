@@ -1,12 +1,13 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { makeEntry, newUntrackedCache, untrackedPlace, untrackedSetting, type Index, type IndexEntry } from "../index/index.js";
 import { modeType, canonMode } from "../objects/tree.js";
 import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
 import { bin, isHex, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
+import { testDirectoryTimes } from "../worktree/mtime-test.js";
 import { unquoteC } from "../util/quote.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffTreeIndex } from "../diff/compare.js";
@@ -149,7 +150,8 @@ class Updater {
         }
       }
       this.settings();
-      if (ix.changed || this.forceWrite) {
+      this.setUntrackedCache();
+      if (ix.changed || ix.cacheChanged || this.forceWrite) {
         if (!lock) {
           if (this.quiet && this.refreshed) return 128;
           throw lockError;
@@ -161,6 +163,26 @@ class Updater {
       lock?.rollback();
       void ctx;
     }
+  }
+
+  private setUntrackedCache(): void {
+    const { ix, c, untrackedCache: how } = this;
+    const { ctx, repo } = c;
+    if (how === null) return;
+    const usual = untrackedSetting(repo.config);
+    if (how === "test") {
+      this.failed = !testDirectoryTimes(repo);
+      return;
+    }
+    const on = how !== "off";
+    if (usual === !on) {
+      const [state, verb] = on ? ["false", "enable"] : ["true", "disable"];
+      ctx.warning(`core.untrackedCache is set to ${state}; remove or change it, if you really want to ${verb} the untracked cache`);
+    }
+    if (!on) ix.untracked = null;
+    else if (!ix.untracked?.places.includes(untrackedPlace(repo))) ix.untracked = newUntrackedCache(repo);
+    ix.changed = true;
+    this.say(on ? `Untracked cache enabled for '${repo.requireWorkTree()}'` : "Untracked cache disabled");
   }
 
   private settings(): void {

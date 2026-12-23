@@ -1,4 +1,5 @@
 import type { Repository } from "../repository.js";
+import type { StatData } from "../index/entry.js";
 import { fillStat, makeEntry, sizeForIndex, type Index, type IndexEntry } from "../index/index.js";
 import { isDir, S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
@@ -157,7 +158,7 @@ export class WorkTree {
   // ---- comparing with the index
 
   /** Whether the stat data recorded in an entry still fits. */
-  statMatches(e: IndexEntry, st: Stat): boolean {
+  statMatches(e: StatData, st: Stat): boolean {
     if (e.mtimeSec !== st.mtimeSec % 0x100000000) return false;
     if (e.size !== sizeForIndex(st.size)) return false;
     if (this.checkMinimal) return true;
@@ -168,7 +169,10 @@ export class WorkTree {
 
   /** The entry was written so close to the index that a later edit could go unnoticed. */
   isRacy(ix: Index, e: IndexEntry): boolean {
-    if ((e.mode & S_IFMT) === S_IFGITLINK || ix.timeSec === 0) return false;
+    return (e.mode & S_IFMT) !== S_IFGITLINK && this.isRecent(ix, e);
+  }
+  isRecent(ix: Index, e: StatData): boolean {
+    if (ix.timeSec === 0) return false;
     return ix.timeSec < e.mtimeSec || (ix.timeSec === e.mtimeSec && (!this.nanoseconds || ix.timeNsec <= e.mtimeNsec));
   }
 

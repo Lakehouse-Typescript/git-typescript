@@ -108,7 +108,7 @@ class Unpacker {
     ix.entries = this.out;
     ix.cacheTree = good || root.children.size ? root : null;
     ix.changed = true;
-    ix.extra.delete("UNTR");
+    if (!o.merge && o.prefix === undefined) ix.untracked = null;
     if (o.update && this.wt && !this.updateFiles(this.wt)) return { ok: false, failures: [] };
     return { ok: true };
   }

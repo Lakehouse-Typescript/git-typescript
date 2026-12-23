@@ -171,7 +171,7 @@ function configuredMode(repo: Repository, e: ConfigEntry): UntrackedMode {
 /** Save what a refresh of the index found out, if nobody else holds the lock and the user allows it. */
 export function saveRefreshed(repo: Repository, ix: Index, wt: WorkTree): void {
   if (!ix.existed || !repo.ctx.envBool("GIT_OPTIONAL_LOCKS", true)) return;
-  if (!ix.changed && !ix.entries.some((e) => wt.isRacy(ix, e))) return;
+  if (!ix.changed && !ix.cacheChanged && !ix.entries.some((e) => wt.isRacy(ix, e))) return;
   writeIfPossible(ix);
 }
 

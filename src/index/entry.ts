@@ -27,6 +27,9 @@ export interface IndexEntry {
   upToDate?: boolean;
 }
 
+/** What tells whether a file may have changed. */
+export type StatData = Pick<IndexEntry, "ctimeSec" | "ctimeNsec" | "mtimeSec" | "mtimeNsec" | "dev" | "ino" | "uid" | "gid" | "size">;
+
 export function makeEntry(path: BStr, mode: number, oid: Oid, stage = 0): IndexEntry {
   return {
     path, mode, oid, stage,
@@ -41,7 +44,7 @@ export function sizeForIndex(size: number): number {
   return low === 0 && size > 0 ? 0x80000000 : low;
 }
 
-export function fillStat(e: IndexEntry, st: Stat): void {
+export function fillStat(e: StatData, st: Stat): void {
   e.ctimeSec = st.ctimeSec % 0x100000000;
   e.ctimeNsec = st.ctimeNsec;
   e.mtimeSec = st.mtimeSec % 0x100000000;
@@ -53,7 +56,7 @@ export function fillStat(e: IndexEntry, st: Stat): void {
   e.size = sizeForIndex(st.size);
 }
 
-export function copyStat(to: IndexEntry, from: IndexEntry): void {
+export function copyStat(to: StatData, from: StatData): void {
   to.ctimeSec = from.ctimeSec;
   to.ctimeNsec = from.ctimeNsec;
   to.mtimeSec = from.mtimeSec;

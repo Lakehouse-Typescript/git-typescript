@@ -1,7 +1,7 @@
 import type { Repository } from "../repository.js";
 import type { Index } from "../index/index.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { readText } from "../util/fsutil.js";
+import { readOrNull, readText } from "../util/fsutil.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 
 export interface IgnorePattern {
@@ -71,11 +71,15 @@ export interface IgnoreOptions {
   /** Lists from --exclude-from, weaker than per-directory files. */
   files?: IgnorePattern[];
   index?: () => Index | null;
+  /** Told about each per-directory file, null for one that does not exist. */
+  onRules?: (dir: BStr, data: Uint8Array | null) => void;
 }
 
 /** Decides whether untracked paths are ignored. */
 export class Ignore {
-  private readonly outer: IgnorePattern[] = [];
+  private outerRules: IgnorePattern[] | null = null;
+  /** core.excludesFile, or where it is when nobody said. */
+  readonly excludesFile: BStr | null = null;
   private readonly cmdline: IgnorePattern[];
   private readonly dirs = new Map<BStr, IgnorePattern[]>();
   private readonly icase: boolean;
@@ -95,38 +99,47 @@ export class Ignore {
       const g = config.path("core.excludesfile", ctx);
       const xdg = ctx.env["XDG_CONFIG_HOME"];
       const p = g ?? (xdg ? `${xdg}/git/ignore` : ctx.home() ? `${ctx.home()}/.config/git/ignore` : null);
-      if (p) this.load(ctx.abs(p), g !== null ? (config.get("core.excludesfile") as BStr).startsWith("~") ? p : p : p);
-      this.load(repo.gitPath("info/exclude"), repo.shownGitPath("info/exclude"));
+      if (p) this.excludesFile = ctx.abs(p);
     }
-    if (opts.files) this.outer.push(...opts.files);
     if (opts.perDirectory) this.names.push(opts.perDirectory);
   }
 
-  private load(path: BStr, shown: BStr): void {
-    const t = readText(this.repo.ctx.fs, path);
-    if (t !== null) this.outer.push(...parseIgnore(t, "", shown));
+  /** Patterns for the whole work tree, the weakest ones. */
+  private get outer(): IgnorePattern[] {
+    if (this.outerRules) return this.outerRules;
+    const { repo, opts } = this;
+    const out: IgnorePattern[] = [];
+    const load = (path: BStr, shown: BStr): void => {
+      const t = readText(repo.ctx.fs, path);
+      if (t !== null) out.push(...parseIgnore(t, "", shown));
+    };
+    if (this.excludesFile) load(this.excludesFile, this.excludesFile);
+    if (opts.standard) load(repo.gitPath("info/exclude"), repo.shownGitPath("info/exclude"));
+    if (opts.files) out.push(...opts.files);
+    return (this.outerRules = out);
   }
 
-  private rulesIn(dir: BStr): IgnorePattern[] {
+  rulesIn(dir: BStr): IgnorePattern[] {
     let r = this.dirs.get(dir);
     if (!r) {
       r = [];
       for (const n of this.names) {
         const rel = dir + n;
-        let t: BStr | null = null;
+        let t: Uint8Array | null = null;
         if (this.repo.workTree !== null) {
           const p = `${this.repo.workTree}/${rel}`;
           const st = this.repo.ctx.fs.lstat(p);
           if (st && (st.mode & 0o170000) === 0o120000 && n === ".gitignore") {
             this.repo.ctx.warning(`unable to access '${rel}': Too many levels of symbolic links`);
-          } else if (st) t = readText(this.repo.ctx.fs, p);
+          } else if (st) t = readOrNull(this.repo.ctx.fs, p);
         }
         if (t === null) {
           // Sparse checkouts still honour ignore files that were not written out.
           const e = this.opts.index?.()?.get(rel);
-          if (e && e.skipWorktree) t = bin(this.repo.blob(e.oid));
+          if (e && e.skipWorktree) t = this.repo.blob(e.oid);
         }
-        if (t !== null) r.push(...parseIgnore(t, dir, rel));
+        this.opts.onRules?.(dir, t);
+        if (t !== null) r.push(...parseIgnore(bin(t), dir, rel));
       }
       this.dirs.set(dir, r);
     }

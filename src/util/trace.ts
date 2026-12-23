@@ -176,7 +176,7 @@ export class Trace {
       const lead = this.brief.perf ? "" : `${this.clock()} ${"git.ts:1".padEnd(28)} | `;
       const num = (v: number | undefined): string => (v === undefined ? "         " : v.toFixed(6).padStart(9));
       const dots = "..".repeat(o.indent ?? this.stack.length);
-      this.perf(`${lead}d${this.depth} | ${"main".padEnd(24)} | ${event.padEnd(12)} | ${(o.repo ? "r1" : "").padEnd(3)} | ${num(o.abs ? this.elapsed() : undefined)} | ${num(o.rel)} | ${(o.cat ?? "").padEnd(12).slice(0, Math.max(12, (o.cat ?? "").length))} | ${dots}${perf}\n`);
+      this.perf(`${lead}d${this.depth} | ${"main".padEnd(24)} | ${event.padEnd(12)} | ${(o.repo ? "r1" : "").padEnd(3)} | ${num(o.abs ? this.elapsed() : undefined)} | ${num(o.rel)} | ${(o.cat ?? "").slice(0, 12).padEnd(12)} | ${dots}${perf}\n`);
     }
     if (this.normal && normal !== null) this.normal((this.brief.normal ? "" : `${this.clock()} ${"git.ts:1".padEnd(32)} `) + normal + "\n");
   }

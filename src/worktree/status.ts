@@ -57,16 +57,17 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const cached = base.clone();
   // What is staged is shown unless the user said to ignore submodules altogether.
   if (base.ignoreSubmodules !== "all" || repo.head() === null) cached.ignoreSubmodules = "none";
-  const staged = finish(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached);
+  const { trace } = repo.ctx;
   const files = base.clone();
-  const unstaged = finish(diffFiles(repo, ix, wt, files), files);
+  const unstaged = trace.region("status", "worktrees", () => finish(diffFiles(repo, ix, wt, files), files));
+  const staged = trace.region("status", "index", () => finish(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached));
   const mode = o.untracked ?? "normal";
   let untracked: BStr[] = [];
   let ignored: BStr[] = [];
   let untrackedMs = 0;
   if (mode !== "no") {
     const start = repo.ctx.platform.now();
-    const r = listUntracked(repo, ix, { collapse: mode === "normal", ignored: o.ignored ?? "no", pathspec: o.pathspec ?? null });
+    const r = trace.region("status", "untracked", () => listUntracked(repo, ix, { collapse: mode === "normal", ignored: o.ignored ?? "no", pathspec: o.pathspec ?? null, wt }));
     untracked = r.untracked;
     ignored = r.ignored;
     untrackedMs = repo.ctx.platform.now() - start;

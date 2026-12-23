@@ -7,6 +7,9 @@ import type { BStr } from "../util/bytes.js";
 import { isErrno, isMissing, strerror } from "../util/errors.js";
 import { Ignore } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
+import type { CachedDir } from "../index/untracked-cache.js";
+import { UntrackedMemory } from "./untracked-memory.js";
+import type { WorkTree } from "./worktree.js";
 
 /** Listing files that git does not track. */
 
@@ -26,6 +29,8 @@ export interface UntrackedOptions {
   pathspec?: Pathspec | null;
   /** Start here, a directory with a trailing slash. */
   base?: BStr;
+  /** Use the untracked cache, if there is one, and keep it up to date. */
+  wt?: WorkTree;
 }
 
 export interface UntrackedResult {
@@ -40,8 +45,18 @@ const IGNORED = 1;
 const UNTRACKED = 2;
 
 export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions = {}): UntrackedResult {
-  const w = new Walker(repo, ix, o);
-  w.start(o.base ?? "");
+  const whole = !o.base && !o.emptyDirs && !o.onlyIgnored && (o.ignored ?? "no") === "no" && o.ignore === undefined && (!o.pathspec || o.pathspec.empty);
+  const memory = whole && o.wt && ix.hasUntracked ? UntrackedMemory.open(repo, ix, o.wt, o.collapse ?? false) : null;
+  const w = new Walker(repo, ix, o, memory);
+  const { trace } = repo.ctx;
+  trace.region("dir", "read_directory", () => {
+    w.start(o.base ?? "");
+    trace.data("read_directory", "path", o.base ?? "");
+    trace.data("read_directory", "directories-visited", w.dirsSeen);
+    trace.data("read_directory", "paths-visited", w.pathsSeen);
+    memory?.report();
+  });
+  if (memory?.worthSaving) ix.cacheChanged = true;
   const sort = (l: BStr[]): BStr[] => l.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { untracked: sort(w.untracked), ignored: sort(w.ignored) };
 }
@@ -49,6 +64,8 @@ export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions =
 class Walker {
   untracked: BStr[] = [];
   ignored: BStr[] = [];
+  dirsSeen = 0;
+  pathsSeen = 0;
   private readonly ignore: Ignore | null;
   private readonly spec: Pathspec | null;
   private readonly root: BStr;
@@ -58,10 +75,12 @@ class Walker {
     private readonly repo: Repository,
     private readonly ix: Index,
     private readonly o: UntrackedOptions,
+    private readonly memory: UntrackedMemory | null,
   ) {
-    this.ignore = o.ignore === undefined ? new Ignore(repo, { standard: true, index: () => ix }) : o.ignore;
+    this.ignore = o.ignore === undefined ? new Ignore(repo, { standard: true, index: () => ix, ...(memory ? { onRules: memory.onRules } : {}) }) : o.ignore;
     this.spec = o.pathspec && !o.pathspec.empty ? o.pathspec : null;
-    this.root = repo.requireWorkTree() + "/";
+    const top = repo.requireWorkTree();
+    this.root = top === "/" ? top : top + "/";
     this.wantIgnored = (o.ignored ?? "no") !== "no";
   }
 
@@ -116,6 +135,12 @@ class Walker {
   start(base: BStr): void {
     const all = this.ix.entries.length;
     const lead = base === "" ? (this.spec?.commonDir() ?? "") : "";
+    const { memory } = this;
+    if (memory) {
+      memory.checkOuterRules(this.ignore!);
+      this.walk("", 0, all, false, memory.root);
+      return;
+    }
     if (lead === "") {
       this.walk(base, 0, all, false);
       return;
@@ -149,10 +174,15 @@ class Walker {
   }
 
   /** Visit a directory; the entries of the index in [from, to) include all that lie below it. */
-  walk(dir: BStr, from: number, to: number, inIgnored: boolean): number {
+  walk(dir: BStr, from: number, to: number, inIgnored: boolean, known: CachedDir | null = null): number {
+    this.dirsSeen++;
+    const { memory } = this;
+    if (known && memory!.knows(dir, known, false, this.ignore!)) return this.recall(dir, from, to, known);
+    const done = known && memory!.begin(dir, known, false);
     let holds = NOTHING;
     const { entries } = this.ix;
     for (const e of this.read(dir)) {
+      this.pathsSeen++;
       if (e.name === ".git") continue;
       const path = dir + e.name;
       const kind = this.kind(path, e.kind);
@@ -165,20 +195,49 @@ class Walker {
       if (kind !== "dir") {
         if (at < to && entries[at]!.path === path) continue;
         if (this.spec && !this.spec.matches(path)) continue;
-        holds |= this.file(path, inIgnored);
+        const found = this.file(path, inIgnored);
+        if (found === UNTRACKED) known?.untracked.push(e.name);
+        holds |= found;
         continue;
       }
-      const below = path + "/";
-      const first = this.seek(below, at, to);
-      if (first < to && entries[first]!.path.startsWith(below)) {
-        const sparseDir = entries[first]!.path === below;
-        if (sparseDir) continue;
-        if (this.spec && !this.mayHold(path)) continue;
-        this.walk(below, first, this.seek(path + "0", first, to), inIgnored);
-        continue;
-      }
-      holds |= this.directory(path, inIgnored);
+      holds |= this.subdirectory(path, e.name, at, to, inIgnored, known);
     }
+    done?.();
+    return holds;
+  }
+
+  /** Go through a directory that has not changed; those below it may have. */
+  private recall(dir: BStr, from: number, to: number, known: CachedDir): number {
+    let holds = NOTHING;
+    this.pathsSeen += known.untracked.length + known.dirs.size;
+    const names = new Set(known.dirs.keys());
+    const files: BStr[] = [];
+    for (const n of known.untracked) {
+      if (n.endsWith("/")) names.add(n.slice(0, -1));
+      else files.push(n);
+    }
+    known.untracked = files;
+    for (const n of files) {
+      this.untracked.push(dir + n);
+      holds = UNTRACKED;
+    }
+    for (const n of names) holds |= this.subdirectory(dir + n, n, this.seek(dir + n, from, to), to, false, known, true);
+    return holds;
+  }
+
+  /** A directory inside another; [from, to) of the index includes all that lies below it. */
+  private subdirectory(path: BStr, name: BStr, from: number, to: number, inIgnored: boolean, parent: CachedDir | null, sameParent = false): number {
+    const { entries } = this.ix;
+    const below = path + "/";
+    const first = this.seek(below, from, to);
+    if (first < to && entries[first]!.path.startsWith(below)) {
+      const sparseDir = entries[first]!.path === below;
+      if (!sparseDir && (!this.spec || this.mayHold(path))) this.walk(below, first, this.seek(path + "0", first, to), inIgnored, parent && this.memory!.child(parent, name));
+      return NOTHING;
+    }
+    const n = this.untracked.length;
+    const holds = this.directory(path, inIgnored, parent && { dir: parent, name, same: sameParent });
+    if (parent && this.untracked.length > n && this.untracked[n] === below) parent.untracked.push(name + "/");
     return holds;
   }
 
@@ -195,28 +254,69 @@ class Walker {
     return UNTRACKED;
   }
 
+  /** Whether a directory is as it was; if the one above it is, too, neither ignore patterns nor a repository can have come into play. */
+  private isKnown(path: BStr, parent: CachedDir, name: BStr, checkOnly: boolean): boolean {
+    const d = parent.dirs.get(name);
+    return d !== undefined && this.memory!.knows(path, d, checkOnly, this.ignore!);
+  }
+
   /** Whether an untracked directory has anything worth naming it for; stops at the first find. */
-  private holdsUntracked(dir: BStr): boolean {
-    const dirs: BStr[] = [];
-    for (const e of this.read(dir)) {
-      const path = dir + e.name;
-      const kind = this.kind(path, e.kind);
-      if (kind === "dir") {
-        if (e.name !== ".git") dirs.push(path);
-      } else if (kind !== "other" && e.name !== ".git" && !this.ignore?.ignored(path, false) && (!this.spec || this.spec.matches(path))) return true;
+  private holdsUntracked(dir: BStr, known: CachedDir | null = null): boolean {
+    this.dirsSeen++;
+    const { memory } = this;
+    const inside = (name: BStr, sameParent = false): boolean => {
+      const d = dir + name;
+      if (!(sameParent && this.isKnown(d + "/", known!, name, true))) {
+        if (this.ignore?.ignored(d, true)) return false;
+        if (this.isRepository(d)) {
+          known?.untracked.push(name + "/");
+          return true;
+        }
+      }
+      if (!this.holdsUntracked(d + "/", known && memory!.child(known, name))) return false;
+      known?.untracked.push(name + "/");
+      return true;
+    };
+    if (known && memory!.knows(dir, known, true, this.ignore!)) {
+      const names = known.untracked;
+      this.pathsSeen += names.length || known.dirs.size;
+      if (names.some((n) => !n.endsWith("/"))) return true;
+      known.untracked = [];
+      if (names.length) {
+        if (names.some((n) => inside(n.slice(0, -1), true))) return true;
+        // The rest of the directory was not looked at when this was found.
+      } else return [...known.dirs.keys()].some((n) => inside(n, true));
     }
-    return dirs.some((d) => !this.ignore?.ignored(d, true) && (this.isRepository(d) || this.holdsUntracked(d + "/")));
+    const done = known && memory!.begin(dir, known, true);
+    const dirs: BStr[] = [];
+    const found = (name: BStr): boolean => {
+      known?.untracked.push(name);
+      return true;
+    };
+    const any =
+      this.read(dir).some((e) => {
+        this.pathsSeen++;
+        const path = dir + e.name;
+        const kind = this.kind(path, e.kind);
+        if (kind === "other" || e.name === ".git") return false;
+        if (kind === "dir") dirs.push(e.name);
+        else if (!this.ignore?.ignored(path, false) && (!this.spec || this.spec.matches(path))) return found(e.name);
+        return false;
+      }) || dirs.some((n) => inside(n));
+    done?.();
+    return any;
   }
 
   /** A directory without tracked files. */
-  private directory(path: BStr, inIgnored: boolean): number {
+  private directory(path: BStr, inIgnored: boolean, place: { dir: CachedDir; name: BStr; same: boolean } | null = null): number {
     const { o, spec } = this;
     if (spec && !this.mayHold(path)) return NOTHING;
     const whole = !spec || spec.covers(path);
     const shown = path + "/";
-    const ignored = inIgnored || (this.ignore?.ignored(path, true) ?? false);
+    const same = place?.same && this.isKnown(shown, place.dir, place.name, o.collapse ?? false);
+    const ignored = !same && (inIgnored || (this.ignore?.ignored(path, true) ?? false));
     if (ignored && !this.wantIgnored) return IGNORED;
-    if (!o.enterRepositories && this.isRepository(path)) {
+    if (!same && !o.enterRepositories && this.isRepository(path)) {
       if (!whole) return NOTHING;
       if (ignored) this.ignored.push(shown);
       else if (!o.onlyIgnored) this.untracked.push(shown);
@@ -227,9 +327,10 @@ class Walker {
       return IGNORED;
     }
     const collapse = (o.collapse ?? false) && whole;
-    if (!collapse) return this.walk(shown, 0, 0, ignored);
+    const known = place && this.memory!.child(place.dir, place.name);
+    if (!collapse) return this.walk(shown, 0, 0, ignored, known);
     if (!this.wantIgnored && !o.emptyDirs) {
-      if (!this.holdsUntracked(shown)) return NOTHING;
+      if (!this.holdsUntracked(shown, known)) return NOTHING;
       if (!o.onlyIgnored) this.untracked.push(shown);
       return UNTRACKED;
     }

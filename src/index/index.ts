@@ -1,3 +1,4 @@
+import { parseBool, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { encodeTree, MODE_TREE, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
@@ -7,6 +8,7 @@ import { fatal, GitError } from "../util/errors.js";
 import { readOrNull } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { makeEntry, type IndexEntry } from "./entry.js";
+import { COLLAPSED, UntrackedCache } from "./untracked-cache.js";
 
 export type { IndexEntry } from "./entry.js";
 export { makeEntry, fillStat, copyStat, sizeForIndex } from "./entry.js";
@@ -83,6 +85,19 @@ export interface ResolveUndo {
 
 const EXT = (s: string): number => (s.charCodeAt(0) << 24) | (s.charCodeAt(1) << 16) | (s.charCodeAt(2) << 8) | s.charCodeAt(3);
 
+/** core.untrackedCache; null leaves things as they are. */
+export function untrackedSetting(config: Config): boolean | null {
+  const v = config.get("core.untrackedcache");
+  if (v !== null) return parseBool(v);
+  return config.has("core.untrackedcache") || config.bool("feature.manyfiles", false) ? true : null;
+}
+
+/** An empty cache for the work tree of a repository, suited to what `git status` shows by default. */
+export function newUntrackedCache(repo: Repository, flags = repo.config.get("status.showuntrackedfiles") === "all" ? 0 : COLLAPSED): UntrackedCache {
+  return new UntrackedCache([untrackedPlace(repo)], flags);
+}
+export const untrackedPlace = (repo: Repository): BStr => `Location ${repo.requireWorkTree()}, system ${repo.ctx.platform.facts().system}`;
+
 export class Index {
   entries: IndexEntry[] = [];
   version = 2;
@@ -113,7 +128,10 @@ export class Index {
     const ix = new Index(repo, path);
     const { fs } = repo.ctx;
     const data = readOrNull(fs, path);
-    if (data === null) return ix;
+    if (data === null) {
+      followUntrackedSetting(ix);
+      return ix;
+    }
     const st = fs.stat(path);
     if (st) {
       ix.timeSec = st.mtimeSec;
@@ -121,6 +139,7 @@ export class Index {
     }
     ix.existed = true;
     ix.decode(data);
+    followUntrackedSetting(ix);
     return ix;
   }
 
@@ -223,6 +242,9 @@ export class Index {
       case "REUC":
         this.resolveUndo = this.decodeUndo(body);
         return;
+      case "UNTR":
+        this.storedUntracked = { data: body.slice(), paths: this.paths() };
+        return;
       case "EOIE":
       case "IEOT":
         return;
@@ -318,7 +340,6 @@ export class Index {
   touch(path: BStr): void {
     this.changed = true;
     this.cacheTree?.invalidate(path);
-    this.extra.delete("UNTR");
   }
 
   /**
@@ -435,7 +456,54 @@ export class Index {
     this.entries = entries;
     this.changed = true;
     this.cacheTree = null;
-    this.extra.delete("UNTR");
+  }
+
+  // ---- untracked files
+
+  /** The untracked cache as it was read, and the paths that were tracked then. */
+  private storedUntracked: { data: Uint8Array; paths: BStr[] } | null = null;
+  private untrackedCache: { cache: UntrackedCache; paths: BStr[] } | null = null;
+
+  /** What is known about untracked files, in line with the entries as they are now. */
+  get untracked(): UntrackedCache | null {
+    const s = this.storedUntracked;
+    if (s) {
+      const cache = UntrackedCache.decode(s.data, this.repo.algo);
+      this.untrackedCache = cache && { cache, paths: s.paths };
+      this.storedUntracked = null;
+    }
+    const u = this.untrackedCache;
+    if (!u) return null;
+    const { entries } = this;
+    let changed = false;
+    const forget = (path: BStr): void => {
+      u.cache.forget(path);
+      changed = true;
+    };
+    let i = 0;
+    for (const then of u.paths) {
+      for (; i < entries.length && entries[i]!.path < then; i++) forget(entries[i]!.path);
+      if (entries[i]?.path !== then) forget(then);
+      else while (entries[i]?.path === then) i++;
+    }
+    for (; i < entries.length; i++) forget(entries[i]!.path);
+    if (changed) u.paths = this.paths();
+    return u.cache;
+  }
+  set untracked(cache: UntrackedCache | null) {
+    this.storedUntracked = null;
+    this.untrackedCache = cache && { cache, paths: this.paths() };
+  }
+  get hasUntracked(): boolean {
+    return this.storedUntracked !== null || this.untrackedCache !== null;
+  }
+  private paths(): BStr[] {
+    return this.entries.map((e) => e.path);
+  }
+  private encodeUntracked(): Uint8Array | null {
+    const { storedUntracked: s, entries } = this;
+    if (s && s.paths.length === entries.length && s.paths.every((p, i) => entries[i]!.path === p)) return s.data;
+    return this.untracked?.encode(this.repo.algo.rawsz) ?? null;
   }
 
   clone(): Index {
@@ -449,6 +517,8 @@ export class Index {
     c.sparse = this.sparse;
     c.changed = this.changed;
     for (const [k, v] of this.extra) c.extra.set(k, v);
+    const data = this.encodeUntracked();
+    if (data) c.storedUntracked = { data, paths: this.paths() };
     return c;
   }
 
@@ -572,6 +642,8 @@ export class Index {
     if (link) ext("link", link);
     if (this.cacheTree && this.cacheTree.count !== undefined && (this.cacheTree.count >= 0 || this.cacheTree.children.size)) ext("TREE", this.cacheTree.encode());
     if (this.resolveUndo?.size) ext("REUC", this.encodeUndo());
+    const untracked = this.encodeUntracked();
+    if (untracked) ext("UNTR", untracked);
     for (const [k, v] of this.extra) if (k !== "link") ext(k, v);
     if (this.sparse) ext("sdir", new Uint8Array(0));
     const skip = this.repo.config.bool("index.skiphash", this.repo.config.bool("feature.manyfiles", false));
@@ -660,6 +732,15 @@ export class Index {
       l.rollback();
     }
   }
+}
+
+/** Add or drop the untracked cache as core.untrackedCache wants it. */
+function followUntrackedSetting(ix: Index): void {
+  const { repo } = ix;
+  const wanted = untrackedSetting(repo.config);
+  if (wanted === null || wanted === ix.hasUntracked || (wanted && repo.workTree === null)) return;
+  ix.untracked = wanted ? newUntrackedCache(repo) : null;
+  if (ix.existed) ix.cacheChanged = true;
 }
 
 const byPathAndStage = (a: IndexEntry, b: IndexEntry): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage);

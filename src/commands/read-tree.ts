@@ -91,6 +91,7 @@ export function readTree(c: Invocation): number {
     if (trees.length === 0) {
       ix.replaceAll([]);
       ix.resolveUndo = null;
+      ix.untracked = null;
     } else {
       const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
       if (wt) {
