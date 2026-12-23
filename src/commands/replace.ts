@@ -155,7 +155,7 @@ class Replacer {
     const file = repo.gitPath("REPLACE_EDITOBJ");
     ctx.fs.writeFile(file, raw || type !== "tree" ? repo.odb.read(oid).data : prettyObject(repo, oid, type, null), { mode: 0o666 });
     try {
-      runEditor(repo, repo.shownGitPath("REPLACE_EDITOBJ"));
+      await runEditor(repo, repo.shownGitPath("REPLACE_EDITOBJ"));
     } catch (e) {
       if (!(e instanceof EditorError)) throw e;
       ctx.error(e.message);
