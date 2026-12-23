@@ -348,7 +348,7 @@ export class WorkTree {
   }
 
   /** Blob content for a file, after clean filters. `entry` is the one of the index, null when there is none; it is looked up when left out. */
-  readBlob(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; check?: boolean } = {}): Uint8Array {
+  readBlob(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; check?: boolean | "warn" } = {}): Uint8Array {
     const raw = this.readRaw(path, st);
     if ((st.mode & S_IFMT) === S_IFLNK) return raw;
     return this.converter().toGit(path, raw, {
@@ -362,7 +362,7 @@ export class WorkTree {
     });
   }
 
-  hashFile(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; write?: boolean; check?: boolean } = {}): Oid {
+  hashFile(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; write?: boolean; check?: boolean | "warn" } = {}): Oid {
     const { bigFiles } = this.repo;
     if (bigFiles.isBig(st.size) && (st.mode & S_IFMT) === S_IFREG && this.converter().isIdentity(path)) {
       using file = openSource(this.repo.ctx.fs, this.abs(path));

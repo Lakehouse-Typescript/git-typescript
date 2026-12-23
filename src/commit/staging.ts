@@ -190,6 +190,7 @@ function stage(repo: Repository, ix: Index, wt: WorkTree, path: BStr, st: Stat):
     ix.add(wt.entryFor(ix, path, st), { replace: true });
   } catch (e) {
     if (e instanceof GitError) {
+      if (e.code === "UNSAFE_LINE_ENDS") throw e;
       ctx.error(e.message);
       if (!e.message.includes("can only add")) ctx.error(`unable to index file '${path}'`);
     } else {

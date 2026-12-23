@@ -366,7 +366,7 @@ export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | 
   if (s.worktree && wt) {
     const st = wt.lstat(s.path);
     if (!st) throw new GitError("NOT_FOUND", `unable to read ${s.path}`);
-    return (s.data = wt.readBlob(s.path, st, { check: true }));
+    return (s.data = wt.readBlob(s.path, st, { check: "warn" }));
   }
   if (!repo) throw new GitError("OBJECT_NOT_FOUND", `unable to read ${s.path}`);
   return (s.data = repo.odb.read(s.oid, "blob").data);

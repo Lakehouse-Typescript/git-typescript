@@ -6,7 +6,7 @@ import { DiffOptions } from "../diff/options.js";
 import { treePatch } from "../diff/tree-patch.js";
 import { Index, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
-import { isDir, isGitlink } from "../platform/types.js";
+import { isDir, isGitlink, type Stat } from "../platform/types.js";
 import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -236,13 +236,23 @@ export class Saver {
       }
       const st = wt.behindSymlink(p) ? null : wt.lstat(p);
       if (!st && ix.get(p)?.skipWorktree) continue;
-      if (st && !wt.isRealDir(p)) found.push(wt.entryFor(ix, p, st, { write: true, quiet: true }));
+      if (st && !wt.isRealDir(p)) found.push(this.entryFor(ix, wt, p, st));
       else if (!st) gone.push(p);
     }
     big.finish();
     ix.removeMany(gone);
     ix.addMany(found);
     return ix;
+  }
+
+  private entryFor(ix: Index, wt: WorkTree, path: BStr, st: Stat): IndexEntry {
+    try {
+      return wt.entryFor(ix, path, st, { write: true });
+    } catch (e) {
+      if (!(e instanceof GitError) || e.code !== "UNSAFE_LINE_ENDS") throw e;
+      this.repo.ctx.err(`fatal: ${e.message}\n`);
+      throw this.refuse("Cannot save the current worktree state");
+    }
   }
 
   // ---- cleaning up
