@@ -220,6 +220,10 @@ export class ObjectDatabase implements PackHome {
   get midx(): MultiPackIndex | null {
     return this.all()[0]!.midx;
   }
+  /** The same for all directories that have one, ours first. */
+  midxes(): MultiPackIndex[] {
+    return this.all().flatMap((s) => s.midx ?? []);
+  }
 
   /** All packs with a sound index, newest first, our own directory's before those of others. */
   packs(): Pack[] {

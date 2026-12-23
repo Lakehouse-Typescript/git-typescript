@@ -125,6 +125,11 @@ export class MultiPackIndex {
   get total(): number {
     return this.below + this.count;
   }
+  /** The directory its packs are in. */
+  get packDir(): BStr {
+    const dir = this.path.slice(0, this.path.lastIndexOf("/"));
+    return dir.endsWith(`/${MIDX_DIR}`) ? dir.slice(0, -MIDX_DIR.length - 1) : dir;
+  }
   get packsBelow(): number {
     return this.base ? this.base.packsBelow + this.base.packs.length : 0;
   }

@@ -74,15 +74,6 @@ export class Bits {
     return this;
   }
 
-  /** The highest one, or -1. */
-  last(): number {
-    for (let i = this.words.length - 1; i >= 0; i--) if (this.words[i] !== 0) return i * 32 + 31 - Math.clz32(this.words[i]!);
-    return -1;
-  }
-  /** Size in bits, up to the last 64 with something in them. */
-  span(): number {
-    return Math.ceil((this.last() + 1) / 64) * 64;
-  }
   isEmpty(): boolean {
     return this.words.every((w) => w === 0);
   }
