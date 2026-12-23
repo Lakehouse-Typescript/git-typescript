@@ -48,8 +48,9 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
     ...(ctx.onCredential ? { onCredential: ctx.onCredential } : {}),
     ...(ctx.onProgress ? { onProgress: ctx.onProgress } : {}),
   });
+  child.trace.ancestry = () => ["git", ...ctx.trace.ancestry()];
   const status = await main(child, ["git", ...args]);
-  t.exit(0, status);
+  t.exit(ctx.platform.pid(), status);
   if (child.lastError) ctx.lastError = child.lastError;
   return { status, stdout: o.stdout === "ignore" ? "" : bin(out.bytes()), stderr: o.stderr === "ignore" ? "" : bin(err.bytes()) };
 }

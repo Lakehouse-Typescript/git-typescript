@@ -131,6 +131,8 @@ export interface SpawnResult {
   /** Exit status; 128 + n when killed by signal n; -1 when it could not start. */
   status: number;
   signal: string | null;
+  /** Number of the process that ran. */
+  pid?: number;
   stdout: Uint8Array;
   stderr: Uint8Array;
   /** errno name when the program could not be started. */
@@ -269,6 +271,8 @@ export interface Platform {
   pid(): number;
   /** Whether a process with this number exists; absent when we cannot know. */
   isRunning?(pid: number): boolean;
+  /** Names of the programs that started this one, the nearest first. */
+  ancestry?(): BStr[];
   uid(): number;
   umask(): number;
   hostname(): string;

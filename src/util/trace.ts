@@ -1,11 +1,18 @@
 import type { Context } from "../context.js";
 import { unbin, type BStr } from "./bytes.js";
 import { shQuotePretty } from "./quote.js";
+import { wildmatch } from "./wildmatch.js";
 
 type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 type Sink = (line: BStr) => void;
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, "0");
+
+interface Setting {
+  key: BStr;
+  value: BStr | null;
+  scope: string;
+}
 
 export interface ChildTrace {
   /** Report the end of the child. */
@@ -146,12 +153,30 @@ export class Trace {
     env["GIT_TRACE2_PARENT_SID"] = this.sid;
     if (!this.on) return;
     this.emit("version", { evt: "4", exe: version }, version, `version ${version}`);
+    this.keepPasswords = env["GIT_TRACE2_REDACT"] !== undefined && !yes(env["GIT_TRACE2_REDACT"]);
+    argv = this.redacted(argv);
     this.emit("start", { t_abs: this.elapsed(), argv: [...argv] }, this.quote(argv), `start ${this.quote(argv)}`, { abs: true });
+    const above = this.ancestry();
+    if (above.length) this.emit("cmd_ancestry", { ancestry: above }, `ancestry:[${above.join(" ")}]`, `cmd_ancestry ${above.join(" <- ")}`);
     const parentName = env["GIT_TRACE2_PARENT_NAME"];
     if (parentName) this.names = [parentName];
-    const vars = pick("GIT_TRACE2_ENV_VARS", "trace2.envvars");
-    for (const v of (vars ?? "").split(/[ ,]+/)) if (v && env[v] !== undefined) this.param(v, env[v]!, "unknown");
+    const words = (list: BStr | undefined): BStr[] => (list ?? "").split(/[ ,]+/).filter((w) => w !== "");
+    this.variables = words(pick("GIT_TRACE2_ENV_VARS", "trace2.envvars"));
+    this.patterns = words(pick("GIT_TRACE2_CONFIG_PARAMS", "trace2.configparams"));
   }
+  /** Names of the programs that led to this one, the nearest first. */
+  ancestry: () => BStr[] = () => this.ctx.platform.ancestry?.() ?? [];
+  /** All settings, for the ones that trace2.configParams names. */
+  settings: () => readonly Setting[] = () => [];
+  private patterns: BStr[] = [];
+  private variables: BStr[] = [];
+
+  /** Leave passwords in URLs out of the traces. */
+  private redacted(argv: readonly BStr[]): BStr[] {
+    return argv.map((a) => (this.keepPasswords ? a : a.replace(/((?:^|=)[a-z][a-z0-9+.-]*:\/\/[^/@:]*:)[^@/]+(?=@)/gi, "$1<REDACTED>")));
+  }
+  private keepPasswords = false;
+
   private configured(config: (key: string) => BStr | null): boolean {
     return config("trace2.eventtarget") !== null || config("trace2.perftarget") !== null || config("trace2.normaltarget") !== null;
   }
@@ -182,11 +207,16 @@ export class Trace {
   }
 
   private param(name: string, value: BStr, scope: string): void {
-    this.emit("def_param", { scope, param: name, value }, `scope:${scope} ${name}:${value}`, `def_param scope:${scope} ${name}=${value}`);
+    [value] = this.redacted([value]) as [BStr];
+    this.emit("def_param", { scope, param: name, value }, `${name}:${value}`, `def_param scope:${scope} ${name}=${value}`, { cat: `scope:${scope}` });
   }
-  /** Settings named by trace2.configParams. */
-  params(list: { key: string; value: BStr | null; scope: string }[]): void {
-    if (this.on) for (const p of list) this.param(p.key, p.value ?? "", p.scope);
+  /** The settings and variables the user wants to see. */
+  private params(): void {
+    const { patterns, variables } = this;
+    this.patterns = [];
+    this.variables = [];
+    if (patterns.length) for (const e of this.settings()) if (patterns.some((p) => wildmatch(p, e.key, { ignoreCase: true }))) this.param(e.key, e.value ?? "", e.scope);
+    for (const v of variables) if (this.ctx.env[v] !== undefined) this.param(v, this.ctx.env[v]!, "command");
   }
   command(name: string): void {
     if (!this.on) return;
@@ -194,6 +224,7 @@ export class Trace {
     this.names = [h];
     this.ctx.env["GIT_TRACE2_PARENT_NAME"] = h;
     this.emit("cmd_name", { name, hierarchy: h }, `${name} (${h})`, `cmd_name ${name} (${h})`);
+    this.params();
   }
   mode(name: string): void {
     if (this.on) this.emit("cmd_mode", { name }, name, `cmd_mode ${name}`);
@@ -217,7 +248,7 @@ export class Trace {
     if (o.hook) f["hook_name"] = o.hook;
     if (o.cd !== undefined) f["cd"] = o.cd;
     f["use_shell"] = o.shell ?? false;
-    const shown = o.git ? ["git", ...argv] : [...argv];
+    const shown = this.redacted(o.git ? ["git", ...argv] : argv);
     f["argv"] = shown;
     this.emit("child_start", f, `[ch${id}] class:${o.hook ? `hook hook:${o.hook}` : cls}${o.cd !== undefined ? ` cd:${o.cd}` : ""} argv:[${this.quote(shown)}]`, `child_start[${id}] ${this.quote(shown)}`, { abs: true });
     return {

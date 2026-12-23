@@ -171,7 +171,7 @@ export class Context implements ConfigEnvironment {
       stdout: out === "inherit" ? (this.stdout.fd !== null ? { fd: this.stdout.fd } : "pipe") : out,
       stderr: err === "inherit" ? (this.stderr.fd !== null ? { fd: this.stderr.fd } : "pipe") : err,
     });
-    t.exit(0, r.status);
+    t.exit(r.pid ?? 0, r.status);
     if (out === "inherit" && this.stdout.fd === null) this.stdout.write(r.stdout);
     if (err === "inherit" && this.stderr.fd === null) this.stderr.write(r.stderr);
     return r;

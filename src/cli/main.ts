@@ -44,6 +44,14 @@ export function splitAssignment(s: BStr): [BStr, BStr | null] {
   return [s.slice(0, eq), s.slice(eq + 1)];
 }
 
+/** Options that ask for one fact and end the program. */
+const QUERIES: Record<string, (ctx: Context) => BStr> = {
+  "--exec-path": execPath,
+  "--html-path": () => HTML_PATH,
+  "--man-path": () => MAN_PATH,
+  "--info-path": () => INFO_PATH,
+};
+
 class Stop extends Error {
   constructor(readonly status: number) {
     super();
@@ -53,6 +61,7 @@ class Stop extends Error {
 /** Handle options before the command name. Returns how many arguments were used. */
 async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<number> {
   const usage = (msg: string): Stop => {
+    ctx.trace.command("_usage_");
     ctx.err(`${msg}\n${USAGE_TEXT}`);
     return new Stop(129);
   };
@@ -70,20 +79,12 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
     };
     const val = (name: string): BStr | null => (a.startsWith(name + "=") ? a.slice(name.length + 1) : null);
     let v: BStr | null;
-    if (a === "--exec-path") {
-      ctx.out(execPath(ctx) + "\n");
+    if (Object.hasOwn(QUERIES, a)) {
+      ctx.trace.command("_query_");
+      ctx.out(QUERIES[a]!(ctx) + "\n");
       throw new Stop(0);
     } else if ((v = val("--exec-path")) !== null) {
       ctx.env["GIT_EXEC_PATH"] = v;
-    } else if (a === "--html-path") {
-      ctx.out(`${HTML_PATH}\n`);
-      throw new Stop(0);
-    } else if (a === "--man-path") {
-      ctx.out(`${MAN_PATH}\n`);
-      throw new Stop(0);
-    } else if (a === "--info-path") {
-      ctx.out(`${INFO_PATH}\n`);
-      throw new Stop(0);
     } else if (a === "-p" || a === "--paginate") {
       g.pager = true;
     } else if (a === "-P" || a === "--no-pager") {
@@ -143,9 +144,11 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
         ctx.env["PWD"] = ctx.cwd;
       }
     } else if (a.startsWith("--list-cmds=")) {
+      ctx.trace.command("_query_");
       ctx.out(listCommands(ctx, a.slice(12)));
       throw new Stop(0);
     } else {
+      ctx.trace.command("_usage_");
       ctx.err(`unknown option: ${a}\n${USAGE_TEXT}`);
       throw new Stop(129);
     }
@@ -185,7 +188,6 @@ async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[], g
     const cmd = choosePager(ctx, userConfig(ctx).config, pagerOverride.get(ctx) ?? null);
     if (cmd !== null) pager = startPager(ctx, cmd);
   }
-  ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
   const r = ctx.run([path, ...args], { env: childEnv(ctx), stdin: "inherit", stdout: "inherit", stderr: "inherit", argv0: `git-${name}`, traceAs: { cls: "dashed" } });
   if (pager) {
     await pager.finish();
@@ -193,6 +195,15 @@ async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[], g
   }
   if (r.error) throw fatal(`cannot exec 'git-${name}': ${strerror({ code: r.error })}`);
   return r.status;
+}
+
+/** The command an alias stands for runs like one of its own. */
+async function runAliased(ctx: Context, args: BStr[], g: Globals): Promise<number> {
+  ctx.trace.command("_run_git_alias_");
+  ctx.trace.argv("", "exec", ["git", ...args]);
+  const { runGit } = await import("./nested.js");
+  const paging = g.pager === null ? [] : [g.pager ? "--paginate" : "--no-pager"];
+  return (await runGit(ctx, [...paging, ...args], { cls: "git_alias", stdin: "inherit", stdout: "inherit", stderr: "inherit" })).status;
 }
 
 async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Promise<number> {
@@ -204,13 +215,15 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     // Only commands that are about to go may be replaced.
     if (!DEPRECATED.includes(name) || !findAlias(userConfig(ctx).config, name)) {
       if (COMMANDS[name]) {
+        if (done.length) return runAliased(ctx, [name, ...args], g);
         ctx.trace.argv("", "built-in", ["git", name, ...args]);
         return runBuiltin(ctx, name, args, { pager: g.pager });
       }
+      ctx.trace.command("_run_dashed_");
+      ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
       const ext = findExternal(ctx, name);
       if (ext) return runExternal(ctx, ext, name, args, g);
-      ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
-      ctx.trace.argv("", "run_command", [`git-${name}`, ...args]);
+      ctx.traceChild([`git-${name}`, ...args], { cls: "dashed" }).exit(-1, -1);
     }
 
     const { config, repo } = userConfig(ctx);
@@ -236,11 +249,11 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     if (alias[0] === "!") {
       const cmd = alias.slice(1);
       const top = repo?.workTree ?? null;
+      ctx.trace.alias(name, [cmd]);
+      ctx.trace.command("_run_shell_alias_");
       const env = childEnv(ctx);
       if (repo && top !== null) env["GIT_PREFIX"] = repo.prefix;
       if (repo?.layout.explicit) env["GIT_DIR"] = repo.gitDir;
-      ctx.trace.alias(name, [cmd]);
-      ctx.trace.command("_run_shell_alias_");
       const r = ctx.run([cmd, ...args], { shell: true, env, cwd: top !== null && repo?.layout.prefix !== null ? top : ctx.cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
       if (r.error) throw fatal(`while expanding alias '${name}': '${cmd}': ${strerror({ code: r.error })}`);
       return r.status;
@@ -260,7 +273,6 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     }
     if (rest[0] === name) throw fatal(`recursive alias: ${name}`);
     ctx.trace.alias(name, rest);
-    ctx.trace.command("_run_git_alias_");
     ctx.trace.log("", `trace: alias expansion: ${name} => ${rest.map(shQuotePretty).join(" ")}`);
     args = [...rest.slice(1), ...args];
     name = rest[0]!;
@@ -272,6 +284,7 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
   let status = 0;
   try {
     const early = earlyConfig(ctx);
+    ctx.trace.settings = () => userConfig(ctx).config.entries;
     ctx.trace.begin(argv, GIT_VERSION, (key) => early.get(key));
     const args = argv.slice(1) as BStr[];
     const prog = basename(argv[0] ?? "git").replace(/\.(cjs|mjs|js|exe)$/, "");

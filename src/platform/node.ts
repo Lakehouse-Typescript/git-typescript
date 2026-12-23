@@ -7,6 +7,7 @@ import * as tty from "node:tty";
 import type { Readable, Writable } from "node:stream";
 import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.js";
 import { shellArgv } from "../util/quote.js";
+import { dirname, resolve } from "../util/paths.js";
 import { offsetFor } from "./timezone.js";
 import { inflateRaw } from "./zlib/inflate.js";
 import { nodeNetwork } from "./node-net.js";
@@ -302,6 +303,7 @@ export const nodeProcesses: Processes = {
     // An early exit of the child while we still feed it is its business, not an error.
     const err = r.error && (r.error as NodeJS.ErrnoException).code !== "EPIPE" ? (r.error as NodeJS.ErrnoException).code : undefined;
     return {
+      pid: r.pid,
       status: r.signal ? 128 + (SIGNO[r.signal] ?? 0) : (r.status ?? -1),
       signal: r.signal,
       stdout: r.stdout ?? new Uint8Array(0),
@@ -401,6 +403,24 @@ export const nodePlatform: Platform = {
     } catch (e) {
       return (e as NodeJS.ErrnoException).code === "EPERM";
     }
+  },
+  ancestry() {
+    const names: BStr[] = [];
+    const read = (pid: number, what: string): BStr => bin(fs.readFileSync(`/proc/${pid}/${what}`));
+    // Our own programs run under another name.
+    const home = (script: BStr): BStr => dirname(dirname(resolve("/", script)));
+    const ours = home(fromText(process.argv[1] ?? ""));
+    try {
+      for (let pid = process.ppid; pid > 0; ) {
+        const m = /^\d+ \(([^]*)\) \S+ (\d+)/.exec(read(pid, "stat"))!;
+        const [, file = ""] = read(pid, "cmdline").split("\0");
+        names.push(file.includes("/") && home(file) === ours ? "git" : m[1]!);
+        pid = Number(m[2]);
+      }
+    } catch {
+      // only some systems tell
+    }
+    return names;
   },
   uid: () => process.geteuid?.() ?? 0,
   umask: () => process.umask(),
