@@ -59,7 +59,7 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
     } else if (!equal) {
       const driver = drivers.forPath(one.mode ? one.path : two.path);
       const t = compareText(bin(sideBytes(one, repo, cx)), bin(sideBytes(two, repo, cx)), opts, driver);
-      Object.assign(f, countLines(t, opts, driver));
+      Object.assign(f, countLines(t, opts));
       // Nothing left after ignoring what the options say.
       if (f.added + f.deleted === 0 && !renamed && one.mode === two.mode) continue;
     }

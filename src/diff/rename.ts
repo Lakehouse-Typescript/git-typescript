@@ -77,7 +77,7 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
     };
     const open = (): Target[] => [...targets.values()].filter((t) => !t.from);
     let usable = sources;
-    if (!copies && opts.breakScore === null) {
+    if (!copies && !pairs.some((p) => p.broken)) {
       const unused = (): Source[] => sources.filter((s) => s.count.uses === 0);
       matchByName(unused(), open(), Math.floor(least + (MAX_SCORE - least) / 2), compare, take);
       usable = unused();
@@ -85,6 +85,7 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
     matchSimilar(usable, open(), least, copies, opts, compare, take);
   }
 
+  if (![...targets.values()].some((t) => t.from)) return pairs;
   const out: DiffPair[] = [];
   const unmatched = new Set<BStr>();
   for (const t of targets.values()) if (!t.from) unmatched.add(t.side.path);

@@ -39,7 +39,7 @@ export function markMoved(lines: ContentLine[], opts: DiffOptions): void {
   if (mode === "no") return;
   const key = (t: BStr): BStr => {
     const s = t.replace(/\n$/, "");
-    return lineKey(s, { all: ws.all || ws.indentation, change: ws.change, atEol: ws.atEol });
+    return ws.indentation ? s.replace(/^[\t-\r ]+/, "") : lineKey(s, { all: ws.all, change: ws.change, atEol: ws.atEol });
   };
   const nodes: (Node | null)[] = lines.map((line, at) => (line.kind === "context" ? null : { line, at, key: key(line.text), indent: ws.indentation ? indentWidth(line.text) : 0 }));
   const removed = new Map<BStr, Node[]>();

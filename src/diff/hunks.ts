@@ -74,30 +74,26 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
     let start = changes[i]!;
     let a0 = Math.max(start.a - o.context, 0);
     let b0 = Math.max(start.b - o.context, 0);
-    if (o.functionContext) {
+    for (let again = o.functionContext; again; ) {
+      again = false;
       let at = start.a;
       if (at >= a.length && start.bLen > 0) {
         // Something was appended: a new function needs no old one as context.
-        let k = start.b;
-        while (k < b.length && isEmpty(b[k]!)) k++;
-        if (k < b.length && isFunc(b[k]!)) at = -1;
-        else at = a.length - 1;
+        at = b.slice(start.b, start.b + start.bLen).some(isFunc) ? -1 : a.length - 1;
       }
-      if (at >= 0) {
-        let f = at;
-        while (f >= 0 && !(f < a.length && isFunc(a[f]!))) f--;
-        if (f >= 0) while (f > 0 && !isEmpty(a[f - 1]!) && !isFunc(a[f - 1]!)) f--;
-        const top = Math.max(f, 0);
-        if (top < a0) {
-          b0 = Math.max(b0 - (a0 - top), 0);
-          a0 = top;
-          // Earlier ignored changes that now fall inside have to be shown.
-          while (i > 0 && changes[i - 1]!.a + changes[i - 1]!.aLen > a0 && !(out.length && changes[i - 1]!.a < prevEnd)) {
-            i--;
-            start = changes[i]!;
-            b0 = start.b - (start.a - a0);
-          }
-        }
+      if (at < 0) break;
+      let f = at;
+      while (f >= 0 && !(f < a.length && isFunc(a[f]!))) f--;
+      if (f >= 0) while (f > 0 && !isEmpty(a[f - 1]!) && !isFunc(a[f - 1]!)) f--;
+      const top = Math.max(f, 0);
+      if (top >= a0) break;
+      b0 = Math.max(b0 - (a0 - top), 0);
+      a0 = top;
+      // Earlier ignored changes that now fall inside have to be shown, with their function.
+      while (i > 0 && changes[i - 1]!.a + changes[i - 1]!.aLen > a0 && !(out.length && changes[i - 1]!.a < prevEnd)) {
+        start = changes[--i]!;
+        b0 = start.b - (start.a - a0);
+        again = true;
       }
     }
     let a1 = 0;
@@ -112,10 +108,7 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
       if (!o.functionContext) break;
       let f = ea;
       while (f < a.length && !isFunc(a[f]!)) f++;
-      if (f < a.length) {
-        while (f > 0 && !isEmpty(a[f - 1]!)) f--;
-      }
-      while (f > 0 && isEmpty(a[f - 1]!)) f--;
+      if (f < a.length) while (f > 0 && isEmpty(a[f - 1]!)) f--;
       if (f > a1) {
         tail = f - ea;
         b1 = Math.min(eb + tail, b.length);
@@ -126,7 +119,7 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
       const from = Math.min(next.a, a.length - 1);
       let g = from;
       while (g >= 0 && !isFunc(a[g]!)) g--;
-      if (from - o.context <= a1 || g < a1) {
+      if (from - o.context <= a1 || g <= a1) {
         last++;
         continue;
       }

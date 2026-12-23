@@ -28,10 +28,8 @@ function passer(a: readonly BStr[], b: readonly BStr[], opts: DiffOptions): (c: 
   const loose = opts.wsAll || opts.wsChange || opts.wsAtEol || opts.wsCrAtEol;
   const blank = (l: BStr): boolean => (loose ? /^[\t-\r ]*$/.test(l) : l.length <= 1);
   const res = opts.ignoreRegex.map((r) => posixRegExp(r, { extended: true }));
-  const known = (l: BStr): boolean => {
-    const s = l.replace(/\n$/, "");
-    return res.some((r) => r.test(s));
-  };
+  // The newline belongs to the line, so "^$" matches after it.
+  const known = (l: BStr): boolean => res.some((r) => r.test(l));
   const every = (c: Change, f: (l: BStr) => boolean): boolean => {
     for (let i = 0; i < c.aLen; i++) if (!f(a[c.a + i]!)) return false;
     for (let i = 0; i < c.bLen; i++) if (!f(b[c.b + i]!)) return false;
@@ -45,7 +43,7 @@ export function hunksOf(t: TextDiff, opts: DiffOptions, driver: DiffDriver | nul
 }
 
 /** Lines added and deleted, counting only what a patch would show. */
-export function countLines(t: TextDiff, opts: DiffOptions, driver: DiffDriver | null): { added: number; deleted: number } {
+export function countLines(t: TextDiff, opts: DiffOptions): { added: number; deleted: number } {
   let added = 0;
   let deleted = 0;
   const add = (l: readonly Change[]): void => {
@@ -54,7 +52,7 @@ export function countLines(t: TextDiff, opts: DiffOptions, driver: DiffDriver | 
       deleted += c.aLen;
     }
   };
-  if (t.ignorable?.some((x) => x)) for (const h of hunksOf(t, opts, driver)) add(h.changes);
+  if (t.ignorable?.some((x) => x)) for (const h of makeHunks(t.a, t.b, t.changes, { context: opts.context, interHunk: opts.interHunk, functionContext: false, func: null }, t.ignorable)) add(h.changes);
   else add(t.changes);
   return { added, deleted };
 }

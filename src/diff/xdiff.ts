@@ -38,11 +38,7 @@ export function lineKey(line: BStr, ws: Whitespace): BStr {
   if (ws.all) return line.replace(/[\t-\r ]+/g, "");
   if (ws.change) return line.replace(/[\t-\r ]+$/, "").replace(/[\t-\r ]+/g, " ");
   if (ws.atEol) return line.replace(/[\t-\r ]+$/, "");
-  if (ws.crAtEol) {
-    if (line.endsWith("\r\n")) return line.slice(0, -2) + "\n";
-    return line;
-  }
-  return line;
+  return ws.crAtEol ? line.replace(/\r?\n$/, "") : line;
 }
 
 const plain = (ws: Whitespace): boolean => !ws.all && !ws.change && !ws.atEol && !ws.crAtEol;

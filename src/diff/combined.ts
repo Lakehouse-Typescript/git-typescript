@@ -3,7 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Index } from "../index/index.js";
 import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
-import { bin, splitLines, type BStr } from "../util/bytes.js";
+import { bin, splitLines, trimEndBytes, type BStr } from "../util/bytes.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import { diffColors } from "./colors.js";
 import { diffTreeIndex, diffTrees, side } from "./compare.js";
@@ -13,6 +13,7 @@ import { DriverSet } from "./driver.js";
 import { quotesHigh, shownPath } from "./names.js";
 import type { DiffOptions } from "./options.js";
 import { showDiff, type ShowContext } from "./output.js";
+import { paintLine } from "./painter.js";
 import { abbreviate, prefixed } from "./patch.js";
 import { lineOptions } from "./pickaxe.js";
 import { quotePath } from "../util/quote.js";
@@ -40,6 +41,7 @@ export interface CombinedFile {
 export function showCombined(repo: Repository, parents: readonly Oid[], result: Oid | null, opts: DiffOptions, cx: CombineContext): void {
   const inner = opts.clone();
   inner.recursive = true;
+  inner.reverse = false;
   inner.follow = false;
   const compare = (parent: Oid): DiffPair[] => {
     const pairs = result === null ? diffTreeIndex(repo, parent, repo.readIndex(), cx.wt ?? null, inner) : diffTrees(repo, parent, result, inner);
@@ -173,13 +175,14 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
   if (binary) return `${header(false)}${lead}Binary files differ\n`;
 
   // ---- which parents differ where
-  const result = splitLines(textOf(two)).map((l) => l.replace(/\n$/, ""));
+  const bare = (l: BStr): BStr => l.replace(/\n$/, "");
+  const ours = splitLines(textOf(two));
+  const result = ours.map(bare);
   const slots: Slot[] = Array.from({ length: result.length + 1 }, () => ({ lost: [], added: 0 }));
-  const lines = lineOptions(opts, driver);
-  const key = (l: BStr): BStr => lineKey(l, lines);
+  const lines = { ...lineOptions(opts, driver), anchors: [] };
+  // Lost lines are matched up a little more loosely than --ignore-cr-at-eol says.
+  const key = (l: BStr): BStr => lineKey(l, { ...lines, atEol: lines.atEol || lines.crAtEol });
   const seen = new Map<Oid, number>();
-  const ends = (l: BStr): BStr => l + "\n";
-  const ours = result.map(ends);
   parents.forEach((p, i) => {
     const bit = 1 << i;
     const id = `${p.one.mode === 0} ${idOf(p.one, opts, cx)}`;
@@ -193,20 +196,20 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
       return;
     }
     seen.set(id, i);
-    const theirs = splitLines(p.one.mode === 0 ? "" : textOf(p.one)).map((l) => l.replace(/\n$/, ""));
-    for (const c of diffLines(theirs.map(ends), ours, lines)) {
+    const theirs = splitLines(p.one.mode === 0 ? "" : textOf(p.one));
+    for (const c of diffLines(theirs, ours, lines)) {
       for (let k = 0; k < c.bLen; k++) slots[c.b + k]!.added |= bit;
-      if (c.aLen) merge(slots[c.b]!, theirs.slice(c.a, c.a + c.aLen).map((text) => ({ text, key: key(text), parents: bit })));
+      if (c.aLen) merge(slots[c.b]!, theirs.slice(c.a, c.a + c.aLen).map(bare).map((text) => ({ text, key: key(text), parents: bit })));
     }
   });
 
-  const hunks = findHunks(slots, result.length, n, opts, cx.dense);
+  const marked = slots.map((s) => s.added !== 0 || s.lost.length > 0);
+  const hunks = findHunks(slots, marked, result.length, n, opts, cx.dense);
   if (hunks.length === 0 && !modesDiffer) return "";
 
   // ---- printing
   const place = new Array<number>(n).fill(1);
   let at = 0;
-  let func = "";
   const advance = (to: number): void => {
     for (; at < to; at++) {
       const s = slots[at]!;
@@ -224,7 +227,10 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     for (let p = 0; p < n; p++) s += mask & (1 << p) ? sign : " ";
     return s;
   };
+  const paint = (color: BStr, text: BStr): BStr => lead + paintLine(color, reset, text + "\n");
   for (const h of hunks) {
+    // Only the lines since the last hunk are searched.
+    let func = "";
     for (let i = at; i < h.from; i++) {
       const l = result[i]!;
       if (/^[A-Za-z_$]/.test(l)) func = l;
@@ -232,19 +238,27 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     advance(h.from);
     const starts = place.slice();
     let body = "";
+    let hidden = 0;
     for (let i = h.from; i < h.to; i++) {
       const s = slots[i]!;
-      for (const l of s.lost) body += `${lead}${colors.old}${column(l.parents, "-")}${l.text}${reset}\n`;
+      if (marked[i]) for (const l of s.lost) body += paint(colors.old, column(l.parents, "-") + l.text);
+      if (opts.context === 0 && !s.added) {
+        hidden++;
+        continue;
+      }
       if (i >= result.length) continue;
       const line = result[i]!;
-      if (s.added) body += `${lead}${colors.new}${column(s.added, "+")}${line}${reset}\n`;
+      if (s.added) body += paint(colors.new, column(s.added, "+") + line);
       else if (opts.suppressBlankEmpty && line === "") body += `${lead}\n`;
-      else body += `${lead}${colors.context}${column(0, " ")}${line}${reset}\n`;
+      else body += paint(colors.context, column(0, " ") + line);
     }
     advance(h.to);
-    const ranges = starts.map((s, p) => `-${s},${place[p]! - s}`);
-    out += `${lead}${colors.frag}${markers} ${ranges.join(" ")} +${h.from + 1},${Math.min(h.to, result.length) - h.from} ${markers}${reset}`;
-    if (func !== "") out += `${colors.context} ${reset}${colors.func}${func.slice(0, 40).slice(0, -1)}${reset}`;
+    // Without context the slot after the last line is taken off as well, and the reader sees the count wrap around.
+    const size = (lines: number): string => (lines < hidden ? "18446744073709551615" : String(lines - hidden));
+    const ranges = starts.map((s, p) => `-${s},${size(place[p]! - s)}`);
+    out += `${lead}${colors.frag}${markers} ${ranges.join(" ")} +${h.from + 1},${size(Math.min(h.to, result.length) - h.from)} ${markers}${reset}`;
+    const title = trimEndBytes(func.slice(0, 40)).slice(0, -1);
+    if (title !== "") out += `${colors.context} ${reset}${colors.func}${title}${reset}`;
     out += `\n${body}`;
   }
   return out;
@@ -288,8 +302,7 @@ interface Range {
   to: number;
 }
 
-function findHunks(slots: readonly Slot[], count: number, parents: number, opts: DiffOptions, dense: boolean): Range[] {
-  const marked = slots.map((s) => s.added !== 0 || s.lost.length > 0);
+function findHunks(slots: readonly Slot[], marked: boolean[], count: number, parents: number, opts: DiffOptions, dense: boolean): Range[] {
   const all = 2 ** parents - 1;
   /** The same parents differ in every line, and the others agree with the result. */
   const dull = (from: number, to: number): boolean => {
@@ -309,8 +322,13 @@ function findHunks(slots: readonly Slot[], count: number, parents: number, opts:
         i++;
         continue;
       }
-      let end = i + 1;
-      for (let k = end; k <= count && k - end < 2 * opts.context + 1; k++) if (marked[k]) end = k + 1;
+      let end = i;
+      for (let next = i; next >= 0; ) {
+        for (end = next; marked[end]; end++);
+        const reach = (slots[end - 1]!.added ? end : end - 1) + opts.context;
+        next = marked.indexOf(true, end);
+        if (next >= reach) break;
+      }
       if (dull(i, end)) marked.fill(false, i, end);
       i = end;
     }
@@ -320,7 +338,8 @@ function findHunks(slots: readonly Slot[], count: number, parents: number, opts:
     if (!marked[i]) continue;
     const from = Math.max(0, i - opts.context);
     // The slot past the last line only holds lost lines.
-    const to = Math.min(i + 1 + opts.context, count + 1);
+    const own = slots[i]!.added || opts.context === 0 ? 1 : 0;
+    const to = Math.min(i + own + opts.context, count + 1);
     const last = out[out.length - 1];
     if (last && from <= last.to) last.to = Math.max(last.to, to);
     else out.push({ from, to });

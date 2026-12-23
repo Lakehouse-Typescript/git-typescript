@@ -1,6 +1,7 @@
 import { type BStr } from "../util/bytes.js";
 import type { DiffColors } from "./colors.js";
 import type { DiffOptions } from "./options.js";
+import { paintLine } from "./painter.js";
 import { diffLines, type XdiffOptions } from "./xdiff.js";
 
 /** Word-by-word differences inside the changed parts of a hunk. */
@@ -40,6 +41,8 @@ interface Word {
   to: number;
 }
 
+const whole = (line: BStr): BStr => (line.endsWith("\n") ? line : line + "\n");
+
 /** Collects removed and added lines, and prints them mixed once the next unchanged line comes. */
 export class WordDiff {
   private before = "";
@@ -58,18 +61,18 @@ export class WordDiff {
   }
 
   removed(line: BStr): void {
-    this.before += line;
+    this.before += whole(line);
   }
   added(line: BStr): void {
-    this.after += line;
+    this.after += whole(line);
   }
   context(line: BStr): void {
     this.flush();
     const { context, reset } = this.colors;
-    const body = line.replace(/\n$/, "");
     const lead = this.opts.linePrefix;
-    if (this.opts.wordDiff === "porcelain") this.write(`${lead}${context} ${body}${reset}\n${lead}~\n`);
-    else this.write(`${lead}${body === "" ? "" : `${context}${body}${reset}`}${line.endsWith("\n") ? "\n" : ""}`);
+    const text = whole(line);
+    if (this.opts.wordDiff === "porcelain") this.write(`${lead}${paintLine(context, reset, " " + text)}~\n`);
+    else this.write(lead + paintLine(context, reset, text));
   }
 
   private print(s: Style, text: BStr): void {

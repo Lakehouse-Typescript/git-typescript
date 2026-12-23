@@ -69,8 +69,10 @@ function bracket(p: BStr, i: number): { out: string; next: number } {
   return { out: neg ? `[^${body}\\n]` : body === "" ? "(?!)" : `[${body}]`, next: j + 1 };
 }
 
-/** JavaScript source for a POSIX pattern. */
-export function translateRegex(p: BStr, extended: boolean): string {
+/** JavaScript source for a POSIX pattern. With `lines`, "^" and "$" match around newlines; the "m" flag would also stop at carriage returns. */
+export function translateRegex(p: BStr, extended: boolean, lines = false): string {
+  const start = lines ? "(?<![^\\n])" : "^";
+  const end = lines ? "(?![^\\n])" : "$";
   let out = "";
   let depth = 0;
   /** Whether something came before that a repeat operator can apply to. */
@@ -170,7 +172,7 @@ export function translateRegex(p: BStr, extended: boolean): string {
         continue;
       }
       if (c === "^" || c === "$") {
-        out += c === "^" ? "^" : "$";
+        out += c === "^" ? start : end;
         atom = false;
         continue;
       }
@@ -182,13 +184,13 @@ export function translateRegex(p: BStr, extended: boolean): string {
       }
       if (c === "^") {
         const lead = out === "" || /(\(|\|)$/.test(out);
-        out += lead ? "^" : "\\^";
+        out += lead ? start : "\\^";
         atom = !lead;
         continue;
       }
       if (c === "$") {
         const last = i === p.length || p.startsWith("\\)", i) || p.startsWith("\\|", i);
-        out += last ? "$" : "\\$";
+        out += last ? end : "\\$";
         atom = !last;
         continue;
       }
@@ -217,8 +219,9 @@ export function escapeRegex(s: string): string {
 
 /** Works on byte strings: one character is one byte unless the pattern is handled as text. */
 export function posixRegExp(p: BStr, o: RegexOptions = {}): RegExp {
-  const src = o.fixed ? escapeRegex(p) : o.perl ? p : translateRegex(p, !!o.extended);
-  const flags = (o.ignoreCase ? "i" : "") + (o.multiline === false ? "" : "m") + (o.global ? "g" : "");
+  const lines = o.multiline !== false;
+  const src = o.fixed ? escapeRegex(p) : o.perl ? p : translateRegex(p, !!o.extended, lines);
+  const flags = (o.ignoreCase ? "i" : "") + (lines && o.perl ? "m" : "") + (o.global ? "g" : "");
   try {
     return new RegExp(src, flags);
   } catch (e) {

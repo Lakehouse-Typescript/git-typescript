@@ -155,14 +155,17 @@ export function describeWs(e: WsError, incomplete = false): string {
   return out.join(", ");
 }
 
-/** Where a run of new blank lines at the end of `now` starts (1-based), or 0. */
-export function blankAtEof(before: readonly BStr[], now: readonly BStr[]): number {
+/** Where the blank lines at the end start on both sides (1-based), when there are more of them than before. */
+export function blankAtEof(before: readonly BStr[], now: readonly BStr[]): { before: number; now: number } | null {
   const count = (l: readonly BStr[]): number => {
+    let last = -1;
+    for (const s of l) last += s.length;
     let n = 0;
-    while (n < l.length && isBlankLine(l[l.length - 1 - n]!)) n++;
+    // The very first bytes of a file never count.
+    while (n < l.length && last >= 2 && isBlankLine(l[l.length - 1 - n]!)) last -= l[l.length - ++n]!.length;
     return n;
   };
   const had = count(before);
   const have = count(now);
-  return have > had ? now.length - (have - had) + 1 : 0;
+  return have > had ? { before: before.length - had + 1, now: now.length - have + 1 } : null;
 }

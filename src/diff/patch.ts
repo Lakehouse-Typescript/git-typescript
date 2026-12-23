@@ -19,7 +19,7 @@ import { compareText, hunksOf, type TextDiff } from "./text.js";
 import { convertedText } from "./textconv.js";
 import { lineOptions } from "./pickaxe.js";
 import type { DiffPair, DiffSide } from "./types.js";
-import { blankAtEof } from "./whitespace.js";
+import { blankAtEof, isBlankLine } from "./whitespace.js";
 import { WordDiff } from "./words.js";
 
 /** Writing the patch of one changed path. */
@@ -170,7 +170,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   painter.meta(`+++ ${sideB}${nameB.includes(" ") && two.mode ? "\t" : ""}`);
   const rule = drivers.wsRule(repo, two.path);
   if (opts.wordDiff !== "none") showWords(t, hunks, opts, painter, own, other);
-  else showHunks(t, hunks, painter, rule.blankAtEof ? blankAtEof(t.a, t.b) : 0, rule);
+  else showHunks(t, hunks, painter, rule);
   return true;
 }
 
@@ -183,7 +183,7 @@ function contextFromEnv(ctx: Context | undefined): number | null {
 type Rule = ReturnType<DriverSet["wsRule"]>;
 
 /** Walk over the lines of a hunk. */
-export function eachLine(t: TextDiff, h: Hunk, f: (kind: "context" | "old" | "new", index: number) => void): void {
+export function eachLine(h: Hunk, f: (kind: "context" | "old" | "new", index: number) => void): void {
   let b = h.b0;
   for (const c of h.changes) {
     for (; b < c.b; b++) f("context", b);
@@ -194,14 +194,23 @@ export function eachLine(t: TextDiff, h: Hunk, f: (kind: "context" | "old" | "ne
   for (; b < h.b1; b++) f("context", b);
 }
 
-function showHunks(t: TextDiff, hunks: readonly Hunk[], painter: Painter, eof: number, rule: Rule): void {
+function showHunks(t: TextDiff, hunks: readonly Hunk[], painter: Painter, rule: Rule): void {
+  const atEof = eofMarker(t.a, t.b, rule);
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
-    eachLine(t, h, (kind, i) => {
+    let seen = h.a1 === h.a0 ? h.a0 - 1 : h.a0;
+    eachLine(h, (kind, i) => {
       const text = kind === "old" ? t.a[i]! : t.b[i]!;
-      painter.put({ kind, text, rule, atEof: kind === "new" && eof > 0 && i + 1 >= eof && /^[\t-\r ]*$/.test(text) });
+      if (kind !== "new") seen++;
+      painter.put({ kind, text, rule, atEof: kind === "new" && atEof(seen + 1, i, text) });
     });
   }
+}
+
+/** Tells whether an added line belongs to new blank lines at the end of the file. */
+function eofMarker(a: readonly BStr[], b: readonly BStr[], rule: Rule): (old: number, index: number, text: BStr) => boolean {
+  const start = rule.blankAtEof ? blankAtEof(a, b) : null;
+  return (old, index, text) => start !== null && old >= start.before && index + 2 >= start.now && isBlankLine(text);
 }
 
 function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, own: DiffDriver, other: DiffDriver): void {
@@ -210,7 +219,7 @@ function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, paint
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
     const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, lineOptions(opts, own));
-    eachLine(t, h, (kind, i) => {
+    eachLine(h, (kind, i) => {
       if (kind === "old") w.removed(t.a[i]!);
       else if (kind === "new") w.added(t.b[i]!);
       else w.context(t.b[i]!);
@@ -227,8 +236,8 @@ function showRewrite(before: BStr, after: BStr, sideA: BStr, sideB: BStr, opts: 
   painter.meta(`--- ${sideA}${sideA.includes(" ") ? "\t" : ""}`);
   painter.meta(`+++ ${sideB}${sideB.includes(" ") ? "\t" : ""}`);
   const rule = drivers.wsRule(opts.repo, path);
-  const eof = rule.blankAtEof ? blankAtEof(a, b) : 0;
+  const atEof = eofMarker(a, b, rule);
   painter.put({ kind: "hunk", range: `@@ -${opts.irreversibleDelete ? "?,?" : range(a.length)} +${range(b.length)} @@`, func: "" });
   if (!opts.irreversibleDelete) for (const text of a) painter.put({ kind: "old", text, rule });
-  b.forEach((text, i) => painter.put({ kind: "new", text, rule, atEof: eof > 0 && i + 1 >= eof && /^[\t-\r ]*$/.test(text) }));
+  b.forEach((text, i) => painter.put({ kind: "new", text, rule, atEof: atEof(a.length + 1, i, text) }));
 }

@@ -75,7 +75,8 @@ export class Painter {
     const { opts } = this;
     const sign = opts.indicators[l.kind];
     const full = l.text.endsWith("\n");
-    const missing = full ? "" : `\n${opts.linePrefix}${c.context}\\ No newline at end of file${c.reset}\n`;
+    const bad = l.rule.incompleteLine && opts.wsErrorHighlight[l.kind];
+    const missing = full ? "" : `\n${opts.linePrefix}${bad ? c.whitespace : c.context}\\ No newline at end of file${c.reset}\n`;
     if (c.reset === "") {
       if (l.kind === "context" && opts.suppressBlankEmpty && l.text === "\n") return "\n";
       return sign + l.text + missing;
@@ -93,8 +94,8 @@ export class Painter {
 
 /** Color a line but keep its line ending outside. */
 export function paintLine(set: BStr, reset: BStr, text: BStr): BStr {
-  const end = /\r?\n$/.exec(text)?.[0] ?? "";
-  const body = end ? text.slice(0, -end.length) : text;
+  const end = /\r?\n?$/.exec(text)![0];
+  const body = text.slice(0, text.length - end.length);
   return body === "" && set === "" ? text : `${set}${body}${reset}${end}`;
 }
 
