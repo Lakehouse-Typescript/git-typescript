@@ -78,7 +78,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
 
 function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; symmetric: boolean }, o: RangeOptions): RevisionItem[] | null {
   const rev = revisions(repo);
-  const find = (s: BStr): Found | null => rev.find(s, { ...o, want: r.symmetric ? "commit" : "committish", quiet: true });
+  const find = (s: BStr): Found | null => rev.find(s, { ...o, want: r.symmetric ? "commit" : "committish" });
   const from = find(r.left);
   const to = from && find(r.right);
   if (!from || !to) return null;
@@ -106,7 +106,7 @@ function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; 
 }
 
 function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | undefined, exclude: boolean, o: RangeOptions): RevisionItem[] | null {
-  const f = revisions(repo).find(base, { ...o, want: "committish", quiet: true });
+  const f = revisions(repo).find(base, { ...o, want: "committish" });
   if (!f) return o.ignoreMissing ? [] : null;
   if (!repo.odb.has(f.oid)) {
     if (o.ignoreMissing) return [];
