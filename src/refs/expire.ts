@@ -69,7 +69,8 @@ export class ReflogExpirer {
     private readonly repo: Repository,
     private readonly o: ExpireOptions,
   ) {
-    const now = repo.ctx.clock.now();
+    // These ages count from the real time, whatever tests say it is.
+    const now = Math.floor(repo.ctx.platform.now() / 1000);
     this.usual = { before: now - 90 * DAY, unreachableBefore: now - 30 * DAY };
     for (const e of repo.config.entries) {
       const m = /^gc\.(?:([^]*)\.)?reflogexpire(unreachable)?$/.exec(e.key);

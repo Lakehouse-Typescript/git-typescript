@@ -593,11 +593,10 @@ export class RevisionQuery {
     if (s.skip < 0) s.skip = 0;
     this.refuseConflicts();
     if (this.children) s.ancestry = true;
-    if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");
     if (log.encoding !== undefined) filter.encoding = log.encoding;
     filter.prepare();
     if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
-    if (this.walkReflogs) this.checkReflogs();
+    if (this.walkReflogs) this.openReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
     if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length && !this.noWalk) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
   }
@@ -609,11 +608,16 @@ export class RevisionQuery {
       if (s.maxCount >= 0) throw together("--max-count", "--max-count-oldest");
       if (s.skip > 0) throw together("--skip", "--max-count-oldest");
     }
+    if (log.graph && log.linearBreak !== null) throw together("--show-linear-break", "--graph");
+    if (this.walkReflogs) {
+      if (this.exclude.length) throw fatal(`cannot walk reflogs for ${this.exclude[0]!.name}`, "INVALID_ARGUMENT");
+      if (s.limited) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
+    }
     if ((s.ancestry || log.graph) && this.children) throw together("--parents", "--children");
+    if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");
     if (log.graph) {
       if (s.reverse) throw together("--graph", "--reverse");
       if (this.noWalk) throw together("--no-walk", "--graph");
-      if (log.linearBreak !== null) throw together("--show-linear-break", "--graph");
     }
     if (s.reverse && this.walkReflogs) throw together("--reverse", "--walk-reflogs");
     if (s.boundary && s.maximalOnly) throw together("--boundary", "--maximal-only");
@@ -663,10 +667,8 @@ export class RevisionQuery {
   // ---- walking
 
   private reflogs: ReflogWalk | null = null;
-  private checkReflogs(): void {
-    const { settings: s, log, repo } = this;
-    if (this.exclude.length) throw fatal(`cannot walk reflogs for ${this.exclude[0]!.name}`, "INVALID_ARGUMENT");
-    if (s.limited) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
+  private openReflogs(): void {
+    const { log, repo } = this;
     const config = repo.config.get("log.date");
     const mode = log.date ?? (config === null ? DATE_NORMAL : parseDate(repo, config));
     this.reflogs = new ReflogWalk(repo, log.dateGiven ? mode : null, mode);
