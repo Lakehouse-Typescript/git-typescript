@@ -90,8 +90,10 @@ function rebaseLines(repo: Repository, look: StatusLook): StateLine[] {
       hint('Once your working directory is clean, run "git rebase --continue"'),
     ];
   }
+  const editing = line(where ? `You are currently editing a commit while rebasing${where}` : "You are currently editing a commit during a rebase.");
+  if (look.amend) return [editing];
   return [
-    line(where ? `You are currently editing a commit while rebasing${where}` : "You are currently editing a commit during a rebase."),
+    editing,
     hint('use "git commit --amend" to amend the current commit'),
     hint('use "git rebase --continue" once you are satisfied with your changes'),
   ];

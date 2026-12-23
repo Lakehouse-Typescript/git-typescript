@@ -8,6 +8,7 @@ import { checkDotGit } from "../submodule/repo.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
+import { PathRules } from "../util/path-safety.js";
 import { Ignore } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
 import { loadSparse, type SparsePatterns } from "./sparse.js";
@@ -36,6 +37,7 @@ export class Stager {
   /** Some file could not be added. */
   failed = false;
   private readonly patterns: SparsePatterns | null;
+  private readonly rules: PathRules;
   private warned = false;
 
   constructor(
@@ -45,6 +47,7 @@ export class Stager {
     private readonly o: StageOptions,
   ) {
     this.patterns = o.sparse ? null : loadSparse(repo);
+    this.rules = new PathRules(repo.config);
   }
 
   /** Whether an entry or file is outside of the part that is checked out. */
@@ -137,6 +140,10 @@ export class Stager {
     if (!st) return;
     const put = (e: IndexEntry): void => void (into ? into.push(e) : ix.add(e));
     const old = ix.get(path);
+    if (!o.dryRun && !ix.has(path) && !this.rules.ok(path, wt.modeFor(st))) {
+      this.repo.ctx.error(`invalid path '${path}'`);
+      throw new GitError("INVALID_ARGUMENT", `unable to add '${path}' to index`);
+    }
     if (o.intent) {
       if (!ix.has(path) && !o.dryRun) put(wt.entryFor(ix, path, st, { intent: true }));
       this.say("add", path + (dir && o.dryRun ? "/" : ""));

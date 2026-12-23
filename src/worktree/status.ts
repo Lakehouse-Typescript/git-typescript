@@ -53,8 +53,8 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const finish = (pairs: DiffPair[], opts: DiffOptions): DiffPair[] => {
     const wanted = (p: DiffPair): boolean => p.status !== "U" && !p.unmodified && !all.has(p.two.path);
     const list = pairs.filter(wanted);
-    if (opts.detectRename === "none" || !list.some((p) => p.one.mode === 0) || !(opts.detectRename === "copy" || list.some((p) => p.two.mode === 0))) return list;
-    // What is unmerged can still be the source of a copy.
+    if (opts.detectRename === "none" || !pairs.some((p) => p.one.mode === 0 && p.two.mode !== 0) || !(opts.detectRename === "copy" || list.some((p) => p.two.mode === 0))) return list;
+    // What is unmerged can still be the source of a copy, or the new place of a file.
     return diffcore(pairs.filter((p) => !p.unmodified), opts, { wt }).filter(wanted);
   };
   const against = o.against === undefined ? repo.head() : o.against;
