@@ -9,6 +9,7 @@ import { hasWorktreeConfig } from "./format.js";
 import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { alternateEntries } from "./objects/alternates.js";
 import { ObjectDatabase, type OdbOptions } from "./objects/odb.js";
+import { BaseCache } from "./objects/pack.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
 import { BigFiles } from "./packs/big-files.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
@@ -569,7 +570,14 @@ export class Repository {
     this.graftMap = null;
     this.shallowSet = null;
     this.resetCommitGraph();
+    this.recentCommits = null;
     this.nodes.clear();
+  }
+
+  private recentCommits: BaseCache | null = null;
+  /** From now on commits that are walked over are kept for a while, because they will be shown or searched. */
+  keepCommits(): void {
+    this.recentCommits ??= new BaseCache(16 << 20);
   }
 
   /** Commit links for walking; null when the object is missing. */
@@ -583,6 +591,7 @@ export class Repository {
       const o = this.odb.tryRead(oid);
       if (!o) return null;
       if (o.type !== "commit") throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a commit`);
+      this.recentCommits?.put(oid, o);
       const l = parseCommitLinks(o.data, this.algo, oid);
       node = { oid, tree: l.tree, parents: graft ?? l.parents, date: l.date, generation: 0 };
     }
@@ -606,7 +615,7 @@ export class Repository {
   }
   commitBytes(oid: Oid): Uint8Array {
     this.readGrafts();
-    const o = this.odb.tryRead(oid);
+    const o = this.recentCommits?.get(oid) ?? this.odb.tryRead(oid);
     // Walks go on without the object where the commit-graph has the links.
     if (!o && this.nodes.has(oid)) throw fatal(`cannot read commit object ${oid}`, "OBJECT_NOT_FOUND");
     return (o?.type === "commit" ? o : this.odb.read(oid, "commit")).data;

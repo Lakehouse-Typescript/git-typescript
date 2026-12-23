@@ -796,6 +796,7 @@ export class PrettyPrinter {
     this.color = o.color ?? false;
     this.date = o.date ?? DATE_NORMAL;
     this.encoding = o.encoding ?? outputEncoding(repo);
+    repo.keepCommits();
     let text = format.text;
     if (format.kind === "reference" && o.date) text = "%C(auto)%h (%s, %ad)";
     this.template = text === undefined ? null : new Template(text, this);

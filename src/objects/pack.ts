@@ -20,6 +20,9 @@ export function packTypeName(code: number): ObjectType {
   return t;
 }
 
+/** Bytes of a table of names that are looked at in one go. */
+const NEARBY = 4096;
+
 /** Sorted object names with their pack offsets, from a .idx file (v1 or v2). */
 export class PackIndex {
   readonly count: number;
@@ -27,6 +30,8 @@ export class PackIndex {
   private readonly file: WindowedFile;
   private readonly fanout: Uint8Array;
   private readonly raw: number;
+  /** The name that is being looked up. */
+  private readonly wanted: Uint8Array;
   private readonly oidBase: number;
   private readonly stride: number;
   private readonly offBase: number;
@@ -40,6 +45,7 @@ export class PackIndex {
     shown: BStr = path,
   ) {
     this.raw = algo.rawsz;
+    this.wanted = new Uint8Array(this.raw);
     this.file = new WindowedFile(fs, path);
     const head = this.file.slice(0, 8 + 1024);
     if (this.file.size < 4 * 256 + 2 * this.raw) {
@@ -127,14 +133,20 @@ export class PackIndex {
   /** Position of the first name >= `prefix` padded with zeros. */
   private lower(want: Uint8Array): number {
     let [lo, hi] = this.range(want[0]!);
+    const { file, oidBase, stride } = this;
+    // One piece of the table is cheaper than many names of it.
+    let b: Uint8Array | null = null;
+    let first = 0;
     while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      const b = this.file.slice(this.oidBase + mid * this.stride, this.raw);
-      let c = 0;
-      for (let k = 0; k < want.length; k++) {
-        c = b[k]! - want[k]!;
-        if (c !== 0) break;
+      if (!b && (hi - lo) * stride <= NEARBY) {
+        first = lo;
+        b = file.slice(oidBase + lo * stride, (hi - lo) * stride);
       }
+      const mid = (lo + hi) >>> 1;
+      const name = b ?? file.slice(oidBase + mid * stride, this.raw);
+      let at = b ? (mid - first) * stride : 0;
+      let c = 0;
+      for (let k = 0; k < want.length && c === 0; k++) c = name[at++]! - want[k]!;
       if (c < 0) lo = mid + 1;
       else hi = mid;
     }
@@ -143,7 +155,8 @@ export class PackIndex {
 
   /** Position of an object in name order, or -1. */
   find(oid: Oid): number {
-    const want = fromHex(oid);
+    if (oid.length !== 2 * this.raw) return -1;
+    const want = fromHex(oid, this.wanted);
     const i = this.lower(want);
     if (i >= this.count) return -1;
     const b = this.file.slice(this.oidBase + i * this.stride, this.raw);
