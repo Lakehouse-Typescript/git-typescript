@@ -24,6 +24,8 @@ export interface SummaryOptions {
   /** Skip submodules that are set to be ignored. */
   honorIgnore?: boolean;
   pathspec?: Pathspec | null;
+  /** Show paths from the top of the work tree. */
+  fromTop?: boolean;
 }
 
 /** Commits added to and removed from submodules, as `git submodule summary` shows them. */
@@ -45,13 +47,14 @@ export function submoduleSummary(repo: Repository, o: SummaryOptions): BStr {
     const gone = p.two.mode === 0 || (p.one.mode !== 0 && isGitlink(p.one.mode) !== isGitlink(p.two.mode));
     const sub = openSubmodule(repo, path);
     if (!gone && !sub) continue;
-    out += describe(repo, p, sub, o.limit);
+    out += describe(repo, p, sub, o);
   }
   return out;
 }
 
-function describe(repo: Repository, p: DiffPair, sub: Repository | null, limit: number): BStr {
+function describe(repo: Repository, p: DiffPair, sub: Repository | null, o: SummaryOptions): BStr {
   const { path } = p.two;
+  const shown = o.fromTop ? path : repo.relPath(path);
   const zero = repo.algo.nullOid;
   const end = (s: DiffSide): Oid => {
     if (s.mode === 0) return zero;
@@ -71,11 +74,11 @@ function describe(repo: Repository, p: DiffPair, sub: Repository | null, limit: 
   const range = typeChanged
     ? `${short(a, from)}(${from ? "submodule" : "blob"})->${short(b, to)}(${to ? "submodule" : "blob"})`
     : `${short(a, from || p.one.mode === 0)}...${short(b, to || p.two.mode === 0)}`;
-  const head = `* ${repo.relPath(path)} ${range}`;
+  const head = `* ${shown} ${range}`;
   if (!sub || p.two.mode === 0) return `${head}:\n\n`;
   const missing = [from ? a : null, to ? b : null].filter((oid): oid is Oid => oid !== null && sub.odb.tryInfo(oid)?.type !== "commit");
-  if (missing.length) return `${head}:\n  Warn: ${repo.relPath(path)} doesn't contain commit${missing.length > 1 ? "s" : ""} ${missing.join(" and ")}\n\n`;
-  const { lines, total } = from && to ? between(sub, a, b, limit) : single(sub, to ? b : a, to ? ">" : "<");
+  if (missing.length) return `${head}:\n  Warn: ${shown} doesn't contain commit${missing.length > 1 ? "s" : ""} ${missing.join(" and ")}\n\n`;
+  const { lines, total } = from && to ? between(sub, a, b, o.limit) : single(sub, to ? b : a, to ? ">" : "<");
   return `${head} (${total}):\n${lines.map((l) => `  ${l}\n`).join("")}\n`;
 }
 
@@ -111,5 +114,5 @@ function between(sub: Repository, a: Oid, b: Oid, limit: number): { lines: BStr[
 export function statusSummary(repo: Repository, look: StatusLook, staged: boolean): BStr {
   let commit = repo.head();
   if (look.amend && commit !== null) commit = repo.node(commit).parents[0] ?? null;
-  return submoduleSummary(repo, { what: staged ? "cached" : "files", commit, limit: look.submoduleSummary, honorIgnore: true });
+  return submoduleSummary(repo, { what: staged ? "cached" : "files", commit, limit: look.submoduleSummary, honorIgnore: true, fromTop: true });
 }

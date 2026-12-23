@@ -202,12 +202,12 @@ class Walker {
   private directory(path: BStr, inIgnored: boolean): number {
     const { o, spec } = this;
     if (spec && !this.mayHold(path)) return NOTHING;
-    const whole = !spec || spec.matches(path, true);
     const shown = path + "/";
+    const whole = !spec || spec.matches(path, true) || spec.matches(shown);
     const ignored = inIgnored || (this.ignore?.ignored(path, true) ?? false);
     if (ignored && !this.wantIgnored) return IGNORED;
     if (!o.enterRepositories && this.isRepository(path)) {
-      if (!whole && !spec!.matches(shown)) return NOTHING;
+      if (!whole) return NOTHING;
       if (ignored) this.ignored.push(shown);
       else if (!o.onlyIgnored) this.untracked.push(shown);
       return ignored ? IGNORED : UNTRACKED;

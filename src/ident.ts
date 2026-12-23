@@ -40,7 +40,7 @@ export function splitIdent(line: BStr): SplitIdent | null {
 
 /** Characters that cannot stand in a name or address, and trimming git applies at both ends. */
 export function cleanIdentPart(s: BStr): BStr {
-  const crud = /^[\x00-\x20.,:;<>"\\']+|[\x00-\x20.,:;<>"\\']+$/g;
+  const crud = /^[\x00-\x20,:;<>"\\']+|[\x00-\x20,:;<>"\\']+$/g;
   return s.replace(crud, "").replace(/[\n<>]/g, "");
 }
 
@@ -54,7 +54,8 @@ export interface IdentOptions {
   date?: BStr;
 }
 
-const HELP = `
+const HELP = ` identity unknown
+
 *** Please tell me who you are.
 
 Run
@@ -67,55 +68,49 @@ Omit --global to set the identity only in this repository.
 
 `;
 
+/** The address was not given by anyone, so the user should look at it. */
+export function committerIsGuess(ctx: Context, config: Config): boolean {
+  return ctx.env["GIT_COMMITTER_EMAIL"] === undefined && config.get("committer.email") === null && config.get("user.email") === null && ctx.env["EMAIL"] === undefined;
+}
+
 /** The person behind a commit, tag or reflog entry, from the environment and configuration. */
 export function identFor(ctx: Context, config: Config, role: IdentRole, opts: IdentOptions = {}): Ident {
   const strict = opts.strict ?? true;
   const R = role.toUpperCase();
-  let name: BStr | undefined = opts.name ?? ctx.env[`GIT_${R}_NAME`];
-  let email = opts.email ?? ctx.env[`GIT_${R}_EMAIL`];
   const onlyConfig = config.bool("user.useconfigonly", false);
-  if (name === undefined || name === "") {
-    const explicitEmpty = name === "";
+  const unknown = (why: string): Error => {
+    ctx.err((role === "author" ? "Author" : "Committer") + HELP);
+    return fatal(why);
+  };
+  let email = opts.email ?? ctx.env[`GIT_${R}_EMAIL`];
+  let name: BStr | undefined = opts.name ?? ctx.env[`GIT_${R}_NAME`];
+  const chosen = name !== undefined;
+  if (name === undefined) {
     name = config.get(`${role}.name`) ?? config.get("user.name") ?? undefined;
     if (name === undefined) {
-      if (strict && onlyConfig) {
-        ctx.err(HELP);
-        throw fatal("no name was given and auto-detection is disabled");
-      }
+      if (strict && onlyConfig) throw unknown("no name was given and auto-detection is disabled");
       const u = ctx.platform.user();
       name = u ? (u.gecos !== "" ? u.gecos : u.name) : "";
-      if (strict && cleanIdentPart(name) === "") {
-        if (u === null) {
-          ctx.err(HELP);
-          throw fatal("unable to auto-detect name (got '')");
-        }
-      }
-    } else if (explicitEmpty && opts.name !== undefined) {
-      name = "";
+      if (strict && u === null) throw unknown("unable to auto-detect name (got '')");
     }
   }
   if (email === undefined) {
     email = config.get(`${role}.email`) ?? config.get("user.email") ?? ctx.env["EMAIL"];
-    if (email === undefined || (email === "" && ctx.env["EMAIL"] === email)) {
-      if (strict && onlyConfig) {
-        ctx.err(HELP);
-        throw fatal("no email was given and auto-detection is disabled");
-      }
+    if (email === undefined && (config.get("author.email") ?? config.get("committer.email")) !== null) email = "";
+    if (email === undefined) {
+      if (strict && onlyConfig) throw unknown("no email was given and auto-detection is disabled");
       const u = ctx.platform.user();
       const host = fromText(ctx.platform.hostname());
       const usable = host.includes(".");
       email = `${u?.name ?? "unknown"}@${usable ? host : host + ".(none)"}`;
-      if (strict && (!usable || !u)) {
-        ctx.err(HELP);
-        throw fatal(`unable to auto-detect email address (got '${email}')`);
-      }
+      if (strict && (!usable || !u)) throw unknown(`unable to auto-detect email address (got '${email}')`);
     }
   }
-  const cleanName = cleanIdentPart(name ?? "");
+  const cleanName = cleanIdentPart(name);
   if (strict && cleanName === "") {
     if (name === "") {
-      ctx.err(HELP);
-      throw fatal(`empty ident name (for <${email}>) not allowed`);
+      const why = `empty ident name (for <${email}>) not allowed`;
+      throw chosen ? fatal(why) : unknown(why);
     }
     throw fatal(`name consists only of disallowed characters: ${name}`);
   }
