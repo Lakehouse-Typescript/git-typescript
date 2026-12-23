@@ -2,7 +2,8 @@ import type { ReflogEntry } from "../refs/backend.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, formatDate, parseDate, type DateMode } from "../util/date.js";
-import { revisions, shortRef } from "./parse.js";
+import { RefShortener } from "../refs/shorten.js";
+import { revisions } from "./parse.js";
 
 export interface ReflogStep {
   entry: ReflogEntry;
@@ -24,13 +25,16 @@ interface Source {
 /** Goes through one or more reflogs, newest entry first. */
 export class ReflogWalk {
   private readonly sources: Source[] = [];
+  private readonly names: RefShortener;
 
   /** `date`: show entries by date, in this mode, because the user asked for dates. */
   constructor(
     readonly repo: Repository,
     private readonly date: DateMode | null,
     private readonly dateMode: DateMode,
-  ) {}
+  ) {
+    this.names = new RefShortener(repo.refs, false);
+  }
 
   /** Add the log a revision argument names. False when it is not a ref with a log. */
   add(arg: BStr): boolean {
@@ -79,7 +83,7 @@ export class ReflogWalk {
       if (!best || !entry) return;
       const at = best.dates ? formatDate({ time: entry.time, tz: entry.tz }, this.date ?? this.dateMode, this.repo.ctx.clock) : String(best.next);
       best.next++;
-      yield { entry, selector: `${best.name}@{${at}}`, shortSelector: `${shortRef(best.name)}@{${at}}` };
+      yield { entry, selector: `${best.name}@{${at}}`, shortSelector: `${this.names.shorten(best.name)}@{${at}}` };
     }
   }
 }
