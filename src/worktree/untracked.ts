@@ -167,6 +167,7 @@ export class Walker {
     let to = all;
     for (let at = lead.indexOf("/"), first = true; ; at = lead.indexOf("/", at + 1), first = false) {
       const dir = at < 0 ? lead : lead.slice(0, at);
+      if (/(^|\/)\.git$/.test(dir)) return;
       const st = ctx.fs.lstat(this.root + dir);
       if (!st || !isDir(st.mode)) {
         if (!first && ((st?.mode ?? 0) & S_IFMT) !== S_IFLNK) closed(st);

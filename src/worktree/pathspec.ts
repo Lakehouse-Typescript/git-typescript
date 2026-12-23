@@ -139,7 +139,7 @@ export class Pathspec {
       if (refused.length) throw fatal(`${original}: pathspec magic not supported by this command: ${refused.map((m) => `'${m}'${m in MNEMONIC ? ` (mnemonic: '${MNEMONIC[m]}')` : ""}`).join(", ")}`);
       if (globAll && !literal) glob = true;
       if (noglob && !glob) literal = true;
-      const trailing = rest.endsWith("/") && rest !== "/";
+      const trailing = /(^|\/)\.{0,2}$/.test(rest) && rest !== "/";
       let match: BStr;
       let prefixLen = 0;
       if (top && !isAbs(rest)) {

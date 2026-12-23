@@ -172,9 +172,11 @@ export class Repository {
   /** Repo path the way the user sees it from their directory. */
   relPath(path: BStr): BStr {
     if (this.prefix === "") return path;
-    const dirOnly = path.endsWith("/");
-    const r = relative("/" + this.prefix.slice(0, -1), "/" + (dirOnly ? path.slice(0, -1) : path));
-    return dirOnly ? r + "/" : r;
+    const name = path.replace(/\/$/, "");
+    const here = this.prefix.slice(0, -1);
+    if (name === here) return "./";
+    const r = relative("/" + here, "/" + name);
+    return name === path ? r : r + "/";
   }
 
   // ---- configuration

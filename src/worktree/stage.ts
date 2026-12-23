@@ -245,7 +245,7 @@ export function ignoredByName(repo: Repository, ix: Index, wt: WorkTree, spec: P
   const find = (dir: BStr, rest: BStr, icase: boolean): void => {
     const s = rest.indexOf("/");
     const name = s < 0 ? rest : rest.slice(0, s);
-    if (name === "" || (dir === "" && name === ".git")) return;
+    if (name === "" || name === ".git") return;
     for (const real of icase ? wt.namesLike(dir, name) : [name]) {
       const path = dir + real;
       const st = wt.lstat(path);
