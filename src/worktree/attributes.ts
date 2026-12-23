@@ -180,6 +180,11 @@ export class Attributes {
     this.tree = treeish ?? undefined;
   }
 
+  /** Complain at once when the chosen tree is of no use, not only when a path needs it. */
+  checkSource(): void {
+    this.source();
+  }
+
   /** Tree to read all .gitattributes files from, named by --attr-source or attr.tree. */
   private source(): Oid | null {
     if (this.tree !== undefined) return this.tree;
