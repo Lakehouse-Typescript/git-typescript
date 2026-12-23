@@ -1,0 +1,38 @@
+import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
+import type { Channel } from "./channel.js";
+import { checkServerOptions, introduce, type Place } from "./capability.js";
+import { PacketWriter } from "./pktline.js";
+import { parseRefLine, type Greeting, type RemoteRef } from "./remote-refs.js";
+
+export interface ListOptions {
+  /** Refs whose names do not start like this are of no interest. */
+  prefixes?: readonly BStr[];
+  serverOptions?: readonly BStr[] | undefined;
+}
+
+/** Ask a server for its refs, unless it has listed them already. */
+export async function listRemoteRefs(at: Place, channel: Channel, greeting: Greeting, o: ListOptions = {}): Promise<RemoteRef[]> {
+  const { ctx } = at;
+  checkServerOptions(o.serverOptions, greeting, (s) => ctx.hint(s));
+  if (greeting.version < 2) return greeting.refs;
+  const { caps, algo } = greeting;
+  if (!caps.has("ls-refs")) throw fatal("server doesn't support 'ls-refs'", "UNSUPPORTED");
+  const w = new PacketWriter(channel.reader.trace);
+  w.line("command=ls-refs\n");
+  for (const c of introduce(at, greeting)) w.line(c);
+  if (caps.has("object-format")) w.line(`object-format=${algo.name}`);
+  for (const s of o.serverOptions ?? []) w.line(`server-option=${s}`);
+  w.mark("delim").line("peel\n").line("symrefs\n");
+  if (caps.lists("ls-refs", "unborn")) w.line("unborn\n");
+  for (const p of o.prefixes ?? []) w.line(`ref-prefix ${p}\n`);
+  await channel.send(w.flush().take());
+  const { reader } = channel;
+  const refs: RemoteRef[] = [];
+  for (;;) {
+    const l = await reader.line();
+    if (l.text !== null) refs.push(parseRefLine(l.text, algo));
+    else if (l.mark === "flush") return refs;
+    else throw fatal("expected flush after ref listing", "PROTOCOL_ERROR");
+  }
+}

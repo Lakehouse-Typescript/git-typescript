@@ -70,7 +70,7 @@ export function shQuote(s: BStr): BStr {
 /** Quote only when the shell would otherwise read it differently. */
 export function shQuotePretty(s: BStr): BStr {
   if (s === "") return "''";
-  return /^[A-Za-z0-9+\-./:=@_^]+$/.test(s) ? s : shQuote(s);
+  return /^[A-Za-z0-9+,\-./:=@_^]+$/.test(s) ? s : shQuote(s);
 }
 
 /** Undo shQuote for a list of space-separated words. Null when malformed. */

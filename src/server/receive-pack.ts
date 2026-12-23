@@ -2,14 +2,14 @@ import { runHookLive, startHook, type HookStreamOptions } from "../hooks.js";
 import { hookScript } from "../hook-list.js";
 import { Quarantine } from "../objects/quarantine.js";
 import type { Oid } from "../objects/hash.js";
-import type { FsckOptions } from "../objects/fsck.js";
 import type { Repository } from "../repository.js";
 import { alternateTips } from "../refs/alternates.js";
 import { Revisions } from "../revision/parse.js";
 import { checkConnected } from "../transport/connected.js";
 import { innerGit } from "../transport/inner.js";
 import { autoMaintenance } from "../transport/maintenance.js";
-import { readFsckSettings } from "../transport/take-pack.js";
+import { addShallow, extendedShallow, newRoots } from "../transport/shallow.js";
+import { readFsckSettings, type FsckSettings } from "../transport/take-pack.js";
 import { drain, MAX_DATA, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -21,7 +21,6 @@ import { PushRules, type Messages } from "./push-rules.js";
 import { HookRules, runProcReceive } from "./proc-receive.js";
 import { identityCaps } from "./protocol.js";
 import { RefView } from "./ref-view.js";
-import { addShallow, extendedShallow, newRoots } from "./shallow-push.js";
 import type { ServeOptions } from "./upload-pack.js";
 import type { Wire } from "./wire.js";
 
@@ -71,7 +70,7 @@ class Receiver {
   /** For messages that the client should see. */
   private messages: Output | null = null;
   private say!: Messages;
-  private readonly fsck: () => FsckOptions;
+  private readonly fsck: FsckSettings;
   private certificate: Record<string, BStr> = {};
   private unpackStatus: BStr | null = null;
   private quarantine: Quarantine | null = null;
@@ -220,7 +219,7 @@ class Receiver {
     if (this.unpackStatus !== null) return this.failAll("unpacker error");
     const env = this.quarantine?.env ?? {};
     const inside = this.quarantine ? repo.withEnv(env) : repo;
-    const roots = this.quarantine && req.shallow.length ? newRoots(inside, commands, req.shallow) : new Map<PushCommand, Oid[]>();
+    const roots = this.quarantine && req.shallow.length ? newRoots(inside, commands, (c) => (c.problem !== null || isDelete(c) ? null : c.new), req.shallow) : new Map<PushCommand, Oid[]>();
     if (this.quarantine && !this.o.skipConnectivityCheck) await this.checkConnectivity(env, [...roots.values()].flat());
 
     const { base } = this.view;

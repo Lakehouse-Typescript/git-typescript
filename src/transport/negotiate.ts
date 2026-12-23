@@ -14,6 +14,8 @@ export interface Negotiator {
   next(): Oid | null;
   /** The server has it too. Tells whether that was clear before. */
   acknowledged(c: CommitNode): boolean;
+  /** It is mentioned by other means, and so is everything below it. */
+  covered(c: CommitNode): void;
 }
 
 export type NegotiationAlgorithm = "consecutive" | "skipping" | "noop";
@@ -32,7 +34,7 @@ export function negotiationAlgorithm(config: Config): NegotiationAlgorithm {
 }
 
 export function createNegotiator(repo: Repository, algorithm: NegotiationAlgorithm): Negotiator {
-  if (algorithm === "noop") return { advertised() {}, tip() {}, next: () => null, acknowledged: () => false };
+  if (algorithm === "noop") return { advertised() {}, tip() {}, next: () => null, acknowledged: () => false, covered() {} };
   return new Walk(repo, algorithm === "skipping");
 }
 
@@ -78,6 +80,10 @@ class Walk implements Negotiator {
     if (!this.visits.has(c.oid)) this.enqueue(c, false);
   }
 
+  covered(c: CommitNode): void {
+    this.markCommon(c);
+  }
+
   acknowledged(c: CommitNode): boolean {
     const before = this.visits.get(c.oid)?.common ?? false;
     this.markCommon(c);
@@ -91,12 +97,27 @@ class Walk implements Negotiator {
     }
   }
 
+  /** Go on from a common commit. Our refs on the way are cheap to mention, and tell the server a lot. */
+  private passOn(c: CommitNode): void {
+    for (const p of c.parents) {
+      const n = this.repo.tryNode(p);
+      if (!n) continue;
+      const v = this.visits.get(p);
+      if (this.skipping || !v?.waiting) this.markCommon(n);
+      else if (!v.common && !v.advertised) {
+        v.advertised = true;
+        this.parentsCommon(n);
+      }
+    }
+  }
+
   /** Commits still waiting pass the mark on when their turn comes. */
   private markCommon(from: CommitNode): void {
     const todo = [from];
     for (let c = todo.pop(); c; c = todo.pop()) {
       let v = this.visits.get(c.oid);
-      if (v?.common) continue;
+      // Ancestors of an advertised commit have the mark already, and it is still to be mentioned.
+      if (v?.common || v?.advertised) continue;
       if (!v) v = this.enqueue(c, true);
       else {
         v.common = true;
@@ -117,7 +138,7 @@ class Walk implements Negotiator {
       const v = this.visits.get(c.oid)!;
       v.waiting = false;
       if (v.common) {
-        this.parentsCommon(c);
+        this.passOn(c);
         continue;
       }
       this.open--;

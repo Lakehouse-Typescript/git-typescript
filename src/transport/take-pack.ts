@@ -80,30 +80,44 @@ export async function asChild<T>(ctx: Context, argv: readonly BStr[], work: () =
   }
 }
 
-/** Severities from `<section>.fsck.*`; the call that comes back opens the skip lists. */
-export function readFsckSettings(repo: Repository, section: "receive" | "fetch"): () => FsckOptions {
+export interface FsckSettings {
+  /** As the value of --strict or --fsck-objects, "" when nothing is set. */
+  text: BStr;
+  /** Open the skip lists and put everything together. */
+  load(): FsckOptions;
+}
+
+/** Severities from `<section>.fsck.*`. */
+export function readFsckSettings(repo: Repository, section: "receive" | "fetch"): FsckSettings {
   const { ctx, config } = repo;
   const out = new FsckOptions();
   out.strict = true;
   const lists: BStr[] = [];
+  const words: BStr[] = [];
   const prefix = `${section}.fsck.`;
   for (const e of config.entries) {
     if (!e.key.startsWith(prefix)) continue;
     if (e.value === null) throw missingValue(e);
     const id = e.key.slice(prefix.length);
     if (id === "skiplist") {
-      lists.push(expandUser(e.value, ctx));
+      const path = expandUser(e.value, ctx);
+      lists.push(path);
+      words.push(`skiplist=${path}`);
       continue;
     }
     try {
       out.set(id, e.value);
+      words.push(`${id}=${e.value}`);
     } catch (x) {
       if (!(x instanceof GitError) || !x.message.startsWith("Unhandled message id")) throw x;
       ctx.warning(`skipping unknown msg id '${id}'`);
     }
   }
-  return () => {
-    for (const path of lists) out.loadSkipFile(ctx.fs, ctx.abs(path), path, repo.algo);
-    return out;
+  return {
+    text: words.length ? `=${words.join(",")}` : "",
+    load: () => {
+      for (const path of lists) out.loadSkipFile(ctx.fs, ctx.abs(path), path, repo.algo);
+      return out;
+    },
   };
 }

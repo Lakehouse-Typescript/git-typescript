@@ -5,9 +5,7 @@ import type { ByteSource } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { autoColor, colorWhen, paint, parseColor } from "../util/color.js";
 import { parseBool } from "../config/config.js";
-import { GitError } from "../util/errors.js";
 import type { PacketReader } from "./pktline.js";
-import { hungUp } from "./pktline.js";
 
 const KEYWORDS: Record<BStr, BStr> = { hint: "yellow", warning: "bold yellow", success: "bold green", error: "bold red" };
 
@@ -92,36 +90,54 @@ function passable(ctx: Context, config: Config, url: BStr | null): RegExp | null
   return new RegExp(`${finals === "" ? "" : `(\\x1b\\[[0-9;:]*[${finals}])|`}[\\x00-\\x08\\x0b-\\x1f\\x7f]`, "g");
 }
 
-/** Band 1 of the packets that follow; band 2 is shown, and band 3 ends in an error. Reads up to the flush packet. */
-export function demultiplex(reader: PacketReader, show: (text: Uint8Array) => void, o: { who: string; markers?: boolean } = { who: "fetch-pack" }): ByteSource {
+export interface Demultiplexed extends ByteSource {
+  /** The bands ended with an error, which has been shown. */
+  readonly failed: boolean;
+}
+
+/** Band 1 of the packets that follow, up to the flush packet. Band 2 is shown, and so is what goes wrong. */
+export function demultiplex(ctx: Context, reader: PacketReader, show: RemoteText, who: string): Demultiplexed {
   let over = false;
+  let failed = false;
+  const trace = reader.trace;
+  reader.trace = trace?.as("sideband") ?? null;
+  const end = (): void => {
+    over = true;
+    reader.trace = trace;
+    show.finish();
+  };
+  const stop = (complaint: BStr): void => {
+    failed = true;
+    end();
+    ctx.err(complaint);
+  };
   return {
+    get failed() {
+      return failed;
+    },
     async read(): Promise<Uint8Array | null> {
       while (!over) {
         const p = await reader.read();
-        if (p === null) throw o.markers ? hungUp() : new GitError("PROTOCOL_ERROR", `${o.who}: unexpected disconnect while reading sideband packet`);
-        if (typeof p === "string") {
-          over = true;
-          break;
+        if (p === null) stop(`${who}: unexpected disconnect while reading sideband packet\n`);
+        else if (typeof p === "string") end();
+        else {
+          const data = p.subarray(1);
+          switch (p[0]) {
+            case undefined: stop(`${who}: protocol error: no band designator\n`); break;
+            case 1:
+              if (data.length) return data;
+              break;
+            case 2: show.write(data); break;
+            case 3:
+              show.write(data);
+              stop("\n");
+              break;
+            default: stop(`${who}: protocol error: bad band #${p[0]}\n`);
+          }
         }
-        const band = p[0];
-        if (band === undefined) throw new GitError("PROTOCOL_ERROR", `${o.who}: protocol error: no band designator`);
-        const data = p.subarray(1);
-        if (band === 1) {
-          if (data.length) return data;
-        } else if (band === 2) show(data);
-        else if (band === 3) throw new RemoteFailure(bin(data));
-        else throw new GitError("PROTOCOL_ERROR", `${o.who}: protocol error: bad band #${band}`);
       }
       return null;
     },
     close: () => reader.close(),
   };
-}
-
-/** The other side gave up; its last words have to be shown as remote text. */
-export class RemoteFailure extends GitError {
-  constructor(readonly words: BStr) {
-    super("REMOTE_ERROR", words);
-  }
 }

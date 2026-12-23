@@ -18,6 +18,8 @@ export interface ConnectedOptions {
   known?: readonly BStr[];
   /** The refs there are cannot be relied on, as in a new clone or after deepening. */
   fresh?: boolean;
+  /** Ends of history that are about to change. */
+  shallowFile?: BStr;
   quiet?: boolean;
 }
 
@@ -28,13 +30,14 @@ export async function checkConnected(repo: Repository, oids: Iterable<Oid>, o: C
   const { ctx } = repo;
   const args = ["rev-list", "--objects", "--stdin"];
   if (hasPromisor(repo)) args.push("--exclude-promisor-objects");
+  args.push("--not");
   if (!o.fresh) {
-    args.push("--not");
     if (o.hiddenFrom) args.push(`--exclude-hidden=${o.hiddenFrom}`);
     args.push("--all");
   }
   args.push("--alternate-refs", "--quiet", `--connectivity-check=${o.fresh ? "full" : algorithm(ctx, repo)}`);
   if (o.progress) args.push("--progress=Checking connectivity");
+  if (o.shallowFile !== undefined) args.unshift("--shallow-file", o.shallowFile);
   const r = await innerGit(ctx, args, { stdin: list.map((x) => x + "\n").join(""), env: { GIT_DIR: repo.gitDir, ...o.env }, stdout: "ignore", stderr: o.quiet ? "ignore" : (o.stderr ?? "inherit") });
   return r.status === 0;
 }
