@@ -236,10 +236,12 @@ export function ignoredByName(repo: Repository, ix: Index, wt: WorkTree, spec: P
       if (!st) continue;
       const isDir = (st.mode & S_IFMT) === S_IFDIR;
       if (s >= 0 && !isDir) continue;
-      const e = ix.get(path);
-      if (e) continue;
-      if (ignore.ignored(path, isDir)) out.add(path);
-      else if (s >= 0 && !spec.excludes(path)) find(path + "/", rest.slice(s + 1), icase);
+      const tracked = ix.has(path);
+      if (tracked && (s < 0 || modeType(ix.get(path)?.mode ?? 0) === "commit")) continue;
+      if (ignore.ignored(path, isDir)) {
+        // Below a directory that replaced a tracked file nothing is said.
+        if (!tracked) out.add(path);
+      } else if (s >= 0 && !spec.excludes(path)) find(path + "/", rest.slice(s + 1), icase);
     }
   };
   for (const it of spec.items) if (it.original !== "") find("", it.lead, it.icase);

@@ -5,7 +5,7 @@ import { strerror } from "../util/errors.js";
 import { quotePath } from "../util/quote.js";
 import { Ignore, parseIgnore } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
-import { listUntracked, Walker } from "./untracked.js";
+import { isOverFile, listUntracked, Walker } from "./untracked.js";
 
 /** Finding and deleting files that are not tracked. */
 
@@ -30,7 +30,7 @@ export function findCleanable(repo: Repository, ix: Index, r: CleanRequest): BSt
   const ignored = r.ignored ?? "keep";
   const ignore = new Ignore(repo, { standard: ignored !== "too", extra: patterns(r.exclude ?? []), index: () => ix });
   const only = ignored === "only";
-  const o = { collapse: true, emptyDirs: !only && r.dirs, ignored: only ? ("traditional" as const) : ("no" as const), onlyIgnored: only, ignore, pathspec: spec };
+  const o = { collapse: true, ...(only ? {} : { emptyDirs: r.dirs ?? false }), ignored: only ? ("traditional" as const) : ("no" as const), onlyIgnored: only, ignore, pathspec: spec, overFiles: true };
   const found = listUntracked(repo, ix, o);
   const walker = new Walker(repo, ix, o);
   const out: BStr[] = [];
@@ -63,7 +63,9 @@ export function findCleanable(repo: Repository, ix: Index, r: CleanRequest): BSt
     }
     if (!r.dirs || (!r.repositories && walker.isRepository(path.slice(0, -1)))) continue;
     const p = only ? null : parts(path);
-    if (!p || p.all) out.push(path);
+    if (!p || p.all) {
+      if (!isOverFile(ix, path)) out.push(path);
+    }
     else out.push(...p.list);
   }
   return out.sort((a, b) => (a < b ? -1 : 1));

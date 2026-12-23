@@ -29,6 +29,8 @@ export interface UntrackedOptions {
   pathspec?: Pathspec | null;
   /** Start here, a directory with a trailing slash. */
   base?: BStr;
+  /** Name a directory as a whole even if the index has a file in its place. */
+  overFiles?: boolean;
   /** Use the untracked cache, if there is one, and keep it up to date. */
   wt?: WorkTree;
 }
@@ -44,13 +46,16 @@ const NOTHING = 0;
 const IGNORED = 1;
 const UNTRACKED = 2;
 
+/** Whether a listed directory is where the index has a file. */
+export const isOverFile = (ix: Index, path: BStr): boolean => path.endsWith("/") && ix.has(path.slice(0, -1));
+
 export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions = {}): UntrackedResult {
   const whole = !o.base && !o.emptyDirs && !o.onlyIgnored && (o.ignored ?? "no") === "no" && o.ignore === undefined && (!o.pathspec || o.pathspec.empty);
   const memory = whole && o.wt && ix.hasUntracked ? UntrackedMemory.open(repo, ix, o.wt, o.collapse ?? false) : null;
   const w = new Walker(repo, ix, o, memory);
   w.start(o.base ?? "");
   if (memory?.worthSaving) ix.cacheChanged = true;
-  const sort = (l: BStr[]): BStr[] => l.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sort = (l: BStr[]): BStr[] => (o.overFiles ? l : l.filter((p) => !isOverFile(ix, p))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { untracked: sort(w.untracked), ignored: sort(w.ignored) };
 }
 
@@ -319,6 +324,10 @@ export class Walker {
     return any;
   }
 
+  private holdsFiles(dir: BStr): boolean {
+    return this.list(dir).some((e) => !e.dir || this.holdsFiles(e.path + "/"));
+  }
+
   /** A directory without tracked files. */
   private directory(path: BStr, inIgnored: boolean, place: { dir: CachedDir; name: BStr; same: boolean } | null = null): number {
     const { o, spec } = this;
@@ -335,14 +344,15 @@ export class Walker {
       return ignored ? IGNORED : UNTRACKED;
     }
     if (ignored && o.ignored === "matching" && whole) {
+      if (o.emptyDirs === false && !this.holdsFiles(shown)) return NOTHING;
       this.ignored.push(shown);
       return IGNORED;
     }
     const collapse = (o.collapse ?? false) && whole;
     const known = place && this.memory!.child(place.dir, place.name);
     if (!collapse) return this.walk(shown, 0, 0, ignored, known);
-    if (!this.wantIgnored && !o.emptyDirs) {
-      if (!this.holdsUntracked(shown, known)) return NOTHING;
+    if (!this.wantIgnored) {
+      if (!o.emptyDirs && !this.holdsUntracked(shown, known)) return NOTHING;
       if (!o.onlyIgnored) this.untracked.push(shown);
       return UNTRACKED;
     }
@@ -356,12 +366,13 @@ export class Walker {
     this.ignored = i;
     if (holds & UNTRACKED) {
       if (!o.onlyIgnored) u.push(shown);
-      for (const x of inner) i.push(x);
+      if (o.emptyDirs !== false) for (const x of inner) i.push(x);
       return holds;
     }
     if (holds & IGNORED) {
-      if (o.ignored === "traditional" || ignored) i.push(shown);
-      else for (const x of inner) i.push(x);
+      const named = o.ignored === "traditional" || ignored || o.emptyDirs !== undefined;
+      if (named) i.push(shown);
+      for (const x of inner) if (!named || o.emptyDirs) i.push(x);
       return IGNORED;
     }
     if (o.emptyDirs) {

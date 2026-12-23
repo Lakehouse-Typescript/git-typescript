@@ -17,7 +17,7 @@ import { Attributes, lazyIndex } from "../worktree/attributes.js";
 import { Converter } from "../worktree/convert.js";
 import { Ignore, parseIgnore, parseIgnoreLine, type IgnorePattern } from "../worktree/ignore.js";
 import { Pathspec } from "../worktree/pathspec.js";
-import { listUntracked } from "../worktree/untracked.js";
+import { isOverFile, listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 export function lsFiles(c: Invocation): number {
@@ -216,10 +216,11 @@ class Lister {
     const r = listUntracked(repo, ix, {
       collapse: this.directory,
       emptyDirs: this.directory && this.emptyDirs,
-      ignored: this.onlyIgnored ? "matching" : "no",
+      ignored: !this.onlyIgnored ? "no" : this.directory ? "matching" : "traditional",
       onlyIgnored: this.onlyIgnored,
       ignore: this.ignore,
       pathspec: this.spec,
+      overFiles: true,
     });
     const list = this.onlyIgnored ? r.ignored : r.untracked;
     const conv = this.eol ? new Converter(repo, new Attributes(repo, "checkin", () => ix)) : null;
@@ -229,7 +230,7 @@ class Lister {
       if (conv) s += this.eolText(repo, ix, conv, null, path);
       this.write(s + this.name(path));
     };
-    if (this.others) for (const p of list) show("?", p);
+    if (this.others) for (const p of list) if (!isOverFile(ix, p)) show("?", p);
     if (this.killed) for (const p of list) if (inTheWay(ix, p)) show("K", p);
   }
 

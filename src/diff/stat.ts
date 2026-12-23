@@ -55,7 +55,7 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
     } else if (pair.rewrite) {
       f.deleted = splitLines(bin(sideBytes(one, repo, cx))).length;
       f.added = splitLines(bin(sideBytes(two, repo, cx))).length;
-    } else if (!equal) {
+    } else if (!equal && !(one.dirty | two.dirty && one.oid === two.oid)) {
       const driver = drivers.forPath(one.mode ? one.path : two.path);
       const t = compareText(bin(sideBytes(one, repo, cx)), bin(sideBytes(two, repo, cx)), opts, driver);
       Object.assign(f, countLines(t, opts));

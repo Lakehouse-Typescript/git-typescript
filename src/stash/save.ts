@@ -173,8 +173,8 @@ export class Saver {
     const { repo, o } = this;
     const how = o.untracked ?? "none";
     if (how === "none") return [];
-    const r = listUntracked(repo, ix, { pathspec: this.spec, ignored: how === "all" ? "traditional" : "no" });
-    return [...r.untracked, ...r.ignored].filter((p) => {
+    const r = listUntracked(repo, ix, { pathspec: this.spec, overFiles: true, ignored: how === "all" ? "traditional" : "no" });
+    return [...r.untracked, ...r.ignored].sort((a, b) => (a < b ? -1 : 1)).filter((p) => {
       if (!p.endsWith("/")) return true;
       repo.ctx.err(`Ignoring path ${p}\n`);
       return false;

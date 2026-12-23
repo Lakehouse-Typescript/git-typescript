@@ -147,15 +147,15 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
   const st = wt.lstat(e.path);
   if (!st) return null;
   if ((st.mode & S_IFMT) === 0o040000 && (e.mode & S_IFMT) !== S_IFGITLINK) {
-    // A directory took the place of the file; only a nested repository counts as something.
-    if (wt.nested(e.path) === null) return null;
+    // A directory took the place of the file; only a repository with a commit counts as something.
+    if (wt.gitlinkHead(e.path) === null) return null;
   }
   const t = st.mode & S_IFMT;
   if (t !== S_IFREG && t !== 0o120000 && t !== 0o040000) return null;
   const mode = wt.modeFor(st, e);
-  if (mode === MODE_GITLINK && (e.mode & S_IFMT) === S_IFGITLINK) {
-    const rule = submoduleRule(repo, opts, e.path);
-    if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
+  const rule = (e.mode & S_IFMT) === S_IFGITLINK ? submoduleRule(repo, opts, e.path) : null;
+  if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
+  if (mode === MODE_GITLINK && rule !== null) {
     const head = wt.gitlinkHead(e.path);
     let dirty = 0;
     if (rule !== "dirty") dirty = submoduleDirt(repo, e.path, !(rule === "untracked" || opts.quick));
@@ -166,7 +166,7 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
   }
   // Commands that care have refreshed the index; to the others old stat data is a change.
   if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && wt.refreshEntry(ix, e, st))) return { changed: false, side: side(e.path, e.mode, e.oid) };
-  return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true }) };
+  return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true, dirty: mode === MODE_GITLINK ? DIRTY_COMMITS : 0 }) };
 }
 
 /** Receives paths that are to be shown against two versions at once. */

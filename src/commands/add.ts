@@ -94,7 +94,7 @@ export function add(c: Invocation): number {
   let status = 0;
   if (o.refresh) status = refresh(repo, ix, wt, spec, o);
   else {
-    const untracked = o.update || o.resolved ? [] : listUntracked(repo, ix, { pathspec: spec, ...(o.force ? { ignore: null } : {}) }).untracked;
+    const untracked = o.update || o.resolved ? [] : listUntracked(repo, ix, { pathspec: spec, overFiles: true, ...(o.force ? { ignore: null } : {}) }).untracked;
     const beyond = new Set<BStr>();
     checkMatches(ix, spec, (e) => stager.outside(e.path, e), untracked, { exempt: (it) => it.plain && !it.glob && !it.icase && (it.match === "" || ctx.fs.lstat(wt.abs(it.match)) !== null), missing: o.ignoreMissing, beyond });
     if (beyond.size) {
@@ -106,11 +106,12 @@ export function add(c: Invocation): number {
       stager.changes(spec, { only: (p) => done.has(p) });
     } else if (o.renormalize) stager.renormalize(spec);
     else {
+      const ignored = o.update || o.force ? [] : ignoredByName(repo, ix, wt, spec);
       const unknown = o.update && !ignoreErrors ? unknownArguments(ix, spec) : [];
       stager.changes(spec);
       for (const it of unknown) ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
       if (unknown.length) return 128;
-      if (!o.update && !o.force && complainIgnored(repo, ix, wt, spec, o.ignoreMissing)) status = 1;
+      if (!o.update && !o.force && complainIgnored(repo, ix, wt, spec, ignored, o.ignoreMissing)) status = 1;
     }
     const apart = untracked.filter((p) => stager.outside(p));
     reportSparse(repo, apart);
@@ -155,9 +156,8 @@ function unknownArguments(ix: Index, spec: Pathspec): PathspecItem[] {
   return spec.unused(used);
 }
 
-function complainIgnored(repo: Repository, ix: Index, wt: WorkTree, spec: Pathspec, missing: boolean): boolean {
+function complainIgnored(repo: Repository, ix: Index, wt: WorkTree, spec: Pathspec, list: BStr[], missing: boolean): boolean {
   const { ctx } = repo;
-  const list = ignoredByName(repo, ix, wt, spec);
   if (missing) {
     const ignore = new Ignore(repo, { standard: true, index: () => ix });
     for (const it of spec.items) {

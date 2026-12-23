@@ -75,7 +75,8 @@ function source(r: Row): BStr | null {
 /** Submodules whose commit is as recorded show what is going on inside. */
 function shortLetter(p: DiffPair): BStr {
   const { dirty } = p.two;
-  if (p.status !== "M" || !dirty || dirty & DIRTY_COMMITS) return p.status;
+  if (!dirty) return p.status;
+  if (dirty & DIRTY_COMMITS) return "M";
   return dirty & DIRTY_MODIFIED ? "m" : "?";
 }
 
@@ -97,8 +98,7 @@ function branchLine(repo: Repository, look: StatusLook): BStr {
   else if (t.uncounted) line += head("different");
   else {
     if (t.ahead) line += head("ahead ") + paint(c.localbranch, String(t.ahead));
-    if (t.ahead && t.behind) line += head(", ");
-    if (t.behind) line += head("behind ") + paint(c.remotebranch, String(t.behind));
+    if (t.behind) line += head(t.ahead ? ", behind " : "behind ") + paint(c.remotebranch, String(t.behind));
   }
   return line + head("]");
 }
