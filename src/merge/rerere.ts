@@ -5,7 +5,7 @@ import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
 import { parseExpiry } from "../util/date.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
-import { exists, mkdirs, readText, removeFile } from "../util/fsutil.js";
+import { exists, mkdirs, readDirOrEmpty, readText, removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import type { Pathspec } from "../worktree/pathspec.js";
 import { WorkTree } from "../worktree/worktree.js";
@@ -360,7 +360,7 @@ function dropEmptyDir(repo: Repository, id: BStr): void {
 
 /** Remove records nobody needed for a while. With `skipLocked` a taken lock means there is nothing to do. */
 export function rerereGc(repo: Repository, skipLocked = false): void {
-  const { fs, clock } = repo.ctx;
+  const { fs } = repo.ctx;
   if (!rerereEnabled(repo)) return;
   let lock: LockFile;
   try {
@@ -369,6 +369,39 @@ export function rerereGc(repo: Repository, skipLocked = false): void {
     if (skipLocked && e instanceof GitError && e.code === "LOCKED") return;
     throw e;
   }
+  try {
+    const isStale = staleTest(repo);
+    for (const id of recordIds(repo)) {
+      for (const v of variantsOf(repo, id)) {
+        if (!isStale(id, v)) continue;
+        for (const i of ["postimage", "preimage", "thisimage"] as const) removeFile(fs, imagePath(repo, id, v, i));
+      }
+      dropEmptyDir(repo, id);
+    }
+  } finally {
+    lock.rollback();
+  }
+}
+
+/** How many records with ids that start with `prefix` would go. */
+export function countStaleRecords(repo: Repository, prefix: BStr): number {
+  if (!rerereEnabled(repo)) return 0;
+  const isStale = staleTest(repo);
+  let n = 0;
+  for (const id of recordIds(repo)) if (id.startsWith(prefix)) n += variantsOf(repo, id).filter((v) => isStale(id, v)).length;
+  return n;
+}
+
+const imagePath = (repo: Repository, id: BStr, variant: number, image: Image): BStr => repo.gitPath(`${CACHE}/${id}/${image}${variant ? `.${variant}` : ""}`);
+
+function recordIds(repo: Repository): BStr[] {
+  const hex = new RegExp(`^[0-9a-f]{${repo.algo.hexsz}}$`);
+  return readDirOrEmpty(repo.ctx.fs, repo.gitPath(CACHE)).map((e) => e.name).filter((name) => hex.test(name));
+}
+
+/** Tells which records nobody needed for longer than the settings allow. */
+function staleTest(repo: Repository): (id: BStr, variant: number) => boolean {
+  const { fs, clock } = repo.ctx;
   const cutoff = (key: string, days: number): number => {
     const v = repo.config.get(key);
     if (v !== null && !/^\d+$/.test(v)) {
@@ -380,23 +413,11 @@ export function rerereGc(repo: Repository, skipLocked = false): void {
   };
   const resolved = cutoff("gc.rerereresolved", 60);
   const unresolved = cutoff("gc.rerereunresolved", 15);
-  const dir = repo.gitPath(CACHE);
-  const hex = new RegExp(`^[0-9a-f]{${repo.algo.hexsz}}$`);
-  try {
-    for (const { name: id } of fs.stat(dir) ? fs.readdir(dir) : []) {
-      if (!hex.test(id)) continue;
-      for (const v of variantsOf(repo, id)) {
-        const file = (i: Image): BStr => `${dir}/${id}/${i}${v ? `.${v}` : ""}`;
-        const post = fs.stat(file("postimage"));
-        const st = post ?? fs.stat(file("preimage"));
-        if (!st || st.mtimeSec >= (post ? resolved : unresolved)) continue;
-        for (const i of ["postimage", "preimage", "thisimage"] as const) removeFile(fs, file(i));
-      }
-      dropEmptyDir(repo, id);
-    }
-  } finally {
-    lock.rollback();
-  }
+  return (id, variant) => {
+    const post = fs.stat(imagePath(repo, id, variant, "postimage"));
+    const st = post ?? fs.stat(imagePath(repo, id, variant, "preimage"));
+    return st !== null && st.mtimeSec < (post ? resolved : unresolved);
+  };
 }
 
 /** What commands do after a merge stopped or a commit was made: apply and record. Failing to get the lock is an error. */

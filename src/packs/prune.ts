@@ -1,7 +1,7 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, type GitError } from "../util/errors.js";
 import { readDirOrEmpty, removeTree } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { Progress } from "../util/progress.js";
@@ -80,14 +80,16 @@ export function liveObjects(repo: Repository, o: LiveOptions = {}): Set<Oid> {
   bar?.stop();
   return reach.seen;
 
-  function refuse(oid: Oid, type: ObjectType | null, from: Oid | null): void {
+  function refuse(oid: Oid, type: ObjectType | null, from: Oid | null, problem?: GitError): void {
     if (type === "commit" && from !== null && repo.odb.tryInfo(from)?.type === "commit") repo.node(oid, from);
+    if (problem?.code === "OBJECT_CORRUPT") throw problem;
+    repo.odb.tryRead(oid);
     throw fatal(type === "tree" ? `bad tree object ${oid}` : `unable to parse object: ${oid}`, "OBJECT_CORRUPT");
   }
 }
 
 export function refusePrecious(repo: Repository, what: string): void {
-  if (repo.config.bool("extensions.preciousobjects") === true) throw fatal(`cannot ${what} in a precious-objects repo`);
+  if (repo.precious) throw fatal(`cannot ${what} in a precious-objects repo`);
 }
 
 /** Forget cut-off points of a shallow history that nothing leads to any more. */

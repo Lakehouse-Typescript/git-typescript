@@ -9,7 +9,7 @@ export interface ReachOptions {
   /** Called once for each object found, before looking into it. */
   visit?: (oid: Oid, type: ObjectType, path: BStr) => void;
   /** Called for objects that are not there or cannot be read. */
-  missing?: (oid: Oid, type: ObjectType | null, from: Oid | null) => void;
+  missing?: (oid: Oid, type: ObjectType | null, from: Oid | null, problem?: GitError) => void;
   /** Leave these objects, and what only they lead to, alone. */
   skip?: (oid: Oid) => boolean;
   /** Check that blobs exist. */
@@ -72,7 +72,7 @@ export class Reach {
         }
       } catch (e) {
         if (!(e instanceof GitError)) throw e;
-        o.missing?.(it.oid, kind, it.from);
+        o.missing?.(it.oid, kind, it.from, e);
       }
     }
   }

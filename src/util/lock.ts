@@ -1,7 +1,7 @@
 import type { Context } from "../context.js";
 import { unbin, type BStr } from "./bytes.js";
 import { GitError, isErrno, strerror } from "./errors.js";
-import { readText, removeFile, writeText } from "./fsutil.js";
+import { exists, readText, removeFile, writeText } from "./fsutil.js";
 
 /** Holds "pid <number>" of the process that has the lock, if that wants to be known. */
 const signature = (path: BStr): BStr => `${path}~pid.lock`;
@@ -21,18 +21,24 @@ function holder(ctx: Context, path: BStr, shown: BStr): string {
 /** `<path>.lock`, which becomes `path` on commit and disappears on rollback. */
 export class LockFile {
   private done = false;
+  /** Comes with a file that names our process. */
+  private signed = false;
   private readonly forget: () => void;
   readonly lockPath: BStr;
   private constructor(
     private readonly ctx: Context,
     readonly path: BStr,
     private fd: number,
-    /** Comes with a file that names our process. */
-    private readonly signed: boolean,
   ) {
     this.lockPath = path + ".lock";
     this.forget = ctx.onExit(() => this.rollback());
-    if (signed) writeText(ctx.fs, signature(path), `pid ${ctx.platform.pid()}\n`);
+  }
+
+  /** Carry on with a lock that another process took for us and left in place. */
+  static adopt(ctx: Context, path: BStr): LockFile {
+    const lock = new LockFile(ctx, path, ctx.fs.open(path + ".lock", "r+"));
+    lock.signed = exists(ctx.fs, signature(path));
+    return lock;
   }
 
   /** Take the lock, waiting up to `timeoutMs` for another holder. */
@@ -42,7 +48,10 @@ export class LockFile {
     let wait = 1;
     for (;;) {
       try {
-        return new LockFile(ctx, path, ctx.fs.open(path + ".lock", "wx", opts.mode ?? 0o666), signed);
+        const lock = new LockFile(ctx, path, ctx.fs.open(path + ".lock", "wx", opts.mode ?? 0o666));
+        if (signed) writeText(ctx.fs, signature(path), `pid ${ctx.platform.pid()}\n`);
+        lock.signed = signed;
+        return lock;
       } catch (e) {
         if (isErrno(e, "EEXIST") && ctx.platform.now() < until) {
           ctx.platform.sleep(Math.min(wait, 100));
@@ -76,6 +85,12 @@ export class LockFile {
   private release(): void {
     this.done = true;
     if (this.signed) removeFile(this.ctx.fs, signature(this.path));
+    this.forget();
+  }
+  /** Leave the lock to a process that adopts it. */
+  abandon(): void {
+    this.closeFile();
+    this.done = true;
     this.forget();
   }
   rollback(): void {

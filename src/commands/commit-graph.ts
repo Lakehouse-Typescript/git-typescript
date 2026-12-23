@@ -1,8 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { bloomChoice, graphUsable } from "../commit-graph/graph.js";
 import { verifyGraph } from "../commit-graph/verify.js";
-import { GRAPH_DEFAULTS, GraphWriter, type GraphSource, type SplitMode } from "../commit-graph/write.js";
+import { GRAPH_DEFAULTS, writeCommitGraph, type GraphSource, type SplitMode } from "../commit-graph/write.js";
 import type { Repository } from "../repository.js";
 import { matchObjectDir } from "../objects/place.js";
 import type { BStr } from "../util/bytes.js";
@@ -82,18 +81,6 @@ function write(repoOf: () => Repository, args: BStr[]): number {
   if (o.parse(args).length) throw o.usageError();
   if (Object.values(from).filter(Boolean).length > 1) throw fatal("use at most one of --reachable, --stdin-commits, or --stdin-packs", "INVALID_ARGUMENT");
   const objectDir = placeOf(repo, s.objectDir);
-  if (!config.bool("core.commitgraph", true)) {
-    ctx.warning("attempting to write a commit-graph, but 'core.commitGraph' is disabled");
-    return 0;
-  }
-  const { version } = bloomChoice(repo);
-  if (version < -1 || version > 2) {
-    ctx.warning(`attempting to write a commit-graph, but 'commitGraph.changedPathsVersion' (${version}) is not supported`);
-    return 0;
-  }
-  // The file is about the commits themselves.
-  repo.odb.replacements = null;
-  if (!graphUsable(repo)) return 0;
   const source: GraphSource = from.refs ? { kind: "refs" } : from.packs ? { kind: "packs", list: [...ctx.stdin.records()] } : from.commits ? { kind: "commits", list: [...ctx.stdin.records()] } : { kind: "packed" };
-  return new GraphWriter(repo, { ...w, objectDir, source, progress: s.progress }, repo.commitGraph).run() ? 0 : 1;
+  return writeCommitGraph(repo, { ...w, objectDir, source, progress: s.progress }) ? 0 : 1;
 }

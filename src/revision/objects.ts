@@ -18,6 +18,8 @@ export interface NamedObject {
   oid: Oid;
   /** Name shown with it, such as "v1.0" for a tag or "sub/file" for `HEAD:sub/file`. */
   name?: BStr;
+  /** Its type, when the place it was found in says so. */
+  type?: ObjectType;
 }
 
 export interface ObjectWalkOptions {
@@ -196,6 +198,8 @@ export class ObjectWalk {
       if (this.o.want && !this.o.want(q.oid)) continue;
       const type = q.type ?? odb.tryInfo(q.oid)?.type ?? null;
       if (type === null) {
+        // It says itself what is wrong with an object that is there.
+        if (odb.has(q.oid)) odb.tryRead(q.oid, true, true);
         this.lost(q.oid, null, q.name);
         continue;
       }
@@ -369,6 +373,10 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
   for (const x of o.include) {
     const from: NamedObject = typeof x === "string" ? { oid: x } : x;
     if (o.want && !o.want(from.oid)) continue;
+    if (from.type === "tree") {
+      walk.add(from, "tree");
+      continue;
+    }
     const end = unwrapTags(repo, from.oid);
     end.tags.forEach((t, i) => walk.add({ oid: t.oid, name: i === 0 && from.name ? from.name : t.tag }, "tag"));
     if (end.type === "commit") {

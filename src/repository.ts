@@ -1,5 +1,5 @@
 import { graphUsable, openCommitGraph, type CommitGraph } from "./commit-graph/graph.js";
-import { Config, type IncludeContext } from "./config/config.js";
+import { Config, parseBool, type IncludeContext } from "./config/config.js";
 import { ConfigFile } from "./config/edit.js";
 import { fetchOnDemand, fetchPromised, promisorRemotes } from "./transport/lazy-fetch.js";
 import type { Context } from "./context.js";
@@ -292,6 +292,12 @@ export class Repository {
   /** Whether objects may be missing because a remote promised to deliver them on demand. */
   get partial(): boolean {
     return this.acceptedPromisors.length > 0 || promisorRemotes(this).length > 0;
+  }
+
+  /** Whether nothing may be deleted, because others use our objects without telling. */
+  get precious(): boolean {
+    const { extensions } = this.layout;
+    return extensions.has("preciousobjects") && parseBool(extensions.get("preciousobjects")!) === true;
   }
 
   private replacements: Map<Oid, Oid> | null = null;

@@ -407,20 +407,20 @@ export class ObjectDatabase implements PackHome {
     }
   }
 
-  private looseHead(raw: Uint8Array, oid: Oid, path: BStr): { type: BStr; size: number } | null {
+  private looseHead(raw: Uint8Array, oid: Oid, path: BStr, say: (m: string) => void = (m) => this.error(m)): { type: BStr; size: number } | null {
     let head: Uint8Array;
     try {
       head = this.platform.zlib.inflatePrefix(raw, 48);
     } catch (e) {
-      if (!raw.length) this.error(`object file ${this.shown(path)} is empty`);
+      if (!raw.length) say(`object file ${this.shown(path)} is empty`);
       else {
-        this.error(inflateProblem(e));
-        this.error(`unable to unpack ${oid} header`);
+        say(inflateProblem(e));
+        say(`unable to unpack ${oid} header`);
       }
       return null;
     }
     const h = parseLooseHeader(head);
-    if (!h) this.error(headerProblem(head, oid));
+    if (!h) say(headerProblem(head, oid));
     return h;
   }
 
@@ -521,7 +521,7 @@ export class ObjectDatabase implements PackHome {
     try {
       ({ data, consumed } = this.platform.zlib.inflate(raw));
     } catch (e) {
-      const h = this.looseHead(raw, oid, path);
+      const h = this.looseHead(raw, oid, path, say);
       if (h) {
         if ((e as { code?: string }).code !== "Z_BUF_ERROR") say(inflateProblem(e));
         say(`corrupt loose object '${oid}'`);

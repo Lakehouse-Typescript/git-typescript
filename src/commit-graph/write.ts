@@ -12,7 +12,7 @@ import { LockFile } from "../util/lock.js";
 import { Progress } from "../util/progress.js";
 import { DEFAULT_BLOOM, encodeSettings, FULL_FILTER, makeFilter, NO_CHANGE, sameSettings, type BloomSettings } from "./bloom.js";
 import { ChangeLister, treeProblem } from "./changes.js";
-import { bloomChoice, GRAPH_CHAIN, GRAPH_DIR, GRAPH_FILE, layerPath, type CommitGraph } from "./graph.js";
+import { bloomChoice, GRAPH_CHAIN, GRAPH_DIR, GRAPH_FILE, graphUsable, layerPath, type CommitGraph } from "./graph.js";
 import { GRAPH_SIGNATURE, HEADER, MORE_PARENTS, NO_PARENT, OVERFLOW, type GraphLayer } from "./layer.js";
 
 /** Commits with more changes than this get a filter that matches everything. */
@@ -61,8 +61,25 @@ interface Row {
   filter: Uint8Array | null;
 }
 
+/** Write a commit-graph, unless the settings are against it. False when the input made no sense. */
+export function writeCommitGraph(repo: Repository, o: GraphWriteOptions): boolean {
+  const { ctx } = repo;
+  if (!repo.config.bool("core.commitgraph", true)) {
+    ctx.warning("attempting to write a commit-graph, but 'core.commitGraph' is disabled");
+    return true;
+  }
+  const { version } = bloomChoice(repo);
+  if (version < -1 || version > 2) {
+    ctx.warning(`attempting to write a commit-graph, but 'commitGraph.changedPathsVersion' (${version}) is not supported`);
+    return true;
+  }
+  // The file is about the commits themselves.
+  repo.odb.replacements = null;
+  return !graphUsable(repo) || new GraphWriter(repo, o, repo.commitGraph).run();
+}
+
 /** Writes commit-graph files. */
-export class GraphWriter {
+class GraphWriter {
   private readonly blooms: BloomSettings | null;
   private readonly maxChanges: number;
   /** Where to start, with repetitions. */

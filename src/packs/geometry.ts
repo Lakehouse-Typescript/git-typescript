@@ -1,19 +1,25 @@
 import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 
 /** Keeping a few big packs and layers, each a good deal larger than the next. */
 
 /**
- * How many of the smallest packs to put into one, so that afterwards each is at
- * least `factor` times as large as the one before. `sizes` are in ascending order.
+ * How many of the smallest packs to put into one, so that afterwards each has at
+ * least `factor` times as many objects as the one before. `packs` are in ascending order.
  */
-export function joinCount(sizes: readonly number[], factor: number): number {
-  let i = sizes.length - 1;
-  while (i > 0 && sizes[i]! >= factor * sizes[i - 1]!) i--;
+export function joinCount(packs: readonly { count: number; path: BStr }[], factor: number): number {
+  factor >>>= 0;
+  const times = (n: number, i: number): number => {
+    if (factor * n > 0xffffffff) throw fatal(`pack ${packs[i]!.path} too large to consider in geometric progression`);
+    return factor * n;
+  };
+  let i = packs.length - 1;
+  while (i > 0 && packs[i]!.count >= times(packs[i - 1]!.count, i - 1)) i--;
   if (i <= 0) return 0;
   let total = 0;
-  for (let k = 0; k < i; k++) total += sizes[k]!;
-  while (i < sizes.length && sizes[i]! < factor * total) total += sizes[i++]!;
+  for (let k = 0; k < i; k++) total += packs[k]!.count;
+  while (i < packs.length && packs[i]!.count < times(total, i)) total += packs[i++]!.count;
   return i;
 }
 

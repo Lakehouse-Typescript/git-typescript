@@ -355,9 +355,9 @@ export class Config {
   int(key: BStr): number | null;
   int(key: BStr, fallback: number): number;
   int(key: BStr, fallback: number | null = null): number | null {
-    const e = this.entry(key);
-    if (!e) return fallback;
-    return entryInt(e);
+    // Messages show the key as the caller writes it.
+    const e = this.entry(key) ?? this.entry(key.toLowerCase());
+    return e ? entryInt(e, undefined, key) : fallback;
   }
 
   /** A number that has no sign. */
@@ -601,17 +601,17 @@ export function entryColor(e: ConfigEntry): BStr {
   return c;
 }
 
-export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => true): number {
+export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => true, shown = e.key): number {
   let n = e.value === null ? "invalid unit" : parseInteger(e.value);
   if (typeof n === "number" && !fits(n)) n = "out of range";
-  if (typeof n === "string") throw badNumber(e, n);
+  if (typeof n === "string") throw badNumber(e, n, shown);
   return n;
 }
 export function entrySize(e: ConfigEntry): number {
   if (e.value?.includes("-")) throw badNumber(e, "invalid unit");
   return entryInt(e);
 }
-function badNumber(e: ConfigEntry, why: string): GitError {
+function badNumber(e: ConfigEntry, why: string, shown = e.key): GitError {
   const src = e.origin === "command line" ? "" : where(e);
-  return fatal(`bad numeric config value '${e.value ?? ""}' for '${e.key}'${src}: ${why}`, "CONFIG_INVALID");
+  return fatal(`bad numeric config value '${e.value ?? ""}' for '${shown}'${src}: ${why}`, "CONFIG_INVALID");
 }

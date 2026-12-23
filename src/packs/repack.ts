@@ -183,8 +183,8 @@ export class Repacker {
       if (o.nameHash) say("name-hash-version", String(o.nameHash));
       if (o.pathWalk) args.push("--path-walk");
     }
-    if (o.quiet) args.push("--quiet");
     if (o.local) args.push("--local");
+    if (o.quiet) args.push("--quiet");
     if (o.offsetDeltas) args.push("--delta-base-offset");
     if (cruft || !this.packKept) args.push("--honor-pack-keep");
     args.push(base);
@@ -273,7 +273,7 @@ export class Repacker {
 
   private split(all: Old[]): { join: Old[]; stay: Old[] } {
     this.weighed.push(...all);
-    const n = joinCount(all.map((p) => p.pack.count), this.o.geometric);
+    const n = joinCount(all.map(({ pack }) => ({ count: pack.count, path: this.repo.show(pack.packPath) })), this.o.geometric);
     const join = all.slice(0, n);
     for (const p of join) if (p.pack.local && !p.kept) this.redundant.add(p);
     return { join, stay: all.slice(n) };

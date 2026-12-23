@@ -92,6 +92,18 @@ export class ReflogExpirer {
     return { before: before ?? found.before, unreachableBefore: unreachableBefore ?? found.unreachableBefore };
   }
 
+  /** Counts entries that are old enough to go if nothing leads to them any more, up to `most`. */
+  countOld(ref: BStr, most: number): number {
+    const p = this.policy(ref);
+    const limit = Math.max(p.before, p.unreachableBefore);
+    let n = 0;
+    for (const e of this.repo.refs.reflog(ref)) {
+      if (e.time < limit) n++;
+      if (n >= most) break;
+    }
+    return n;
+  }
+
   expire(ref: BStr): void {
     const p = this.policy(ref);
     let reach: Reach | null = null;

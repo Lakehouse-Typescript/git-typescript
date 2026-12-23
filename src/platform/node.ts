@@ -183,6 +183,40 @@ function stdioFor(spec: StdioSpec | undefined, dflt: "inherit" | "pipe" | "ignor
   return spec.fd;
 }
 
+/** Descriptors that our parent gave us beyond the usual three, as places 3, 4, ... of a child. */
+function given(): (number | "ignore")[] {
+  const link = (fd: number): string | null => {
+    try {
+      return fs.readlinkSync(`/proc/self/fd/${fd}`);
+    } catch {
+      return null;
+    }
+  };
+  const writable = (fd: number): number => {
+    const flags = parseInt(/^flags:\s*([0-7]+)/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, "latin1"))?.[1] ?? "0", 8);
+    return flags & 3;
+  };
+  const all = readNumbers("/proc/self/fd").map((fd) => ({ fd, target: link(fd) }));
+  const out: (number | "ignore")[] = [];
+  for (let fd = 3; fd < 10; fd++) {
+    const target = all.find((x) => x.fd === fd)?.target ?? null;
+    if (target === null || target.startsWith("anon_inode:")) continue;
+    // The runtime talks to itself through pipes of which it holds both ends.
+    if (target.startsWith("pipe:") && all.some((x) => x.target === target && writable(x.fd) + writable(fd) === 1)) continue;
+    while (out.length < fd - 3) out.push("ignore");
+    out.push(fd);
+  }
+  return out;
+}
+
+function readNumbers(dir: string): number[] {
+  try {
+    return fs.readdirSync(dir).map(Number);
+  } catch {
+    return [];
+  }
+}
+
 export function sourceOf(stream: Readable): ByteSource {
   let ended = false;
   let failure: Error | null = null;
@@ -322,6 +356,7 @@ export const nodeProcesses: Processes = {
         stdioFor(opts.stdout, "pipe"),
         stdioFor(opts.stderr, "inherit"),
         ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore")),
+        ...(opts.passOn ? given() : []),
       ],
       detached: opts.detached ?? false,
     });

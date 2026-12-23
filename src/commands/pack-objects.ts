@@ -683,7 +683,7 @@ class PackCommand {
         index: s.index,
         reverse: repo.config.bool("pack.writereverseindex", true),
         ...(mtimes ? { mtimes: (oid: Oid) => mtimes.get(oid)! } : {}),
-        onProgress: (done, bytes) => bar?.update(done, bytes),
+        onProgress: (done) => bar?.update(done),
         ...(s.writeBitmap ? { onPack: (path: BStr, items: readonly PackItem[], sum: Oid) => {
           bar?.stop();
           this.writeBitmaps(path, items, sum);

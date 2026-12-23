@@ -14,7 +14,6 @@ import { MODE_GITLINK, MODE_TREE } from "../objects/tree.js";
 
 export interface Root extends NamedObject {
   name: BStr;
-  type?: ObjectType;
 }
 
 const PER_WORKTREE = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];

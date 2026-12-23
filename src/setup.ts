@@ -231,6 +231,15 @@ export function globalSources(ctx: Context, system = true): { scope: "system" | 
   return out;
 }
 
+/** The one of the user's own files that is to be changed. */
+export function userConfigFile(ctx: Context): { path: BStr; shown: BStr } {
+  const list = globalSources(ctx, false);
+  if (!list.length && ctx.env["GIT_CONFIG_GLOBAL"] === undefined) throw fatal("$HOME not set", "CONFIG_INVALID");
+  const home = list[list.length - 1] ?? { path: ctx.cwd, shown: "" };
+  const { path, shown } = ctx.fs.stat(home.path) ? home : (list.find((s) => s !== home && ctx.fs.access(s.path, 4)) ?? home);
+  return { path, shown };
+}
+
 /** Refuse repositories of other users, unless safe.directory allows them. */
 export function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gitFile: BStr | null): void {
   const env = ctx.env;

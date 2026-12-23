@@ -7,7 +7,7 @@ import { normalizeUrl, urlSettings } from "../config/urlmatch.js";
 import { showValue, storeValue, valueType, type ValueType } from "../config/values.js";
 import { Revisions } from "../revision/parse.js";
 import { identFor } from "../ident.js";
-import { globalSources, protectedConfig } from "../setup.js";
+import { protectedConfig, userConfigFile } from "../setup.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { autoColor, colorWhen, parseColor } from "../util/color.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
@@ -142,12 +142,7 @@ class Call {
     }
     if (file === "-") return { kind: "stdin" };
     if (at.global) {
-      const list = globalSources(ctx, false);
-      if (!list.length && ctx.env["GIT_CONFIG_GLOBAL"] === undefined) throw fatal("$HOME not set", "CONFIG_INVALID");
-      const home = list[list.length - 1] ?? { path: ctx.cwd, shown: "" };
-      const found = list.find((s) => s === home ? ctx.fs.stat(s.path) : ctx.fs.access(s.path, 4));
-      const s = ctx.fs.stat(home.path) ? home : (found ?? home);
-      return { kind: "file", scope: "global", path: s.path, shown: s.shown };
+      return { kind: "file", scope: "global", ...userConfigFile(ctx) };
     }
     if (at.system) {
       const shown = ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig";

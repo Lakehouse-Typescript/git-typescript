@@ -125,6 +125,8 @@ export interface SpawnOptions {
   argv0?: BStr;
   /** `spawn` only: in a session of its own, and it may outlive us. */
   detached?: boolean;
+  /** Pass on the descriptors above 2 that were open when we started. */
+  passOn?: boolean;
 }
 
 export interface SpawnResult {
