@@ -112,7 +112,7 @@ function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | un
   const { parents } = repo.node(c);
   const self: RevisionItem = { oid: f.oid, name: base, exclude };
   const list = (ps: readonly Oid[], hide: boolean): RevisionItem[] => ps.map((p) => ({ oid: p, name: base, exclude: hide, implied: true }));
-  if (op === "@") return parents.length ? list(parents, exclude) : null;
+  if (op === "@") return list(parents, exclude);
   if (op === "!") return [...list(parents, !exclude), self];
   const n = digits ? Number(digits) : 1;
   if (n < 1 || n > parents.length) return null;

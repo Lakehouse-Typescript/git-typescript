@@ -405,6 +405,10 @@ export class Repository {
     this.nodes.set(oid, node);
     return node;
   }
+  /** A commit that was read before. */
+  knownNode(oid: Oid): CommitNode | null {
+    return this.nodes.get(oid) ?? null;
+  }
   node(oid: Oid): CommitNode {
     const n = this.tryNode(oid);
     if (!n) throw new GitError("OBJECT_NOT_FOUND", `Could not read ${oid}\nfatal: Failed to traverse parents of commit ${oid}`);

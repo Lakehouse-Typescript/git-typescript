@@ -1,8 +1,23 @@
-import type { DiffOptions } from "../diff/options.js";
+import { Options } from "../cli/options.js";
+import { addDiffOptions, type DiffOptions } from "../diff/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { pending } from "../util/pending.js";
+import { approxidate, DATE_NORMAL } from "../util/date.js";
+import { ExitError, fatal, type GitError } from "../util/errors.js";
+import { Pathspec } from "../worktree/pathspec.js";
+import { listWorktrees } from "../worktree/linked.js";
+import { refuseBoth, requirePath } from "./arguments.js";
+import { bisectTerms } from "./bisect-terms.js";
+import { defaultDecorations } from "./decorations.js";
+import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
+import { MessageFilter } from "./message-filter.js";
+import { patchTwins } from "./patch-twins.js";
+import { expandRevision, type RevisionItem } from "./ranges.js";
+import { RefSets } from "./ref-sets.js";
+import { ReflogWalk, type ReflogStep } from "./reflog-walk.js";
+import { TreeComparer } from "./tree-same.js";
+import { HistoryWalk, type Entry, type Start, type Step, type WalkHooks, type WalkSettings } from "./walk.js";
 
 /** A commit as a history command sees it. */
 export interface WalkedCommit extends CommitNode {
@@ -11,6 +26,16 @@ export interface WalkedCommit extends CommitNode {
   /** ">" or "<" for --left-right, "=" or "+" for --cherry-mark, "-" for boundary commits, "^" for hidden ones. */
   readonly mark: "" | "<" | ">" | "=" | "+" | "-" | "^";
   readonly boundary: boolean;
+  /** On the left of `a...b`. */
+  readonly left: boolean;
+  /** Has an equivalent on the other side (--cherry-mark). */
+  readonly twin: boolean;
+  /** With --children. */
+  readonly children?: readonly Oid[];
+  /** The argument that led here. */
+  readonly source?: BStr;
+  /** With --walk-reflogs. */
+  readonly reflog?: ReflogStep;
 }
 
 export interface RevisionOptions {
@@ -20,15 +45,602 @@ export interface RevisionOptions {
   diff?: DiffOptions;
   /** Called for arguments nobody understands; return how many were used, or 0 to refuse. */
   unknown?: (args: readonly BStr[], i: number) => number;
+  /** Do not walk unless ranges are given, as `git show` does. */
+  noWalk?: boolean;
+  /** Keep `tree:path` and other objects instead of refusing them. */
+  objects?: boolean;
 }
 
+const defaults = (): WalkSettings => ({
+  sort: "none", firstParent: false, excludeFirstParentOnly: false, limited: false, prune: false, dense: true,
+  simplifyHistory: true, simplifyMerges: false, removeEmpty: false, showPulls: false, ancestry: false,
+  ancestryPath: null, boundary: false, maximalOnly: false, leftOnly: false, rightOnly: false, until: null,
+  since: null, sinceAsFilter: null, minParents: 0, maxParents: -1, skip: 0, maxCount: -1, maxCountOldest: -1, reverse: false,
+});
+
 /** Everything `git log` and friends learn from revisions, limits and paths on the command line. */
-export abstract class RevisionQuery {
-  /** Commits (and other objects) named directly, in order. */
-  abstract readonly include: readonly { oid: Oid; name: BStr }[];
-  abstract readonly exclude: readonly { oid: Oid; name: BStr }[];
-  abstract walk(): Generator<WalkedCommit>;
-  static parse(_repo: Repository, _args: readonly BStr[], _o: RevisionOptions = {}): RevisionQuery {
-    return pending("revision walking");
+export class RevisionQuery {
+  /** Commits and other objects named directly, in order. */
+  readonly include: RevisionItem[] = [];
+  readonly exclude: RevisionItem[] = [];
+  /** Both of the above in the order given. */
+  readonly items: RevisionItem[] = [];
+  readonly settings: WalkSettings = defaults();
+  readonly log: LogOptions;
+  readonly filter: MessageFilter;
+  readonly diff: DiffOptions | null;
+  paths: Pathspec = Pathspec.ALL;
+  /** Paths as typed, relative to the current directory. */
+  readonly pathArgs: BStr[] = [];
+  walkReflogs = false;
+  noWalk: "sorted" | "unsorted" | null = null;
+  leftRight = false;
+  cherryMark = false;
+  cherryPick = false;
+  parents = false;
+  children = false;
+  /** --objects, --objects-edge and so on. */
+  objects = false;
+  edgeHint = false;
+  verifyObjects = false;
+  unpacked = false;
+  excludePromisor = false;
+  ignoreMissing = false;
+  bisect = false;
+  /** A revision, or an option that selects some, was given. */
+  given = false;
+  indexedObjects = false;
+  simplifyByDecoration = false;
+  /** Called instead of failing when an object named is missing. */
+  onMissing: ((oid: Oid) => void) | null = null;
+  /** Compares commits below the chosen paths, if any; can be replaced. */
+  comparer: TreeComparer | null = null;
+
+  private not = false;
+  private fallback: BStr | null;
+  private stdinRead = false;
+  private readonly sets: RefSets;
+  private readonly diffTable: Options | null = null;
+
+  constructor(
+    readonly repo: Repository,
+    private readonly o: RevisionOptions = {},
+  ) {
+    this.log = new LogOptions(repo);
+    this.filter = new MessageFilter(repo);
+    this.sets = new RefSets(repo);
+    this.fallback = o.fallback ?? null;
+    this.diff = o.diff ?? null;
+    if (o.noWalk) this.noWalk = "sorted";
+    if (o.diff) addDiffOptions((this.diffTable = new Options(repo.ctx, [])), o.diff);
+  }
+
+  static parse(repo: Repository, args: readonly BStr[], o: RevisionOptions = {}): RevisionQuery {
+    const q = new RevisionQuery(repo, o);
+    q.parse(args);
+    return q;
+  }
+
+  // ---- reading arguments
+
+  parse(args: readonly BStr[]): void {
+    const { repo } = this;
+    let end = args.indexOf("--");
+    const paths: BStr[] = [];
+    const dashDash = end >= 0;
+    if (dashDash) paths.push(...args.slice(end + 1));
+    else end = args.length;
+    const head = args.slice(0, end);
+    let options = true;
+    for (let i = 0; i < head.length; i++) {
+      const a = head[i]!;
+      if (options && a.startsWith("-") && a.length > 1) {
+        if (a === "--end-of-options") {
+          options = false;
+          continue;
+        }
+        if (a === "--stdin") {
+          if (this.stdinRead) throw fatal("--stdin given twice?", "INVALID_ARGUMENT");
+          this.stdinRead = true;
+          this.readStdin(paths);
+          continue;
+        }
+        const last = this.option(head, i);
+        if (last >= 0) {
+          i = last;
+          continue;
+        }
+        const used = this.o.unknown?.(head, i) ?? 0;
+        if (used <= 0) throw fatal(`unrecognized argument: ${a}`, "INVALID_ARGUMENT");
+        i += used - 1;
+        continue;
+      }
+      if (this.revision(a)) {
+        if (!dashDash) refuseBoth(repo, a.replace(/^\^/, ""));
+        continue;
+      }
+      if (dashDash || a.startsWith("^")) throw fatal(`bad revision '${a}'`, "REVISION_NOT_FOUND");
+      const rest = head.slice(i);
+      rest.forEach((p, k) => {
+        if (p !== "" || k) requirePath(repo, p, k === 0);
+      });
+      paths.unshift(...rest);
+      break;
+    }
+    this.pathArgs.push(...paths);
+    this.finish();
+  }
+
+  /** Add what one argument names. False when it is no revision. */
+  revision(arg: BStr): boolean {
+    if (arg === "") return false;
+    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing });
+    if (!list) return false;
+    for (const it of list) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
+    this.given = true;
+    return true;
+  }
+
+  add(it: RevisionItem): void {
+    if (it.exclude) this.noWalk = null;
+    this.items.push(it);
+    (it.exclude ? this.exclude : this.include).push(it);
+  }
+  addObject(oid: Oid, name: BStr, exclude = this.not, path?: BStr): void {
+    this.add({ oid, name, exclude, implied: true, ...(path === undefined ? {} : { path }) });
+  }
+
+  private readStdin(paths: BStr[]): void {
+    const { stdin } = this.repo.ctx;
+    const outer = this.not;
+    this.not = false;
+    let options = true;
+    let inPaths = false;
+    for (let l = stdin.readLine(); l !== null; l = stdin.readLine()) {
+      l = l.replace(/\r?\n?$/, "");
+      if (inPaths) {
+        paths.push(l);
+        continue;
+      }
+      if (l === "") break;
+      if (options && l.startsWith("-")) {
+        if (l === "--") {
+          inPaths = true;
+          continue;
+        }
+        if (l === "--end-of-options") {
+          options = false;
+          continue;
+        }
+        if (this.pseudo([l], 0) < 0) throw fatal(`invalid option '${l}' in --stdin mode`, "INVALID_ARGUMENT");
+        continue;
+      }
+      if (!this.revision(l)) throw fatal(`bad revision '${l}'`, "REVISION_NOT_FOUND");
+    }
+    this.not = outer;
+  }
+
+  /** Options that stand for revisions. Returns the last index used, or -1. */
+  private pseudo(args: readonly BStr[], i: number): number {
+    const { repo } = this;
+    const a = args[i]!;
+    const set = this.sets.option(args, i);
+    if (set) {
+      if (set.refs) {
+        this.given = true;
+        for (const r of set.refs) {
+          if (r.oid === null) continue;
+          if (!repo.odb.has(r.oid)) {
+            if (this.ignoreMissing || this.excludePromisor) continue;
+            throw fatal(`bad object ${r.name}`, "OBJECT_NOT_FOUND");
+          }
+          this.addObject(r.oid, r.name);
+        }
+        if (a === "--all") this.addHeads();
+      }
+      return set.last;
+    }
+    switch (a) {
+      case "--reflog": this.addReflogs(); break;
+      case "--not": this.not = !this.not; break;
+      case "--no-walk": this.noWalk = "sorted"; break;
+      case "--do-walk": this.noWalk = null; break;
+      case "--indexed-objects":
+        this.given = true;
+        this.indexedObjects = true;
+        this.addIndexed();
+        break;
+      case "--alternate-refs": this.given = true; break;
+      case "--bisect": this.addBisect(); break;
+      case "--single-worktree": this.singleWorktree = true; break;
+      default:
+        if (!a.startsWith("--no-walk=")) return -1;
+        if (a !== "--no-walk=sorted" && a !== "--no-walk=unsorted") {
+          repo.ctx.error("invalid argument to --no-walk");
+          return -1;
+        }
+        this.noWalk = a === "--no-walk=sorted" ? "sorted" : "unsorted";
+    }
+    return i;
+  }
+  private singleWorktree = false;
+
+  private addHeads(): void {
+    const { repo } = this;
+    const head = repo.refs.oid("HEAD");
+    if (head !== null) this.addObject(head, "HEAD");
+    if (this.singleWorktree) return;
+    for (const w of listWorktrees(repo)) {
+      if (w.current) continue;
+      if (w.head !== null) this.addObject(w.head, "HEAD");
+      const refs = repo.openRefs(w.gitDir);
+      for (const dir of ["refs/bisect/", "refs/worktree/", "refs/rewritten/"]) for (const r of refs.list(dir)) if (r.oid !== null) this.addObject(r.oid, r.name);
+    }
+  }
+
+  private addReflogs(): void {
+    const { repo } = this;
+    this.given = true;
+    const seen = new Set<Oid>();
+    const take = (names: Iterable<BStr>, refs = repo.refs): void => {
+      for (const n of names) {
+        if (!refs.hasReflog(n)) continue;
+        for (const e of refs.reflog(n)) {
+          for (const oid of [e.old, e.new]) {
+            if (oid === repo.algo.nullOid || seen.has(oid)) continue;
+            seen.add(oid);
+            const type = repo.odb.tryInfo(oid)?.type;
+            if (type === undefined) {
+              if (!this.excludePromisor) repo.ctx.warning(`reflog of '${n}' references pruned commits`);
+              continue;
+            }
+            this.addObject(oid, "");
+          }
+        }
+      }
+    };
+    take(repo.refs.backend.listReflogs());
+    if (this.singleWorktree) return;
+    for (const w of listWorktrees(repo)) if (!w.current) take(["HEAD"], repo.openRefs(w.gitDir));
+  }
+
+  private addIndexed(): void {
+    const ix = this.repo.readIndex();
+    for (const e of ix.entries) if ((e.mode & 0o170000) !== 0o160000) this.addObject(e.oid, "", this.not, e.path);
+    const trees = (t: typeof ix.cacheTree, path: BStr): void => {
+      if (!t) return;
+      if (t.count >= 0 && t.oid !== null && this.repo.odb.has(t.oid)) this.addObject(t.oid, "", this.not, path);
+      for (const [name, sub] of t.children) trees(sub, path === "" ? name : `${path}/${name}`);
+    };
+    trees(ix.cacheTree, "");
+  }
+
+  private addBisect(): void {
+    const { repo } = this;
+    const terms = bisectTerms(repo);
+    this.given = this.bisect = true;
+    const bad = repo.refs.oid(`refs/bisect/${terms.bad}`);
+    if (bad !== null) this.addObject(bad, `refs/bisect/${terms.bad}`);
+    for (const r of repo.refs.list(`refs/bisect/${terms.good}-`)) if (r.oid !== null) this.addObject(r.oid, r.name, !this.not);
+  }
+
+  /** Any option. Returns the last index used, or -1. */
+  option(args: readonly BStr[], i: number): number {
+    let n = this.pseudo(args, i);
+    if (n >= 0) return n;
+    n = this.limit(args, i);
+    if (n >= 0) return n;
+    n = this.log.tryOption(args, i);
+    if (n >= 0) {
+      if (args[i]!.includes("abbrev") && this.diff) this.diffTable!.tryOne(args, i);
+      return n;
+    }
+    return this.diffTable?.tryOne(args, i) ?? -1;
+  }
+
+  private limit(args: readonly BStr[], i: number): number {
+    const a = args[i]!;
+    if (this.toggle(a)) return i;
+    const { settings: s, filter } = this;
+    const count = (v: BStr): void => {
+      s.maxCount = wholeNumber(v);
+      this.noWalk = null;
+    };
+    if (/^-\d/.test(a)) {
+      count(a.slice(1));
+      return i;
+    }
+    if (a.startsWith("-n")) {
+      if (a !== "-n") {
+        count(a.slice(2));
+        return i;
+      }
+      if (i + 1 >= args.length) {
+        this.repo.ctx.error("-n requires an argument");
+        throw new ExitError(128);
+      }
+      count(args[i + 1]!);
+      return i + 1;
+    }
+    if (a.startsWith("--ancestry-path=")) {
+      this.addPathCommit(a.slice(16));
+      return i;
+    }
+    const seconds = (v: BStr): number => wholeNumber(v, "a number of seconds since epoch");
+    const date = (v: BStr): number => approxidate(v, this.repo.ctx.clock).time;
+    const eq = a.indexOf("=");
+    const name = eq < 0 ? a : a.slice(0, eq);
+    if (eq >= 0 && (name === "--min-parents" || name === "--max-parents")) {
+      s[name === "--min-parents" ? "minParents" : "maxParents"] = wholeNumber(a.slice(eq + 1));
+      return i;
+    }
+    if (a === "--default") {
+      if (i + 1 >= args.length) {
+        this.repo.ctx.error("bad --default argument");
+        throw new ExitError(128);
+      }
+      this.fallback = args[i + 1]!;
+      return i + 1;
+    }
+    const take: Record<string, (v: BStr) => void> = {
+      "--max-count": count,
+      "--skip": (v) => (s.skip = wholeNumber(v)),
+      "--max-count-oldest": (v) => (s.maxCountOldest = wholeNumber(v)),
+      "--max-age": (v) => (s.since = seconds(v)),
+      "--min-age": (v) => (s.until = seconds(v)),
+      "--since": (v) => (s.since = date(v)),
+      "--after": (v) => (s.since = date(v)),
+      "--since-as-filter": (v) => (s.sinceAsFilter = date(v)),
+      "--until": (v) => (s.until = date(v)),
+      "--before": (v) => (s.until = date(v)),
+      "--author": (v) => filter.add("author", v),
+      "--committer": (v) => filter.add("committer", v),
+      "--grep": (v) => filter.add("message", v),
+      "--grep-reflog": (v) => filter.add("reflog", v),
+    };
+    const set = Object.hasOwn(take, name) ? take[name] : undefined;
+    if (!set) return -1;
+    const v = optionValue(args, i, name)!;
+    set(v.value);
+    return v.last;
+  }
+
+  private toggle(a: BStr): boolean {
+    const { settings: s, filter } = this;
+    switch (a) {
+      case "--first-parent": s.firstParent = true; break;
+      case "--exclude-first-parent-only": s.excludeFirstParentOnly = true; break;
+      case "--ancestry-path": s.ancestryPath ??= []; break;
+      case "-g":
+      case "--walk-reflogs": this.walkReflogs = true; break;
+      case "--merge": this.merge = true; break;
+      case "--topo-order": s.sort = "topo"; break;
+      case "--date-order": s.sort = "date"; break;
+      case "--author-date-order": s.sort = "author-date"; break;
+      case "--simplify-merges":
+        s.simplifyMerges = s.ancestry = true;
+        s.simplifyHistory = false;
+        break;
+      case "--simplify-by-decoration": this.simplifyByDecoration = true; break;
+      case "--full-history": s.simplifyHistory = false; break;
+      case "--dense": s.dense = true; break;
+      case "--sparse": s.dense = false; break;
+      case "--show-pulls": s.showPulls = true; break;
+      case "--remove-empty": s.removeEmpty = true; break;
+      case "--merges": s.minParents = 2; break;
+      case "--no-merges": s.maxParents = 1; break;
+      case "--no-min-parents": s.minParents = 0; break;
+      case "--no-max-parents": s.maxParents = -1; break;
+      case "--boundary": s.boundary = true; break;
+      case "--maximal-only": s.maximalOnly = true; break;
+      case "--left-right": this.leftRight = true; break;
+      case "--left-only":
+      case "--right-only":
+        if (a === "--left-only" ? s.rightOnly : s.leftOnly) throw together(a, this.cherry ? "--cherry" : a === "--left-only" ? "--right-only" : "--left-only");
+        s[a === "--left-only" ? "leftOnly" : "rightOnly"] = true;
+        break;
+      case "--cherry":
+        if (s.leftOnly) throw together("--cherry", "--left-only");
+        this.cherry = this.cherryMark = s.rightOnly = true;
+        s.maxParents = 1;
+        break;
+      case "--cherry-mark":
+        if (this.cherryPick) throw together("--cherry-mark", "--cherry-pick");
+        this.cherryMark = true;
+        break;
+      case "--cherry-pick":
+        if (this.cherryMark) throw together("--cherry-pick", "--cherry-mark");
+        this.cherryPick = true;
+        break;
+      case "--parents": this.parents = true; break;
+      case "--children": this.children = true; break;
+      case "--reverse": s.reverse = !s.reverse; break;
+      case "--ignore-missing": this.ignoreMissing = true; break;
+      case "--objects": this.objects = true; break;
+      case "--objects-edge":
+      case "--objects-edge-aggressive": this.objects = this.edgeHint = true; break;
+      case "--verify-objects": this.objects = this.verifyObjects = true; break;
+      case "--unpacked": this.unpacked = true; break;
+      case "--exclude-promisor-objects": this.excludePromisor = true; break;
+      case "--all-match": filter.allMatch = true; break;
+      case "--invert-grep": filter.invert = true; break;
+      case "-i":
+      case "--regexp-ignore-case": filter.ignoreCase = true; break;
+      case "--basic-regexp": filter.type = "basic"; break;
+      case "-E":
+      case "--extended-regexp": filter.type = "extended"; break;
+      case "-F":
+      case "--fixed-strings": filter.type = "fixed"; break;
+      case "-P":
+      case "--perl-regexp": filter.type = "perl"; break;
+      default: return false;
+    }
+    return true;
+  }
+  private merge = false;
+  private cherry = false;
+
+  private addPathCommit(spec: BStr): void {
+    const s = this.settings;
+    const it = expandRevision(this.repo, spec, { single: true });
+    const oid = it && this.repo.peelTo(it[0]!.oid, "commit");
+    if (!oid) {
+      this.repo.ctx.error(`could not get commit for --ancestry-path argument ${spec}`);
+      throw new ExitError(128);
+    }
+    s.ancestryPath = [...(s.ancestryPath ?? []), oid];
+  }
+
+  // ---- settling
+
+  private finish(): void {
+    const { repo, settings: s, log, filter } = this;
+    if (this.merge) this.addMergeHeads();
+    if (!this.given && this.fallback !== null) this.addFallback(this.fallback);
+    if (this.pathArgs.length) this.paths = Pathspec.parse(repo, this.pathArgs, {}, null);
+    if (this.parents || this.children || log.graph) s.ancestry = true;
+    if (this.simplifyByDecoration) {
+      s.simplifyMerges = s.ancestry = true;
+      s.simplifyHistory = false;
+    }
+    if (s.ancestryPath) s.simplifyHistory = false;
+    if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
+    s.prune = !this.paths.empty || this.simplifyByDecoration;
+    if (this.exclude.length || s.sort !== "none" || s.simplifyMerges || s.ancestryPath || s.maximalOnly) s.limited = true;
+    if (s.leftOnly || s.rightOnly || this.cherryMark || this.cherryPick || this.children) s.limited = true;
+    if (s.maxCount < 0) s.maxCount = -1;
+    if (s.skip < 0) s.skip = 0;
+    this.refuseConflicts();
+    filter.prepare();
+    if (this.walkReflogs) this.checkReflogs();
+    else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
+    if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
+  }
+
+  private refuseConflicts(): void {
+    const { settings: s, log } = this;
+    if (s.maxCountOldest >= 0) {
+      if (s.maxCount >= 0) throw together("--max-count", "--max-count-oldest");
+      if (s.skip > 0) throw together("--skip", "--max-count-oldest");
+    }
+    if ((this.parents || log.graph) && this.children) throw together(log.graph && !this.parents ? "--graph" : "--parents", "--children");
+    if (log.graph) {
+      if (s.reverse) throw together("--graph", "--reverse");
+      if (this.noWalk) throw together("--no-walk", "--graph");
+      if (log.linearBreak !== null) throw together("--show-linear-break", "--graph");
+    }
+    if (s.reverse && this.walkReflogs) throw together("--reverse", "--walk-reflogs");
+    if (s.boundary && s.maximalOnly) throw together("--boundary", "--maximal-only");
+  }
+
+  private addFallback(name: BStr): void {
+    const { repo } = this;
+    const it = expandRevision(repo, name, { quiet: true, single: true });
+    if (!it) {
+      const branch = repo.headRef();
+      if (branch !== null && branch.startsWith("refs/heads/")) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
+      throw fatal("your current branch appears to be broken", "REVISION_NOT_FOUND");
+    }
+    it.forEach((x) => this.add(x));
+  }
+
+  /** --merge: both sides of an operation in progress, and the paths in conflict. */
+  private addMergeHeads(): void {
+    const { repo } = this;
+    const other = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"].find((n) => repo.refs.oid(n) !== null);
+    if (other === undefined) throw fatal("--merge requires an ongoing merge, cherry-pick, revert or rebase", "INVALID_ARGUMENT");
+    const list = expandRevision(repo, `HEAD...${other}`);
+    list?.forEach((it) => this.add(it));
+    this.given = true;
+    const wanted = this.pathArgs.length ? Pathspec.parse(repo, this.pathArgs) : Pathspec.ALL;
+    this.pathArgs.length = 0;
+    const seen = new Set<BStr>();
+    for (const e of repo.readIndex().entries) {
+      if (e.stage === 0 || seen.has(e.path) || !wanted.matches(e.path, false)) continue;
+      seen.add(e.path);
+      this.pathArgs.push(`:(top,literal)${e.path}`);
+    }
+    // Nothing in conflict selects nothing.
+    if (!seen.size) this.pathArgs.push(":(top,literal)\x01");
+    this.settings.limited = true;
+  }
+
+  // ---- walking
+
+  private reflogs: ReflogWalk | null = null;
+  private checkReflogs(): void {
+    const { settings: s, log, repo } = this;
+    if (this.exclude.length) throw fatal(`cannot walk reflogs for ${this.exclude[0]!.name}`, "INVALID_ARGUMENT");
+    if (s.limited) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
+    const config = repo.config.get("log.date");
+    const mode = log.date ?? (config === null ? DATE_NORMAL : parseDate(repo, config));
+    this.reflogs = new ReflogWalk(repo, log.dateGiven ? mode : null, mode);
+    for (const it of this.include) if (!it.implied || it.name !== "") this.reflogs.add(it.name);
+  }
+
+  /** The commits among the revisions, tags followed. */
+  starts(): Start[] {
+    const { repo } = this;
+    const out: Start[] = [];
+    for (const it of this.items) {
+      const oid = repo.peelTo(it.oid, "commit");
+      if (oid === null) continue;
+      out.push({ oid, hidden: it.exclude, left: it.side === "left", bottom: it.exclude, name: it.name });
+    }
+    return out;
+  }
+
+  private hooks(): WalkHooks {
+    const { repo, filter } = this;
+    const cmp = this.settings.prune && !this.simplifyByDecoration ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
+    const names = this.simplifyByDecoration ? defaultDecorations(repo) : null;
+    const packed = this.unpacked ? (oid: Oid): boolean => repo.odb.packs().some((p) => p.index.find(oid) >= 0) : null;
+    const h: WalkHooks = {
+      compare: (c, p) => {
+        if (names) return p === null || names.get(c.oid).length ? "different" : "same";
+        return cmp!.compare(p === null ? repo.algo.emptyTree : p.tree, c.tree);
+      },
+      accept: (c, step) => filter.matches(c.oid, step?.entry.message ?? null) && !packed?.(c.oid),
+    };
+    if (this.cherryMark || this.cherryPick) h.twins = (l, r) => patchTwins(repo, l, r, this.paths);
+    return h;
+  }
+
+  /** The machinery for one walk, for callers that need more than the list. */
+  machine(): HistoryWalk {
+    const w = new HistoryWalk(this.repo, { ...this.settings, dropTwins: this.cherryPick }, this.hooks());
+    if (this.children) w.children = new Map();
+    return w;
+  }
+
+  *walk(): Generator<WalkedCommit> {
+    const w = this.machine();
+    let steps: Iterable<Step>;
+    if (this.reflogs) steps = w.along(this.reflogs.run());
+    else {
+      w.start(this.starts());
+      steps = this.noWalk ? w.only(this.noWalk === "sorted") : w.run();
+    }
+    for (const s of steps) yield this.present(w, s);
+  }
+
+  private present(w: HistoryWalk, step: Step): WalkedCommit {
+    const e: Entry = step.entry;
+    const { oid, tree, parents, date, generation } = e.node;
+    const c = { oid, tree, parents, date, generation, shown: e.parents, mark: this.mark(e, step.boundary), boundary: step.boundary, left: e.left, twin: e.twin, source: e.source ?? undefined };
+    const extra: { children?: readonly Oid[]; reflog?: ReflogStep } = {};
+    if (w.children) extra.children = w.children.get(oid) ?? [];
+    if (step.reflog) extra.reflog = step.reflog;
+    return Object.assign(c, extra);
+  }
+
+  private mark(e: Entry, boundary: boolean): WalkedCommit["mark"] {
+    if (boundary) return "-";
+    if (e.hidden) return "^";
+    if (this.cherryMark && e.twin) return "=";
+    if (this.leftRight) return e.left ? "<" : ">";
+    return this.cherryMark ? "+" : "";
   }
 }
+
+const together = (a: string, b: string): GitError => fatal(`options '${a}' and '${b}' cannot be used together`, "INVALID_ARGUMENT");

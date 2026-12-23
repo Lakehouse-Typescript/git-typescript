@@ -1,7 +1,9 @@
 import type { Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { splitIdent } from "../ident.js";
+import type { BStr } from "../util/bytes.js";
 import { CommitQueue } from "./graph.js";
+import type { ReflogStep } from "./reflog-walk.js";
 import type { TreeChange } from "./tree-same.js";
 
 /** The machinery behind history commands: which commits a set of limits selects, and in which order. */
@@ -22,6 +24,8 @@ const SHOWN = 128;
 /** A child was shown, so this can border on the output. */
 const CHILD_SHOWN = 256;
 const DROPPED = 512;
+/** Was put in the queue at some point. */
+const SEEN = 1024;
 
 export type SortOrder = "none" | "topo" | "date" | "author-date";
 
@@ -47,6 +51,8 @@ export interface WalkSettings {
   maximalOnly: boolean;
   leftOnly: boolean;
   rightOnly: boolean;
+  /** Leave out commits that have an equivalent on the other side. */
+  dropTwins?: boolean;
   /** Newest and oldest dates to show; null for no limit. */
   until: number | null;
   since: number | null;
@@ -63,7 +69,7 @@ export interface WalkHooks {
   /** Compare the tree of a commit with that of a parent, or with nothing. */
   compare(c: CommitNode, parent: CommitNode | null): TreeChange;
   /** Text and other limits that need the commit itself. */
-  accept(c: CommitNode): boolean;
+  accept(c: CommitNode, reflog: ReflogStep | null): boolean;
   /** Commits on one side of a symmetric difference that are repeated on the other. */
   twins?(left: readonly CommitNode[], right: readonly CommitNode[]): Set<Oid>;
 }
@@ -73,6 +79,8 @@ export interface Start {
   hidden: boolean;
   left: boolean;
   bottom: boolean;
+  /** Argument it comes from. */
+  name: BStr;
 }
 
 export class Entry {
@@ -81,6 +89,7 @@ export class Entry {
   parents: readonly Oid[];
   /** Per parent, whether nothing changed; filled for merges only. */
   same: boolean[] | null = null;
+  source: BStr | null = null;
   constructor(readonly node: CommitNode) {
     this.parents = node.parents;
   }
@@ -101,12 +110,15 @@ export class Entry {
 export interface Step {
   entry: Entry;
   boundary: boolean;
+  reflog?: ReflogStep | null;
 }
 
 export class HistoryWalk {
   private readonly entries = new Map<Oid, Entry>();
   private readonly queue = new CommitQueue();
   private readonly waiting = new Set<Oid>();
+  /** Hidden commits nobody has looked at yet. */
+  private readonly doomed = new Set<Oid>();
   /** Queued commits that may still be shown. */
   private open = 0;
   private readonly starts: Entry[] = [];
@@ -122,13 +134,19 @@ export class HistoryWalk {
 
   entry(oid: Oid): Entry {
     let e = this.entries.get(oid);
-    if (!e) this.entries.set(oid, (e = new Entry(this.repo.node(oid))));
+    if (!e) this.entries.set(oid, (e = this.make(this.repo.node(oid))));
+    return e;
+  }
+  private make(node: CommitNode): Entry {
+    const e = new Entry(node);
+    if (this.doomed.delete(node.oid)) e.flags = HIDDEN;
     return e;
   }
 
   // ---- finding commits
 
   private enqueue(e: Entry): void {
+    e.flags |= SEEN;
     this.queue.push(e.node);
     this.waiting.add(e.node.oid);
     if (!e.hidden) this.open++;
@@ -137,11 +155,20 @@ export class HistoryWalk {
   private hide(oid: Oid): void {
     const todo = [oid];
     while (todo.length) {
-      const e = this.entries.get(todo.pop()!);
-      if (!e || e.hidden) continue;
+      const x = todo.pop()!;
+      let e = this.entries.get(x);
+      if (!e) {
+        this.doomed.add(x);
+        // What is known already costs nothing to follow.
+        const node = this.repo.knownNode(x);
+        if (!node) continue;
+        this.entries.set(x, (e = new Entry(node)));
+        this.doomed.delete(x);
+      }
+      if (e.hidden) continue;
       e.flags |= HIDDEN;
-      if (this.waiting.has(e.node.oid)) this.open--;
-      else if (e.has(EXPANDED)) todo.push(...this.hiddenParents(e));
+      if (this.waiting.has(x)) this.open--;
+      todo.push(...this.hiddenParents(e));
     }
   }
   private hiddenParents(e: Entry): readonly Oid[] {
@@ -159,28 +186,27 @@ export class HistoryWalk {
     e.flags |= EXPANDED;
     if (e.hidden) {
       for (const p of this.hiddenParents(e)) {
-        const known = this.entries.has(p);
-        if (known) {
-          this.hide(p);
-          continue;
+        this.hide(p);
+        let known = this.entries.get(p);
+        if (known?.has(SEEN)) continue;
+        if (!known) {
+          const node = this.repo.tryNode(p);
+          // The history behind excluded commits may be missing.
+          if (!node) continue;
+          this.entries.set(p, (known = this.make(node)));
+          this.hiddenParents(known).forEach((x) => this.hide(x));
         }
-        const node = this.repo.tryNode(p);
-        // The history behind excluded commits may be missing.
-        if (!node) continue;
-        const pe = new Entry(node);
-        pe.flags = HIDDEN;
-        this.entries.set(p, pe);
-        this.enqueue(pe);
+        this.enqueue(known);
       }
       return;
     }
     if (this.s.prune) this.simplify(e);
     const { parents } = e;
     for (let i = 0; i < parents.length && (i === 0 || !this.s.firstParent); i++) {
-      const known = this.entries.has(parents[i]!);
       const p = this.entry(parents[i]!);
       p.flags |= e.flags & LEFT;
-      if (!known) this.enqueue(p);
+      p.source ??= e.source;
+      if (!p.has(SEEN)) this.enqueue(p);
     }
   }
 
@@ -197,9 +223,7 @@ export class HistoryWalk {
       // Later parents only lead away from the first-parent chain.
       if (i > 0 && s.firstParent) break;
       const p = this.entry(parents[i]!);
-      const fresh = !this.waiting.has(p.node.oid) && !p.has(EXPANDED);
       const how = hooks.compare(e.node, p.node);
-      if (fresh) this.entries.delete(p.node.oid);
       if (how === "same") {
         same[i] = true;
         if (i > 0 && s.showPulls) e.flags |= PULLED;
@@ -233,15 +257,12 @@ export class HistoryWalk {
 
   start(list: readonly Start[]): void {
     for (const t of list) {
-      const known = this.entries.has(t.oid);
       const e = this.entry(t.oid);
       if (t.left) e.flags |= LEFT;
+      e.source ??= t.name;
       if (t.bottom) e.flags |= BOTTOM;
-      if (known) {
-        if (t.hidden) this.hide(t.oid);
-        continue;
-      }
-      if (t.hidden) e.flags |= HIDDEN;
+      if (t.hidden) this.hide(t.oid);
+      if (e.has(SEEN)) continue;
       this.starts.push(e);
       this.enqueue(e);
     }
@@ -269,23 +290,23 @@ export class HistoryWalk {
   private limit(): Entry[] {
     const { s } = this;
     let list: Entry[] = [];
-    let oldest = Infinity;
-    let slop = SLOP;
-    for (;;) {
-      if (this.open === 0) {
-        const next = this.queue.peek();
-        if (!next) break;
-        // Skewed clocks: go a little further while excluded commits are as new as shown ones.
-        if (next.date >= oldest) slop = SLOP;
-        else if (slop-- <= 0) break;
-      } else slop = SLOP;
-      const e = this.pop()!;
+    let last = Infinity;
+    let patience = PATIENCE;
+    for (let e = this.pop(); e; e = this.pop()) {
       if (s.since !== null && e.node.date < s.since) e.flags |= HIDDEN;
       this.expand(e);
-      if (e.hidden) continue;
-      if (s.until !== null && e.node.date > s.until) continue;
-      list.push(e);
-      oldest = Math.min(oldest, e.node.date);
+      if (!e.hidden) {
+        if (s.until !== null && e.node.date > s.until) continue;
+        if (s.sinceAsFilter !== null && e.node.date < s.sinceAsFilter) continue;
+        list.push(e);
+        last = e.node.date;
+        continue;
+      }
+      // With skewed clocks an excluded commit can still lead to one that is in the list.
+      const next = this.queue.peek();
+      if (!next) break;
+      if (this.open > 0 || next.date >= last) patience = PATIENCE;
+      else if (--patience <= 0) break;
     }
     list = list.filter((e) => !e.hidden);
     // What was excluded later may decide whether a merge changed something.
@@ -309,6 +330,7 @@ export class HistoryWalk {
       const right = single.filter((e) => !e.left).map((e) => e.node);
       if (left.length && right.length) for (const oid of hooks.twins(left, right)) this.entry(oid).flags |= TWIN;
     }
+    if (s.dropTwins) list = list.filter((e) => !e.twin);
     if (!s.leftOnly && !s.rightOnly) return list;
     return list.filter((e) => e.left === s.leftOnly);
   }
@@ -377,12 +399,17 @@ export class HistoryWalk {
         if (n === 1) ready(this.entries.get(p)!);
       }
     };
-    if (sort === "topo") {
+    if (sort === "topo" || sort === "none") {
       const stack = tips.reverse();
       for (let e = stack.pop(); e; e = stack.pop()) done(e, (p) => stack.push(p));
       return out;
     }
-    const q = sort === "author-date" ? new CommitQueue((a, b) => this.authorDate(this.entries.get(b.oid)!) - this.authorDate(this.entries.get(a.oid)!)) : new CommitQueue();
+    // Commits the walk never came to count as very old.
+    const date = (n: CommitNode): number => {
+      const e = this.entries.get(n.oid)!;
+      return !e.has(SEEN) ? 0 : sort === "author-date" ? this.authorDate(e) : n.date;
+    };
+    const q = new CommitQueue((x, y) => date(y) - date(x));
     for (const t of tips) q.push(t.node);
     for (let n = q.pop(); n; n = q.pop()) done(this.entries.get(n.oid)!, (p) => q.push(p.node));
     return out;
@@ -495,15 +522,15 @@ export class HistoryWalk {
     return l.length === 1 ? l[0]! : null;
   }
 
-  private wanted(e: Entry): boolean {
+  private wanted(e: Entry, reflog: ReflogStep | null = null): boolean {
     const { s } = this;
     if (e.has(HIDDEN | SHOWN | DROPPED)) return false;
-    const { date } = e.node;
+    const date = reflog ? reflog.entry.time : e.node.date;
     if (s.until !== null && date > s.until) return false;
     if (s.sinceAsFilter !== null && date < s.sinceAsFilter) return false;
     const n = e.parents.length;
     if (n < s.minParents || (s.maxParents >= 0 && n > s.maxParents)) return false;
-    if (!this.hooks.accept(e.node)) return false;
+    if (!this.hooks.accept(e.node, reflog)) return false;
     if (s.prune && s.dense && e.has(SAME)) {
       if (s.showPulls && e.has(PULLED)) return true;
       if (!s.ancestry) return false;
@@ -525,7 +552,6 @@ export class HistoryWalk {
 
   private *forward(): Generator<Step> {
     const { s } = this;
-    const border: Entry[] = [];
     let source: Iterable<Entry>;
     if (s.limited) {
       let list = this.limit();
@@ -534,19 +560,50 @@ export class HistoryWalk {
       if (this.children) this.collectChildren(list);
       source = list;
     } else source = this.stream();
-    const rewrite = s.ancestry && s.prune && s.dense && !s.simplifyMerges;
+    yield* this.output(source, s.ancestry && s.prune && s.dense && !s.simplifyMerges);
+  }
+
+  /** Just the commits given, without what they lead to. */
+  *only(sorted: boolean): Generator<Step> {
+    let list = [...this.starts];
+    if (sorted) list = list.sort((a, b) => b.node.date - a.node.date);
+    const steps = this.output(list, false);
+    yield* this.s.reverse ? [...steps].reverse() : steps;
+  }
+
+  /** The commits a reflog leads through; repeated ones count each time. */
+  *along(log: Iterable<ReflogStep>): Generator<Step> {
+    const { s } = this;
+    let current: ReflogStep | null = null;
+    const entries = function* (w: HistoryWalk): Generator<Entry> {
+      for (const step of log) {
+        const node = w.repo.tryNode(step.entry.new);
+        if (!node) continue;
+        current = step;
+        const e = new Entry(node);
+        if (s.since !== null && step.entry.time < s.since) continue;
+        if (s.prune) w.simplify(e);
+        yield e;
+      }
+    };
+    for (const step of this.output(entries(this), false, () => current)) yield { ...step, reflog: current };
+  }
+
+  private *output(source: Iterable<Entry>, rewrite: boolean, reflog: (() => ReflogStep | null) | null = null): Generator<Step> {
+    const { s } = this;
+    const border: Entry[] = [];
     let skip = s.skip;
     let left = s.maxCount;
     const last: Entry[] = [];
-    if (left !== 0) {
+    if (left !== 0 && s.maxCountOldest !== 0) {
       for (const e of source) {
-        if (!this.wanted(e)) continue;
+        if (!this.wanted(e, reflog?.())) continue;
         if (rewrite) this.rewriteParents(e);
         if (skip > 0) {
           skip--;
           continue;
         }
-        if (s.maxCountOldest >= 0) {
+        if (s.maxCountOldest > 0) {
           last.push(e);
           if (last.length > s.maxCountOldest) last.shift();
           continue;
@@ -557,9 +614,10 @@ export class HistoryWalk {
       for (const e of last) yield this.show(e, border);
     }
     if (!s.boundary) return;
-    let edge = border.filter((e) => !e.has(SHOWN)).reverse();
-    if (s.sort !== "none") edge = this.sorted(edge);
-    for (const e of edge) yield { entry: e, boundary: true };
+    const edge = border.filter((e) => !e.has(SHOWN)).reverse();
+    // Commits the walk never came to are listed without parents.
+    for (const e of edge) if (!e.has(SEEN)) e.parents = [];
+    for (const e of this.sorted(edge)) yield { entry: e, boundary: true };
   }
 
   private show(e: Entry, border: Entry[]): Step {
@@ -580,7 +638,7 @@ export class HistoryWalk {
     for (const e of list) {
       for (const p of e.parents) {
         const l = kids.get(p);
-        if (l) l.push(e.node.oid);
+        if (l) l.unshift(e.node.oid);
         else kids.set(p, [e.node.oid]);
       }
     }
@@ -592,5 +650,5 @@ export class HistoryWalk {
   }
 }
 
-/** How far to look beyond the last interesting commit. */
-const SLOP = 20;
+/** Excluded commits to look at after the last interesting one. */
+const PATIENCE = 5;
