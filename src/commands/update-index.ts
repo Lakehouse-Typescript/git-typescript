@@ -8,6 +8,7 @@ import { ExitError, fatal, GitError } from "../util/errors.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
 import { freshMonitor, monitorSetting } from "../worktree/fsmonitor.js";
+import { monitorFailure, monitorObstacle } from "../fsmonitor/place.js";
 import { testDirectoryTimes } from "../worktree/mtime-test.js";
 import { unquoteC } from "../util/quote.js";
 import { DiffOptions } from "../diff/options.js";
@@ -196,7 +197,8 @@ class Updater {
     const { ctx, repo } = c;
     if (on === null) return;
     const set = monitorSetting(repo) !== null;
-    if (on && set && repo.workTree === null) throw fatal(`bare repository '${repo.gitDir}' is incompatible with fsmonitor`);
+    const obstacle = on && set && (repo.workTree === null || monitorSetting(repo) === true) ? monitorObstacle(repo) : null;
+    if (obstacle !== null) throw monitorFailure(obstacle);
     if (on && !set) ctx.warning("core.fsmonitor is unset; set it if you really want to enable fsmonitor");
     if (!on && set && repo.workTree !== null) ctx.warning("core.fsmonitor is set; remove it if you really want to disable fsmonitor");
     const had = ix.monitor !== null;

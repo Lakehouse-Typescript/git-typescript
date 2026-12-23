@@ -69,6 +69,16 @@ export interface FileSystem {
   ftruncate(fd: number, size: number): void;
   fstat(fd: number): Stat;
   fsync(fd: number): void;
+  /** The path is on a network file system. */
+  isRemote?(path: BStr): boolean;
+}
+
+/** Reports what happens in directories, one watch per directory. */
+export interface Watcher {
+  /** `changed` gets the names it happens to; `moved` when they came or went. Returns a function that ends the watch. */
+  add(dir: BStr, changed: (name: BStr, moved: boolean) => void): () => void;
+  /** Resolves when everything that happened before the call was reported. */
+  settled(): Promise<void>;
 }
 
 export interface InflateResult {
@@ -111,6 +121,8 @@ export interface SpawnOptions {
   /** Extra descriptors, handed over as 3, 4, ... */
   extra?: StdioSpec[];
   argv0?: BStr;
+  /** `spawn` only: in a session of its own, and it may outlive us. */
+  detached?: boolean;
 }
 
 export interface SpawnResult {
@@ -208,12 +220,22 @@ export interface Listener {
   close(): void;
 }
 
+/** A connection used without leaving synchronous code. */
+export interface SyncSocket {
+  write(data: Uint8Array): void;
+  /** What arrives next, null at the end. */
+  read(): Uint8Array | null;
+  close(): void;
+}
+
 export interface Network {
   http(req: HttpRequest): Promise<HttpResponse>;
   /** Raw TCP for git:// ; absent in browsers. */
   tcp?(host: string, port: number, opts?: { family?: 4 | 6 }): Promise<Connection>;
   /** A socket in the file system. */
   unix?(path: BStr): Promise<Duplex>;
+  /** The same for synchronous code; null when nobody listens. */
+  unixSync?(path: BStr): SyncSocket | null;
   /** Accept connections on an address or on a socket in the file system. */
   listen?(where: { host?: string; port: number; reuse?: boolean } | { path: BStr }, onConnection: (c: Connection) => void): Promise<Listener>;
 }
@@ -254,6 +276,8 @@ export interface Platform {
   sleep(ms: number): void;
   readonly processes?: Processes;
   readonly network?: Network;
+  /** `lost` is called when events may have been missed. */
+  watcher?(lost: () => void): Watcher;
   isatty(fd: number): boolean;
   /** Put a question to the person at the terminal and return the line typed. Throws a system error without one. */
   askTerminal?(prompt: BStr, echo: boolean): BStr;

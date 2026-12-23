@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import type { BStr } from "../util/bytes.js";
 import { toText } from "../util/bytes.js";
-import { sinkOf, sourceOf } from "./node.js";
+import { retry, sinkOf, sourceOf } from "./node.js";
 import type { Connection, Duplex, Listener, Network } from "./types.js";
 
 function duplex(s: net.Socket): Duplex {
@@ -42,6 +42,31 @@ export const nodeNetwork: Network = {
   },
   tcp: (host, port, opts) => connect(() => net.connect({ host, port, family: opts?.family ?? 0 })),
   unix: (path) => connect(() => withShortPath(path, (p) => net.connect({ path: p }))),
+  unixSync(path) {
+    const s = withShortPath(path, (p) => net.connect({ path: p }));
+    s.on("error", () => {});
+    s.unref();
+    // Connecting to a path is done at once; only the news of it would come later.
+    const h = (s as unknown as { _handle: { fd: number; setBlocking(on: boolean): number } })._handle;
+    h.setBlocking(true);
+    try {
+      fs.writeSync(h.fd, new Uint8Array(0));
+    } catch {
+      s.destroy();
+      return null;
+    }
+    return {
+      write(data) {
+        for (let at = 0; at < data.length; ) at += retry(() => fs.writeSync(h.fd, data, at));
+      },
+      read() {
+        const b = new Uint8Array(65536);
+        const n = retry(() => fs.readSync(h.fd, b));
+        return n === 0 ? null : b.subarray(0, n);
+      },
+      close: () => void s.destroy(),
+    };
+  },
   listen(where, onConnection) {
     return new Promise<Listener>((resolve, reject) => {
       const server = net.createServer({ allowHalfOpen: true }, (s) => {

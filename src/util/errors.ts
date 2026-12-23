@@ -89,6 +89,7 @@ const STRERROR: Record<string, string> = {
   EXDEV: "Invalid cross-device link",
   EMFILE: "Too many open files",
   EPIPE: "Broken pipe",
+  EADDRINUSE: "Address already in use",
   ECONNREFUSED: "Connection refused",
   EBADF: "Bad file descriptor",
   EIO: "Input/output error",

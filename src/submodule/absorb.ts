@@ -46,6 +46,8 @@ export function absorbGitDir(repo: Repository, path: BStr, superPrefix: BStr): v
   }
   const sub = openSubmodule(repo, path);
   if (!sub) return;
+  // A daemon that watched the old place has stopped; this starts one for the new place.
+  if (inside) sub.readIndex().askMonitor();
   try {
     for (const inner of gitlinkPaths(sub)) absorbGitDir(sub, inner, `${superPrefix}${path}/`);
   } catch (e) {

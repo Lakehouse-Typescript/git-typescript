@@ -5,6 +5,7 @@ import { S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { askDaemon } from "../fsmonitor/client.js";
+import { monitorObstacle } from "../fsmonitor/place.js";
 
 /** core.fsmonitor: the program to ask, true for our own daemon, null for nothing. */
 export function monitorSetting(repo: Repository): BStr | true | null {
@@ -15,6 +16,16 @@ export function monitorSetting(repo: Repository): BStr | true | null {
   return config.path("core.fsmonitor", ctx) || null;
 }
 
+/** Our daemon does not work everywhere. */
+function usable(repo: Repository, how: BStr | true | null): BStr | true | null {
+  const obstacle = how === true ? monitorObstacle(repo) : null;
+  if (obstacle === null) return how;
+  if (!complained.has(repo)) repo.ctx.warning(obstacle);
+  complained.add(repo);
+  return null;
+}
+const complained = new WeakSet<Repository>();
+
 /** Changes since the last time. Null paths: anything may have changed. */
 export interface MonitorAnswer {
   token: BStr;
@@ -23,7 +34,7 @@ export interface MonitorAnswer {
 
 /** Have an index ask the file system monitor when there is one, or else forget about it. */
 export function followMonitor(repo: Repository, ix: Index): void {
-  const how = repo.workTree === null ? null : monitorSetting(repo);
+  const how = repo.workTree === null ? null : usable(repo, monitorSetting(repo));
   if (how !== null) ix.pendingMonitor = () => ask(repo, ix, how);
   else if (ix.monitor !== null) {
     ix.monitor = null;
@@ -39,7 +50,7 @@ function ask(repo: Repository, ix: Index, how: BStr | true): void {
   const { ctx } = repo;
   const known = !!ix.monitor?.token;
   const since = ix.monitor?.token ?? now(repo);
-  const answer = how === true ? askDaemon(repo, since) : askHook(repo, how, since);
+  const answer = how === true ? fromDaemon(repo, since) : fromHook(repo, how, since);
   const { token, paths } = answer;
   ix.monitor = { token, complete: known && paths !== null };
   ctx.trace.region("fsmonitor", "apply_results", () => {
@@ -77,7 +88,14 @@ function changed(ix: Index, reported: BStr): void {
   if (!/(^|\/)\.git(\/|$)/.test(path)) ix.untracked?.forget(path, true);
 }
 
-function askHook(repo: Repository, hook: BStr, since: BStr): MonitorAnswer {
+function fromDaemon(repo: Repository, since: BStr): MonitorAnswer {
+  const answer = askDaemon(repo, since);
+  const nul = answer?.indexOf("\0") ?? -1;
+  if (nul < 0) return { token: since, paths: null };
+  return { token: answer!.slice(0, nul), paths: split(repo, answer!.slice(nul + 1), "fsm_client") };
+}
+
+function fromHook(repo: Repository, hook: BStr, since: BStr): MonitorAnswer {
   const { ctx, config } = repo;
   let version = config.int("core.fsmonitorhookversion");
   if (version !== null && version !== 1 && version !== 2) {
@@ -100,9 +118,9 @@ function askHook(repo: Repository, hook: BStr, since: BStr): MonitorAnswer {
   return { token: before, paths: out === null ? null : split(repo, out) };
 }
 
-function split(repo: Repository, list: BStr): BStr[] | null {
+function split(repo: Repository, list: BStr, who = "fsm_hook"): BStr[] | null {
   if (list.startsWith("/")) {
-    repo.ctx.trace.data("fsm_hook", "query/trivial-response", 1);
+    repo.ctx.trace.data(who, "query/trivial-response", 1);
     return null;
   }
   return list.split("\0").filter((p) => p !== "");

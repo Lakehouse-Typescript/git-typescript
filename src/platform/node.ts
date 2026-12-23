@@ -9,6 +9,7 @@ import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.
 import { offsetFor } from "./timezone.js";
 import { inflateRaw } from "./zlib/inflate.js";
 import { nodeNetwork } from "./node-net.js";
+import { nodeWatcher } from "./node-watch.js";
 import type {
   ByteSink,
   ByteSource,
@@ -62,7 +63,7 @@ function statOrNull(call: () => fs.BigIntStats | undefined): Stat | null {
 
 const retryWait = new Int32Array(new SharedArrayBuffer(4));
 /** A non-blocking pipe or terminal may ask to be tried again. */
-function retry<T>(call: () => T): T {
+export function retry<T>(call: () => T): T {
   for (;;) {
     try {
       return call();
@@ -122,7 +123,11 @@ export const nodeFs: FileSystem = {
   ftruncate: (fd, size) => fs.ftruncateSync(fd, size),
   fstat: (fd) => convert(fs.fstatSync(fd, { bigint: true })),
   fsync: (fd) => fs.fsyncSync(fd),
+  isRemote: (p) => process.platform === "linux" && REMOTE.has(fs.statfsSync(native(p)).type),
 };
+
+/** NFS, SMB, CIFS, SMB2, AFS, Coda and FUSE, as statfs() numbers them on Linux. */
+const REMOTE = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x5346414f, 0x73757245, 0x65735546]);
 
 /** Below this the pure TypeScript inflater beats crossing into zlib. */
 const SMALL = 512;
@@ -317,7 +322,9 @@ export const nodeProcesses: Processes = {
         stdioFor(opts.stderr, "inherit"),
         ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore")),
       ],
+      detached: opts.detached ?? false,
     });
+    if (opts.detached) child.unref();
     const done = new Promise<{ status: number; signal: string | null }>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (status, signal) => resolve({ status: signal ? 128 + (SIGNO[signal] ?? 0) : (status ?? -1), signal }));
@@ -410,6 +417,7 @@ export const nodePlatform: Platform = {
   },
   processes: nodeProcesses,
   network: nodeNetwork,
+  watcher: nodeWatcher,
   isatty: (fd) => tty.isatty(fd),
   askTerminal(prompt, echo) {
     const fd = fs.openSync("/dev/tty", "r+");
