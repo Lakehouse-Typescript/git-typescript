@@ -220,8 +220,11 @@ export class Credentials {
       if (c.quit) throw fatal(`credential helper '${h}' told us to quit`, "ABORTED");
     }
     if (s.interactive) {
+      const { trace } = this.ctx;
+      trace.enter("credential", "interactive");
       if (c.username === null) c.username = this.ask("Username", c, s, true);
       if (c.password === null) c.password = this.ask("Password", c, s, false);
+      trace.leave("credential", "interactive");
     }
     if (c.username === null || c.password === null) throw fatal("unable to get password from user", "AUTH_REQUIRED");
   }

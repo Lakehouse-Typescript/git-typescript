@@ -36,10 +36,11 @@ function withShortPath<T>(path: BStr, use: (p: string) => T): T {
   }
 }
 
+/** Loaded when first needed, as most commands talk to nobody. */
+let client: Network["http"] | null = null;
+
 export const nodeNetwork: Network = {
-  http() {
-    return Promise.reject(new Error("http transport not wired yet"));
-  },
+  http: async (req) => (client ??= (await import("./node-http.js")).httpClient())(req),
   tcp: (host, port, opts) => connect(() => net.connect({ host, port, family: opts?.family ?? 0 })),
   unix: (path) => connect(() => withShortPath(path, (p) => net.connect({ path: p }))),
   unixSync(path) {

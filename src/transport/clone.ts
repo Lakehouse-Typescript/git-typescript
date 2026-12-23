@@ -13,6 +13,7 @@ import { checkOwner, realPlace } from "../setup.js";
 import { adviceOn } from "../util/advice.js";
 import { removeFile } from "../util/fsutil.js";
 import type { BStr } from "../util/bytes.js";
+import { anonymizeUrl } from "./url.js";
 import { fatal, GitError } from "../util/errors.js";
 import { originOfHead } from "../worktree/origin.js";
 import { detachedAdvice } from "../worktree/switch.js";
@@ -220,7 +221,7 @@ class Clone {
     }
     file.edit(`remote.${this.origin}.url`, this.url, { all: true });
     repo.reloadConfig();
-    this.message = `clone: from ${this.url}`;
+    this.message = `clone: from ${anonymizeUrl(this.url)}`;
     if (o.references.length) addReferences(repo, o.references);
   }
 

@@ -1,9 +1,9 @@
 import { isValidRefName } from "../refs/names.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import type { Channel } from "./channel.js";
 import { checkServerOptions, introduce, type Party } from "./capability.js";
-import { PacketWriter } from "./pktline.js";
+import { hungUp, PacketWriter } from "./pktline.js";
 import { acceptPromisors, promisorReply } from "./promisor-accept.js";
 import { parseRefLine, type Greeting, type RemoteRef } from "./remote-refs.js";
 
@@ -35,13 +35,17 @@ export async function listRemoteRefs(at: Party, channel: Channel, greeting: Gree
   const { reader } = channel;
   const refs: RemoteRef[] = [];
   for (;;) {
-    const l = await reader.line();
+    const l = await reader.line().catch((e: unknown) => {
+      throw e instanceof GitError && e.message === hungUp().message ? incomplete() : e;
+    });
     if (l.text !== null) {
       const ref = parseRefLine(l.text, algo);
       if (ref.name === "HEAD" || isValidRefName(ref.name)) refs.push(ref);
       else ctx.warning(`remote advertised invalid ref name '${ref.name}', ignoring`);
     }
     else if (l.mark === "flush") return refs;
-    else throw fatal("expected flush after ref listing", "PROTOCOL_ERROR");
+    else throw incomplete();
   }
 }
+
+const incomplete = (): GitError => fatal("expected flush after ref listing", "PROTOCOL_ERROR");

@@ -196,18 +196,77 @@ export interface HttpRequest {
   headers: [string, string][];
   body?: Uint8Array | ByteSource;
   signal?: AbortSignal;
-  /** Options that only a socket-level client can honour. */
-  tls?: { verify?: boolean; ca?: BStr; cert?: BStr; key?: BStr };
-  proxy?: string;
+  /** Where false, a redirection is an answer like others. */
   followRedirects?: boolean;
+  /** The rest is only for those who work with sockets. */
+  tls?: TlsOptions;
+  proxy?: HttpProxy | null;
+  /** Addresses of the host, when they are not to be looked up. */
+  addresses?: readonly string[];
+  /** Give up when less than `limit` bytes a second arrive for `time` seconds. */
+  lowSpeed?: { limit: number; time: number };
+  /** Seconds until a quiet connection is probed. */
+  keepAliveIdle?: number;
+  family?: 4 | 6;
+  /** Hears what happens to the connection. */
+  onInfo?: (text: string) => void;
+}
+
+/** Files are named by their paths. */
+export interface TlsOptions {
+  verify?: boolean;
+  caFile?: BStr;
+  caDir?: BStr;
+  cert?: BStr;
+  certType?: "PEM" | "DER" | "P12";
+  key?: BStr;
+  passphrase?: BStr;
+  minVersion?: "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3";
+  ciphers?: string;
+  /** A file with the public key, or "sha256//..." with one or more hashes. */
+  pinnedKey?: BStr;
+}
+
+export interface HttpProxy {
+  kind: "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h";
+  host: string;
+  port: number;
+  /** A socket on this machine instead of a host. */
+  path?: BStr;
+  /** Value of the Proxy-Authorization header. */
+  authorization?: string;
+  /** Login for SOCKS. */
+  user?: string;
+  password?: string;
+  tls?: TlsOptions;
 }
 
 export interface HttpResponse {
   status: number;
   statusText: string;
+  /** Version of the protocol, such as "1.1", where known. */
+  version?: string;
+  /** Where the answer came from after redirections. */
   url: string;
   headers: Headers;
+  /** Headers as they came, in order, where known. */
+  rawHeaders?: [string, string][];
   body: ByteSource;
+}
+
+/** An exchange that came to nothing. */
+export class HttpError extends Error {
+  override readonly name = "HttpError";
+  constructor(
+    /** For the user, such as "Could not resolve host: example.com". */
+    message: string,
+    /** The number that curl has for this kind of failure. */
+    readonly code: number,
+    /** The refusal of a proxy to build a tunnel. */
+    readonly answer: { status: number; rawHeaders: [string, string][] } | null = null,
+  ) {
+    super(message);
+  }
 }
 
 export interface Peer {

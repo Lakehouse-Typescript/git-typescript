@@ -1,5 +1,5 @@
 import type { BStr } from "../util/bytes.js";
-import type { Config, ConfigEntry } from "./config.js";
+import { Config, type ConfigEntry } from "./config.js";
 
 /** URLs in one canonical spelling, and the `<section>.<url>.<name>` settings that depend on them. */
 
@@ -146,9 +146,23 @@ export interface UrlSetting {
   rank: UrlRank | null;
 }
 
-/** `<section>.<name>` settings in force for a URL, best match first come first served; keyed by variable name. */
+/** `<section>.<name>` settings in force for a URL, keyed by variable name. */
 export function urlSettings(config: Config, section: BStr, url: BStr): Map<BStr, UrlSetting> {
   const out = new Map<BStr, UrlSetting>();
+  for (const s of applying(config, section, url)) out.set(s.name, s);
+  return out;
+}
+
+/** The settings of a section as they stand for one URL, without the URLs in their names. */
+export function configFor(config: Config, section: BStr, url: BStr): Config {
+  const out = new Config();
+  for (const { entry, name } of applying(config, section, url)) out.add({ ...entry, key: `${section}.${name}` });
+  return out;
+}
+
+/** What says something about a URL, in order; entries that match less well than an earlier one are left out. */
+function* applying(config: Config, section: BStr, url: BStr): Generator<UrlSetting & { name: BStr }> {
+  const best = new Map<BStr, UrlRank | null>();
   const n = normalizeUrl(url);
   const lead = section + ".";
   for (const entry of config.entries) {
@@ -163,9 +177,9 @@ export function urlSettings(config: Config, section: BStr, url: BStr): Map<BStr,
       rank = matchUrl(n, p);
       if (!rank) continue;
     }
-    const had = out.get(name);
-    if (had && had.rank && (!rank || betterRank(had.rank, rank))) continue;
-    out.set(name, { entry, rank });
+    const had = best.get(name);
+    if (had && (!rank || betterRank(had, rank))) continue;
+    best.set(name, rank);
+    yield { entry, rank, name };
   }
-  return out;
 }

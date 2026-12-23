@@ -58,7 +58,8 @@ function headerProblem(b: Uint8Array, oid: Oid): string {
 }
 
 const endsEarly = (e: unknown): boolean => (e as { code?: string }).code === "Z_BUF_ERROR";
-function inflateProblem(e: unknown): string {
+
+export function inflateProblem(e: unknown): string {
   const { message } = e as Error;
   return message === "need dictionary" ? "inflate: needs dictionary" : `inflate: data stream error (${message})`;
 }

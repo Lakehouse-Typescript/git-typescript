@@ -91,7 +91,8 @@ export class Trace {
     let s = this.keys.get(key);
     if (s === undefined) {
       const name = key === "" ? "GIT_TRACE" : `GIT_TRACE_${key}`;
-      s = this.sink(this.ctx.env[name], name);
+      // The older variable of this name always writes to standard error.
+      s = this.sink(key === "CURL" && this.ctx.env["GIT_CURL_VERBOSE"] !== undefined ? "1" : this.ctx.env[name], name);
       this.keys.set(key, s);
     }
     return s;

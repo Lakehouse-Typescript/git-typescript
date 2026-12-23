@@ -5,7 +5,7 @@ import type { ByteSource } from "../platform/types.js";
 import { introduce } from "./capability.js";
 import type { FetchSession } from "./fetch-common.js";
 import type { Negotiator } from "./negotiate.js";
-import { PacketWriter } from "./pktline.js";
+import { hungUp, PacketWriter } from "./pktline.js";
 import type { RemoteRef } from "./remote-refs.js";
 import { readShallowLines, ShallowChange } from "./shallow.js";
 import { demultiplex, RemoteText } from "./sideband.js";
@@ -102,7 +102,7 @@ export async function fetchClassic(s: FetchSession, wants: readonly RemoteRef[],
   }
   const { repo, o } = s;
   const show = new RemoteText(repo.ctx, repo.config, o.url ?? null);
-  const bands = demultiplex(repo.ctx, reader, show, o.who);
+  const bands = demultiplex(repo.ctx, reader, show, "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);
 }
@@ -148,11 +148,14 @@ class Conversation {
   async open(): Promise<void> {
     const { s, w, can } = this;
     const { o, repo } = s;
-    this.wants.forEach((r, i) => {
+    const said = new Set<Oid>();
+    for (const r of this.wants) {
+      if (this.stateless && said.has(r.oid)) continue;
       s.say(`want ${r.oid} (${r.name})`);
-      w.line(i === 0 ? `want ${r.oid} ${can.words.join(" ")}\n` : `want ${r.oid}\n`);
-    });
-    for (const c of repo.shallow) w.line(`shallow ${c}\n`);
+      w.line(said.size === 0 ? `want ${r.oid} ${can.words.join(" ")}\n` : `want ${r.oid}\n`);
+      said.add(r.oid);
+    }
+    for (const c of repo.shallow) w.line(`shallow ${c}`);
     if (o.depth) w.line(`deepen ${o.depth}`);
     if (s.since !== null) w.line(`deepen-since ${s.since}`);
     for (const n of o.not ?? []) w.line(`deepen-not ${n}`);
@@ -225,6 +228,7 @@ class Conversation {
 
   private async ack(): Promise<Ack | null> {
     const l = await this.s.channel.reader.line();
+    if (l.mark === "eof") throw hungUp();
     if (l.text === null) throw fatal("git fetch-pack: expected ACK/NAK, got a flush packet", "PROTOCOL_ERROR");
     if (l.text === "NAK") return null;
     const m = /^ACK ([0-9a-f]+)(?: (continue|common|ready))?$/.exec(l.text);

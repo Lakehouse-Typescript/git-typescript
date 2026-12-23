@@ -78,7 +78,7 @@ class Requests {
     if (config.bool("repack.usedeltabaseoffset", true)) w.line("ofs-delta");
     const shallow = caps.lists("fetch", "shallow");
     if (shallow) {
-      for (const c of repo.shallow) w.line(`shallow ${c}\n`);
+      for (const c of repo.shallow) w.line(`shallow ${c}`);
       if (o.depth) w.line(`deepen ${o.depth}`);
       if (s.since !== null) w.line(`deepen-since ${s.since}`);
       for (const x of o.not ?? []) w.line(`deepen-not ${x}`);
@@ -179,7 +179,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
     if (mark !== "delim") throw fatal("expected DELIM", "PROTOCOL_ERROR");
     return next();
   };
-  let title = await next();
+  let title = s.channel.stateless && (await reader.peek()) === null ? null : await next();
   if (title === "shallow-info") {
     const lines = await readShallowLines(reader);
     if (s.deepen) s.shallow = ShallowChange.begin(repo, lines);
@@ -217,7 +217,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
     }
   }
   if (title !== "packfile") throw fatal(title === null ? "expected 'packfile'" : `expected 'packfile', received '${title}'`, "PROTOCOL_ERROR");
-  const bands = demultiplex(repo.ctx, reader, new RemoteText(repo.ctx, repo.config, o.url ?? null), o.who);
+  const bands = demultiplex(repo.ctx, reader, new RemoteText(repo.ctx, repo.config, o.url ?? null), "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);
   if (elsewhere.length) await download(elsewhere);

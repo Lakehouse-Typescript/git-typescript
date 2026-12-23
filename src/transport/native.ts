@@ -119,7 +119,7 @@ export class NativeTransport implements Transport {
     return askObjectInfo(this.by, channel, greeting, oids, fields);
   }
 
-  async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean> {
+  async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
     const session = await this.use("git-receive-pack");
     const { channel, greeting } = session;
     const sent = !o.dryRun && updates.some((u) => u.status === "none");

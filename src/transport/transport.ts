@@ -5,6 +5,7 @@ import { fatal } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { BundleTransport } from "./bundle.js";
 import type { Party } from "./capability.js";
+import { HttpTransport } from "./http.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport } from "./native.js";
@@ -45,8 +46,8 @@ export interface Transport {
   objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]>;
   /** Whether the server lets refs be deleted; known after listForPush. */
   readonly canDelete: boolean;
-  /** Carry out updates and note in each what became of it. False when something else went wrong. */
-  push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean>;
+  /** Carry out updates and note in each what became of it. False when something else went wrong, null when the server never answered. */
+  push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null>;
   /** Hang up; `break` without the usual goodbye. */
   close(how?: "break"): Promise<void>;
 }
@@ -73,6 +74,7 @@ export function openTransport(by: Party, remote: Remote | null, url: BStr, o: Tr
   }
   const scheme = isUrl(url) ? url.slice(0, url.indexOf(":")) : null;
   if (helper === null && (isLocalPath(url) || scheme === null || NATIVE.has(scheme))) return new NativeTransport(by, url, o, remote);
+  if (helper === null && (scheme === "http" || scheme === "https")) return new HttpTransport(by, url, o, remote);
   throw fatal(`unable to find remote helper for '${helper ?? scheme}'`, "UNSUPPORTED");
 }
 

@@ -53,19 +53,14 @@ export async function push(repo: Repository, remote: Remote, url: BStr, specs: r
     verbose: Math.max(0, verbosity),
     quiet: verbosity < 0,
   });
-  let updates: PushUpdate[] = [];
-  const ok = await ctx.trace.regionAsync("push", "transport_push", () => using(t, async () => {
-    const r = await attempt(repo, t, remote, url, specs, o);
-    updates = r.updates;
-    return r.ok;
-  }));
-  if (ok) return true;
+  const { ok, updates, unheard } = await ctx.trace.regionAsync("push", "transport_push", () => using(t, () => attempt(repo, t, remote, url, specs, o)));
+  if (ok || unheard) return ok;
   reportFailedPush(repo, url);
   pushAdvice(repo, updates);
   return false;
 }
 
-async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr, specs: readonly Refspec[], o: PushOptions): Promise<{ ok: boolean; updates: PushUpdate[] }> {
+async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr, specs: readonly Refspec[], o: PushOptions): Promise<{ ok: boolean; updates: PushUpdate[]; unheard?: boolean }> {
   const { ctx } = repo;
   const { trace } = ctx;
   const verbosity = o.verbosity ?? 0;
@@ -97,14 +92,14 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
       ...(repo.config.bool("push.negotiate") ? { negotiate: (tips) => negotiateFirst(repo, remote, url, tips) } : {}),
     }),
   );
-  ok &&= sent && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
+  ok &&= !!sent && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
   if (verbosity >= 0 || !ok) new PushTable(repo, url, { verbose: verbosity > 0, porcelain: !!o.porcelain, updates }).print();
   if (o.setUpstream) setUpstreams(repo, remote, updates, !!o.dryRun, verbosity < 0);
   const known = remotesOf(repo).trackedBy(remote, url);
   if (!o.dryRun) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, known, u, verbosity > 0);
   if (o.porcelain) ctx.out("Done\n");
-  else if (verbosity >= 0 && ok && updates.every((u) => u.status === "up-to-date")) ctx.err("Everything up-to-date\n");
-  return { ok, updates };
+  else if (verbosity >= 0 && (sent === null || (ok && updates.every((u) => u.status === "up-to-date")))) ctx.err("Everything up-to-date\n");
+  return { ok, updates, unheard: sent === null };
 }
 
 /** Ask the server's fetching side what it has, so that less needs to be sent. */

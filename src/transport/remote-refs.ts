@@ -79,7 +79,6 @@ async function readCapabilities(reader: PacketReader): Promise<Greeting> {
     const l = await reader.line();
     if (l.text !== null) words.push(l.text);
     else if (l.mark === "flush") break;
-    else if (l.mark === "eof") throw hungUp();
     else throw new GitError("PROTOCOL_ERROR", "expected flush after capabilities");
   }
   const caps = new Capabilities(words);

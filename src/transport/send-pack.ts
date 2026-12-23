@@ -28,6 +28,8 @@ export interface SendPackOptions {
   pushOptions?: readonly BStr[];
   /** Find out what the server has on top of its refs. */
   negotiate?: (tips: Oid[]) => Promise<readonly Oid[]>;
+  /** The server starts to tell what became of the push. */
+  onReport?: () => void;
 }
 
 /** How the numbers in a complaint about an atomic push are assigned. */
@@ -210,6 +212,7 @@ class PushSession {
     const { ctx } = this.repo;
     const first = await reader.line();
     if (first.text === null) return false;
+    this.o.onReport?.();
     let good = true;
     if (!first.text.startsWith("unpack ")) {
       ctx.error(`unable to parse remote unpack status: ${first.text}`);
@@ -242,7 +245,7 @@ class PushSession {
       }
       fresh = false;
       if ((verb !== "ok" && verb !== "ng") || name === "") {
-        ctx.error(`invalid ref status from remote: ${text}`);
+        ctx.error(`invalid ref status from remote: ${verb}`);
         return false;
       }
       const u = this.updates.find((x) => x.name === name);
