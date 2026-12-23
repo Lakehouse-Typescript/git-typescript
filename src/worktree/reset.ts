@@ -1,10 +1,11 @@
 import { clearOperationState } from "../commit/create.js";
 import { mergeAutostash } from "../merge/autostash.js";
-import { listTree } from "../diff/compare.js";
+import { diffTreeIndex, listTree } from "../diff/compare.js";
+import { DiffOptions } from "../diff/options.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { leaveConflicts } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
-import { MODE_FILE, MODE_TREE } from "../objects/tree.js";
+import { MODE_FILE, MODE_TREE, modeType } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, GitError } from "../util/errors.js";
@@ -63,7 +64,7 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
       if (!chosen({ path, mode })) return;
       known.add(path);
       const old = ix.get(path);
-      if (old && old.oid === oid && old.mode === mode && !old.intentToAdd) return;
+      if (old && old.oid === oid && old.mode === mode) return;
       const e = makeEntry(path, mode, oid);
       e.skipWorktree = old ? old.skipWorktree : sparse !== null && !sparse.includes(path);
       fresh.push(e);
@@ -107,6 +108,13 @@ export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "h
     repo.ctx.error("You do not have a valid HEAD.");
     return false;
   }
+  if (mode === "keep") {
+    const path = unseenChange(repo, ix, wt, tree);
+    if (path !== null) {
+      reportFailures(repo, [{ kind: "modified", paths: [path] }], null);
+      return false;
+    }
+  }
   const how: Partial<UnpackOptions> =
     mode === "hard" ? { reset: "untracked" } : mode === "keep" ? { trees: [repo.node(head!).tree, tree], keepMissing: true } : { dropUnmerged: true };
   const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset", stopEarly: true, origin: o.origin, progress: o.progress });
@@ -117,6 +125,19 @@ export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "h
   ix.clearUndo();
   if (mode === "keep") resetEntries(repo, ix, tree);
   return true;
+}
+
+/** A changed file that we were told not to look at, and whose entry would change. */
+function unseenChange(repo: Repository, ix: Index, wt: WorkTree, tree: Oid | null): BStr | null {
+  const o = new DiffOptions(repo);
+  o.recursive = true;
+  const staged = new Set(diffTreeIndex(repo, tree, ix, null, o, { cached: true }).map((p) => p.two.path));
+  for (const e of staged.size ? ix.rows : []) {
+    if (!(e.skipWorktree || e.assumeValid) || !staged.has(e.path) || modeType(e.mode) === "commit") continue;
+    const st = wt.lstat(e.path, () => {});
+    if (st && !wt.isUnchanged(ix, e, st)) return e.path;
+  }
+  return null;
 }
 
 /** Let HEAD, or the branch it is on, point to a commit, and end whatever operation was in progress. */

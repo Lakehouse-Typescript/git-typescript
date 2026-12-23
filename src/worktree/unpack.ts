@@ -61,15 +61,17 @@ export interface UnpackOptions {
 /**
  * modified: the file has local changes. overwrite: the index entry has. The
  * rest: what stands in the way of a new, a removed or a bound path.
+ * "unseen": we may not look at the path.
  * "merge" only comes with trivialOnly.
  */
 export interface UnpackFailure {
-  kind: "modified" | "overwrite" | "directory" | "current" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "merge";
+  kind: "modified" | "overwrite" | "directory" | "current" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "merge" | "unseen";
   paths: BStr[];
   /** For "bind": what the tree has, when that is not the same path. */
   entry?: BStr;
 }
 /** No failures listed: index and files have moved on, but some files could not be written. */
+type Trouble = { kind: FailureKind; path: BStr; entry?: BStr };
 export type UnpackResult = { ok: true } | { ok: false; failures: UnpackFailure[] };
 
 type FailureKind = UnpackFailure["kind"];
@@ -90,7 +92,7 @@ class Unpacker {
   /** Files to write, being entries of the result. */
   private readonly writes = new Set<IndexEntry>();
   private readonly removals: { path: BStr; link: boolean }[] = [];
-  private readonly failures: { kind: FailureKind; path: BStr; entry?: BStr }[] = [];
+  private readonly failures: Trouble[] = [];
   /** What kept paths from following the sparse patterns. */
   private readonly left: { kind: FailureKind | "unmerged"; path: BStr }[] = [];
   private readonly sparse: SparsePatterns | null;
@@ -101,6 +103,9 @@ class Unpacker {
   private readonly leaving = new Set<BStr>();
   /** Untracked things already reported, so that a directory full of new files counts once. */
   private readonly blamed = new Set<BStr>();
+
+  /** Trouble with paths that are not in the one tree, told after that with paths that are. */
+  private readonly later: Trouble[] = [];
 
   constructor(
     private readonly repo: Repository,
@@ -121,6 +126,7 @@ class Unpacker {
     let good = false;
     if (o.prefix !== undefined) this.bind(o.prefix, o.trees[0] ?? null);
     else good = this.walk("", o.trees.slice(), 0, this.rows.length, o.merge ? ix.cacheTree : null, root);
+    this.failures.push(...this.later);
     for (const path of this.strays) this.fail("overwrite", path);
     if (this.failures.length === 0) this.applySparse();
     if (this.failures.length) return { ok: false, failures: this.grouped() };
@@ -189,8 +195,10 @@ class Unpacker {
       }
     };
     if (tree !== null) visit(prefix, tree);
+    // A file named like the prefix or a parent of it makes room.
+    const given = this.out.length > 0;
     // Looking for things in the way may have unfolded a directory.
-    for (const e of ix.rows) if (!this.consumed.has(e.path)) this.out.push(e);
+    for (const e of ix.rows) if (!this.consumed.has(e.path) && !(given && prefix.startsWith(e.path + "/"))) this.out.push(e);
     this.out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
   }
 
@@ -404,7 +412,9 @@ class Unpacker {
 
   private oneWay(path: BStr, want: TreeEntry | null, cur: IndexEntry | null): void {
     if (!want) {
+      const known = this.failures.length;
       if (cur) this.remove(path, cur);
+      this.later.push(...this.failures.splice(known));
       return;
     }
     if (cur && this.matches(cur, want)) this.keep(cur, true);
@@ -495,7 +505,7 @@ class Unpacker {
   // ---- outcomes
 
   private matches(cur: IndexEntry, e: TreeEntry): boolean {
-    return cur.oid === e.oid && cur.mode === canonMode(e.mode) && !cur.intentToAdd;
+    return cur.oid === e.oid && cur.mode === canonMode(e.mode);
   }
   private entry(path: BStr, e: TreeEntry, stage = 0): IndexEntry {
     if (!this.rules.ok(path, e.mode)) throw fatalPath(this.repo, path);
@@ -512,7 +522,7 @@ class Unpacker {
       return;
     }
     if (!o.reset || wt.isKnown(this.ix, cur)) return;
-    const st = wt.lstat(cur.path);
+    const st = wt.lstat(cur.path, () => {});
     if (!st || !wt.isUnchanged(this.ix, cur, st)) this.writes.add(cur);
   }
 
@@ -583,10 +593,12 @@ class Unpacker {
     return !!this.o.indexOnly || this.wt === null;
   }
 
-  /** Whether a tracked file holds nothing that would be lost. */
+  /** Whether a tracked file holds nothing that would be lost. Even a reset spares changes that we were told not to look for. */
   private clean(cur: IndexEntry): boolean {
-    if (this.blind || isLink(cur.mode) || (!cur.skipWorktree && (this.o.reset || this.wt!.isKnown(this.ix, cur)))) return true;
-    const st = this.wt!.lstat(cur.path);
+    if (this.blind || isLink(cur.mode) || (!cur.skipWorktree && ((this.o.reset && !cur.assumeValid) || this.wt!.isKnown(this.ix, cur)))) return true;
+    let shut = false;
+    const st = this.wt!.lstat(cur.path, () => (shut = true));
+    if (shut) return false;
     return st ? this.wt!.isUnchanged(this.ix, cur, st) : cur.skipWorktree || !this.wt!.blocked(cur.path);
   }
   /** Entries below a directory that has to make way for a file; they are gone before their turn comes. */
@@ -605,7 +617,9 @@ class Unpacker {
       if (!st) return true;
       return this.expendable(up, false) || this.blame(kind, up);
     }
-    const st = this.repo.ctx.fs.lstat(wt.abs(path));
+    let shut = false;
+    const st = wt.lstat(path, () => (shut = true));
+    if (shut) return this.blame("unseen", path);
     if (!st) return true;
     if (isDir(st.mode)) return link || this.clearDirectory(path);
     return this.expendable(path, false) || this.blame(kind, path);
@@ -794,7 +808,7 @@ export function followSparse(repo: Repository, ix: Index, wt: WorkTree, patterns
   return new Unpacker(repo, ix, wt, { trees: [], update: true, patterns, command: "sparse-checkout", progress }).retrace();
 }
 
-const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "current", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
+const ORDER: FailureKind[] = ["unseen", "overwrite", "modified", "directory", "current", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
 
 /** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
 export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null, superPrefix: BStr = ""): void {
@@ -812,6 +826,10 @@ export function reportFailures(repo: Repository, failures: readonly UnpackFailur
   const advice = adviceOn(ctx, repo.config, "commitBeforeMerge");
   const next = command === "checkout" ? "switch branches" : command;
   const list = (paths: readonly BStr[]): BStr => paths.map((p) => `\t${p}\n`).join("");
+  if (failures.every((f) => f.kind === "unseen")) {
+    for (const f of failures) for (const path of f.paths) reportFailures(repo, [{ kind: f.kind, paths: [path] }], null);
+    return;
+  }
   const sorted = [...failures].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   for (const f of sorted) {
     const tail = (verb: string): string => (advice ? `Please ${verb} them before you ${next}.` : "");
@@ -848,6 +866,7 @@ const PLAIN: Partial<Record<FailureKind, string>> = {
   "untracked-overwritten": "Untracked working tree file '%s' would be overwritten by merge.",
   "untracked-removed": "Untracked working tree file '%s' would be removed by merge.",
   submodule: "Submodule '%s' cannot checkout new HEAD.",
+  unseen: "cannot stat '%s': Permission denied",
 };
 /** One line, or the start of a list, about files that the sparse patterns do not move. */
 const LEFT: readonly (readonly [FailureKind | "unmerged", string, string])[] = [
