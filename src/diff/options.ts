@@ -87,6 +87,8 @@ export class DiffOptions {
   ignoreRegex: BStr[] = [];
   statWidth = 0;
   statNameWidth = 0;
+  /** --stat fills the terminal unless told a width. */
+  fitTerminal = false;
   statGraphWidth = 0;
   statCount = 0;
   compactSummary = false;
@@ -200,6 +202,7 @@ export class DiffOptions {
   /** Settings for the commands people use directly: diff, log, show, format-patch. */
   loadUiConfig(c: Config): void {
     this.loadBasicConfig(c, true);
+    this.fitTerminal = true;
     const ig = c.get("diff.ignoresubmodules");
     if (ig !== null) this.submoduleDefault = submoduleIgnore(ig, "diff.ignoresubmodules");
     // "diff.color" is an older name.
@@ -417,13 +420,16 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     if (v !== null) {
       const m = /^([+-]?\d*)(?:,([+-]?\d*)(?:,([+-]?\d*))?)?$/.exec(v);
       if (!m) throw fail(`invalid --stat value: ${v}`);
-      [d.statWidth, d.statNameWidth, d.statCount] = [m[1], m[2], m[3]].map((n) => Math.max(0, Number(n ?? 0))) as [number, number, number];
+      const [width, name, count] = [m[1], m[2], m[3]].map((n) => (n === undefined ? undefined : Number(n)));
+      d.statWidth = Math.max(0, width!);
+      if (name !== undefined) d.statNameWidth = Math.max(0, name);
+      if (count !== undefined) d.statCount = count;
     }
     d.addFormat("stat");
   }, { noNeg: true, hint: "<width>[,<name-width>[,<count>]]" });
   const width = (key: "statWidth" | "statNameWidth" | "statGraphWidth" | "statCount", name: string) => (v: BStr, _o: boolean): void => {
     if (!/^[+-]?\d+$|^$/.test(v)) throw fail(`${name} expects a numerical value`);
-    d[key] = Math.max(0, Number(v));
+    d[key] = key === "statCount" ? Number(v) : Math.max(0, Number(v));
     d.addFormat("stat");
   };
   p.call("stat-width", "width", "generate diffstat with a given width", width("statWidth", "stat-width"), { noNeg: true });

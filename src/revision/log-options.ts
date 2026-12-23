@@ -79,7 +79,7 @@ export class LogOptions {
         return i;
       case "--format":
         if (given === null) return -1;
-        this.setFormat(given);
+        this.setFormat(given === "" ? "tformat:" : given);
         return i;
       case "--expand-tabs":
         this.expandTabs = given === null ? 8 : nonNegative(given);

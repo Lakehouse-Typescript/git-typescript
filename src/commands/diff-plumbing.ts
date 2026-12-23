@@ -10,7 +10,9 @@ import { prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
 import { mergeBases } from "../revision/graph.js";
-import { formatCommit, parsePretty } from "../revision/pretty.js";
+import { Decorations, decorationFilter } from "../revision/decorations.js";
+import { LogPrinter } from "../revision/log-print.js";
+import { parsePretty } from "../revision/pretty.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
@@ -164,21 +166,22 @@ export function diffTree(c: Invocation): number {
   if (log.combinedAllPaths && !combines(q)) throw fatal("the option '--combined-all-paths' requires '-c' or '--cc'");
   if (d.abbrev === null) log.abbrev = null;
   const pretty = log.format ?? (log.verbose ? parsePretty(repo, "medium") : null);
+  log.graph = false;
   const cx = prepareDiff(repo, d, q.pathArgs);
   const { out } = cx;
   const end = d.nul ? "\0" : "\n";
+  const shown = { merges, root: log.root, always: log.always, allPaths: log.combinedAllPaths };
+  const printer =
+    pretty && !log.noCommitId
+      ? new LogPrinter(repo, {
+          out, options: log, format: pretty, date: log.date ?? undefined, color: d.useColor(out), mailmap: false,
+          decorations: new Decorations(repo, decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
+          children: false, notes: null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, ...shown }, nul: d.nul,
+        })
+      : null;
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {
-    showCommitDiff(repo, oid, parents, d, cx, {
-      merges,
-      root: log.root,
-      allPaths: log.combinedAllPaths,
-      always: log.always,
-      header: () => {
-        if (log.noCommitId) return;
-        if (pretty) out.write(formatCommit(repo, oid, pretty, { abbrev: d.abbrev, color: d.useColor(out) }));
-        else out.write(d.linePrefix + oid + end);
-      },
-    });
+    if (printer) printer.show({ ...repo.node(oid), parents, shown: parents, unread: false, mark: "", boundary: false, left: false, twin: false });
+    else showCommitDiff(repo, oid, parents, d, cx, { ...shown, header: () => void (log.noCommitId || out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end)) });
   };
   const compare = (x: Oid, y: Oid): void => runDiff(diffTrees(repo, treeOf(c, x), treeOf(c, y), d), d, cx);
 

@@ -28,8 +28,8 @@ export function externalFor(driver: DiffDriver, opts: DiffOptions, cx: ShowConte
 
 const modeText = (m: number): string => m.toString(8).padStart(6, "0");
 
-/** Run the program for one pair; `head` holds the extended header lines, null for an unmerged path. Returns whether it found a difference. */
-export function externalDiff(program: ExternalProgram, head: readonly BStr[] | null, p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState): boolean {
+/** Run the program for one pair; `facts` holds the header lines about names and ids, null for an unmerged path. Returns whether it found a difference. */
+export function externalDiff(program: ExternalProgram, facts: readonly BStr[] | null, p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState): boolean {
   const { repo } = opts;
   const ctx = repo?.ctx ?? cx.ctx;
   if (!ctx) return false;
@@ -38,11 +38,11 @@ export function externalDiff(program: ExternalProgram, head: readonly BStr[] | n
   if (quiet && !program.trustExitCode) return true;
   return withTempFiles(ctx, repo, cx, (file) => {
     const argv: BStr[] = [program.command, name];
-    if (head) {
+    if (facts) {
       const side = (s: DiffSide): BStr[] => (s.mode === 0 ? ["/dev/null", ".", "."] : [file(s), s.oid, modeText(s.mode)]);
       argv.push(...side(p.one), ...side(p.two));
       const other = shownPath(p.two.path, opts);
-      if (other !== name) argv.push(other, head.map((l) => l + "\n").join(""));
+      if (other !== name) argv.push(other, ...(facts.length ? [facts.map((l) => l + "\n").join("")] : []));
     }
     st.painter.out.flush();
     const env = { ...ctx.env, GIT_DIFF_PATH_COUNTER: String(st.counter), GIT_DIFF_PATH_TOTAL: String(st.total) };

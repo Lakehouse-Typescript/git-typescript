@@ -19,8 +19,6 @@ export { diffStat, statSummary, type FileStat } from "./stat.js";
 
 export interface ShowContext extends DiffContext {
   out: Output;
-  /** Terminal width for --stat; 80 when not given. */
-  columns?: number;
   /** What patches show instead of the pairs given; see `withRemarks`. */
   patches?: DiffPair[] | undefined;
 }

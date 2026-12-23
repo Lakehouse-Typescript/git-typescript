@@ -101,38 +101,39 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const binary = !opts.text && ((!convA && drivers.isBinary(one, repo, cx)) || (!convB && drivers.isBinary(two, repo, cx)));
 
   // ---- header
+  const modes: BStr[] = [];
   const renamed = p.status === "R" || p.status === "C";
-  const head: BStr[] = [];
+  const facts: BStr[] = [];
   let must = false;
   if (one.mode === 0) {
-    head.push(`new file mode ${modeStr(two.mode)}`);
+    modes.push(`new file mode ${modeStr(two.mode)}`);
     must = true;
   } else if (two.mode === 0) {
-    head.push(`deleted file mode ${modeStr(one.mode)}`);
+    modes.push(`deleted file mode ${modeStr(one.mode)}`);
     must = true;
   } else if (one.mode !== two.mode) {
-    head.push(`old mode ${modeStr(one.mode)}`, `new mode ${modeStr(two.mode)}`);
+    modes.push(`old mode ${modeStr(one.mode)}`, `new mode ${modeStr(two.mode)}`);
     must = true;
   }
   const pct = Math.floor((p.score * 100) / 60000);
   if (renamed) {
     const verb = p.status === "R" ? "rename" : "copy";
-    head.push(`similarity index ${pct}%`, `${verb} from ${prefixed("", nameA, high)}`, `${verb} to ${prefixed("", nameB, high)}`);
+    facts.push(`similarity index ${pct}%`, `${verb} from ${prefixed("", nameA, high)}`, `${verb} to ${prefixed("", nameB, high)}`);
     must = true;
   } else if (p.rewrite) {
-    head.push(`dissimilarity index ${pct}%`);
+    facts.push(`dissimilarity index ${pct}%`);
     must = true;
   }
   if (said.length) {
-    head.push(...said);
+    facts.push(...said);
     must = true;
   }
   if (idA !== idB) {
     let len = opts.fullIndex ? idA.length : opts.abbrev;
     if (opts.binary && ((one.mode !== 0 && drivers.isBinary(one, repo, cx)) || (two.mode !== 0 && drivers.isBinary(two, repo, cx)))) len = idA.length;
-    head.push(`index ${abbreviate(idA, opts, len)}..${abbreviate(idB, opts, len)}${one.mode === two.mode ? ` ${modeStr(one.mode)}` : ""}`);
+    facts.push(`index ${abbreviate(idA, opts, len)}..${abbreviate(idB, opts, len)}${one.mode === two.mode ? ` ${modeStr(one.mode)}` : ""}`);
   }
-  if (ext) return externalDiff(ext, head, p, opts, cx, st);
+  if (ext) return externalDiff(ext, facts, p, opts, cx, st);
 
   const labelA = label(preA, one.mode ? nameA : nameB);
   const labelB = label(preB, two.mode ? nameB : nameA);
@@ -141,7 +142,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
     if (headed) return;
     headed = true;
     painter.meta(`diff --git ${labelA} ${labelB}`);
-    for (const h of head) painter.meta(h);
+    for (const h of [...modes, ...facts]) painter.meta(h);
   };
   const sideA = one.mode ? labelA : "/dev/null";
   const sideB = two.mode ? labelB : "/dev/null";

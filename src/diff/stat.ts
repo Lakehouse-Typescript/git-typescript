@@ -3,6 +3,7 @@ import { modeStr } from "../objects/tree.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import { GREEN, RED, RESET } from "../util/color.js";
 import { quotePath } from "../util/quote.js";
+import { terminalColumns } from "../util/column.js";
 import { displayWidth } from "../util/width.js";
 import { sideBytes, sideId } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
@@ -119,6 +120,8 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
   const names = files.map((f) => label(f, opts));
   const widths = names.map((n) => displayWidth(n));
   const count = opts.statCount || files.length;
+  const ctx = opts.repo?.ctx ?? cx.ctx;
+  const columns = opts.fitTerminal && ctx ? terminalColumns(ctx) : 80;
   let shownMax = 0;
   let most = 0;
   let digits = 1;
@@ -135,7 +138,7 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
     } else most = Math.max(most, f.added + f.deleted);
   }
   digits = Math.max(digits, String(most).length);
-  const width = Math.max((opts.statWidth || (cx.columns ?? 80)) - displayWidth(lead), 16 + 6 + digits);
+  const width = Math.max((opts.statWidth || columns) - displayWidth(lead), 16 + 6 + digits);
   let graph = most + 4 > words ? most : words - 4;
   if (opts.statGraphWidth && opts.statGraphWidth < graph) graph = opts.statGraphWidth;
   let name = opts.statNameWidth > 0 && opts.statNameWidth < shownMax ? opts.statNameWidth : shownMax;

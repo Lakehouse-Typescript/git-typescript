@@ -3,7 +3,7 @@ import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { mergeBases } from "./graph.js";
-import { revisions, type FindOptions } from "./parse.js";
+import { revisions, type Found, type FindOptions } from "./parse.js";
 
 /** One object that a revision argument stands for. */
 export interface RevisionItem {
@@ -71,10 +71,12 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
 
 function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; symmetric: boolean }, o: RangeOptions): RevisionItem[] | null {
   const rev = revisions(repo);
-  const find = (s: BStr): Oid | null => rev.find(s, { ...o, want: r.symmetric ? "commit" : "committish", quiet: true })?.oid ?? null;
-  const a = find(r.left);
-  const b = a === null ? null : find(r.right);
-  if (a === null || b === null) return null;
+  const find = (s: BStr): Found | null => rev.find(s, { ...o, want: r.symmetric ? "commit" : "committish", quiet: true });
+  const left = find(r.left);
+  const right = left && find(r.right);
+  if (!left || !right) return null;
+  const a = left.oid;
+  const b = right.oid;
   const bad = (): GitError => fatal(r.symmetric ? `Invalid symmetric difference expression ${arg}` : `Invalid revision range ${arg}`, "REVISION_NOT_FOUND");
   if (!repo.odb.has(a) || !repo.odb.has(b)) {
     if (o.ignoreMissing) return [];
@@ -82,8 +84,8 @@ function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; 
   }
   if (!r.symmetric) {
     return [
-      { oid: a, name: r.left, exclude: true },
-      { oid: b, name: r.right, exclude: false },
+      { ...left, name: r.left, exclude: true },
+      { ...right, name: r.right, exclude: false },
     ];
   }
   const [left, right] = [a, b].map((oid) => {
