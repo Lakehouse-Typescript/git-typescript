@@ -18,6 +18,7 @@ export type GitErrorCode =
   | "CONFIG_NOT_FOUND"
   | "MERGE_CONFLICT"
   | "MERGE_FAILED"
+  | "PATCH_REJECTED"
   | "WOULD_OVERWRITE"
   | "NOTHING_TO_COMMIT"
   | "HOOK_REJECTED"

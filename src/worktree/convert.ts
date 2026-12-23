@@ -431,12 +431,12 @@ export class Converter {
   }
 
   /** File content to blob content. `write` enables the safecrlf checks of `git add`. */
-  toGit(path: BStr, data: Uint8Array, opts: { check?: boolean; indexHasCrlf?: () => boolean } = {}): Uint8Array {
+  toGit(path: BStr, data: Uint8Array, opts: { check?: boolean; indexHasCrlf?: () => boolean; keepCrlf?: boolean } = {}): Uint8Array {
     const p = this.plan(path);
     const f = this.runFilter(p, "clean", path, data);
     if (f) data = f;
     if (p.encoding) data = this.encodeToGit(path, data, p.encoding, !!opts.check);
-    data = this.crlfToGit(path, data, p, opts);
+    if (!opts.keepCrlf) data = this.crlfToGit(path, data, p, opts);
     if (p.ident) data = this.identToGit(data);
     return data;
   }

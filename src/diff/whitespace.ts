@@ -1,7 +1,6 @@
-import type { Repository } from "../repository.js";
 import { trimBytes, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import type { Attributes, AttrValue } from "../worktree/attributes.js";
+import type { Attributes, AttrValue, NoRepository } from "../worktree/attributes.js";
 
 /** Whitespace problems, as set by core.whitespace and the whitespace attribute. */
 export interface WsRule {
@@ -52,7 +51,7 @@ export function parseWsRule(spec: BStr, warn: (m: string) => void): WsRule {
 }
 
 const configured = new WeakMap<object, WsRule>();
-export function configuredWsRule(repo: Repository | null): WsRule {
+export function configuredWsRule(repo: NoRepository | null): WsRule {
   if (!repo) return DEFAULT_WS;
   const { config } = repo;
   let r = configured.get(config);
@@ -64,7 +63,7 @@ export function configuredWsRule(repo: Repository | null): WsRule {
 }
 
 /** Rule for one path. */
-export function wsRuleFor(repo: Repository | null, attributes: Attributes | null, path: BStr): WsRule {
+export function wsRuleFor(repo: NoRepository | null, attributes: Attributes | null, path: BStr): WsRule {
   const base = configuredWsRule(repo);
   const v: AttrValue | undefined = attributes?.get(path, "whitespace");
   if (v === undefined) return base;
