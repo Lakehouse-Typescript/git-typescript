@@ -4,6 +4,7 @@ import { isObjectType } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { byteCount } from "../util/human.js";
 import { wildmatch } from "../util/wildmatch.js";
 import { parseIgnore, type IgnorePattern } from "../worktree/ignore.js";
 import { Revisions } from "./parse.js";
@@ -23,25 +24,18 @@ export interface FilterParseOptions {
   auto?: boolean;
 }
 
-function parseSize(v: BStr): number | null {
-  const m = /^\s*\+?(0[xX][0-9a-fA-F]+|\d+)([kKmMgG]?)$/.exec(v);
-  if (!m) return null;
-  const n = /^0[0-7]+$/.test(m[1]!) ? parseInt(m[1]!, 8) : Number(m[1]);
-  return n * { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[2]!.toLowerCase()]!;
-}
-
 const RESERVED = /[\x00-\x20~`!@#$^&*()[\]{}\\;'",<>?]/;
 
 export function parseFilter(text: BStr, o: FilterParseOptions = {}): FilterSpec {
   const bad = (): Error => fatal(`invalid filter-spec '${text}'`);
   if (text === "blob:none") return { kind: "blob:none" };
   if (text.startsWith("blob:limit=")) {
-    const limit = parseSize(text.slice(11));
+    const limit = byteCount(text.slice(11));
     if (limit === null) throw bad();
     return { kind: "blob:limit", limit };
   }
   if (text.startsWith("tree:")) {
-    const depth = parseSize(text.slice(5));
+    const depth = byteCount(text.slice(5));
     if (depth === null || depth > Number.MAX_SAFE_INTEGER) throw fatal("expected 'tree:<depth>'");
     return { kind: "tree", depth };
   }

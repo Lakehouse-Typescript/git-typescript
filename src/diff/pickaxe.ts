@@ -1,3 +1,4 @@
+import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { bin, splitLines } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -30,7 +31,7 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
       if (one.mode === 0 && two.mode === 0) return false;
       const d1 = opts.textconv && one.mode ? drivers.converter(one) : null;
       const d2 = opts.textconv && two.mode ? drivers.converter(two) : null;
-      if (d1 === d2 && one.mode && two.mode && one.oid === two.oid && !one.worktree && !two.worktree && !one.read && !two.read) return false;
+      if (d1 === d2 && one.mode && two.mode && one.oid === two.oid && !isNullOid(one.oid) && !one.worktree && !two.worktree && !one.read && !two.read) return false;
       if (lines && !opts.text && ((!d1 && one.mode && drivers.isBinary(one, repo, cx)) || (!d2 && two.mode && drivers.isBinary(two, repo, cx)))) return false;
       const a = one.mode ? textOf(one, d1) : "";
       const b = two.mode ? textOf(two, d2) : "";

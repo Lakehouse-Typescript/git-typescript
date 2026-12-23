@@ -13,3 +13,11 @@ export function humanBytes(n: number, rate = false): string {
   if (n > 2 ** 10) return show(10, 5, "KiB");
   return `${n} ${n === 1 ? "byte" : "bytes"}${s}`;
 }
+
+/** The number in "10", "0x20" or "4k"; null when it is none. */
+export function byteCount(text: string): number | null {
+  const m = /^[ \t\n\v\f\r]*\+?(0[xX][0-9a-fA-F]+|\d+)([kKmMgG]?)$/.exec(text);
+  if (!m) return null;
+  const n = /^0[0-7]+$/.test(m[1]!) ? parseInt(m[1]!, 8) : Number(m[1]);
+  return n * { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[2]!.toLowerCase()]!;
+}

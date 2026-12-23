@@ -1,7 +1,7 @@
 import { S_IFMT } from "../platform/types.js";
 import { modeStr } from "../objects/tree.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
-import { GREEN, RED, RESET } from "../util/color.js";
+import { diffColors } from "./colors.js";
 import { quotePath } from "../util/quote.js";
 import { terminalColumns } from "../util/column.js";
 import { displayWidth } from "../util/width.js";
@@ -45,7 +45,7 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
     if (renamed) f.from = shownPath(one.path, opts);
     const equal = one.mode !== 0 && two.mode !== 0 && !one.dirty && !two.dirty && sameContent(one, two, repo, cx);
     // Only the stat data was old.
-    if (equal && !renamed && one.mode === two.mode) continue;
+    if (equal && pair.status !== "R" && pair.status !== "C" && one.mode === two.mode) continue;
     if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) {
       f.binary = true;
       if (!equal) {
@@ -145,7 +145,8 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
     if (name > width - digits - 6 - graph) name = width - digits - 6 - graph;
     else graph = width - digits - 6 - name;
   }
-  const paint = (c: BStr, s: BStr): BStr => (color && s !== "" ? `${c}${s}${RESET}` : s);
+  const colors = diffColors(opts.config, color);
+  const paint = (slot: "old" | "new", s: BStr): BStr => (color && s !== "" ? `${colors[slot]}${s}${colors.reset}` : s);
   let out = "";
   for (let i = 0; i < total; i++) {
     const f = files[i]!;
@@ -174,7 +175,7 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
     }
     if (f.binary) {
       out += `${head} ${"Bin".padStart(digits)}`;
-      if (f.added || f.deleted) out += ` ${paint(RED, String(f.deleted))} -> ${paint(GREEN, String(f.added))} bytes`;
+      if (f.added || f.deleted) out += ` ${paint("old", String(f.deleted))} -> ${paint("new", String(f.added))} bytes`;
       out += "\n";
       continue;
     }
@@ -191,7 +192,7 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
         add = t - del;
       }
     }
-    out += `${head} ${String(f.added + f.deleted).padStart(digits)}${f.added + f.deleted ? " " : ""}${paint(GREEN, "+".repeat(add))}${paint(RED, "-".repeat(del))}\n`;
+    out += `${head} ${String(f.added + f.deleted).padStart(digits)}${f.added + f.deleted ? " " : ""}${paint("new", "+".repeat(add))}${paint("old", "-".repeat(del))}\n`;
   }
   if (files.length > total) out += `${lead} ...\n`;
   cx.out.write(out + shortStat(files, lead));

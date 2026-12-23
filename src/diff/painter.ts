@@ -5,6 +5,8 @@ import type { DiffColors } from "./colors.js";
 import type { DiffOptions } from "./options.js";
 import { checkWs, type WsPart, type WsRule } from "./whitespace.js";
 
+const REVERSE = "\x1b[7m";
+
 /** Which of its colors a moved line gets. */
 export interface Moved {
   alternative: boolean;
@@ -27,14 +29,20 @@ export class Painter {
   private queue: PatchLine[] | null;
   /** Nothing is printed: only the question whether there are changes matters. */
   readonly silent: boolean;
+  /** Leave out names and line numbers. */
+  private readonly bare: boolean;
+  /** The lines come from patches: color them by their own first character, and the sign apart from it. */
+  private readonly dual: boolean;
   constructor(
     readonly out: Output,
     readonly opts: DiffOptions,
     readonly colors: DiffColors,
-    o: { defer?: boolean; silent?: boolean } = {},
+    o: { defer?: boolean; silent?: boolean; bare?: boolean; dual?: boolean } = {},
   ) {
     this.queue = o.defer ? [] : null;
     this.silent = o.silent ?? false;
+    this.bare = o.bare ?? false;
+    this.dual = o.dual ?? false;
   }
 
   put(l: PatchLine): void {
@@ -51,7 +59,7 @@ export class Painter {
     this.put({ kind: "finished", text });
   }
   meta(text: BStr, tab = false): void {
-    this.put({ kind: "meta", text, tab });
+    if (!this.bare) this.put({ kind: "meta", text, tab });
   }
 
   flush(mark: (lines: ContentLine[]) => void): void {
@@ -73,7 +81,7 @@ export class Painter {
         // Long titles were cut somewhere, maybe inside a character.
         const func = wellFormed(l.func);
         const tail = func === "" ? "" : `${c.context} ${c.reset}${c.func}${func}${c.reset}`;
-        return `${lead}${c.frag}${l.range}${c.reset}${tail}\n`;
+        return `${lead}${this.dual ? REVERSE : ""}${c.frag}${this.bare ? "@@" : l.range}${c.reset}${tail}\n`;
       }
       case "incomplete": return `${lead}${c.context}\\ No newline at end of file${c.reset}\n`;
       default: return lead + this.content(l);
@@ -91,14 +99,26 @@ export class Painter {
       if (l.kind === "context" && opts.suppressBlankEmpty && l.text === "\n") return "\n";
       return sign + l.text + missing;
     }
+    if (l.kind === "context" && opts.suppressBlankEmpty && l.text === "\n") return "\n";
+    if (this.dual) return this.dualLine(l) + missing;
     let set = c[l.kind];
     if (l.moved && l.kind !== "context") set = c[`${l.kind}Moved${l.moved.alternative ? "Alternative" : ""}${l.moved.dimmed ? "Dimmed" : ""}`];
-    if (l.kind === "context" && opts.suppressBlankEmpty && l.text === "\n") return "\n";
     if (!opts.wsErrorHighlight[l.kind]) {
       return paintLine(set, c.reset, sign + l.text) + missing;
     }
     if (l.kind === "new" && l.atEof) return paintLine(c.whitespace, c.reset, sign + l.text) + missing;
     return paintLine(set, c.reset, sign) + highlight(l.text, l.rule, set, c) + missing;
+  }
+
+  private dualLine(l: ContentLine): BStr {
+    const c = this.colors;
+    const sign = this.opts.indicators[l.kind];
+    const mark = this.opts.wsErrorHighlight[l.kind] && l.kind !== "new";
+    const inner = { "+": "new", "-": "old" }[l.text[0]!] as "new" | "old" | undefined;
+    const plain = l.text[0] === "@" ? c.frag : c[inner ?? "context"];
+    if (l.kind === "context") return mark ? paintLine(plain, c.reset, sign) + highlight(l.text, l.rule, plain, c) : paintLine(plain, c.reset, sign + l.text);
+    const set = l.text[0] === "@" ? c.frag : c[`${inner ?? "context"}${l.kind === "old" ? "Dimmed" : "Bold"}`];
+    return `${REVERSE}${c[l.kind]}${sign}${c.reset}` + (mark ? highlight(l.text, l.rule, set, c) : l.text === "\n" ? "\n" : paintLine(set, c.reset, l.text));
   }
 }
 

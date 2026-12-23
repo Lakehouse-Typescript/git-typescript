@@ -19,6 +19,7 @@ import { Progress } from "../util/progress.js";
 import { baseInfo } from "./base-info.js";
 import { CoverLetter } from "./cover-letter.js";
 import { patchFileName } from "./patch-name.js";
+import { PreviousRound } from "./previous-round.js";
 import type { SeriesOptions } from "./series-options.js";
 import { Thread } from "./thread.js";
 
@@ -77,19 +78,28 @@ export class PatchSeries {
     return o.headers.map((h) => h + "\n").join("") + people("To", o.to) + people("Cc", o.cc);
   }
 
-  run(): number {
+  async run(): Promise<number> {
     const { o, repo, c } = this;
     const list = this.commits();
     if (!list.length) return 0;
+    const head = list[list.length - 1]!;
+    const origin = originOf(list);
     const start = o.startNumber < 0 ? 1 : o.startNumber;
     this.total = list.length + start - 1;
-    const cover = o.cover === "auto" ? list.length > 1 : (o.cover ?? false);
+    const reviewed = o.interdiff !== null || o.rangeDiff !== null;
+    const cover = o.cover === "auto" || (o.cover === null && reviewed) ? list.length > 1 : (o.cover ?? false);
     const numbered = !o.keepSubject && (o.numbered ?? (list.length > 1 || cover));
     const numbering = (nr: number): BStr => {
       const place = numbered ? `${String(nr).padStart(String(this.total).length, "0")}/${this.total}` : "";
       const tag = o.keepSubject ? "" : [o.subjectTag, place].filter((t) => t !== "").join(" ");
       return tag === "" ? "" : `[${tag}] `;
     };
+    for (const [name, given] of [["interdiff", o.interdiff], ["range-diff", o.rangeDiff]] as const) {
+      if (given !== null && !cover && list.length > 1) throw fatal(`--${name} requires --cover-letter or single patch`);
+    }
+    if (o.creationFactor !== null && o.rangeDiff === null) throw fatal("the option '--creation-factor' requires '--range-diff'");
+    const previous = new PreviousRound(this, head);
+    await previous.load(origin);
     let base = o.base === null ? "" : baseInfo(repo, o.base, list.map((x) => x.oid));
     const printer = this.printer();
     const progress = o.progress ? Progress.delayed(c.ctx, "Generating patches", list.length) : null;
@@ -100,10 +110,10 @@ export class PatchSeries {
     const signature = o.signature ? `-- \n${o.signature}${o.signature.endsWith("\n") ? "" : "\n"}\n` : "";
     if (this.target === "stdout") printer.redirect(c.ctx.stdout);
     if (cover) {
-      const head = list[list.length - 1]!;
       this.deliver(patchFileName(0, "cover-letter", o), (out) => {
         this.frame.lead = this.thread.next(null);
-        new CoverLetter(this, list, head).write(out, numbering(0));
+        new CoverLetter(this, list, head, origin).write(out, numbering(0));
+        previous.letter(out);
         finish(out, signature);
       });
     }
@@ -117,6 +127,7 @@ export class PatchSeries {
       this.deliver(name, (out) => {
         if (this.target === "directory") printer.redirect(out);
         printer.show(commit);
+        if (!cover) previous.comment(out);
         finish(out, o.attach ? `\n--${DASHES}${o.attach.boundary}--\n\n\n` : signature);
       });
     });
@@ -214,3 +225,11 @@ export class PatchSeries {
 }
 
 const DASHES = "------------";
+
+/** The one commit outside of the series that it grows from. */
+function originOf(list: readonly WalkedCommit[]): Oid | null {
+  const mine = new Set(list.map((c) => c.oid));
+  const roots = new Set(list.flatMap((c) => c.shown).filter((p) => !mine.has(p)));
+  const [origin] = roots;
+  return roots.size === 1 ? origin! : null;
+}

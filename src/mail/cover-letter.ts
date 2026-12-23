@@ -25,6 +25,8 @@ export class CoverLetter {
     /** First one first. */
     private readonly list: readonly WalkedCommit[],
     private readonly head: WalkedCommit,
+    /** Where the series starts, if that is one commit. */
+    private readonly origin: Oid | null,
   ) {}
 
   write(out: Output, prefix: BStr): void {
@@ -95,16 +97,13 @@ export class CoverLetter {
   /** What the series changes, when it starts from one commit. */
   private stat(out: Output): void {
     const { repo, diff, context } = this.series;
-    const mine = new Set(this.list.map((c) => c.oid));
-    const roots = new Set<Oid>(this.list.flatMap((c) => c.shown).filter((p) => !mine.has(p)));
-    if (roots.size !== 1) return;
-    const [origin] = roots;
+    if (this.origin === null) return;
     const { formats, statWidth } = diff;
     diff.formats = new Set<DiffFormat>(["stat", "summary"]);
     diff.statWidth = 72;
     try {
       const cx = { ...context, out };
-      showDiff(diffcore(diffTrees(repo, repo.node(origin!).tree, this.head.tree, diff), diff, cx), diff, cx);
+      showDiff(diffcore(diffTrees(repo, repo.node(this.origin).tree, this.head.tree, diff), diff, cx), diff, cx);
     } finally {
       diff.formats = formats;
       diff.statWidth = statWidth;

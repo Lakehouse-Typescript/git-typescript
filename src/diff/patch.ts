@@ -191,7 +191,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   if (before === after) return must;
   const own = drivers.forPath(one.path);
   const other = drivers.forPath(two.path);
-  const driver = own.func ? own : { ...own, func: other.func };
+  const driver = { ...own, func: cx.nested?.func ?? own.func ?? other.func };
   const t = compareText(before, after, opts, one.mode ? own : other);
   const hunks = hunksOf(t, opts, driver, contextFromEnv(repo?.ctx ?? cx.ctx) ?? opts.context);
   if (hunks.length === 0) return must;

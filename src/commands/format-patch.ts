@@ -1,12 +1,22 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { parseBool } from "../config/config.js";
+import { parseBool, type Config } from "../config/config.js";
 import { DiffOptions } from "../diff/options.js";
 import { PatchSeries } from "../mail/patch-series.js";
 import { SeriesOptions } from "../mail/series-options.js";
 import { RevisionQuery } from "../revision/rev-list.js";
+import { GitError } from "../util/errors.js";
 
-export function formatPatch(c: Invocation): number {
+function withoutPrefix(config: Config): boolean {
+  const e = config.entry("format.noprefix");
+  const on = e === null ? false : parseBool(e.value);
+  if (on !== null) return on;
+  throw new GitError("CONFIG_INVALID", `bad boolean config value '${e!.value}' for 'format.noprefix'`, {
+    advice: "'format.noprefix' used to accept any value and treat that as 'true'.\nNow it only accepts boolean values, like what 'diff.noprefix' does.",
+  });
+}
+
+export function formatPatch(c: Invocation): Promise<number> {
   const { ctx, repo } = c;
   const { config } = repo;
   const diff = new DiffOptions(repo);
@@ -14,7 +24,8 @@ export function formatPatch(c: Invocation): number {
   diff.color = "never";
   diff.extDiff = diff.textconv = diff.mnemonicPrefix = false;
   diff.srcPrefixSet = diff.dstPrefixSet = false;
-  [diff.srcPrefix, diff.dstPrefix] = config.bool("format.noprefix", false) ? ["", ""] : ["a/", "b/"];
+  diff.statGraphWidth = diff.statNameWidth = 0;
+  [diff.srcPrefix, diff.dstPrefix] = withoutPrefix(config) ? ["", ""] : ["a/", "b/"];
   const o = new SeriesOptions(repo);
   const rest = o.declare(new Options(ctx, ["git format-patch [<options>] [<since> | <revision-range>]"])).parse(c.args, { keepDashDash: true, keepUnknown: true });
   o.finish();

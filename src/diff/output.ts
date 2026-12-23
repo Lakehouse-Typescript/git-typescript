@@ -6,7 +6,7 @@ import { checkPair } from "./check.js";
 import { diffColors } from "./colors.js";
 import { fetchContents } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
-import { DriverSet } from "./driver.js";
+import { DriverSet, type FuncMatcher } from "./driver.js";
 import { externalFor } from "./external.js";
 import { markMoved } from "./moved.js";
 import { quotesHigh, shownPath } from "./names.js";
@@ -24,6 +24,8 @@ export interface ShowContext extends DiffContext {
   patches?: DiffPair[] | undefined;
   /** Stands between other formats and the patch. */
   patchLead?: BStr;
+  /** What is compared are patches themselves. */
+  nested?: { dual: boolean; func: FuncMatcher };
 }
 
 const NOWHERE: Output = { write: () => undefined, flush: () => undefined, isTTY: false, fd: null };
@@ -84,7 +86,7 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   }
   if (opts.has("patch")) {
     if (separate) out.write((opts.nul ? "\0" : `${lead}\n`) + (cx.patchLead ?? ""));
-    const painter = new Painter(out, opts, colors, { defer: opts.colorMoved !== "no" && color });
+    const painter = new Painter(out, opts, colors, { defer: opts.colorMoved !== "no" && color, bare: cx.nested !== undefined, dual: cx.nested?.dual ?? false });
     patches.forEach((p, i) => {
       if (showPatch(p, opts, cx, { painter, counter: i + 1, total: patches.length })) found.changes = true;
     });

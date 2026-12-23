@@ -2,7 +2,9 @@ import type { Options } from "../cli/options.js";
 import { badVariable, missingValue, parseBool, type Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { splitIdent, type SplitIdent } from "../ident.js";
+import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
@@ -55,7 +57,7 @@ export class SeriesOptions {
   base: BStr | "auto" | "try" | null = null;
   quiet = false;
   progress = false;
-  interdiff: BStr | null = null;
+  interdiff: Oid | null = null;
   rangeDiff: BStr | null = null;
   rangeDiffNotes: BStr[] | null = null;
   creationFactor: number | null = null;
@@ -202,7 +204,10 @@ export class SeriesOptions {
       .str("signature-file", "file", "add a signature from a file", (v) => (this.signatureOption = v))
       .bool("q,quiet", "don't print the patch filenames", (v) => (this.quiet = v))
       .bool("progress", "show progress while generating patches", (v) => (this.progress = v))
-      .str("interdiff", "rev", "show changes against <rev> in cover letter or single patch", (v) => (this.interdiff = v))
+      .str("interdiff", "rev", "show changes against <rev> in cover letter or single patch", (v) => {
+        this.interdiff = v === null ? null : (revisions(this.repo).find(v)?.oid ?? null);
+        if (v !== null && this.interdiff === null) throw o.fail(`malformed object name '${v}'`);
+      })
       .str("range-diff", "refspec", "show changes against <refspec> in cover letter or single patch", (v) => (this.rangeDiff = v))
       .str("range-diff-notes", "note", "override notes behavior for the range diff", (v) => {
         if (v === null) this.rangeDiffNotes = [];

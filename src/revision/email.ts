@@ -65,7 +65,6 @@ export function mailbox(header: BStr, name: BStr, email: BStr, charset: BStr, en
 /** `Subject: ` with a prefix such as "[PATCH] ". */
 export function subjectHeader(prefix: BStr, subject: BStr, charset: BStr, encode = true): BStr {
   const lead = "Subject: " + prefix;
-  if (subject === "") return lead.replace(/ $/, "");
   if (encode && mustEncode(subject)) return lead + encodeWords(subject, charset, /[\x21-\x3c\x3e\x40-\x5e\x60-\x7e]/, lead.length);
   return lead + fold(subject, lead.length, LINE);
 }
