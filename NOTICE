@@ -1,0 +1,9 @@
+git-typescript
+Copyright 2026 The git-typescript authors
+
+An independent implementation of the Git version control system, written from
+Git's public documentation and file format descriptions and from the observable
+behaviour of the git program.
+
+Git is a trademark of the Software Freedom Conservancy. This project is not
+affiliated with or endorsed by the Git project.
