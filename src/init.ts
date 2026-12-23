@@ -147,7 +147,6 @@ export function initRepository(ctx: Context, o: InitOptions): InitResult {
   const old = readFormat(ctx, commonDir, gitDir, `${commonDir}/config`);
   if (old.problem) throw fatal(old.problem, "UNSUPPORTED");
   const want = chooseStorage(ctx, outer, o, old.settled);
-  if (o.separateDir && old.bare && commonDir !== gitDir) throw fatal("--separate-git-dir incompatible with bare repository", "INVALID_ARGUMENT");
   if (old.settled) {
     refuseOtherFormat(want, old);
     want.algo = old.algo;
@@ -251,6 +250,7 @@ function moveGitDir(ctx: Context, link: BStr, to: BStr): BStr {
     const main = commonOf(ctx, from);
     const viaWorktree = main !== from;
     if (viaWorktree) from = main;
+    if (viaWorktree && readFormat(ctx, main, main, `${main}/config`).bare) throw fatal("--separate-git-dir incompatible with bare repository", "INVALID_ARGUMENT");
     const there = fs.stat(to) ? fs.realpath(to) : to;
     if (from !== there) {
       try {
@@ -278,7 +278,7 @@ function repairWorktrees(ctx: Context, from: BStr, to: BStr): void {
   const { fs } = ctx;
   for (const e of readDirOrEmpty(fs, `${to}/worktrees`)) {
     const file = `${to}/worktrees/${e.name}/gitdir`;
-    const t = readText(fs, file)?.trimEnd();
+    const t = readText(fs, file)?.replace(/[\r\n]+$/, "");
     if (!t) continue;
     const isRelative = !isAbs(t);
     const dotGit = isRelative ? normalizeAbs(`${from}/worktrees/${e.name}/${t}`) : t;
