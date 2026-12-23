@@ -10,7 +10,7 @@ import { isDir, isGitlink, type Stat } from "../platform/types.js";
 import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, GitError } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import { TempFile } from "../util/tempfile.js";
 import { originOf } from "../worktree/origin.js";
 import { Cleaner, findCleanable } from "../worktree/clean.js";
@@ -134,9 +134,11 @@ export class Saver {
     if (o.staged || o.choose) {
       if (!this.takeBack(s)) return this.status;
     } else {
-      this.removeStrays();
-      if (this.spec) this.restoreSome();
-      else if (!this.restoreAll()) return this.status;
+      if (this.spec) this.restoreSome(this.spec);
+      else {
+        this.removeStrays();
+        if (!this.restoreAll()) return this.status;
+      }
     }
     if (o.keepIndex && !o.choose) restorePaths(repo, o.paths?.length ? o.paths : [":/"], { tree: s.indexTree, staged: true, worktree: true, overlay: false });
     return 0;
@@ -262,12 +264,7 @@ export class Saver {
     const how = o.untracked ?? "none";
     if (how === "none") return;
     const cleaner = new Cleaner(repo, { quiet: true });
-    const ix = repo.readIndex();
-    if (this.spec) {
-      const wt = new WorkTree(repo, () => ix);
-      this.yieldToDirectories(ix, wt, diffFiles(repo, ix, wt, this.options()).map((p) => p.one.path));
-    }
-    for (const p of findCleanable(repo, ix, { dirs: true, ignored: how === "all" ? "too" : "keep", spec: this.spec })) cleaner.remove(p);
+    for (const p of findCleanable(repo, repo.readIndex(), { dirs: true, ignored: how === "all" ? "too" : "keep", spec: null })) cleaner.remove(p);
   }
 
   /** Take what is a directory by now out of an index, or replace it by the repository there. */
@@ -302,17 +299,28 @@ export class Saver {
   }
 
   /** Bring the selected paths back to what HEAD has. When that fails, the changes stay in the index, as they are in the files. */
-  private restoreSome(): void {
+  private restoreSome(spec: Pathspec): void {
     const { repo, headTree } = this;
     const now = this.withIndex((ix) => {
       const wt = new WorkTree(repo, () => ix);
+      if ((this.o.untracked ?? "none") !== "none") this.addStrays(ix, wt, spec);
       const changed = new Set(this.staged(ix));
       for (const p of diffTreeIndex(repo, headTree, ix, wt, this.options())) changed.add(p.two.mode ? p.two.path : p.one.path);
       this.withFiles(ix, wt, [...changed]);
       this.yieldToDirectories(ix, wt, [...changed]);
       return ix.writeTree();
     });
-    if (!this.unapply(treePatch(repo, headTree, now, { context: 3, binary: true, pathspec: this.spec }), ["--index"])) throw new ExitError(this.status);
+    if (!this.unapply(treePatch(repo, headTree, now, { context: 3, binary: true, pathspec: spec }), ["--index"])) throw new ExitError(this.status);
+  }
+
+  private addStrays(ix: Index, wt: WorkTree, spec: Pathspec): void {
+    const files = this.strays(ix).filter((p) => !p.endsWith("/"));
+    const used = new Set<number>();
+    for (const e of ix.rowsFor(spec)) spec.selects(e, used);
+    for (const p of files) spec.matches(p, false, used);
+    const lost = spec.unused(used).find((it) => !it.exclude && !wt.lstat(it.match));
+    if (lost) throw fatal(`pathspec '${Pathspec.fromTop(lost)}' did not match any files`);
+    this.withFiles(ix, wt, files);
   }
 
   private unapply(patch: BStr, args: readonly string[]): boolean {
