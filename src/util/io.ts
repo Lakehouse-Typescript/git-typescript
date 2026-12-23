@@ -126,7 +126,7 @@ export class Input {
     return this.buf.length - this.at >= want;
   }
 
-  /** Exactly `n` bytes, or fewer at the end. The view is valid until the next read. */
+  /** Exactly `n` bytes, or fewer at the end. A view that later reads leave alone. */
   read(n: number): Uint8Array {
     this.fill(n);
     const out = this.buf.subarray(this.at, Math.min(this.buf.length, this.at + n));
@@ -182,5 +182,9 @@ export class Input {
   }
   atEof(): boolean {
     return !this.fill(1);
+  }
+  /** Leave out the next byte if it is this one. */
+  skipByte(c: number): void {
+    if (this.fill(1) && this.buf[this.at] === c) this.at++;
   }
 }
