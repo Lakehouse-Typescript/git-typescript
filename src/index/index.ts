@@ -72,6 +72,8 @@ export class Index {
     this.sparse = sparse;
   }
   private list: IndexEntry[] = [];
+  /** What a sparse index had in its file. Directories that were not folded there stay that way until the whole index was unfolded. */
+  private asRead: readonly IndexEntry[] | null = null;
   /** 0 as long as nothing was written or read. */
   version = 0;
   /** Modification time of the file we read; entries at or after it may hide later edits. */
@@ -154,6 +156,7 @@ export class Index {
     }
     if (!this.inOrder(check)) this.list.sort(byPathAndStage);
     for (const [sig, body] of extensions) if (sig !== "link") this.extension(sig, body);
+    if (this.sparse) this.asRead = this.list.slice();
   }
 
   /** Whether the rows are sorted. Also finds out about folded directories. With `check`, bad order is an error. */
@@ -515,6 +518,7 @@ export class Index {
   clone(): Index {
     const c = new Index(this.repo, this.path);
     c.setRows(this.list.map((e) => ({ ...e })), this.sparse);
+    c.asRead = this.asRead;
     c.version = this.version;
     c.timeSec = this.timeSec;
     c.timeNsec = this.timeNsec;
@@ -537,6 +541,7 @@ export class Index {
     if (!this.sparse) return;
     const { repo } = this;
     this.sparse = false;
+    this.asRead = null;
     if (!this.list.some(isFolded)) return;
     this.askMonitor();
     // The files are no news for the untracked cache.
@@ -550,6 +555,10 @@ export class Index {
     advise(repo.ctx, repo.config, "sparseIndexExpanded", UNFOLDED);
   }
 
+  /** Fold all that can be folded when this is written. */
+  foldAnew(): void {
+    this.asRead = null;
+  }
   /** Put files back only for directories that are wanted now, at least in part. */
   unfoldWanted(patterns: SparsePatterns): void {
     this.unfoldBut((dir) => patterns.dir(dir) === "none");
@@ -578,10 +587,11 @@ export class Index {
     if (!wantsFolding(repo) || this.split || this.unmerged()) return null;
     const patterns = this.patterns ?? loadSparse(repo, true);
     if (!patterns?.cone || patterns.full) return null;
+    const open = this.sparse && this.asRead ? openDirs(this.asRead, patterns) : null;
     const make = (): { rows: IndexEntry[]; cache: CacheTree | null } => {
       const cache = (this.cacheTree ??= new CacheTree());
       const { rows, dirs } = fold(this.list, {
-        wanted: (dir) => patterns.dir(dir),
+        wanted: (dir) => (open?.has(dir) ? "some" : patterns.dir(dir)),
         tree: (dir, from) => {
           const node = cache.at(dir, true)!;
           this.buildTree(from, dir + "/", node, { missingOk: true });
@@ -891,6 +901,20 @@ see your sparse-checkout definition and compare it to your working
 directory contents. Cleaning up any merge conflicts or staged
 changes before running 'git sparse-checkout clean' or 'git
 sparse-checkout reapply' may assist in this cleanup.`;
+
+/** Directories that are not wanted but have files in the index. */
+function openDirs(rows: readonly IndexEntry[], patterns: SparsePatterns): Set<BStr> {
+  const open = new Set<BStr>();
+  let last = "";
+  for (const e of rows) {
+    if (isFolded(e)) continue;
+    let dir = e.path.slice(0, Math.max(0, e.path.lastIndexOf("/")));
+    if (dir === last) continue;
+    last = dir;
+    for (; dir !== "" && !open.has(dir) && patterns.dir(dir) === "none"; dir = dir.slice(0, Math.max(0, dir.lastIndexOf("/")))) open.add(dir);
+  }
+  return open;
+}
 
 /** The format an index begins with. */
 function firstVersion({ ctx, config }: Repository): number {

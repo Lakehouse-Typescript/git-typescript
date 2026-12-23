@@ -780,6 +780,7 @@ export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o:
 /** Check out what sparse patterns want and remove the rest. Changes `ix` in memory; false when some files could not be written. */
 export function followSparse(repo: Repository, ix: Index, wt: WorkTree, patterns: SparsePatterns, progress = false): boolean {
   ix.unfoldWanted(patterns);
+  ix.foldAnew();
   return new Unpacker(repo, ix, wt, { trees: [], update: true, patterns, command: "sparse-checkout", progress }).retrace();
 }
 
