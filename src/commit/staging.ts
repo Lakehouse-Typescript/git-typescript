@@ -76,7 +76,9 @@ export class Staging {
       for (const e of ix.rowsFor(pathspec)) pathspec.selects(e, used);
       if (reportUnused(repo, pathspec, used)) throw new ExitError(128);
       wt.useIndex(ix);
-      new Stager(repo, ix, wt, { sparse: true }).changes(pathspec);
+      using big = repo.bigFiles.begin();
+      new Stager(repo, ix, wt, {}).changes(pathspec);
+      big.finish();
       settle(repo, ix, wt, o.dryRun);
       ix.draftTo(lock);
       return new Staging(repo, ix, wt, lock, null);
@@ -169,11 +171,13 @@ function reportUnused(repo: Repository, pathspec: Pathspec, used: Set<number>): 
 
 /** Bring these paths to the state they have in the work tree. */
 function takeFiles(repo: Repository, ix: Index, wt: WorkTree, paths: readonly BStr[]): void {
+  using big = repo.bigFiles.begin();
   for (const path of paths) {
     const st = repo.ctx.fs.lstat(repo.workTree + "/" + path);
     if (st) stage(repo, ix, wt, path, st);
     else ix.remove(path);
   }
+  big.finish();
 }
 
 function stage(repo: Repository, ix: Index, wt: WorkTree, path: BStr, st: Stat): void {
