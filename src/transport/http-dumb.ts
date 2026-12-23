@@ -48,7 +48,7 @@ export class DumbHttp implements Transport {
     return Promise.resolve(this.refs);
   }
   listForPush(): Promise<RemoteRef[]> {
-    return Promise.resolve(this.refs);
+    return Promise.resolve(this.refs.filter((r) => r.name !== "HEAD"));
   }
 
   async fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult> {
@@ -71,10 +71,31 @@ export class DumbHttp implements Transport {
   objectInfo(): Promise<never> {
     return Promise.reject(fatal("object-info requires protocol v2", "UNSUPPORTED"));
   }
-  push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
-    void updates;
-    void o;
-    return Promise.reject(fatal("git-http-push failed", "UNSUPPORTED"));
+  /** Works where the server lets us change its files. */
+  async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
+    const { repo, ctx } = this.by;
+    if (!repo) throw fatal("not a git repository", "NOT_A_REPOSITORY");
+    const { davPush } = await import("../http/push.js");
+    const todo = updates.filter((u) => u.status === "none");
+    if (!todo.length) return true;
+    const specs = todo.map((u) => `${u.force || u.forced ? "+" : ""}${u.from ?? ""}:${u.name}`);
+    const status = await davPush(repo, this.at.client, this.at.base, specs, {
+      verbose: (this.at.o.verbose ?? 0) > 0,
+      dryRun: !!o.dryRun,
+      tell: (name, result, why) => {
+        const u = todo.find((x) => x.name === name);
+        if (!u) return;
+        if (result === "ok") u.status = why === "up to date" ? "up-to-date" : "ok";
+        else if (why === "non-fast forward") u.status = "non-fast-forward";
+        else {
+          u.status = "refused";
+          u.message = why ?? null;
+        }
+      },
+    });
+    if (status === 0) return true;
+    ctx.report("fatal: ", "git-http-push failed");
+    return false;
   }
   close(): Promise<void> {
     return Promise.resolve();

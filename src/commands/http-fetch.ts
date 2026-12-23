@@ -25,7 +25,8 @@ export async function httpFetch(c: Invocation): Promise<number> {
     return new ExitError(129);
   };
   if (isUsageRequest(c.args)) throw usage();
-  const { repo } = c;
+  const repo = c.maybeRepo;
+  if (!repo) throw fatal("not a git repository", "NOT_A_REPOSITORY");
   let i = 0;
   for (; i < c.args.length && c.args[i]!.startsWith("-"); i++) {
     const a = c.args[i]!;

@@ -37,7 +37,7 @@ export class ObjectWalker {
   private readonly asked = new Map<Oid, Promise<Outcome>>();
   private busy = 0;
   private others: Promise<void> | null = null;
-  private readonly temps: { index: PackIndex; path: BStr }[] = [];
+  private readonly open: { index: PackIndex; temp: BStr | null }[] = [];
 
   constructor(
     private readonly repo: Repository,
@@ -75,14 +75,36 @@ export class ObjectWalker {
     try {
       return await this.walk(oids);
     } finally {
-      const { fs } = this.repo.ctx;
-      for (const t of this.temps.splice(0)) {
-        t.index.close();
-        fs.unlink(t.path);
-      }
+      this.end();
       if (this.corrupt) {
         this.repo.ctx.err("Some loose object were found to be corrupt, but they might be just\na false '404 Not Found' error message sent with incorrect HTTP\nstatus code.  Suggest running 'git fsck'.\n");
       }
+    }
+  }
+
+  /** Put away the indexes that were downloaded. */
+  end(): void {
+    for (const { index, temp } of this.open.splice(0)) {
+      index.close();
+      if (temp !== null) this.repo.ctx.fs.unlink(temp);
+    }
+  }
+
+  async loadPacks(): Promise<void> {
+    const first = this.stores[0]!;
+    first.packs ??= await this.listPacks(first);
+  }
+  /** Whether a pack on the server has an object, as far as they were looked at. */
+  packed(oid: Oid): boolean {
+    return this.stores.some((s) => s.packs?.some((p) => p.index.find(oid) >= 0));
+  }
+  /** Read an object on the server that is not in a pack. */
+  async peek(oid: Oid): Promise<{ type: BStr; data: Uint8Array } | null> {
+    try {
+      return this.unpack(await this.get(this.url(this.stores[0]!, `${oid.slice(0, 2)}/${oid.slice(2)}`)));
+    } catch (e) {
+      if (e instanceof HttpFailure) return null;
+      throw e;
     }
   }
 
@@ -270,7 +292,7 @@ export class ObjectWalker {
   }
 
   private async listPacks(store: Store): Promise<{ name: Oid; index: PackIndex }[]> {
-    const { odb, ctx } = this.repo;
+    const { odb, ctx, algo } = this.repo;
     this.say(`Getting pack list for ${store.url}\n`);
     let list: BStr;
     try {
@@ -281,13 +303,17 @@ export class ObjectWalker {
     }
     const out: { name: Oid; index: PackIndex }[] = [];
     for (const [, name] of list.matchAll(/^P pack-([0-9a-f]{40}|[0-9a-f]{64})\.pack$/gm)) {
-      if (ctx.fs.stat(`${odb.dir}/pack/pack-${name}.pack`)) continue;
-      const index = await this.fetchIndex(store, name!);
+      const here = `${odb.dir}/pack/pack-${name}.idx`;
+      const index = ctx.fs.stat(here) ? this.keepOpen(new PackIndex(ctx.fs, here, algo)) : await this.fetchIndex(store, name!);
       if (index) out.push({ name: name!, index });
     }
     return out;
   }
 
+  private keepOpen(index: PackIndex, temp: BStr | null = null): PackIndex {
+    this.open.push({ index, temp });
+    return index;
+  }
   private async fetchIndex(store: Store, name: Oid): Promise<PackIndex | null> {
     const { odb, ctx, algo } = this.repo;
     this.say(`Getting index for pack ${name}\n`);
@@ -304,8 +330,7 @@ export class ObjectWalker {
     ctx.fs.writeFile(path, data);
     try {
       const index = new PackIndex(ctx.fs, path, algo, odb.shown(`${odb.dir}/tmp_pack_${name}.idx`));
-      this.temps.push({ index, path });
-      return index;
+      return this.keepOpen(index, path);
     } catch (e) {
       ctx.fs.unlink(path);
       if (!(e instanceof GitError)) throw e;
@@ -321,7 +346,7 @@ class Finished {
   private readonly marked = new Set<Oid>();
   constructor(private readonly repo: Repository) {
     for (const r of repo.refs.list()) {
-      const oid = r.oid !== null && repo.odb.has(r.oid, true) ? repo.peelTag(r.oid) : null;
+      const oid = r.oid !== null && repo.odb.has(r.oid, true) ? (repo.peelTag(r.oid) ?? r.oid) : null;
       if (oid !== null && repo.odb.typeOf(oid) === "commit") this.mark(oid);
     }
   }

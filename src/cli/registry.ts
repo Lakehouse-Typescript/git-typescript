@@ -67,6 +67,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   hook: { load: () => import("../commands/hook.js"), fn: "hook", setup: "maybe" },
   "http-backend": { load: () => import("../commands/http-backend.js"), fn: "httpBackend", setup: "none", program: true },
   "http-fetch": { load: () => import("../commands/http-fetch.js"), fn: "httpFetch", setup: "maybe", program: true },
+  "http-push": { load: () => import("../commands/http-push.js"), fn: "httpPush", setup: "maybe", program: true },
   "index-pack": { load: () => import("../commands/index-pack.js"), fn: "indexPack", setup: "maybe" },
   init: { load: () => import("../commands/init.js"), fn: "init", setup: "none" },
   "init-db": { load: () => import("../commands/init.js"), fn: "init", setup: "none" },
