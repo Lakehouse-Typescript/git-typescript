@@ -24,6 +24,8 @@ export function formatPatch(c: Invocation): Promise<number> {
   diff.color = "never";
   diff.extDiff = diff.textconv = diff.mnemonicPrefix = false;
   diff.srcPrefixSet = diff.dstPrefixSet = false;
+  // Patches have to apply.
+  diff.submodule = "short";
   diff.statGraphWidth = diff.statNameWidth = 0;
   [diff.srcPrefix, diff.dstPrefix] = withoutPrefix(config) ? ["", ""] : ["a/", "b/"];
   const o = new SeriesOptions(repo);
