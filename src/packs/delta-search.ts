@@ -7,6 +7,8 @@ export interface SearchOptions {
   depth: number;
   windowMemory?: number;
   allowBase?: (item: PackItem, base: PackItem) => boolean;
+  /** Items with a higher value are looked at first, and so become bases of others. */
+  rank?: (item: PackItem) => number;
   onProgress?: (done: number, total: number) => void;
   onError?: (message: string) => void;
 }
@@ -42,14 +44,11 @@ export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
  * before it. Bases are mostly the bigger, newer version of the same file.
  */
 export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], bases: readonly PackItem[], o: SearchOptions): void {
-  const rank = new Map<PackItem, number>();
-  const list: PackItem[] = [];
-  for (const it of [...bases, ...wanted]) {
-    rank.set(it, rank.size);
-    list.push(it);
-  }
+  // Sorting is stable: of equally long versions the newest comes first.
+  const list = [...bases, ...wanted];
+  const { rank } = o;
   list.sort(
-    (a, b) => b.type - a.type || b.hash - a.hash || Number(b.outside) - Number(a.outside) || b.size - a.size || rank.get(a)! - rank.get(b)!,
+    (a, b) => b.type - a.type || b.hash - a.hash || Number(b.outside) - Number(a.outside) || (rank ? rank(b) - rank(a) : 0) || b.size - a.size,
   );
   const win: Candidate[] = [];
   const memory = o.windowMemory ?? 0;

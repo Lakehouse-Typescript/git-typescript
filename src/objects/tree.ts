@@ -1,6 +1,6 @@
 import { S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG } from "../platform/types.js";
 import { bin, ByteWriter, toHex, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 
 export interface TreeEntry {
@@ -31,6 +31,26 @@ export function modeType(mode: number): ObjectType {
 }
 
 export const modeStr = (mode: number): string => mode.toString(8).padStart(6, "0");
+
+/**
+ * Calls `f` for each entry without building a list. "commit" is a submodule;
+ * the name lies between `from` and `to`.
+ */
+export function eachTreeEntry(b: Uint8Array, algo: HashAlgo, tree: Oid, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
+  const raw = algo.rawsz;
+  const n = b.length;
+  let at = 0;
+  while (at < n) {
+    const first = b[at]!;
+    const kind = first === 52 ? "tree" : first === 49 && b[at + 1] === 54 ? "commit" : "blob";
+    const sp = b.indexOf(32, at);
+    const nul = b.indexOf(0, sp + 1);
+    const next = nul + 1 + raw;
+    if (sp < 0 || nul < 0 || next > n) throw fatal(`bad tree object ${tree}`, "OBJECT_CORRUPT");
+    f(kind, toHex(b, nul + 1, next), sp + 1, nul);
+    at = next;
+  }
+}
 
 /** Decode a tree. Modes are kept as stored; use canonMode to normalise. */
 export function parseTree(data: Uint8Array, algo: HashAlgo): TreeEntry[] {

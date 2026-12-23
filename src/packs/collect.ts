@@ -1,0 +1,194 @@
+import type { Oid } from "../objects/hash.js";
+import type { Pack } from "../objects/pack.js";
+import type { ObjectType } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
+import { eachTreeEntry } from "../objects/tree.js";
+import { bin } from "../util/bytes.js";
+import type { Chooser } from "./choose.js";
+import type { PackPlan } from "./plan.js";
+import { Reach } from "./reach.js";
+import { objectTimes, recentObjects } from "./stray.js";
+
+/** Ways to fill a pack other than walking from revisions. */
+
+export interface PackLists {
+  /** Take everything in these. */
+  include: Pack[];
+  /** Take nothing that is in these. */
+  exclude: Pack[];
+  /** Like `exclude`, but they may refer to objects that are not in any excluded pack. */
+  open: Pack[];
+}
+
+/** Find packs by names such as "pack-1234.pack"; a leading "^" or "!" excludes one. */
+export function readPackNames(repo: Repository, names: Iterable<BStr>, marks: string): Map<string, Pack[]> {
+  const byName = new Map(repo.odb.packs().map((p) => [p.name + ".pack", p]));
+  const out = new Map<string, Pack[]>([["", []]]);
+  for (const m of marks) out.set(m, []);
+  const seen = new Set<BStr>();
+  for (const l of names) {
+    if (l === "" || seen.has(l)) continue;
+    seen.add(l);
+    const mark = marks.includes(l[0]!) ? l[0]! : "";
+    const p = byName.get(l.slice(mark.length));
+    if (!p) throw fatal(`could not find pack '${l.slice(mark.length)}'`);
+    out.get(mark)!.push(p);
+  }
+  return out;
+}
+
+const holds = (packs: readonly Pack[], oid: Oid): boolean => packs.some((p) => p.index.find(oid) >= 0);
+
+export interface FromPacksOptions extends PackLists {
+  /** Add loose objects that no pack has. */
+  unpacked?: boolean;
+  /** Add what included objects lead to, too. */
+  follow?: boolean;
+  /** Leave out objects from promisor packs. */
+  excludePromisor?: boolean;
+  count?: (n: number) => void;
+}
+
+/** Fill the plan with the contents of whole packs. */
+export function addFromPacks(plan: PackPlan, o: FromPacksOptions): void {
+  const { repo } = plan;
+  const { odb } = repo;
+  const excluded = [...o.exclude, ...o.open];
+  let n = 0;
+  const add = (oid: Oid, type: ObjectType | null, path: BStr): void => {
+    o.count?.(++n);
+    plan.add(oid, type, path);
+  };
+  const starts: { oid: Oid; type: ObjectType }[] = [];
+  const oldFirst = (a: Pack, b: Pack): number => a.mtime - b.mtime;
+  for (const p of [...o.include].sort(oldFirst)) {
+    if (o.excludePromisor && p.has("promisor")) throw fatal(`packfile ${p.name}.pack is a promisor but --exclude-promisor-objects was given`);
+    const { offsets, positions } = p.order();
+    for (let i = 0; i < offsets.length; i++) {
+      const oid = p.index.oidAt(positions[i]!);
+      if (holds(excluded, oid)) continue;
+      const type = p.typeOf(offsets[i]!);
+      const it = plan.byOid.has(oid) ? null : plan.add(oid, type);
+      o.count?.(++n);
+      if (it) {
+        it.pack = p;
+        it.offset = offsets[i]!;
+      }
+      if (type !== "blob") starts.push({ oid, type });
+    }
+  }
+  if (o.unpacked) {
+    for (const { oid } of odb.looseObjects()) {
+      if (odb.findPacked(oid)) continue;
+      const type = odb.tryInfo(oid, false)?.type;
+      if (!type) continue;
+      add(oid, type, "");
+      if (type !== "blob") starts.push({ oid, type });
+    }
+  }
+  if (!o.follow) {
+    nameByTrees(plan, starts);
+    return;
+  }
+  for (const p of o.open) {
+    const { offsets, positions } = p.order();
+    for (let i = 0; i < offsets.length; i++) {
+      const type = p.typeOf(offsets[i]!);
+      if (type !== "blob") starts.push({ oid: p.index.oidAt(positions[i]!), type });
+    }
+  }
+  const closed = o.open.length > 0 ? o.exclude : [];
+  const reach = new Reach(repo, {
+    skip: (oid) => closed.length > 0 && holds(closed, oid),
+    visit: (oid, type, path) => {
+      const had = plan.byOid.get(oid);
+      if (had) {
+        if (path !== "" && had.hash === 0) had.hash = plan.hashOf(path);
+        return;
+      }
+      if (holds(excluded, oid) || !odb.has(oid, true)) return;
+      if (o.excludePromisor && odb.findPacked(oid)?.pack.has("promisor")) return;
+      add(oid, type, path);
+    },
+  });
+  // Commits first, so that trees get their full paths.
+  for (const s of starts) if (s.type === "commit") reach.add(s.oid, s.type);
+  for (const s of starts) reach.add(s.oid, s.type);
+}
+
+/** Objects found without a path get one from the trees in the plan. */
+function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectType }[]): void {
+  const { repo } = plan;
+  const seen = new Set<Oid>();
+  const visit = (root: Oid): void => {
+    const todo: { oid: Oid; path: BStr }[] = [{ oid: root, path: "" }];
+    while (todo.length) {
+      const { oid, path } = todo.pop()!;
+      if (seen.has(oid) || !plan.byOid.has(oid)) continue;
+      seen.add(oid);
+      const { data } = repo.odb.read(oid, "tree");
+      const lead = path === "" ? "" : path + "/";
+      eachTreeEntry(data, repo.algo, oid, (kind, child, from, to) => {
+        const it = kind === "commit" ? undefined : plan.byOid.get(child);
+        if (!it) return;
+        const name = lead + bin(data, from, to);
+        if (it.hash === 0) it.hash = plan.hashOf(name);
+        if (kind === "tree") todo.push({ oid: child, path: name });
+      });
+    }
+  };
+  for (const s of starts) {
+    if (s.type !== "commit") continue;
+    const n = repo.tryNode(s.oid);
+    if (n) visit(n.tree);
+  }
+}
+
+export interface CruftOptions {
+  /** Packs that stay. Those that go away, or are not named at all, are told apart by `drop`. */
+  keep: readonly Pack[];
+  drop: readonly Pack[];
+  /** Forget objects last used before this time, unless newer ones need them. */
+  cutoff: number | null;
+  chooser: Chooser;
+  count?: (stage: "Enumerating" | "Traversing", n: number) => void;
+}
+
+/** Fill the plan with the objects that no remaining pack has. Returns when each was last used. */
+export function addCruft(plan: PackPlan, o: CruftOptions): Map<Oid, number> {
+  const { repo } = plan;
+  const { odb } = repo;
+  const drop = new Set(o.drop);
+  // A pack nobody told us about may be brand-new: leave it alone, too.
+  const stay = odb.packs().filter((p) => p.local && !drop.has(p));
+  const staying = (oid: Oid): boolean => holds(stay, oid);
+  const times = objectTimes(repo, (p) => !drop.has(p));
+  for (const oid of times.keys()) if (staying(oid)) times.delete(oid);
+  const starts: { oid: Oid; type: ObjectType }[] = [];
+  let n = 0;
+  const add = (oid: Oid): void => {
+    if (!o.chooser.wants(oid)) return;
+    const type = odb.tryInfo(oid, false)?.type;
+    if (!type) return;
+    plan.add(oid, type);
+    if (type === "commit") starts.push({ oid, type });
+  };
+  if (o.cutoff === null || o.cutoff === 0) {
+    for (const oid of times.keys()) {
+      o.count?.("Enumerating", ++n);
+      add(oid);
+    }
+  } else {
+    for (const t of times.values()) if (t > o.cutoff) o.count?.("Enumerating", ++n);
+    n = 0;
+    for (const oid of recentObjects(repo, times, o.cutoff, staying)) {
+      if (!times.has(oid)) continue;
+      o.count?.("Traversing", ++n);
+      add(oid);
+    }
+  }
+  nameByTrees(plan, starts);
+  return times;
+}

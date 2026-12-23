@@ -2,7 +2,7 @@ import type { ObjectType, Oid } from "../objects/hash.js";
 import { OBJ_OFS_DELTA, OBJ_REF_DELTA, packTypeName, TYPE_CODES, type Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { nameHash } from "./name-hash.js";
 import { searchDeltas } from "./delta-search.js";
 
@@ -26,6 +26,8 @@ export class PackItem {
   /** Longest chain of reused deltas built on this one. */
   height = 0;
   noDelta = false;
+  /** Number of the path it was found at, when the plan goes by path. */
+  group = 0;
   /** Where it was written, -1 before. */
   at = -1;
   /** Which of several output files holds it. */
@@ -33,9 +35,9 @@ export class PackItem {
   crc = 0;
   constructor(
     readonly oid: Oid,
-    readonly hash: number,
+    public hash: number,
     /** Not packed: the receiver has it, so it may serve as a base. */
-    readonly outside: boolean,
+    public outside: boolean,
   ) {}
 }
 
@@ -53,6 +55,12 @@ export interface PlanOptions {
   hash?: (path: BStr) => number;
   /** Asked before an object may be stored as a difference to another. */
   allowBase?: (item: PackItem, base: PackItem) => boolean;
+  /** Compare the versions of each file with each other before looking further. */
+  byPath?: boolean;
+  onPathProgress?: (done: number, total: number) => void;
+  /** Items with a higher value make better bases. */
+  rank?: (item: PackItem) => number;
+  onExamine?: (done: number, total: number) => void;
   onProgress?: (done: number, total: number) => void;
   onError?: (message: string) => void;
 }
@@ -76,16 +84,37 @@ export class PackPlan {
     readonly o: PlanOptions = {},
   ) {}
 
-  add(oid: Oid, type: ObjectType | null, path: BStr = "", hash = (this.o.hash ?? nameHash)(path)): PackItem | null {
-    return this.put(oid, type, hash, false);
+  hashOf(path: BStr): number {
+    return (this.o.hash ?? nameHash)(path);
+  }
+
+  add(oid: Oid, type: ObjectType | null, path: BStr = ""): PackItem | null {
+    return this.place(this.put(oid, type, this.hashOf(path), false), path);
   }
 
   addOutside(oid: Oid, type: ObjectType | null, path: BStr): void {
-    this.put(oid, type, (this.o.hash ?? nameHash)(path), true);
+    this.place(this.put(oid, type, this.hashOf(path), true), path);
+  }
+
+  private readonly paths = new Map<BStr, number>();
+  private place(it: PackItem | null, path: BStr): PackItem | null {
+    if (!it || !this.o.byPath) return it;
+    let n = this.paths.get(path);
+    if (n === undefined) this.paths.set(path, (n = this.paths.size));
+    it.group = n;
+    return it;
   }
 
   private put(oid: Oid, type: ObjectType | null, hash: number, outside: boolean): PackItem | null {
-    if (this.byOid.has(oid)) return null;
+    const had = this.byOid.get(oid);
+    if (had) {
+      if (!had.outside || outside) return null;
+      had.outside = false;
+      had.hash = hash;
+      this.outside.splice(this.outside.indexOf(had), 1);
+      this.items.push(had);
+      return had;
+    }
     const it = new PackItem(oid, hash, outside);
     if (type) it.type = TYPE_CODES[type];
     this.byOid.set(oid, it);
@@ -107,8 +136,12 @@ export class PackPlan {
       if (!m) at.set(it.pack!, (m = new Map()));
       m.set(it.offset, it);
     }
+    const total = this.items.length;
+    let done = 0;
+    for (const it of this.items) if (!it.pack) this.o.onExamine?.(++done, total);
     for (const it of packed) {
       const pack = it.pack!;
+      if (!it.outside) this.o.onExamine?.(++done, total);
       try {
         const e = pack.entry(it.offset);
         if (e.code !== OBJ_OFS_DELTA && e.code !== OBJ_REF_DELTA) {
@@ -156,7 +189,7 @@ export class PackPlan {
     const i = this.repo.odb.tryInfo(it.oid, false);
     if (!i) {
       if (it.outside) return;
-      throw new GitError("OBJECT_NOT_FOUND", `unable to get type of object ${it.oid}`);
+      throw fatal(`unable to read ${it.oid}`, "OBJECT_NOT_FOUND");
     }
     it.type = TYPE_CODES[i.type];
     it.size = i.size;
@@ -216,12 +249,34 @@ export class PackPlan {
 
   /** Look for new deltas among the objects that have none yet. */
   compress(): void {
-    const { window = DEFAULT_WINDOW, depth = DEFAULT_DEPTH, bigFile = 512 << 20 } = this.o;
+    const { window = DEFAULT_WINDOW, depth = DEFAULT_DEPTH } = this.o;
     if (window < 1 || depth < 1) return;
-    const list = this.items.filter((i) => !i.base && !i.noDelta && i.size >= MIN_DELTA_TARGET && i.size < bigFile);
+    if (this.o.byPath) this.compressPaths(window, depth);
+    const list = this.items.filter((i) => !i.base && this.fit(i));
     this.searched = list.length;
     if (list.length === 0) return;
-    const bases = this.outside.filter((i) => i.type !== 0 && i.size >= MIN_DELTA_TARGET && i.size < bigFile);
-    searchDeltas(this.repo.odb, list, bases, { ...this.o, window, depth });
+    searchDeltas(this.repo.odb, list, this.outside.filter((i) => this.fit(i)), { ...this.o, window, depth });
+  }
+
+  private fit(i: PackItem): boolean {
+    return !i.noDelta && i.type !== 0 && i.size >= MIN_DELTA_TARGET && i.size < (this.o.bigFile ?? 512 << 20);
+  }
+
+  private compressPaths(window: number, depth: number): void {
+    const groups = new Map<number, { items: PackItem[]; outside: PackItem[] }>();
+    const of = (i: PackItem): { items: PackItem[]; outside: PackItem[] } => {
+      const key = i.group * 8 + i.type;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { items: [], outside: [] }));
+      return g;
+    };
+    for (const i of this.items) of(i).items.push(i);
+    for (const i of this.outside) if (this.fit(i)) of(i).outside.push(i);
+    let done = 0;
+    for (const g of groups.values()) {
+      const list = g.items.filter((i) => !i.base && this.fit(i));
+      if (list.length + g.outside.length > 1) searchDeltas(this.repo.odb, list, g.outside, { ...this.o, window, depth, onProgress: undefined });
+      this.o.onPathProgress?.((done += g.items.length), this.items.length);
+    }
   }
 }

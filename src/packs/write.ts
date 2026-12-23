@@ -11,10 +11,6 @@ import { PackPlan, type PackItem, type PlanOptions } from "./plan.js";
 /** Output is handed on in blocks of about this size. */
 const BLOCK = 1 << 17;
 
-export interface PackSink {
-  write(chunk: Uint8Array): void;
-}
-
 /** Collects small pieces, counts them and keeps the checksum. */
 export class PackOutput {
   private readonly hasher;
@@ -98,9 +94,12 @@ export class PackWriter {
     return out.reverse();
   }
 
-  put(out: PackOutput, it: PackItem): void {
+  /** Write one object; false, and nothing written, when the pack would grow beyond `limit`. */
+  put(out: PackOutput, it: PackItem, limit?: number): boolean {
+    if (it.at >= 0) return true;
     it.at = out.size;
     it.file = this.file;
+    const before = [this.deltas, this.reused, this.reusedDeltas] as const;
     const base = it.base && (it.base.outside || (it.base.at >= 0 && it.base.file === this.file)) ? it.base : null;
     const body = this.body(it, base);
     let head: Uint8Array;
@@ -116,10 +115,17 @@ export class PackWriter {
       head = entryHeader(it.type, it.size);
     }
     const { zlib } = this.repo.ctx.platform;
+    if (limit && out.size + head.length + body.length + this.repo.algo.rawsz > limit) {
+      it.at = -1;
+      [this.deltas, this.reused, this.reusedDeltas] = before;
+      return false;
+    }
     it.crc = zlib.crc32(body, zlib.crc32(head));
     out.write(head);
     out.write(body);
+    it.delta = null;
     this.written++;
+    return true;
   }
 
   private body(it: PackItem, base: PackItem | null): Uint8Array {
@@ -136,7 +142,6 @@ export class PackWriter {
     if (base) {
       if (it.reused) return this.redo(it, base);
       const delta = it.delta ?? new DeltaIndex(readItem(odb, base)).encode(readItem(odb, it))!;
-      it.delta = null;
       return zlib.deflate(delta, this.o.level);
     }
     const data = readItem(odb, it);

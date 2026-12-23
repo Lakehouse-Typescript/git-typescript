@@ -1,8 +1,9 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { parseTag } from "../objects/commit.js";
-import { bin, toHex, type BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { eachTreeEntry } from "../objects/tree.js";
+import { bin, type BStr } from "../util/bytes.js";
+import { GitError } from "../util/errors.js";
 import { makeFilter, parseFilter, SETTLED, SHOW, SKIP, type Filter, type FilterSpec } from "./filter.js";
 import { walkCommits } from "./graph.js";
 
@@ -41,6 +42,8 @@ export interface ObjectListOptions extends ObjectWalkOptions {
   exclude?: readonly Oid[];
   /** Called with every excluded commit that borders on the listed ones. */
   edge?: (commit: Oid) => void;
+  /** Pass over some commits and what only they hold, but go on to their parents. */
+  skipCommit?: (commit: Oid) => boolean;
 }
 
 /**
@@ -113,7 +116,7 @@ export class ObjectWalk {
       // Whoever has the commit is taken to have its trees, even when we lack them.
       const o = this.repo.odb.tryRead(oid);
       if (!o || o.type !== "tree") continue;
-      this.eachEntry(o.data, oid, (kind, child) => {
+      eachTreeEntry(o.data, this.repo.algo, oid, (kind, child) => {
         if (kind === "tree") todo.push(child);
         else if (kind === "blob") this.done.add(child);
       });
@@ -186,23 +189,6 @@ export class ObjectWalk {
     return o.data;
   }
 
-  /** Calls `f` for each entry without building a list. */
-  private eachEntry(b: Uint8Array, tree: Oid, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
-    const raw = this.repo.algo.rawsz;
-    const n = b.length;
-    let at = 0;
-    while (at < n) {
-      const first = b[at]!;
-      const kind = first === 52 ? "tree" : first === 49 && b[at + 1] === 54 ? "commit" : "blob";
-      const sp = b.indexOf(32, at);
-      const nul = b.indexOf(0, sp + 1);
-      const next = nul + 1 + raw;
-      if (sp < 0 || nul < 0 || next > n) throw fatal(`bad tree object ${tree}`, "OBJECT_CORRUPT");
-      f(kind, toHex(b, nul + 1, next), sp + 1, nul);
-      at = next;
-    }
-  }
-
   private *tree(root: Oid, name: BStr): Generator<ListedObject> {
     const { done, o } = this;
     // A stack of open trees keeps deep nesting off the call stack and generators flat.
@@ -227,7 +213,7 @@ export class ObjectWalk {
       done.add(it.oid);
       yield { oid: it.oid, type: "tree", path: it.path };
       const lead = it.path === "" ? "" : it.path + "/";
-      this.eachEntry(data, it.oid, (kind, oid, from, to) => {
+      eachTreeEntry(data, this.repo.algo, it.oid, (kind, oid, from, to) => {
         if (kind === "commit" || done.has(oid)) return;
         block.push({ oid, kind, path: lead + bin(data, from, to) });
       });
@@ -258,7 +244,7 @@ export class ObjectWalk {
       const lead = path === "" ? "" : path + "/";
       const items: { kind: "tree" | "blob"; oid: Oid; path: BStr }[] = [];
       if (data) {
-        this.eachEntry(data, oid, (kind, child, from, to) => {
+        eachTreeEntry(data, this.repo.algo, oid, (kind, child, from, to) => {
           if (kind !== "commit") items.push({ kind, oid: child, path: lead + bin(data, from, to) });
         });
       }
@@ -321,6 +307,7 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
   for (const c of commits.length ? walkCommits(repo, { include: commits, exclude: hidden }) : []) list.push(c);
   if (hidden.length) hideEdges(repo, walk, list, o.edge);
   for (const c of list) {
+    if (o.skipCommit?.(c.oid)) continue;
     if (walk.commit(c, named.has(c.oid))) yield { oid: c.oid, type: "commit", path: "" };
   }
   yield* walk.objects();

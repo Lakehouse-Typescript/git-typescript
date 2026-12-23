@@ -231,6 +231,21 @@ export class ObjectDatabase {
     return this.inPacks(oid);
   }
 
+  /** Every packed copy, our own ones first. */
+  *packedCopies(oid: Oid): Generator<{ pack: Pack; offset: number }> {
+    for (const pack of this.packs()) {
+      const offset = pack.index.offset(oid);
+      if (offset >= 0) yield { pack, offset };
+    }
+  }
+  /** Loose copies, with whether they are our own. */
+  *looseCopies(oid: Oid): Generator<{ path: BStr; local: boolean }> {
+    for (const s of this.all()) {
+      const path = s.loosePath(oid);
+      if (this.platform.fs.lstat(path)) yield { path, local: s.local };
+    }
+  }
+
   private inLoose(oid: Oid): BStr | null {
     for (const s of this.all()) {
       const p = s.loosePath(oid);
@@ -466,6 +481,18 @@ export class ObjectDatabase {
     } catch {
       return isDirReadable(this.platform, path);
     }
+  }
+
+  hasOwnLoose(oid: Oid): boolean {
+    return this.platform.fs.lstat(this.loosePath(oid)) !== null;
+  }
+  /** Store a packed object as a file of its own, dated `time`. */
+  loosen(oid: Oid, time: number): void {
+    if (this.hasOwnLoose(oid)) return;
+    const o = this.tryRead(oid, false);
+    if (!o) throw fatal(`cannot read object for ${oid}`, "OBJECT_NOT_FOUND");
+    this.writeLoose(oid, concat([unbin(`${o.type} ${o.data.length}\0`), o.data]));
+    this.platform.fs.utimes(this.loosePath(oid), time, time);
   }
 
   private tmpCounter = 0;
