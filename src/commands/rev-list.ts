@@ -292,7 +292,7 @@ class RevList {
       if (q.edgeHint === "aggressive") for (const s of q.starts()) if (s.hidden) edge(s.oid, this.repo.node(s.oid).tree);
     }
     if (!this.bisect) return list;
-    const b = new Bisection(list.map((e) => ({ oid: e.node.oid, parents: e.parents, same: e.unchanged })));
+    const b = Bisection.among(list);
     this.candidates = b.all;
     const best = this.bisectAll ? b.ranked() : [b.best()].filter((x) => x !== null);
     this.midpoint = best[0] ?? null;

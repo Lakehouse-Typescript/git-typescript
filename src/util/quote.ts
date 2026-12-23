@@ -75,29 +75,25 @@ export function shQuotePretty(s: BStr): BStr {
 
 /** Undo shQuote for a list of space-separated words. Null when malformed. */
 export function shDequoteList(s: BStr): BStr[] | null {
-  const out: BStr[] = [];
-  let i = 0;
-  while (i < s.length) {
-    while (i < s.length && /[ \t\n\r]/.test(s[i]!)) i++;
-    if (i >= s.length) break;
-    let word = "";
-    if (s[i] !== "'") return null;
-    for (;;) {
-      const end = s.indexOf("'", i + 1);
-      if (end < 0) return null;
-      word += s.slice(i + 1, end);
-      i = end + 1;
-      if (s[i] === "\\" && (s[i + 1] === "'" || s[i + 1] === "!") && s[i + 2] === "'") {
-        word += s[i + 1];
-        i += 2;
-        continue;
-      }
-      break;
-    }
-    if (i < s.length && !/[ \t\n\r]/.test(s[i]!)) return null;
-    out.push(word);
+  const { words, end } = dequoteWords(s);
+  return end === s.length ? words : null;
+}
+
+/** The same, up to the first thing that is no quoted word. */
+export function shDequotePrefix(s: BStr): BStr[] {
+  return dequoteWords(s).words;
+}
+
+function dequoteWords(s: BStr): { words: BStr[]; end: number } {
+  const words: BStr[] = [];
+  let end = 0;
+  for (;;) {
+    while (end < s.length && /[ \t\n\r]/.test(s[end]!)) end++;
+    const m = /^'([^']*)'(?:\\['!]'[^']*')*(?=[ \t\n\r]|$)/.exec(s.slice(end));
+    if (!m) return { words, end };
+    words.push(m[0].slice(1, -1).replace(/'\\(['!])'/g, "$1"));
+    end += m[0].length;
   }
-  return out;
 }
 
 /** Split a command line on whitespace, honouring quotes and backslashes. */
