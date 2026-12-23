@@ -222,7 +222,7 @@ export function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gi
   const q = /^[A-Za-z0-9+\-./:=@_^]+$/.test(where) ? where : `'${where.replace(/'/g, "'\\''")}'`;
   throw fatal(
     `detected dubious ownership in repository at '${where}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${q}`,
-    "NOT_A_REPOSITORY",
+    "UNSAFE_REPOSITORY",
   );
 }
 
@@ -262,7 +262,7 @@ export function setup(ctx: Context, opts: SetupOptions = {}): Layout | null {
   } catch (e) {
     // A repository that must not be used is as good as none.
     if (!(e instanceof GitError)) throw e;
-    if (e.code === "NOT_A_REPOSITORY") return null;
+    if (e.code === "NOT_A_REPOSITORY" || e.code === "UNSAFE_REPOSITORY") return null;
     if (e.code !== "UNSUPPORTED") throw e;
     ctx.warning(e.message);
     return null;

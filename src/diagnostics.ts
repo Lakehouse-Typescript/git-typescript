@@ -4,7 +4,7 @@ import type { DirEntry } from "./platform/types.js";
 import type { Repository } from "./repository.js";
 import { unbin, type BStr } from "./util/bytes.js";
 import { fatal, strerror } from "./util/errors.js";
-import { mkdirs, readDirOrEmpty } from "./util/fsutil.js";
+import { isDirectory, mkdirs, readDirOrEmpty } from "./util/fsutil.js";
 import { dirname } from "./util/paths.js";
 import { versionText } from "./version.js";
 import { isBinary } from "./worktree/convert.js";
@@ -84,15 +84,17 @@ export function writeDiagnostics(ctx: Context, repo: Repository | null, path: BS
   } finally {
     fs.close(fd);
   }
-  ctx.out(`\nDiagnostics complete.\nAll of the gathered info is captured in '${path}'\n`);
+  ctx.err(`\nDiagnostics complete.\nAll of the gathered info is captured in '${path}'\n`);
 }
 
 function addState(repo: Repository, add: (name: BStr, body: Uint8Array, mode: number) => void): void {
   const { fs } = repo.ctx;
   const walk = (dir: BStr, as: BStr, deep: boolean): void => {
+    if (!isDirectory(fs, dir)) return repo.ctx.warning(`could not archive missing directory '${as}'`);
     for (const f of readDirOrEmpty(fs, dir).sort(byName)) {
       if (f.kind === "file") add(`${as}/${f.name}`, fs.readFile(`${dir}/${f.name}`), 0o100000 | ((fs.lstat(`${dir}/${f.name}`)?.mode ?? 0o644) & 0o777));
-      else if (deep && f.kind === "dir") walk(`${dir}/${f.name}`, `${as}/${f.name}`, true);
+      else if (f.kind !== "dir") repo.ctx.warning(`skipping '${as}/${f.name}', which is neither file nor directory`);
+      else if (deep) walk(`${dir}/${f.name}`, `${as}/${f.name}`, true);
     }
   };
   walk(repo.gitDir, ".git", false);

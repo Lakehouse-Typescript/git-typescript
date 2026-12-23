@@ -3,6 +3,7 @@ export type GitErrorCode =
   | "FATAL"
   | "USAGE"
   | "NOT_A_REPOSITORY"
+  | "UNSAFE_REPOSITORY"
   | "OBJECT_NOT_FOUND"
   | "OBJECT_CORRUPT"
   | "OBJECT_TYPE_MISMATCH"

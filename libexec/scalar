@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+import { createRequire, enableCompileCache } from "node:module";
+enableCompileCache?.();
+const { run } = createRequire(import.meta.url)("../dist/cli.cjs");
+process.exit(await run({ argv: ["scalar", ...process.argv.slice(2)], execPath: import.meta.dirname }));

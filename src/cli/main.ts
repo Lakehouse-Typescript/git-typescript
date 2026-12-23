@@ -273,6 +273,8 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
       const name = prog.slice(4);
       if (!COMMANDS[name]) throw fatal(`cannot handle ${name} as a builtin`);
       status = await runBuiltin(ctx, name, args, { pager: null });
+    } else if (prog === "scalar") {
+      status = await (await import("../commands/scalar.js")).scalar(ctx, args);
     } else {
       const g: Globals = { pager: null };
       const used = await globalOptions(ctx, args, g);
