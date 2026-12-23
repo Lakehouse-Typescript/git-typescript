@@ -1,5 +1,5 @@
 import type { Config } from "../config/config.js";
-import { isLnk, S_IFMT, S_IFREG } from "../platform/types.js";
+import { isLnk, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
@@ -153,7 +153,7 @@ export class DriverSet {
     if (s.binary !== undefined) return s.binary;
     const d = isLnk(s.mode) ? bare("") : this.forPath(s.path);
     if (d.binary !== null) return (s.binary = d.binary);
-    if (!s.data && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > this.bigFile) return (s.binary = true);
+    if (!s.data && (s.mode & S_IFMT) !== S_IFGITLINK && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > this.bigFile) return (s.binary = true);
     const b = sideBytes(s, repo, cx);
     return (s.binary = b.length > this.bigFile || isBinary(b));
   }

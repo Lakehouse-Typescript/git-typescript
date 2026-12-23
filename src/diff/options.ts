@@ -614,7 +614,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     else {
       const m = movedMode(v);
       if (!m) {
-        d.repo?.ctx.error("color moved setting must be one of 'no', 'default', 'blocks', 'zebra', 'dimmed-zebra', 'plain'");
+        p.complain("color moved setting must be one of 'no', 'default', 'blocks', 'zebra', 'dimmed-zebra', 'plain'");
         throw fail(`bad --color-moved argument: ${v}`);
       }
       d.colorMoved = m;
@@ -622,7 +622,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   });
   p.str("color-moved-ws", "mode", "how white spaces are ignored in --color-moved", (v) => {
     if (v === null) return void (d.colorMovedWs = {});
-    const m = parseMovedWs(v, (x) => d.repo?.ctx.error(x));
+    const m = parseMovedWs(v, (x) => p.complain(x));
     if (!m) throw fail(`invalid mode '${v}' in --color-moved-ws`);
     d.colorMovedWs = m;
   });
@@ -657,7 +657,8 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.call("rotate-to", "path", "show the change in the specified path first", (v) => (d.rotateTo = v), { noNeg: true });
   p.call("skip-to", "path", "skip the output to the specified path", (v) => (d.skipTo = v), { noNeg: true });
   p.call("find-object", "object-id", "look for differences that change the number of occurrences of the specified object", (v) => {
-    const oid = d.repo && revisions(d.repo).find(v, { quiet: true })?.oid;
+    if (!d.repo) throw fail("--find-object requires a git repository");
+    const oid = revisions(d.repo).find(v, { quiet: true })?.oid;
     if (!oid) throw fail(`unable to resolve '${v}'`);
     d.pickaxe.objects.push(oid);
     d.showTrees = true;

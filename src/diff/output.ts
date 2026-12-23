@@ -4,6 +4,7 @@ import { modeStr } from "../objects/tree.js";
 import { quotePath } from "../util/quote.js";
 import { checkPair } from "./check.js";
 import { diffColors } from "./colors.js";
+import { fetchContents } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet } from "./driver.js";
 import { externalFor } from "./external.js";
@@ -31,6 +32,7 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   found.changes = false;
   const patches = (opts.has("patch") && cx.patches) || pairs;
   if (patches.length === 0) return;
+  if (opts.repo?.partial && ["patch", "stat", "numstat", "shortstat", "dirstat", "check"].some((f) => opts.formats.has(f as "patch"))) fetchContents(patches, opts.repo);
   const color = opts.useColor(cx.out);
   const colors = diffColors(opts.config, color);
   const out = cx.out;

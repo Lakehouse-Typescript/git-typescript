@@ -6,7 +6,7 @@ import { revisions } from "../revision/parse.js";
 import { bin, bytesEqual, splitLines, type BStr } from "../util/bytes.js";
 import { needsQuote, cEscape } from "../util/quote.js";
 import { binaryPatch } from "./binary.js";
-import { sideBytes, sideId } from "./content.js";
+import { sameContent, sideBytes, sideId } from "./content.js";
 import { DriverSet, wordPattern, type DiffDriver } from "./driver.js";
 import { externalDiff, externalFor, type ExternalProgram } from "./external.js";
 import { hunkRange, type Hunk } from "./hunks.js";
@@ -169,7 +169,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   if (binary) {
     const x = sideBytes(one, repo, cx);
     const y = sideBytes(two, repo, cx);
-    if (idA === idB || bytesEqual(x, y)) {
+    if (sameContent(one, two, repo, cx) || bytesEqual(x, y)) {
       if (must) header();
       return must;
     }

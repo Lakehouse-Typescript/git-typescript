@@ -3,7 +3,7 @@ import type { BStr } from "../util/bytes.js";
 import { cutPieces, similarity, sizesRuleOut, type Pieces } from "./similarity.js";
 import type { DiffContext } from "./diffcore.js";
 import type { DiffOptions } from "./options.js";
-import { sideBytes, sideId } from "./content.js";
+import { fetchContents, sideBytes, sideId } from "./content.js";
 import { rejoin } from "./rewrite.js";
 import { MAX_SCORE, type DiffPair, type DiffSide } from "./types.js";
 
@@ -68,8 +68,13 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
       if (!p) sketches.set(s, (p = cutPieces(sideBytes(s, opts.repo, cx, false))));
       return p;
     };
+    let fetched = !opts.repo?.partial;
     const compare = (s: Source, t: Target, min: number): number => {
       if (!isFile(s.side) || !isFile(t.side)) return 0;
+      if (!fetched) {
+        fetched = true;
+        fetchContents([...sources, ...open()].map((x) => x.pair), opts.repo);
+      }
       const a = sizeOf(s.side, opts, cx);
       const b = sizeOf(t.side, opts, cx);
       if (a !== null && b !== null && sizesRuleOut(a, b, min)) return 0;

@@ -62,7 +62,7 @@ function settle(pairs: DiffPair[]): DiffPair[] {
 }
 
 function sameId(a: DiffSide, b: DiffSide): boolean {
-  return a.oid === b.oid && !a.worktree && !b.worktree && !a.read && !b.read;
+  return a.oid === b.oid && !a.worktree && !b.worktree && !a.read && !b.read && !a.data;
 }
 
 /** Whether --diff-filter lets this kind of change through. "B" are rewrites. */

@@ -1,6 +1,6 @@
 import { S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { DiffContext } from "./diffcore.js";
-import { sideBytes, sideId } from "./content.js";
+import { fetchContents, sideBytes, sideId } from "./content.js";
 import type { DiffOptions } from "./options.js";
 import { comparePieces, cutPieces } from "./similarity.js";
 import { MAX_SCORE, type DiffPair } from "./types.js";
@@ -16,6 +16,7 @@ export function breakRewrites(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
   const rewrite = opts.rewriteScore || DEFAULT_REWRITE;
   const none = opts.repo?.algo.nullOid ?? "0".repeat(40);
   const out: DiffPair[] = [];
+  fetchContents(pairs.filter(({ one, two }) => one.mode && two.mode && (one.mode & S_IFMT) === (two.mode & S_IFMT)), opts.repo);
   for (const p of pairs) {
     const { one, two } = p;
     const lost = one.mode && two.mode && one.path === two.path && !p.source ? rewritten(p, threshold, opts, cx) : null;

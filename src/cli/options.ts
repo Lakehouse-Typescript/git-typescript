@@ -180,6 +180,10 @@ export class Options {
     return new ExitError(USAGE);
   }
   /** Message plus the usage text. */
+  /** An error that does not end the command by itself. */
+  complain(msg: string): void {
+    this.ctx.error(msg);
+  }
   usageError(msg?: string): ExitError {
     if (msg !== undefined) this.ctx.error(msg);
     this.ctx.err(this.usage());

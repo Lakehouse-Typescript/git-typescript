@@ -5,7 +5,7 @@ import { GREEN, RED, RESET } from "../util/color.js";
 import { quotePath } from "../util/quote.js";
 import { terminalColumns } from "../util/column.js";
 import { displayWidth } from "../util/width.js";
-import { sideBytes, sideId } from "./content.js";
+import { sameContent, sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet } from "./driver.js";
 import type { DiffOptions } from "./options.js";
@@ -28,10 +28,6 @@ export interface FileStat {
   unmerged?: boolean;
 }
 
-function same(a: DiffSide, b: DiffSide, opts: DiffOptions, cx: DiffContext): boolean {
-  return sideId(a, opts.repo, cx) === sideId(b, opts.repo, cx);
-}
-
 /** Added and deleted lines per file; bytes for binary files. */
 export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext = {}): FileStat[] {
   const out: FileStat[] = [];
@@ -47,7 +43,7 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
       continue;
     }
     if (renamed) f.from = shownPath(one.path, opts);
-    const equal = one.mode !== 0 && two.mode !== 0 && !one.dirty && !two.dirty && same(one, two, opts, cx);
+    const equal = one.mode !== 0 && two.mode !== 0 && !one.dirty && !two.dirty && sameContent(one, two, repo, cx);
     // Only the stat data was old.
     if (equal && !renamed && one.mode === two.mode) continue;
     if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) {
@@ -264,7 +260,7 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
       const { one, two } = p;
       if (p.status === "U") continue;
       let damage = 0;
-      if (one.mode && two.mode && one.file === undefined && same(one, two, opts, cx)) damage = 0;
+      if (one.mode && two.mode && one.file === undefined && sameContent(one, two, opts.repo, cx)) damage = 0;
       else if (mode === "files") damage = 1;
       else {
         const x = sideBytes(one, opts.repo, cx);

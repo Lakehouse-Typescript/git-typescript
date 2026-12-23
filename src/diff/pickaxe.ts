@@ -2,7 +2,7 @@ import type { BStr } from "../util/bytes.js";
 import { bin, splitLines } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { posixRegExp, regexProblem } from "../util/regex.js";
-import { sideBytes } from "./content.js";
+import { fetchContents, sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet, type DiffDriver } from "./driver.js";
 import type { DiffOptions, Pickaxe } from "./options.js";
@@ -23,6 +23,7 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
     const count = counter(pick);
     const drivers = DriverSet.of(repo, cx);
     const textOf = (s: DiffSide, d: DiffDriver | null): BStr => (d ? convertedText(s, d, opts, cx) : bin(sideBytes(s, repo, cx)));
+    fetchContents(pairs, repo);
     test = (p) => {
       if (p.status === "U") return false;
       const { one, two } = p;

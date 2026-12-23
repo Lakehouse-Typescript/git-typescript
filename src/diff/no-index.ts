@@ -46,12 +46,12 @@ export class FileComparison {
       if (dir === a) a = inside;
       else b = inside;
     }
+    const spec = paths(isDirectory(a.stat) && isDirectory(b.stat));
     for (const p of [a, b]) {
       if (p.stat !== "missing") continue;
       this.ctx.error(`Could not access '${p.name}'`);
       throw new ExitError(1);
     }
-    const spec = paths(isDirectory(a.stat) && isDirectory(b.stat));
     this.walk(a, b, "", spec);
     return this.pairs;
   }
