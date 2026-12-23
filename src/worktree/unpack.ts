@@ -394,7 +394,11 @@ class Unpacker {
       this.plain(path, slots);
       return true;
     }
-    if (!this.freeOfFiles(path, want?.mode ?? 0)) return true;
+    const known = this.failures.length;
+    if (!this.freeOfFiles(path, want?.mode ?? 0)) {
+      if (!want) this.later.push(...this.failures.splice(known));
+      return true;
+    }
     if (want) {
       this.push(path, want, null, true);
       const e = this.out.at(-1)!;
