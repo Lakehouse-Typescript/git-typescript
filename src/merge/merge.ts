@@ -1,4 +1,4 @@
-import { createCommit, commitHook, clearOperationState, mergeTagHeaders, reflogAction } from "../commit/create.js";
+import { createCommit, commitHook, mergeTagHeaders, reflogAction } from "../commit/create.js";
 import { EditorError, launchEditor } from "../commit/editor.js";
 import { printStat } from "./stat.js";
 import { autoMaintenance } from "../commit/maintenance.js";
@@ -26,9 +26,9 @@ import { refuseStaged, stagedPaths } from "./apply.js";
 import { mergeAutostash } from "./autostash.js";
 import { isStrategy, unknownStrategy } from "./custom.js";
 import type { MergeSource } from "./heads.js";
-import { leaveConflicts, runRerere } from "./rerere.js";
+import { runRerere } from "./rerere.js";
 import { Snapshot } from "./snapshot.js";
-import { conflictNote, writeMergeMessage, writeMergeState } from "./state.js";
+import { clearMergeState, conflictNote, writeMergeMessage, writeMergeState } from "./state.js";
 import { isTreeMerge, STRATEGIES, type StrategyInput } from "./strategies.js";
 
 /** What `git merge` is told by options and configuration. */
@@ -183,6 +183,7 @@ export class Merge {
 
   private async upToDate(): Promise<number> {
     this.say(this.r.squash ? "Already up to date. (nothing to squash)\n" : "Already up to date.\n");
+    clearMergeState(this.repo);
     return 0;
   }
 
@@ -197,6 +198,7 @@ export class Merge {
     }
     this.say(`Fast-forward${r.message !== null ? " (no commit created; -m option ignored)" : ""}\n`);
     await this.finish(head, to.commit, "Fast-forward");
+    clearMergeState(repo);
     return 0;
   }
 
@@ -227,7 +229,7 @@ export class Merge {
     if (oid === null) return 1;
     this.say("In-index merge\n");
     await this.finish(head, oid, "In-index merge");
-    clearOperationState(repo);
+    clearMergeState(repo);
     return 0;
   }
 
@@ -329,7 +331,7 @@ export class Merge {
     const what = `Merge made by the '${strategy}' strategy.`;
     this.say(what + "\n");
     await this.finish(head, oid, what);
-    clearOperationState(repo);
+    clearMergeState(repo);
     return 0;
   }
 
@@ -405,9 +407,7 @@ export class Merge {
     }
     if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, { compact: r.stat === "compact" });
     repo.hook("post-merge", [r.squash ? "1" : "0"]);
-    if (now === null) return;
-    await mergeAutostash.finish(repo);
-    leaveConflicts(repo);
+    if (now !== null) await mergeAutostash.finish(repo);
   }
 
   private squashMessage(head: Oid): BStr {

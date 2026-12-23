@@ -686,6 +686,7 @@ export class HistoryWalk {
         }
         if (s.boundary) this.lookBehind(e, border);
         e.flags |= SHOWN;
+        if (reflog) this.mentioned(e.node.oid);
         yield { entry: e, boundary: false };
         // Children that come later do not look behind it any more.
         if (rewrite && !s.reverse) e.parents = [];
