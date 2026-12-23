@@ -153,7 +153,7 @@ function showLocalChanges(repo: Repository, ix: Index, wt: WorkTree, tree: Oid |
   o.recursive = true;
   o.formats.add("name-status");
   const ignore = repo.config.get("diff.ignoresubmodules");
-  o.submoduleDefault = ignore === null ? "none" : submoduleIgnore(ignore, "diff.ignoresubmodules");
+  o.submoduleDefault = ignore === null ? "none" : submoduleIgnore(ignore);
   const cx = prepareDiff(repo, o, []);
   runDiff(diffTreeIndex(repo, tree, ix, wt, o), o, cx);
 }

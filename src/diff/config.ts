@@ -62,7 +62,7 @@ const PORCELAIN: Record<string, Check> = {
   "diff.orderfile": text,
   "diff.ignoresubmodules": (e) => {
     if (e.value === null) throw missingValue(e);
-    submoduleIgnore(e.value, e.key);
+    submoduleIgnore(e.value);
   },
   "diff.submodule": text,
   "diff.algorithm": known(algorithmName),

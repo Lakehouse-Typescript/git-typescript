@@ -81,7 +81,7 @@ export class StatusSettings {
   }
   addIgnoreSubmodules(p: Options): void {
     p.opt("ignore-submodules", "when", "ignore changes to submodules, optional when: all, dirty, untracked. (Default: all)", (v, off) => {
-      this.ignoreSubmodules = off ? null : v === null ? "all" : submoduleIgnore(v, "--ignore-submodules");
+      this.ignoreSubmodules = off ? null : v === null ? "all" : submoduleIgnore(v);
     });
   }
   setScore(v: BStr | null): void {

@@ -102,7 +102,7 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   d.pathspec = o.pathspec ?? null;
   if (o.ignoreSubmodules) d.ignoreSubmodules = o.ignoreSubmodules;
   const ig = c.get("diff.ignoresubmodules");
-  d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig, "diff.ignoresubmodules");
+  d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig);
   if (o.untracked === "no" && d.submoduleDefault === "none") d.submoduleDefault = "untracked";
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;

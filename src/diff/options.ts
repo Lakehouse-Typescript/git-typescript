@@ -247,7 +247,7 @@ export class DiffOptions {
     this.loadBasicConfig(c, true);
     this.fitTerminal = true;
     const ig = c.get("diff.ignoresubmodules");
-    if (ig !== null) this.submoduleDefault = submoduleIgnore(ig, "diff.ignoresubmodules");
+    if (ig !== null) this.submoduleDefault = submoduleIgnore(ig);
     this.loadColorConfig(c);
     const ren = c.entry("diff.renames");
     this.detectRename = !ren ? "rename" : /^cop(y|ies)$/i.test(ren.value ?? "") ? "copy" : c.bool("diff.renames") ? "rename" : "none";
@@ -347,7 +347,7 @@ export function algorithmName(v: BStr): DiffAlgorithm | null {
   if (l === "myers" || l === "default") return "myers";
   return l === "minimal" || l === "patience" || l === "histogram" ? l : null;
 }
-export function submoduleIgnore(v: BStr, opt: string): SubmoduleIgnore {
+export function submoduleIgnore(v: BStr): SubmoduleIgnore {
   if (v === "none" || v === "untracked" || v === "dirty" || v === "all") return v;
   throw fatal(`bad --ignore-submodules argument: ${v}`);
 }
@@ -556,7 +556,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.breakScore = a.score;
     d.rewriteScore = m;
   }, { noNeg: true, hint: "<n>[/<m>]" });
-  p.opt("M,find-renames", "n", "detect renames", (v, off, how) => {
+  p.opt("M,find-renames", "n", "detect renames", (v, off) => {
     if (off) return void (d.detectRename = "none");
     const s = parseScore(v ?? "");
     if (s === null) throw fail("invalid argument to find-renames");
@@ -665,7 +665,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.bool("quiet", "disable all output of the program", (v) => (d.quiet = v));
   p.bool("ext-diff", "allow an external diff helper to be executed", (v) => (d.extDiff = v));
   p.bool("textconv", "run external text conversion filters when comparing binary files", (v) => (d.textconv = d.textconvAsked = v));
-  p.opt("ignore-submodules", "when", "ignore changes to submodules in the diff generation", (v) => (d.ignoreSubmodules = v === null ? "all" : submoduleIgnore(v, "--ignore-submodules")), { noNeg: true });
+  p.opt("ignore-submodules", "when", "ignore changes to submodules in the diff generation", (v) => (d.ignoreSubmodules = v === null ? "all" : submoduleIgnore(v)), { noNeg: true });
   p.opt("submodule", "format", "specify how differences in submodules are shown", (v) => {
     const f = submoduleFormat(v ?? "log");
     if (!f) throw fail(`failed to parse --submodule option parameter: '${v}'`);
