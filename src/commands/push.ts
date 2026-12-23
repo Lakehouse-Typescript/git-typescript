@@ -7,6 +7,7 @@ import { protectedConfig } from "../setup.js";
 import { push as run } from "../transport/push.js";
 import { completeSpec, defaultPushSpecs, pushDefault } from "../transport/push-default.js";
 import { parseLease, type Lease } from "../transport/push-check.js";
+import { pushMany } from "../transport/push-many.js";
 import { parseRefspecs } from "../transport/refspec.js";
 import { remotesOf, type Remote } from "../transport/remote.js";
 import type { SignPolicy } from "../transport/send-pack.js";
@@ -61,12 +62,18 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
   cli.exclusive([o.delete, "--delete"], [o.tags, "--tags"], [o.all, "--all/--branches"], [o.mirror, "--mirror"]);
   if (o.delete && args.length < 2) throw fatal("--delete doesn't make sense without any refs", "INVALID_ARGUMENT");
 
-  const [given = o.repo, ...refs] = args;
+  let [given = o.repo, ...refs] = args;
   if (given === "") throw fatal("bad repository ''", "INVALID_ARGUMENT");
+  const group = given === null ? [] : remotesOf(repo).group(given);
+  if (group.length > 1) {
+    if (o.atomic) throw fatal("--atomic can only be used when pushing to one remote", "INVALID_ARGUMENT");
+    return pushMany(repo, group, refs, o, options);
+  }
+  given = group[0] ?? given;
   const remote = remotesOf(repo).get(given, true);
   if (!remote) {
     throw fatal(
-      "No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n\nand then push using the remote name\n\n    git push <name>\n",
+      "No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n\nand then push using the remote name\n\n    git push <name>\n\nTo push to multiple remotes at once, configure a remote group using\n\n    git config remotes.<groupname> \"<remote1> <remote2>\"\n\nand then push using the group name\n\n    git push <groupname>\n",
     );
   }
   if (!remote.configured) refuseBranch(repo, given!);

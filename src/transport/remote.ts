@@ -167,11 +167,13 @@ export class Remotes {
     return head?.startsWith("refs/heads/") ? this.branch(head.slice(11)) : null;
   }
 
-  /** The remote used when none is named. */
-  defaultName(branch = this.currentBranch()): { name: BStr; explicit: boolean } {
+  /** The remote used when none is named. `also`: a name that counts as a remote although it is not set up. */
+  defaultName(branch = this.currentBranch(), also?: BStr): { name: BStr; explicit: boolean } {
     if (branch?.remote != null) return { name: branch.remote, explicit: true };
-    const all = this.all();
-    return { name: all.length === 1 ? all[0]!.name : "origin", explicit: false };
+    const names = new Set(this.all().map((r) => r.name));
+    if (also !== undefined) names.add(also);
+    const [only = "origin"] = names;
+    return { name: names.size === 1 ? only : "origin", explicit: false };
   }
   defaultPushName(branch = this.currentBranch()): { name: BStr; explicit: boolean } {
     if (branch?.pushRemote != null) return { name: branch.pushRemote, explicit: true };
@@ -185,6 +187,11 @@ export class Remotes {
     if (r.configured || !url) return r;
     const [one, ...more] = this.all().filter((x) => x.pushTargets.includes(url));
     return one && !more.length ? one : r;
+  }
+
+  /** Remotes that a name stands for by way of remotes.<name>. */
+  group(name: BStr): BStr[] {
+    return this.config.list(`remotes.${name}`).flatMap((v) => v.split(/[ \t\n]+/).filter((w) => w !== ""));
   }
 
   known(name: BStr): Remote | null {

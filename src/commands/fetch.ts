@@ -245,8 +245,8 @@ function tagMode(asked: "all" | "none" | null, remote: Remote): TagMode {
 
 /** Remotes that a group stands for, or the one remote of that name. */
 function members(repo: Repository, name: BStr): BStr[] | null {
-  const words = repo.config.list(`remotes.${name}`).flatMap((v) => v.split(/[ \t\n]+/).filter((w) => w !== ""));
-  if (words.length) return words;
+  const group = remotesOf(repo).group(name);
+  if (group.length) return group;
   return remotesOf(repo).known(name)?.configured ? [name] : null;
 }
 

@@ -45,7 +45,7 @@ export function defaultPushSpecs(repo: Repository, remote: Remote): DefaultSpecs
     throw fatal(`You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push ${remote.name} HEAD:<name-of-remote-branch>\n`);
   }
   const { name } = branch;
-  const elsewhere = remote.name !== all.defaultName(branch).name;
+  const elsewhere = remote.name !== all.defaultName(branch, remote.name).name;
   const same: DefaultSpecs = { specs: [`refs/heads/${name}`], setUpstream: false };
   const auto = repo.config.bool("push.autosetupremote", false) && !elsewhere;
   if (how === "current" || ((how === "simple" || how === "unset") && elsewhere)) {
