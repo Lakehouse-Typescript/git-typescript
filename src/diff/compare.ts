@@ -71,15 +71,15 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
   const read = (oid: Oid | null): TreeEntry[] => (oid === null ? [] : repo.tree(oid));
   const limit = opts.maxDepth;
   const levels = (path: BStr): number => (path === "" ? 0 : path.split("/").length);
-  /** --max-depth counts from the paths given, or from the entries of the top. */
+  /** --max-depth counts from the paths given, or from the entries of the top; the last path that has to do with a directory decides. */
   const enters = (path: BStr): boolean => {
     if (limit === null) return true;
     if (!spec) return levels(path) <= limit;
-    return spec.items.some(({ match }) => {
+    for (const { match } of spec.items.toReversed()) {
       if (match.startsWith(path + "/")) return true;
-      const top = match.replace(/\/$/, "");
-      return (top === "" || path === top || path.startsWith(top + "/")) && levels(path) - levels(top) < limit;
-    });
+      if (path === match || path.startsWith(match + "/")) return levels(path) - levels(match) < limit;
+    }
+    return false;
   };
   /** A directory that leads to a path that was given; also one that is excluded itself. */
   const leads = (path: BStr): boolean => {
