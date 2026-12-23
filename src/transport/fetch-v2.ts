@@ -69,7 +69,7 @@ class Requests {
     if (shallow) {
       for (const c of repo.shallow) w.line(`shallow ${c}\n`);
       if (o.depth) w.line(`deepen ${o.depth}`);
-      if (o.since !== undefined) w.line(`deepen-since ${o.since}`);
+      if (s.since !== null) w.line(`deepen-since ${s.since}`);
       for (const x of o.not ?? []) w.line(`deepen-not ${x}`);
       if (o.deepenRelative) w.line("deepen-relative\n");
     } else if (repo.shallow.size || s.deepen) throw fatal("Server does not support shallow requests", "UNSUPPORTED");

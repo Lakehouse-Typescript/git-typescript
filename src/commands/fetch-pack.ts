@@ -91,6 +91,7 @@ export async function fetchPack(c: Invocation & { repo: Repository }): Promise<n
   });
   const got = await run(repo, channel, greeting, { refs, sought: asked, all: all || !list.length }, o);
   for (const p of got.packs) ctx.out(o.lock ? (p.kept ? `lock ${p.base}.keep\n` : "") : `${p.kept ? "keep" : "pack"}\t${p.checksum}\n`);
+  if (got.failed) return 1;
   if (o.selfContained && got.connected) ctx.out("connectivity-ok\n");
   const status = await channel.close();
   for (const r of got.refs) ctx.out(`${r.oid} ${r.name}\n`);

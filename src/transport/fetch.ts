@@ -76,6 +76,9 @@ class Fetch {
   /** Files that keep new packs from being repacked until refs hold on to their objects. */
   private readonly locks: BStr[] = [];
 
+  /** Refs that were not taken because the server's history ends sooner than ours. */
+  private readonly tooShallow = new Set<FetchTarget>();
+
   constructor(
     private readonly repo: Repository,
     private readonly remote: Remote,
@@ -177,7 +180,7 @@ class Fetch {
       const asked = stale.length ? stale : targets;
       const wanted = asked.map((x) => sought(x.name, x.oid, x.exact));
       const filter = o.pack.filter ?? (o.noFilter ? undefined : remoteFilter(repo, this.remote.name));
-      const { connected, packs } = await trace.regionAsync("fetch", "fetch_refs", () =>
+      const { connected, packs, failed } = await trace.regionAsync("fetch", "fetch_refs", () =>
         t.fetch(wanted, {
           who: "fetch",
           thin: true,
@@ -186,15 +189,16 @@ class Fetch {
           progress: o.progress,
           ...o.pack,
           ...history,
-          include: [...(o.pack.include ?? []), ...(how.after ?? []).map((x) => x.oid)],
+          include: [...(o.pack.include ?? []), ...(how.after ?? []).flatMap((x) => (repo.odb.typeOf(x.oid) === "commit" ? [x.oid] : []))],
           includeTag: how.includeTag,
           filter,
           promisor: filter !== undefined,
         }),
       );
       this.locks.push(...packs.flatMap((p) => (p.kept ? [`${p.base}.keep`] : [])));
-      if (!(await trace.regionAsync("fetch", "consume_refs", () => this.complete(this.withoutShallow(targets, asked, wanted), connected)))) return false;
-      return true;
+      if (failed) return false;
+      this.noteShallow(targets, asked, wanted);
+      return trace.regionAsync("fetch", "consume_refs", () => this.complete(targets, connected));
     }
     return this.store(targets);
   }
@@ -206,24 +210,25 @@ class Fetch {
     return checkConnected(repo, targets.map((t) => t.oid), { hiddenFrom: "fetch", quiet: true });
   }
 
-  /** Leave out what would move the ends of our history. */
-  private withoutShallow(targets: readonly FetchTarget[], asked: readonly FetchTarget[], wanted: readonly Sought[]): FetchTarget[] {
+  /** Take note of what would move the ends of our history. */
+  private noteShallow(targets: readonly FetchTarget[], asked: readonly FetchTarget[], wanted: readonly Sought[]): void {
     const seen = new Set<BStr>();
-    return targets.filter((t) => {
+    for (const t of targets) {
       const i = asked.indexOf(t);
-      if (i < 0 || wanted[i]!.status !== "shallow" || seen.has(t.name)) return true;
+      if (i < 0 || wanted[i]!.status !== "shallow" || seen.has(t.name)) continue;
       seen.add(t.name);
-      this.repo.ctx.warning(`rejected ${t.dst ?? t.name} because shallow roots are not allowed to be updated`);
-      return false;
-    });
+      this.tooShallow.add(t);
+    }
   }
 
-  private async complete(targets: readonly FetchTarget[], checked: boolean): Promise<boolean> {
+  private async complete(all: readonly FetchTarget[], checked: boolean): Promise<boolean> {
     const { repo } = this;
+    const targets = all.filter((t) => !this.tooShallow.has(t));
     if (!checked && !(await checkConnected(repo, targets.map((t) => t.oid), { hiddenFrom: "fetch" }))) {
       repo.ctx.error(`${this.url} did not send all necessary objects`);
       return false;
     }
+    for (const t of all) if (this.tooShallow.has(t)) repo.ctx.warning(`rejected ${t.dst ?? t.name} because shallow roots are not allowed to be updated`);
     return this.store(targets);
   }
 
@@ -239,7 +244,7 @@ class Fetch {
   /** Tags whose objects turn out to be here now. */
   private async backfill(t: Transport, theirs: readonly RemoteRef[], done: readonly FetchTarget[]): Promise<boolean> {
     const { o } = this;
-    const more = tagsToFollow(this.repo, theirs, []).filter((x) => o.dryRun || !done.some((d) => d.dst === x.dst));
+    const more = tagsToFollow(this.repo, theirs, []).filter((x) => o.dryRun || !done.some((d) => d.dst === x.dst && !this.tooShallow.has(d)));
     return !more.length || this.bring(t, more, { includeTag: false, after: done });
   }
 

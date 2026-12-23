@@ -107,13 +107,15 @@ class FetchAll {
     const s = this.changed.get(t.name);
     if (!s) return;
     t.store.odb.refresh();
-    if (!hasAll(t.store, s.oids)) this.again.push({ task: t, oids: [...s.oids].filter((x) => !t.store.odb.has(x)) });
+    const oids = [...s.oids].filter((x) => !t.store.odb.has(x));
+    if (oids.length) this.again.push({ task: t, oids });
   }
 
   private async fetch(t: Task, fallback: RecurseMode, what: readonly BStr[], err: Output): Promise<number> {
     const { repo, o } = this;
     const env = { ...submoduleEnvChanges(null), GIT_DIR: "." };
-    const args = ["fetch", ...o.args, "--recurse-submodules-default", fallback, `--submodule-prefix=${o.prefix}${t.path}/`, ...what];
+    // What is in the work tree now need not be the submodule of that commit.
+    const args = [...(t.commit === null ? [] : ["--work-tree=."]), "fetch", ...o.args, "--recurse-submodules-default", fallback, `--submodule-prefix=${o.prefix}${t.path}/`, ...what];
     const cwd = t.store.gitDir;
     return (await runGit(repo.ctx, args, { cwd, env, stdout: "inherit", stderr: err, shown: { cwd, env } })).status;
   }
@@ -130,10 +132,10 @@ class FetchAll {
       if (mode === "no" || (mode === "on-demand" && !changed.has(name))) continue;
       const store = openSubmoduleStore(repo, e.path, name);
       if (!store) {
-        const dir = `${repo.top}/${e.path}`;
+        const dir = `${repo.workTree ?? repo.top}/${e.path}`;
         if (ctx.fs.stat(dir) && !readDirOrEmpty(ctx.fs, dir).length) continue;
         this.ok = false;
-        ctx.err(`Could not access submodule '${o.prefix}${e.path}'\n`);
+        ctx.err(`Could not access submodule '${e.path}'\n`);
         continue;
       }
       seen.add(name);
@@ -145,7 +147,7 @@ class FetchAll {
       if (mode === "no") continue;
       const store = openSubmoduleStore(repo, s.path, name);
       if (store) yield { path: s.path, name, store, how: mode, commit: s.commit };
-      else ctx.err(`Could not access submodule '${o.prefix}${s.path}' at commit ${revisions(repo).abbrev(s.commit)}\n`);
+      else ctx.err(`Could not access submodule '${s.path}' at commit ${revisions(repo).abbrev(s.commit)}\n`);
     }
   }
 }

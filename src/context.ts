@@ -236,7 +236,7 @@ export class Context implements ConfigEnvironment {
 
   /** What differs from our own environment, for the traces. */
   private shownChange(env: EnvChange): BStr {
-    const gone = Object.keys(env).filter((k) => env[k] === undefined && this.env[k] !== undefined);
+    const gone = Object.keys(env).filter((k) => env[k] === undefined && this.env[k] !== undefined).sort();
     const set = Object.entries(env).filter(([k, v]) => v !== undefined && v !== this.env[k]);
     return (gone.length ? ` unset ${gone.join(" ")};` : "") + set.map(([k, v]) => ` ${k}=${shQuotePretty(v!)}`).join("");
   }

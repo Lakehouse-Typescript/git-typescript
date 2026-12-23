@@ -154,7 +154,7 @@ class Conversation {
     });
     for (const c of repo.shallow) w.line(`shallow ${c}\n`);
     if (o.depth) w.line(`deepen ${o.depth}`);
-    if (o.since !== undefined) w.line(`deepen-since ${o.since}`);
+    if (s.since !== null) w.line(`deepen-since ${s.since}`);
     for (const n of o.not ?? []) w.line(`deepen-not ${n}`);
     if (can.filter) w.line(`filter ${o.filter}`);
     repo.ctx.trace.data("fetch", can.filter ? "filter/effective" : "filter/none", can.filter ? o.filter! : "");

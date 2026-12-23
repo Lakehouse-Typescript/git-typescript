@@ -42,7 +42,11 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   else await fetchV2(s, wants, task.download ?? refuse);
   if (s.shallow) {
     s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: true, shallowFile: s.shallow.path });
-    if (!s.connected) throw fatal("remote did not send all necessary objects", "REMOTE_ERROR");
+    if (!s.connected) {
+      repo.ctx.error("remote did not send all necessary objects");
+      s.shallow.abort();
+      return { refs: chosen, packs: s.packs, connected: false, failed: true };
+    }
   }
   settleShallow(s, task.sought);
   return { refs: chosen, packs: s.packs, connected: s.connected };

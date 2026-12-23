@@ -5,6 +5,7 @@ import { isDir, isReg } from "./platform/types.js";
 import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
 import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
+import { isDir } from "./platform/types.js";
 import { fatal, GitError, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";
@@ -105,7 +106,7 @@ function prefixFor(workTree: BStr, cwd: BStr): BStr | null {
   return cwd.slice(workTree === "/" ? 1 : workTree.length + 1) + "/";
 }
 
-function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean; found: BStr | null; ignoreFormat?: boolean }): Layout {
+function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean; found: BStr | null } & SetupOptions): Layout {
   const commonDir = commonDirOf(ctx, gitDir);
   const f = readFormat(ctx, commonDir, gitDir, shownIn(ctx, commonDir + "/config"));
   if (f.problem && !how.ignoreFormat) throw fatal(f.problem, "UNSUPPORTED");
@@ -120,7 +121,9 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     workTree = real(ctx, workTree);
   } else if (f.workTree !== null && gitDirIsMain(gitDir, commonDir, f)) {
     if (f.bare) ctx.warning("core.bare and core.worktree do not make sense");
-    workTree = real(ctx, normalizeAbs(isAbs(f.workTree) ? f.workTree : `${gitDir}/${f.workTree}`));
+    const path = isAbs(f.workTree) ? f.workTree : `${gitDir}/${f.workTree}`;
+    if (how.enter && path !== f.workTree) enter(ctx, path, f.workTree);
+    workTree = real(ctx, normalizeAbs(path));
   } else if (how.explicit) {
     workTree = (f.bare && gitDir === commonDir) || implicit ? null : ctx.cwd;
   } else if (how.found === null) {
@@ -149,6 +152,13 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     extensions: f.extensions,
     explicit: how.explicit,
   };
+}
+
+/** A relative work tree has to be there. */
+function enter(ctx: Context, path: BStr, shown: BStr): void {
+  const st = ctx.fs.stat(path);
+  if (st && isDir(st.mode)) return;
+  throw fatal(`cannot chdir to '${shown}': ${st ? "Not a directory" : "No such file or directory"}`);
 }
 
 /** The layout of a repository whose place is already known, whatever the environment says. */
@@ -267,6 +277,8 @@ export interface SetupOptions {
   gently?: boolean;
   /** Accept repositories whose format we do not understand. */
   ignoreFormat?: boolean;
+  /** Insist on being able to go to the work tree. */
+  enter?: boolean;
 }
 
 /** Locate the repository for `ctx.cwd` and the environment. */
@@ -301,7 +313,10 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
     if (!isGitDir(ctx, dir)) {
       throw fatal(`not a git repository: '${envDir}'`, "NOT_A_REPOSITORY");
     }
-    return build(ctx, dir, shown, { explicit: true, found: null, ignoreFormat: opts.ignoreFormat });
+    const l = build(ctx, dir, shown, { explicit: true, found: null, ...opts });
+    // Commands move to the top of the work tree, so a relative name no longer fits.
+    if (l.workTree !== null && l.prefix !== null && l.prefix !== "" && !isAbs(l.shownGitDir)) l.shownGitDir = real(ctx, dir);
+    return l;
   }
 
   const ceilings = ceilingDirs(ctx);
@@ -317,13 +332,13 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
       const target = isFile ? readGitFile(ctx, dot) : isDirectory(ctx.fs, dot) && isGitDir(ctx, dot) ? dot : null;
       if (target !== null) {
         checkOwner(ctx, target, dir, isFile ? dot : null);
-        return build(ctx, target, isFile ? target : ".git", { explicit: false, found: dir, ignoreFormat: opts.ignoreFormat });
+        return build(ctx, target, isFile ? target : ".git", { explicit: false, found: dir, ...opts });
       }
     }
     if (isGitDir(ctx, dir)) {
       checkBareAllowed(ctx, dir);
       checkOwner(ctx, dir, null, null);
-      return build(ctx, dir, dir === start ? "." : dir, { explicit: false, found: null, ignoreFormat: opts.ignoreFormat });
+      return build(ctx, dir, dir === start ? "." : dir, { explicit: false, found: null, ...opts });
     }
     const up = dirname(dir);
     if (up === dir || ceilings.has(up)) {

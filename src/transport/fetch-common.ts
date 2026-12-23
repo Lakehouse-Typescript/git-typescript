@@ -6,6 +6,7 @@ import { alternateTips } from "../refs/alternates.js";
 import type { Repository } from "../repository.js";
 import { CommitQueue } from "../revision/graph.js";
 import { EMPTY, type BStr } from "../util/bytes.js";
+import { approxidate } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
@@ -30,6 +31,7 @@ export interface FetchPackOptions {
   includeTag?: boolean;
   depth?: number | undefined;
   deepenRelative?: boolean;
+  /** A date in any form that people write. */
   since?: BStr | undefined;
   not?: readonly BStr[];
   filter?: BStr | undefined;
@@ -72,6 +74,8 @@ export interface FetchPackResult {
   packs: FetchedPack[];
   /** Everything that the objects need came with them. */
   connected: boolean;
+  /** The server left something out, which has been reported. */
+  failed?: true;
 }
 
 export function isDeepening(o: Pick<FetchPackOptions, "depth" | "since" | "not">): boolean {
@@ -83,6 +87,7 @@ export class FetchSession {
   readonly fsck: FsckSettings;
   readonly packs: FetchedPack[] = [];
   readonly deepen: boolean;
+  readonly since: number | null;
   connected = true;
   /** How the ends of our history move with this fetch. */
   shallow: ShallowChange | null = null;
@@ -101,6 +106,7 @@ export class FetchSession {
   ) {
     this.fsck = readFsckSettings(repo, "fetch");
     this.deepen = isDeepening(o);
+    this.since = o.since === undefined ? null : approxidate(o.since, repo.ctx.clock).time;
   }
 
   say(text: BStr): void {

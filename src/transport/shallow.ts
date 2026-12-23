@@ -69,6 +69,12 @@ export class ShallowChange {
     this.view.close();
     this.repo.resetGrafts();
   }
+
+  abort(): void {
+    this.lock.rollback();
+    this.view.close();
+    this.repo.resetGrafts();
+  }
 }
 
 /** The ends of our history with more of them, as a temporary file. */
