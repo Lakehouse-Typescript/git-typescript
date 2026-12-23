@@ -23,7 +23,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
   const o = {
     verbosity: 0, repo: null as BStr | null, all: false, mirror: false, delete: false, tags: false, dryRun: false, porcelain: false, force: false,
     leases: [] as Lease[], ifIncludes: config.bool("push.useforceifincludes", false), recurse: configuredRecursion(ctx, config), thin: true, receivePack: null as BStr | null,
-    setUpstream: false, progress: ctx.stderr.isTTY, prune: false, verify: true, followTags: config.bool("push.followtags", false),
+    setUpstream: false, progress: null as boolean | null, prune: false, verify: true, followTags: config.bool("push.followtags", false),
     signed: configuredSigning(ctx, config), atomic: false, options: null as BStr[] | null, family: undefined as 4 | 6 | undefined,
   };
   const cli = new Options(ctx, [USAGE])
@@ -91,7 +91,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
   for (const url of remote.pushTargets) {
     ok = (await run(repo, remote, url, parsed, {
       verbosity: o.verbosity,
-      progress: o.progress,
+      progress: o.progress ?? (ctx.stderr.isTTY && o.verbosity >= 0),
       porcelain: o.porcelain,
       dryRun: o.dryRun,
       force: o.force,

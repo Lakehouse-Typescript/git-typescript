@@ -86,7 +86,7 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
       who: o.who ?? "push",
       url,
       quiet: verbosity < 0,
-      progress: verbosity >= 0 && !!o.progress,
+      progress: !!o.progress,
       thin: o.thin ?? true,
       dryRun: !!o.dryRun,
       atomic: !!o.atomic,

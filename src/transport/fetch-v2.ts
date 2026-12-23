@@ -66,7 +66,7 @@ class Requests {
     const w = new PacketWriter(channel.reader.trace);
     writeCommand(s, w);
     if (o.thin) w.line("thin-pack");
-    if (o.quiet || !o.progress) w.line("no-progress");
+    if (!o.progress) w.line("no-progress");
     if (o.includeTag) w.line("include-tag");
     if (config.bool("repack.usedeltabaseoffset", true)) w.line("ofs-delta");
     if (caps.lists("fetch", "sideband-all")) {

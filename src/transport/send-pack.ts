@@ -190,7 +190,7 @@ class PushSession {
     if (repo.shallow.size) args.push("--shallow");
     if (greeting.caps.has("ofs-delta")) args.push("--delta-base-offset");
     if (!repo.config.bool("push.usebitmaps", true)) args.push("--no-use-bitmap-index");
-    if (o.quiet || !o.progress) args.push("--quiet");
+    if (!o.progress) args.push("--quiet");
     else args.push("--all-progress");
     const have = [...this.common, ...greeting.refs.filter((r) => !isNullOid(r.oid)).map((r) => r.oid)].filter((x) => odb.has(x, true));
     const lines = [...this.todo.filter((u) => !isNullOid(u.new)).map((u) => u.new), "--not", ...have, ""];

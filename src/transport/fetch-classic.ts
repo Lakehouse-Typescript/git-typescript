@@ -67,7 +67,7 @@ export function agreeOnAbilities(s: FetchSession): Abilities {
   sayHas("allow-reachable-sha1-in-want");
   if (o.deepenRelative) words.push("deepen-relative");
   if (sayHas("thin-pack") && o.thin) words.push("thin-pack");
-  if (sayHas("no-progress") && (o.quiet || !o.progress)) words.push("no-progress");
+  if (sayHas("no-progress") && !o.progress) words.push("no-progress");
   if (sayHas("include-tag") && o.includeTag) words.push("include-tag");
   const deltas = repo.config.bool("repack.usedeltabaseoffset", true);
   if (sayHas("ofs-delta") && deltas) words.push("ofs-delta");

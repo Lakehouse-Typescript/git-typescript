@@ -245,6 +245,8 @@ class Switch {
     };
     if (this.stashed === "kept") say("");
     const existed = to.branch !== null && refs.oid(`refs/heads/${to.branch}`) !== null;
+    // An upstream that is only being set up was told of already.
+    const told = to.create !== undefined && repo.config.get(`branch.${to.branch}.merge`) === null;
     if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true, lenient: true });
     const was = this.oldRef === null ? (this.old ?? "(invalid)") : shortBranch(this.oldRef);
     const message = ctx.env["GIT_REFLOG_ACTION"] || (to.note ?? `checkout: moving from ${was} to ${to.branch ?? to.name}`);
@@ -265,7 +267,7 @@ class Switch {
     }
     this.endOperations();
     const branch = o.stay ? (this.oldRef === null ? null : shortBranch(this.oldRef)) : to.branch;
-    if (!o.quiet && branch !== null && !to.orphan && (existed || o.stay)) ctx.out(describeTracking(repo, branch));
+    if (!o.quiet && branch !== null && !to.orphan && !told) ctx.out(describeTracking(repo, branch));
   }
 
   /** Whatever was under way ends when HEAD goes elsewhere. */
