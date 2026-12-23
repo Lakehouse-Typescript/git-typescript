@@ -1,7 +1,7 @@
 import { diffcore } from "../diff/diffcore.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions, submoduleIgnore, type SubmoduleIgnore } from "../diff/options.js";
-import type { DiffPair } from "../diff/types.js";
+import { DIRTY_UNTRACKED, type DiffPair } from "../diff/types.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -65,7 +65,8 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   if (base.ignoreSubmodules !== "all" || repo.head() === null) cached.ignoreSubmodules = "none";
   const { trace } = repo.ctx;
   const files = base.clone();
-  const unstaged = trace.region("status", "worktrees", () => finish(diffFiles(repo, ix, wt, files), files));
+  let unstaged = trace.region("status", "worktrees", () => finish(diffFiles(repo, ix, wt, files), files));
+  if (o.allStaged && repo.config.get("diff.ignoresubmodules") === null) unstaged = unstaged.filter((p) => p.two.dirty !== DIRTY_UNTRACKED);
   const staged = trace.region("status", "index", () => finish(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached));
   const mode = o.untracked ?? "normal";
   let untracked: BStr[] = [];
@@ -101,7 +102,7 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   d.pathspec = o.pathspec ?? null;
   if (o.ignoreSubmodules) d.ignoreSubmodules = o.ignoreSubmodules;
   const ig = c.get("diff.ignoresubmodules");
-  d.submoduleDefault = ig === null ? (o.allStaged ? "untracked" : "none") : submoduleIgnore(ig, "diff.ignoresubmodules");
+  d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig, "diff.ignoresubmodules");
   if (o.untracked === "no" && d.submoduleDefault === "none") d.submoduleDefault = "untracked";
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;
