@@ -2,6 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { FsckOptions } from "../objects/fsck.js";
 import { hashAlgo, SHA1, type HashAlgo } from "../objects/hash.js";
 import { PackIndexer, type IndexOptions } from "../packs/receive.js";
+import { parseHeaderOption } from "../packs/entry.js";
 import { indexExisting, verifyPackFile } from "../packs/verify.js";
 import type { IndexStyle } from "../packs/index-file.js";
 import type { BStr } from "../util/bytes.js";
@@ -33,6 +34,7 @@ export function indexPack(c: Invocation): number {
   let explicitAlgo = false;
   let style: IndexStyle | undefined;
   let connected = false;
+  let reportEnd = false;
   let strict = false;
   const fsck = new FsckOptions();
   const o: IndexOptions = {};
@@ -71,7 +73,11 @@ export function indexPack(c: Invocation): number {
     else if ((v = opt(a, "--promisor")) !== null) o.promisor = v.slice(1);
     else if (a.startsWith("--threads=")) {
       if (!/^\d+$/.test(a.slice(10))) throw usage();
-    } else if (a === "-v") verbose = true;
+    } else if (a.startsWith("--pack_header=")) {
+      o.header = parseHeaderOption(a.slice(14)) ?? undefined;
+      if (!o.header) throw fatal(`bad --pack_header: ${a.slice(14)}`);
+    } else if (a === "--report-end-of-input") reportEnd = true;
+    else if (a === "-v") verbose = true;
     else if (a === "--progress-title") {
       if (title !== null || i + 1 >= c.args.length) throw usage();
       title = c.args[++i]!;
@@ -132,6 +138,10 @@ export function indexPack(c: Invocation): number {
         if (b.length === 0) break;
         x.push(b);
       }
+      if (reportEnd && x.stream.done) {
+        ctx.stderr.write("\0");
+        ctx.stderr.flush();
+      }
       x.complete();
     } catch (e) {
       x.abort();
@@ -146,13 +156,8 @@ export function indexPack(c: Invocation): number {
   if (!stdin) ctx.out(x.packChecksum + "\n");
   else {
     ctx.out(`${done.kept ? "keep" : "pack"}\t${x.packChecksum}\n`);
-    // The caller may have more input behind the pack.
+    // Whatever came along behind the pack belongs to the caller.
     ctx.stdout.write(x.stream.rest);
-    for (;;) {
-      const b = ctx.stdin.readSome();
-      if (b.length === 0) break;
-      ctx.stdout.write(b);
-    }
   }
   if (!maybeRepo && x.fsck?.hasQueued()) throw fatal("cannot perform queued object checks outside of a repository");
   if (!strict && x.fsck) for (const oid of x.missingModules()) ctx.out(oid + "\n");

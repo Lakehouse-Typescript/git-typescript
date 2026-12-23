@@ -1,6 +1,8 @@
 import type { Invocation } from "../cli/command.js";
 import { FsckOptions } from "../objects/fsck.js";
+import { parseHeaderOption } from "../packs/entry.js";
 import { PackUnpacker, type UnpackOptions } from "../packs/unpack.js";
+import { fatal } from "../util/errors.js";
 import { Progress } from "../util/progress.js";
 
 const USAGE = "usage: git unpack-objects [-n] [-q] [-r] [--strict]\n";
@@ -19,6 +21,9 @@ export function unpackObjects(c: Invocation): number {
       o.links = true;
       const { fsck } = o;
       if (a.length > 9) fsck.setMany(a.slice(9), (path) => fsck.loadSkipFile(ctx.fs, ctx.abs(path), path, repo.algo));
+    } else if (a.startsWith("--pack_header=")) {
+      o.header = parseHeaderOption(a.slice(14)) ?? undefined;
+      if (!o.header) throw fatal(`bad --pack_header: ${a.slice(14)}`);
     } else if (a.startsWith("--max-input-size=")) o.maxSize = parseInt(a.slice(17), 10) || 0;
     else {
       (a === "-h" ? ctx.stdout : ctx.stderr).write(USAGE);
@@ -41,10 +46,5 @@ export function unpackObjects(c: Invocation): number {
   x.finish();
   (bar as Progress | null)?.stop();
   ctx.stdout.write(x.stream.rest);
-  for (;;) {
-    const b = ctx.stdin.readSome();
-    if (b.length === 0) break;
-    ctx.stdout.write(b);
-  }
   return x.failed ? 1 : 0;
 }

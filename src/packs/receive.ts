@@ -11,7 +11,7 @@ import { createTemp, DEFAULT_INDEX, encodeIndex, encodeReverse, installFile, rev
 import { LinkCheck } from "./links.js";
 import { entryHeader } from "./entry.js";
 import { PackStream, PackStreamError, type PackProblem, type StreamEntry } from "./stream.js";
-import { PackUnpacker, storeAt } from "./unpack.js";
+import { PackUnpacker } from "./unpack.js";
 
 export interface IndexOptions {
   /** Complete a thin pack from objects already here. */
@@ -28,6 +28,8 @@ export interface IndexOptions {
   /** Refuse packs with more bytes than this. */
   maxSize?: number;
   bigFileThreshold?: number;
+  /** The pack header, when somebody else has read it already. */
+  header?: { version: number; count: number };
   index?: IndexStyle;
   /** Write the .rev file; default from pack.writeReverseIndex. */
   reverse?: boolean;
@@ -142,6 +144,7 @@ export class PackIndexer {
       onBytes: (b) => this.store(b),
       onLarge: (code, size) => (code === OBJ_BLOB && size > big ? this.hashLarge(size) : null),
     });
+    if (options.header) this.guard(() => this.stream.header(options.header!));
   }
 
   // ---- receiving
@@ -437,7 +440,6 @@ export class PackIndexer {
       this.flush();
       if (this.place.repo?.fsyncs("pack")) fs.fsync(this.fd);
     }
-    this.close();
     const pack = names.pack ?? base + ".pack";
     const index = names.index ?? base + ".idx";
     const side = (ext: string): BStr => pack.slice(0, -5) + "." + ext;
@@ -476,12 +478,28 @@ export class PackIndexer {
 
   /** Checks that need the finished pack: files git itself reads that trees name. Returns whether all is well. */
   lateChecks(): boolean {
-    if (!this.fsck) return true;
-    const { repo } = this.place;
-    const odb = repo && storeAt(repo, this.options.objectDir);
-    const bad = this.fsck.finish((oid) => odb?.tryRead(oid, false) ?? null);
-    if (odb && odb !== repo.odb) odb.close();
+    if (!this.fsck) {
+      this.close();
+      return true;
+    }
+    const odb = this.place.repo?.odb;
+    const here = new Map(this.entries.map((e) => [e.oid, e]));
+    const bad = this.fsck.finish((oid) => {
+      const e = here.get(oid);
+      return e ? { type: packTypeName(e.real), data: this.rebuild(e) } : (odb?.tryRead(oid, false) ?? null);
+    });
+    this.close();
     return !bad;
+  }
+
+  /** The object an entry stands for, from the file. */
+  private rebuild(e: Entry): Uint8Array {
+    const chain: Entry[] = [];
+    let cur = e;
+    for (; cur.base; cur = cur.base) chain.push(cur);
+    let data = this.dataOf(cur);
+    while (chain.length > 0) data = applyDelta(data, this.dataOf(chain.pop()!));
+    return data;
   }
 
   close(): void {

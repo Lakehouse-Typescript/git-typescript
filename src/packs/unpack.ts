@@ -17,13 +17,15 @@ export interface UnpackOptions {
   fsck?: FsckOptions | null;
   links?: boolean;
   maxSize?: number;
+  /** The pack header, when somebody else has read it already. */
+  header?: { version: number; count: number };
   /** Object directory to store into; default the repository's own. */
   objectDir?: BStr;
   onProgress?: (stage: "Receiving" | "Resolving", done: number, total: number, bytes: number) => void;
 }
 
 /** The object database to store into: the repository's, or one in `dir` that can see the repository's. */
-export function storeAt(repo: Repository, dir: BStr | undefined): ObjectDatabase {
+function storeAt(repo: Repository, dir: BStr | undefined): ObjectDatabase {
   if (dir === undefined || dir === repo.odb.dir) return repo.odb;
   const db = new ObjectDatabase(repo.ctx.platform, dir, repo.algo, repo.odb.options);
   db.extraAlternates = repo.odb.directories();
@@ -90,11 +92,16 @@ export class PackUnpacker {
         if (options.maxSize && this.stream.bytes > options.maxSize) throw fatal("pack exceeds maximum allowed size");
       },
     });
+    if (options.header) this.guard(() => this.stream.header(options.header!));
   }
 
   push(chunk: Uint8Array): void {
+    this.guard(() => this.stream.push(chunk));
+  }
+
+  private guard(f: () => void): void {
     try {
-      this.stream.push(chunk);
+      f();
     } catch (e) {
       this.explain(e);
     }
@@ -197,11 +204,7 @@ export class PackUnpacker {
   }
 
   finish(): void {
-    try {
-      this.stream.end();
-    } catch (e) {
-      this.explain(e);
-    }
+    this.guard(() => this.stream.end());
     if (this.waiting > 0) throw fatal("unresolved deltas left after unpacking");
     for (const h of this.held.values()) this.release(h.oid);
     if (this.fsck?.finish((oid) => this.store.tryRead(oid, false))) throw fatal("fsck error in pack objects");

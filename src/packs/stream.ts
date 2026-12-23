@@ -2,7 +2,7 @@ import type { HashAlgo, Oid } from "../objects/hash.js";
 import { OBJ_OFS_DELTA, OBJ_REF_DELTA } from "../objects/pack.js";
 import type { Hasher, InflateResult, Platform } from "../platform/types.js";
 import { StreamInflate } from "../platform/zlib/stream.js";
-import { toHex, u32 } from "../util/bytes.js";
+import { putU32, toHex, u32 } from "../util/bytes.js";
 
 /** What went wrong in a pack; the commands word it differently. */
 export type PackProblem =
@@ -95,6 +95,15 @@ export class PackStream {
     }
     this.at = 0;
     while (this.step());
+  }
+
+  /** Stand in for a header that somebody else has read already. */
+  header(h: { version: number; count: number }): void {
+    const b = new Uint8Array(12);
+    putU32(b, 0, 0x5041434b);
+    putU32(b, 4, h.version);
+    putU32(b, 8, h.count);
+    this.push(b);
   }
 
   /** No more input: an unfinished pack is an error. */

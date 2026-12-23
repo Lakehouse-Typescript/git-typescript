@@ -21,3 +21,9 @@ export function offsetBytes(distance: number): Uint8Array {
   }
   return Uint8Array.from(out.reverse());
 }
+
+/** The `--pack_header=<version>,<count>` by which a server hands over what it has read. */
+export function parseHeaderOption(v: string): { version: number; count: number } | null {
+  const m = /^(\d+),(\d+)$/.exec(v);
+  return m && { version: Number(m[1]), count: Number(m[2]) };
+}
