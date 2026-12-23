@@ -3,6 +3,7 @@ import type { Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { readText } from "../util/fsutil.js";
+import { defaultBranch } from "../init.js";
 import { isValidRefName } from "../refs/names.js";
 import { parseRefspecs, type Refspec } from "./refspec.js";
 
@@ -213,7 +214,7 @@ export class Remotes {
     if (text === "") return;
     r.origin = "branches";
     const hash = text.indexOf("#");
-    const head = hash >= 0 ? text.slice(hash + 1) : (repo.config.get("init.defaultbranch") ?? "master");
+    const head = hash >= 0 ? text.slice(hash + 1) : defaultBranch(repo.ctx, repo.config);
     this.addUrl(r, hash >= 0 ? text.slice(0, hash) : text);
     r.fetchRaw.push(`refs/heads/${head}:refs/heads/${r.name}`);
     r.pushRaw.push(`HEAD:refs/heads/${head}`);

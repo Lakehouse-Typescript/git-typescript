@@ -74,7 +74,7 @@ export function tryRefspec(raw: BStr, kind: "fetch" | "push"): Refspec | null {
 
 export function parseRefspec(raw: BStr, kind: "fetch" | "push"): Refspec {
   const r = tryRefspec(raw, kind);
-  if (!r) throw fatal(`invalid refspec '${raw}'`, "INVALID_REFSPEC");
+  if (!r) throw fatal(`invalid refspec '${raw}'`, "INVALID_ARGUMENT");
   return r;
 }
 

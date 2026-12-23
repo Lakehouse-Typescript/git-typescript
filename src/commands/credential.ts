@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
-import { programs } from "../cli/programs.js";
+import { childEnv } from "../cli/main.js";
 import type { Context } from "../context.js";
 import { protectedConfig } from "../setup.js";
 import { serveCredentials } from "../server/credential-cache.js";
@@ -48,7 +48,7 @@ export function credentialStore(c: Invocation): number {
   const o = new Options(ctx, ["git credential-store [<options>] <action>"]);
   o.str("file", "path", "fetch and store credentials in <path>", (v) => (file = v));
   const args = o.parse(c.args);
-  if (args.length !== 1) o.fail();
+  if (args.length !== 1) throw o.usageError();
   const { env } = ctx;
   let paths: BStr[];
   if (file !== null) paths = [ctx.abs(file)];
@@ -102,7 +102,7 @@ export async function credentialCache(c: Invocation): Promise<number> {
   o.int("timeout", "n", "number of seconds to cache credentials", (n) => (timeout = n));
   o.str("socket", "path", "path of cache-daemon socket", (v) => (socket = v));
   const [action, ...more] = o.parse(c.args);
-  if (action === undefined || more.length) o.fail();
+  if (action === undefined || more.length) throw o.usageError();
   if (action === "capability") {
     ctx.out("version 0\ncapability authtype\n");
     return 0;
@@ -140,9 +140,9 @@ export async function credentialCache(c: Invocation): Promise<number> {
 }
 
 function startDaemon(ctx: Context, socket: BStr): void {
-  const argv = [...programs.git(ctx), "credential-cache--daemon", socket];
+  const argv = ["git", "credential-cache--daemon", socket];
   ctx.traceChild(argv);
-  const p = ctx.platform.processes!.openPipe(argv, { cwd: ctx.cwd, env: programs.env(ctx) });
+  const p = ctx.platform.processes!.openPipe(argv, { cwd: ctx.cwd, env: childEnv(ctx) });
   const word = bin(p.read(3));
   if (word !== "ok\n") throw fatal(`cache daemon did not start: ${word}`, "FATAL");
 }
@@ -154,7 +154,7 @@ export async function credentialCacheDaemon(c: Invocation): Promise<number> {
   const o = new Options(ctx, ["git credential-cache--daemon [--debug] <socket-path>"]);
   o.bool("debug", "print debugging messages to stderr", (v) => (debug = v));
   const [socket] = o.parse(c.args);
-  if (socket === undefined) o.fail();
+  if (socket === undefined) throw o.usageError();
   if (!isAbs(socket!)) throw fatal("socket directory must be an absolute path", "INVALID_ARGUMENT");
   const dir = dirname(socket!);
   const st = fs.stat(dir);

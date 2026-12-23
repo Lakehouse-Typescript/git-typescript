@@ -536,8 +536,7 @@ export function where(e: ConfigEntry): string {
 }
 
 export function missingValue(e: ConfigEntry): GitError {
-  const at = e.origin === "command line" ? "unable to parse command-line config" : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`;
-  return new GitError("CONFIG_INVALID", `missing value for '${e.key}'\nfatal: ${at}`);
+  return new GitError("CONFIG_INVALID", `missing value for '${e.key}'\nfatal: ${badVariable(e).message}`);
 }
 
 /** Ends the command because of a bad setting; the caller has printed what is wrong with it. */

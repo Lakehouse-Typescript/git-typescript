@@ -1,9 +1,9 @@
 import type { Config } from "../config/config.js";
-import { parseBool } from "../config/config.js";
+import { missingValue, parseBool } from "../config/config.js";
 import { matchUrl, normalizeUrl } from "../config/urlmatch.js";
 import type { Context } from "../context.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
-import { fatal, GitError, strerror } from "../util/errors.js";
+import { fatal, strerror } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
 import { urlDecode } from "./url.js";
 
@@ -185,13 +185,6 @@ function flag(name: string, v: BStr): boolean {
   return b;
 }
 
-/** Lets an embedding program answer in place of helper programs and prompts. */
-export interface CredentialProvider {
-  get(c: Credential): Promise<void> | void;
-  approve?(c: Credential): Promise<void> | void;
-  reject?(c: Credential): Promise<void> | void;
-}
-
 interface Settings {
   helpers: BStr[];
   sanitizePrompt: boolean;
@@ -272,10 +265,7 @@ export class Credentials {
         } else if (!matchUrl(target, p)) continue;
       }
       const name = e.key.slice(last + 1);
-      if (e.value === null) {
-        const at = e.origin === "command line" ? `unable to parse '${e.key}' from command-line config` : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`;
-        throw new GitError("CONFIG_INVALID", `missing value for '${e.key}'\nfatal: ${at}`);
-      }
+      if (e.value === null) throw missingValue(e);
       const bool = (): boolean => {
         const b = parseBool(e.value);
         if (b === null) throw fatal(`bad boolean config value '${e.value}' for '${e.key}'`, "CONFIG_INVALID");

@@ -177,11 +177,36 @@ function shellWrap(argv: readonly BStr[], opts: SpawnOptions): BStr[] {
 }
 
 export function sourceOf(stream: Readable): ByteSource {
-  const it = stream[Symbol.asyncIterator]();
+  let ended = false;
+  let failure: Error | null = null;
+  let wake: (() => void) | null = null;
+  const stir = (): void => {
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+  stream.on("readable", stir);
+  stream.on("end", () => {
+    ended = true;
+    stir();
+  });
+  stream.on("error", (e) => {
+    failure = e;
+    stir();
+  });
+  stream.on("close", () => {
+    ended = true;
+    stir();
+  });
   return {
     async read() {
-      const r = await it.next();
-      return r.done ? null : (r.value as Uint8Array);
+      for (;;) {
+        const c = stream.read() as Uint8Array | null;
+        if (c !== null) return c;
+        if (failure) throw failure;
+        if (ended) return null;
+        await new Promise<void>((r) => (wake = r));
+      }
     },
     close: () => void stream.destroy(),
   };
