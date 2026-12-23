@@ -1,7 +1,9 @@
 import { hashAlgo } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import { promisorRemotes } from "../transport/lazy-fetch.js";
+import { advertisedPromisors } from "../transport/promisor-info.js";
 import { hungUp, PacketReader, PacketTrace, PacketWriter, pkt } from "../transport/pktline.js";
-import { urlDecode, urlEncode } from "../transport/url.js";
+import { urlDecode } from "../transport/url.js";
 import { isHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { fetchCommand } from "./fetch-command.js";
@@ -20,7 +22,7 @@ export interface Request {
   trace: PacketTrace;
   /** Arguments after the delimiter, without their newlines. */
   args: AsyncIterable<BStr>;
-  /** The client takes missing objects from remotes we told it about. */
+  /** The client takes missing objects from remotes we told it about. Said once for all requests. */
   promisors: boolean;
 }
 
@@ -40,7 +42,8 @@ export async function serve(repo: Repository, wire: Wire, o: ServeOptions): Prom
   }
   if (o.advertiseOnly) return;
   const reader = new PacketReader(wire.source, trace);
-  while (await one(reader, { repo, view, settings, wire, trace })) if (o.stateless) break;
+  const session = { repo, view, settings, wire, trace, promisors: false };
+  while (await one(reader, session)) if (o.stateless) break;
 }
 
 type Command = (r: Request) => Promise<void> | void;
@@ -68,7 +71,7 @@ function* capabilities(s: UploadSettings): Generator<BStr> {
   if (id.session) yield id.session;
   if (config.bool("transfer.advertiseobjectinfo")) yield "object-info=size type";
   if (config.bool("uploadpack.advertisebundleuris")) yield "bundle-uri";
-  const promisors = promisorInfo(repo);
+  const promisors = advertisedPromisors(repo);
   if (promisors) yield `promisor-remote=${promisors}`;
 }
 
@@ -79,42 +82,11 @@ function unbornMode(repo: Repository): "advertise" | "allow" | "ignore" {
   return v;
 }
 
-/** Our own promisor remotes, for clients that want to use them directly. */
-function promisorInfo(repo: Repository): BStr | null {
-  const { config } = repo;
-  if (!config.bool("promisor.advertise")) return null;
-  const fields = (config.get("promisor.sendfields") ?? "").split(/[, \t\n]+/).filter((f) => /^(partialclonefilter|token)$/i.test(f));
-  const out: BStr[] = [];
-  const enc = (v: BStr): BStr => urlEncode(v);
-  for (const name of promisorRemotes(repo)) {
-    const url = config.get(`remote.${name}.url`);
-    if (url === null || url === "") continue;
-    const parts = [`name=${enc(name)}`, `url=${enc(url)}`];
-    for (const f of fields) {
-      const full = f.toLowerCase() === "token" ? "token" : "partialCloneFilter";
-      const v = config.get(`remote.${name}.${full.toLowerCase()}`);
-      if (v) parts.push(`${full}=${enc(v)}`);
-    }
-    out.push(parts.join(","));
-  }
-  return out.length ? out.join(";") : null;
-}
-
-/** Remotes that hold the objects a partial clone left out. */
-export function promisorRemotes(repo: Repository): BStr[] {
-  const { config } = repo;
-  const own = config.get("extensions.partialclone");
-  const names = config.subsections("remote").filter((n) => n === own || config.bool(`remote.${n}.promisor`) || config.get(`remote.${n}.partialclonefilter`) !== null);
-  // The one named by the repository format is asked last.
-  return own === null ? names : [...names.filter((n) => n !== own), own];
-}
-
 /** Read and answer one request; false at the end of the conversation. */
-async function one(reader: PacketReader, base: Omit<Request, "args" | "promisors">): Promise<boolean> {
+async function one(reader: PacketReader, base: Omit<Request, "args">): Promise<boolean> {
   const known = commands(base.settings);
   const { repo } = base;
   let command: BStr | null = null;
-  let promisors = false;
   let lines = 0;
   let mark;
   for (;;) {
@@ -136,7 +108,7 @@ async function one(reader: PacketReader, base: Omit<Request, "args" | "promisors
     } else if (key === "session-id") {
       if (value) repo.ctx.trace.data("transfer", "client-sid", value);
     } else if (key === "promisor-remote" && value !== null) {
-      promisors = acceptedPromisors(repo, value);
+      base.promisors = acceptedPromisors(repo, value);
     } else if (key !== "agent" && key !== "server-option") {
       throw fatal(`unknown capability '${l.text}'`);
     }
@@ -144,7 +116,7 @@ async function one(reader: PacketReader, base: Omit<Request, "args" | "promisors
   if (!lines) return false;
   if (mark === "eof") throw hungUp();
   if (command === null) throw fatal("no command requested");
-  await known[command]!({ ...base, args: argumentsOf(base.wire, reader, mark === "delim", command), promisors });
+  await known[command]!({ ...base, args: argumentsOf(base.wire, reader, mark === "delim", command) });
   await base.wire.flush();
   return true;
 }

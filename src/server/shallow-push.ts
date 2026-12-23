@@ -44,7 +44,7 @@ export function extendedShallow(repo: Repository, roots: readonly Oid[]): TempFi
 }
 
 export function addShallow(repo: Repository, roots: readonly Oid[]): void {
-  const lock = LockFile.take(repo.ctx, repo.shallowPath, { shown: repo.show(repo.shallowPath) });
+  const lock = LockFile.take(repo.ctx, repo.shallowPath);
   repo.resetGrafts();
   lock.write(lines(new Set([...repo.shallow, ...roots])));
   lock.commit();

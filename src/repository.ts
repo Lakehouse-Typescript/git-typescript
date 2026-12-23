@@ -1,5 +1,6 @@
 import { Config, type IncludeContext } from "./config/config.js";
 import { ConfigFile } from "./config/edit.js";
+import { fetchOnDemand, fetchPromised } from "./transport/lazy-fetch.js";
 import type { Context } from "./context.js";
 import { identFor, type Ident, type IdentOptions } from "./ident.js";
 import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
@@ -257,7 +258,7 @@ export class Repository {
         fsyncLoose: this.fsyncs("loose-object"),
         adjust: (p, d) => this.adjustShared(p, d),
         onError: (m) => ctx.error(m),
-        fetchMissing: (oids) => this.promisorFetch?.(oids) ?? false,
+        fetchMissing: (oids) => (this.promisorFetch ?? fetchOnDemand)(this, oids),
       });
       const alt = ctx.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"];
       if (alt) db.extraAlternates = splitAlternates(alt).map((p) => ctx.abs(p));
@@ -266,8 +267,16 @@ export class Repository {
     }
     return this.db;
   }
-  /** Installed by the transport layer for partial clones. */
-  promisorFetch: ((oids: Oid[]) => boolean) | null = null;
+  /** Another way to get objects that a partial clone left out than running `git fetch`. True to look again. */
+  promisorFetch: ((repo: Repository, oids: Oid[]) => boolean) | null = null;
+  /** Promisor remotes that a server named in this run and we agreed to use. */
+  readonly acceptedPromisors: BStr[] = [];
+
+  /** Get objects that are about to be needed in one go, as far as they are missing here. */
+  prefetch(oids: Iterable<Oid>): void {
+    const missing = [...new Set(oids)].filter((o) => !this.odb.has(o, true));
+    if (missing.length) fetchPromised(this, missing);
+  }
 
   private replacements: Map<Oid, Oid> | null = null;
   get replaceBase(): BStr {

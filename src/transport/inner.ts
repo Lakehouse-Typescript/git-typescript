@@ -11,7 +11,7 @@ export async function innerGit(ctx: Context, args: readonly BStr[], o: NestedOpt
   const name = args.find((a, i) => a[0] !== "-" && !["-C", "-c", "--git-dir", "--shallow-file"].includes(args[i - 1] ?? ""));
   const spec = name === undefined ? undefined : COMMANDS[name];
   const fn = spec && ((await spec.load()) as Record<string, CommandFn>)[spec.fn];
-  if (fn && !isStub(fn)) return runGit(ctx, args, o);
+  if (fn && !isStub(fn) && name !== "rev-list") return runGit(ctx, args, o);
   const env = { ...childEnv(ctx) } as Record<string, BStr>;
   delete env["GIT_PREFIX"];
   for (const [k, v] of Object.entries(o.env ?? {})) {

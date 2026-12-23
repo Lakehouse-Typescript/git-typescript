@@ -100,8 +100,8 @@ export class Trace {
   raw(key: string, data: BStr): void {
     this.keyed(key)?.(data);
   }
-  argv(key: string, lead: BStr, argv: readonly BStr[]): void {
-    if (this.enabled(key)) this.log(key, `trace: ${lead}: ${argv.map(shQuotePretty).join(" ")}`);
+  argv(key: string, lead: BStr, argv: readonly BStr[], change: BStr = ""): void {
+    if (this.enabled(key)) this.log(key, `trace: ${lead}:${change} ${argv.map(shQuotePretty).join(" ")}`);
   }
 
   private clock(): string {

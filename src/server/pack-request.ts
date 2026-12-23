@@ -25,6 +25,7 @@ export class UploadSettings {
   /** Seconds between signs of life while the pack is prepared. */
   readonly keepAlive: number;
   readonly packHook: BStr | null;
+  private readonly maxTreeDepth: number | null;
   constructor(readonly repo: Repository) {
     const { config } = repo;
     const any = config.bool("uploadpack.allowanysha1inwant");
@@ -37,6 +38,7 @@ export class UploadSettings {
     this.packUris = config.get("uploadpack.blobpackfileuri") !== null;
     const alive = config.int("uploadpack.keepalive");
     this.keepAlive = alive === null ? 5 : alive === 0 ? 0 : alive;
+    this.maxTreeDepth = config.int("uploadpackfilter.tree.maxdepth");
     this.packHook = protectedConfig(repo.ctx).get("uploadpack.packobjectshook");
   }
 
@@ -44,7 +46,7 @@ export class UploadSettings {
     const { config } = this.repo;
     const own = config.bool(`uploadpackfilter.${name}.allow`);
     if (own !== null) return own;
-    if (name === "tree" && config.int("uploadpackfilter.tree.maxdepth") !== null) return true;
+    if (name === "tree" && this.maxTreeDepth !== null) return true;
     return config.bool("uploadpackfilter.allow") ?? true;
   }
   /** Why a filter is refused, or null. */
@@ -52,7 +54,7 @@ export class UploadSettings {
     const name = f.kind === "sparse" ? "sparse:oid" : f.kind === "type" ? "object:type" : f.kind;
     if (!this.filterAllowed(name)) return `filter '${name}' not supported`;
     if (f.kind === "tree") {
-      const max = this.repo.config.int("uploadpackfilter.tree.maxdepth");
+      const max = this.maxTreeDepth;
       if (max !== null && f.depth > max) return `tree filter allows max depth ${max}, but got ${f.depth}`;
     }
     for (const p of f.kind === "combine" ? f.parts : []) {
@@ -173,7 +175,7 @@ export class PackRequest {
   }
 
   want(oid: Oid): void {
-    if (!this.repo.odb.has(oid)) throw this.refuse(`upload-pack: not our ref ${oid}`, `git upload-pack: not our ref ${oid}`);
+    if (this.repo.odb.typeOf(oid) === null) throw this.refuse(`upload-pack: not our ref ${oid}`, `git upload-pack: not our ref ${oid}`);
     this.wants.add(oid);
   }
 
@@ -336,9 +338,9 @@ export class PackRequest {
     if (args[0] !== "pack-objects") args.push("--shallow");
     if (this.ofsDelta) args.push("--delta-base-offset");
     if (this.includeTag) args.push("--include-tag");
+    if (this.promisors) args.push("--missing=allow-promisor");
     args.push(this.noProgress ? "--quiet" : "--progress");
     if (this.filter) args.push(`--filter=${filterText(this.filter)}`);
-    if (this.promisors) args.push("--missing=allow-promisor");
     if (this.sidebandAll) for (const p of this.uriProtocols) args.push(`--uri-protocol=${p}`);
     return args;
   }

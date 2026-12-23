@@ -5,6 +5,7 @@ import { clockFor, type Clock } from "./util/date.js";
 import { fatal } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
 import { resolve } from "./util/paths.js";
+import { shQuotePretty } from "./util/quote.js";
 import { Trace, type ChildTrace } from "./util/trace.js";
 
 export type Env = Record<string, BStr>;
@@ -35,6 +36,9 @@ export interface ContextInit {
  * The surroundings of one git invocation. Nothing in the library reads
  * process-wide state, so many of these can live side by side.
  */
+/** Variables to set in the environment of a program; undefined takes one away. */
+export type EnvChange = Record<string, BStr | undefined>;
+
 export class Context implements ConfigEnvironment {
   readonly platform: Platform;
   readonly fs: FileSystem;
@@ -125,7 +129,7 @@ export class Context implements ConfigEnvironment {
   // ---- child processes
 
   /** Run to completion. Our own buffered output is written first so that the order is right. */
-  run(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string; hook?: string } } = {}): SpawnResult {
+  run(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string; hook?: string; env?: EnvChange } } = {}): SpawnResult {
     const p = this.platform.processes;
     if (!p) throw fatal(`cannot run ${argv[0]}: this platform has no processes`, "UNSUPPORTED");
     this.stdout.flush();
@@ -148,9 +152,16 @@ export class Context implements ConfigEnvironment {
   }
 
   /** Announce a child process in the traces. */
-  traceChild(argv: readonly BStr[], o: { cls?: string; shell?: boolean; hook?: string } = {}): ChildTrace {
-    this.trace.argv("", "run_command", argv);
+  traceChild(argv: readonly BStr[], o: { cls?: string; shell?: boolean; hook?: string; env?: EnvChange } = {}): ChildTrace {
+    this.trace.argv("", "run_command", argv, this.shownChange(o.env ?? {}));
     return this.trace.child(argv, o);
+  }
+
+  /** What differs from our own environment, for the traces. */
+  private shownChange(env: EnvChange): BStr {
+    const gone = Object.keys(env).filter((k) => env[k] === undefined && this.env[k] !== undefined);
+    const set = Object.entries(env).filter(([k, v]) => v !== undefined && v !== this.env[k]);
+    return (gone.length ? ` unset ${gone.join(" ")};` : "") + set.map(([k, v]) => ` ${k}=${shQuotePretty(v!)}`).join("");
   }
 
   get canSpawn(): boolean {
