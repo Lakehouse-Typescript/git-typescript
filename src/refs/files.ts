@@ -508,7 +508,7 @@ export class FilesBackend implements RefBackend {
         mkdirs(this.fs, dirname(path), (d) => this.o.adjust?.(d, true));
       } catch (e) {
         if (!isErrno(e, "ENOTDIR", "EEXIST")) throw e;
-        const dangling = this.danglingAbove(path);
+        const dangling = this.above(path) === "nothing";
         throw conflict(`cannot update the ref '${c.name}': unable to ${dangling ? "create directory for" : "append to"} '${this.o.show(path)}': ${dangling ? "No such file or directory" : "Not a directory"}`);
       }
     }
@@ -520,18 +520,22 @@ export class FilesBackend implements RefBackend {
     this.o.adjust?.(path, false);
   }
 
-  /** One of the directories is a symbolic link to nothing. */
-  private danglingAbove(path: BStr): boolean {
+  /** What the nearest thing above a path is; "nothing" stands for a symbolic link to nowhere. */
+  private above(path: BStr): "directory" | "file" | "nothing" {
     let dir = dirname(path);
     while (!this.fs.lstat(dir) && dir !== dirname(dir)) dir = dirname(dir);
-    return !this.fs.stat(dir);
+    return isDirectory(this.fs, dir) ? "directory" : this.fs.stat(dir) ? "file" : "nothing";
   }
 
   private dropLog(name: BStr): void {
     const b = this.base(name);
     const path = this.logPath(name);
     const st = this.fs.lstat(path);
-    if (!st || (st.mode & 0o170000) === 0o040000) return;
+    if (!st) {
+      if (this.above(path) === "file") this.o.ctx.warning(`unable to unlink '${this.o.show(path)}': Not a directory`);
+      return;
+    }
+    if ((st.mode & 0o170000) === 0o040000) return;
     removeFile(this.fs, path);
     const keep = b.name.split("/").slice(0, 2).join("/");
     if (b.name.startsWith("refs/")) removeEmptyParents(this.fs, path, `${b.dir}/logs/${keep}`);

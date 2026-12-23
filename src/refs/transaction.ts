@@ -247,6 +247,17 @@ export class RefTransaction {
     const out: RefChange[] = [];
     const zero = this.o.algo.nullOid;
     let id: ReturnType<RefStoreOptions["identity"]> | null = null;
+    // Files are written one after the other, so a new symbolic ref sees what came before it.
+    const written = this.refs.backend.format === "files" ? new Map<BStr, RawRef>() : null;
+    const valueOf = (target: BStr): Oid | null => {
+      for (let i = 0; i < 6; i++) {
+        const w = written?.get(target);
+        if (!w) return this.refs.oid(target);
+        if (w.oid !== undefined) return w.oid;
+        target = w.symref;
+      }
+      return null;
+    };
     for (const s of steps) {
       if (s.passing) continue;
       const u = s.update;
@@ -256,7 +267,8 @@ export class RefTransaction {
       if (u.keepLog) c.keepLog = true;
       out.push(c);
       if (u.new === undefined || u.skipLog) continue;
-      const next = u.new === null ? null : (u.new.oid ?? this.refs.oid(u.new.symref!));
+      const next = u.new === null ? null : (u.new.oid ?? valueOf(u.new.symref!));
+      if (u.new) written?.set(s.name, u.new);
       const log = { old: s.had ?? zero, new: next ?? zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
       // Writing the value that is there already shows up only where symbolic refs lead to it.
       if (next === null ? u.new === null && s.replacesSymref : u.new!.oid === undefined || s.had !== next || s.replacesSymref) c.log = log;
