@@ -133,10 +133,11 @@ function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexE
   const both: BStr[] = [];
   const staged: BStr[] = [];
   const local: BStr[] = [];
-  for (const e of list) {
-    const link = isGitlink(e.mode);
+  for (const listed of list) {
     // An unmerged file is there to be resolved, but a submodule may still hold work.
-    if (e.stage !== 0 && !link) continue;
+    const e = listed.stage === 0 ? listed : ix.get(listed.path, 2);
+    const link = isGitlink(e?.mode ?? 0);
+    if (!e || (e.stage !== 0 && !link)) continue;
     // Symbolic links on the way are followed, as they are when the file is removed.
     const st = lookup(repo, wt.abs(e.path));
     if (!st || (isDir(st.mode) && !link)) continue;
