@@ -51,6 +51,8 @@ export function parseRecurse(v: BStr | null): RecurseMode | null {
 export class SubmoduleList {
   private readonly names = new Map<BStr, Submodule>();
   private readonly paths = new Map<BStr, Submodule>();
+  /** How many submodules to work on at once, as .gitmodules suggests. */
+  fetchJobs: number | null = null;
 
   constructor(private readonly repo: Repository) {}
 
@@ -79,6 +81,7 @@ export class SubmoduleList {
   }
 
   private entry(e: ConfigEntry, shown: BStr, blob: boolean): void {
+    if (e.key === "submodule.fetchjobs") this.fetchJobs = Number(e.value) || 0;
     if (!e.key.startsWith("submodule.")) return;
     const last = e.key.lastIndexOf(".");
     if (last < 10) return;

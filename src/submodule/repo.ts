@@ -2,8 +2,8 @@ import { Repository } from "../repository.js";
 import { isGitDir, readGitFile } from "../setup.js";
 import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
-import { join } from "../util/paths.js";
+import { GitError } from "../util/errors.js";
+import { submoduleGitDir } from "./gitdir.js";
 import { submodules } from "./modules.js";
 
 /** Finding and opening the repositories of submodules. */
@@ -15,24 +15,21 @@ export const LOCAL_ENV = [
 ];
 const KEPT = new Set(["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"]);
 
-/** Environment for work inside a submodule: ours, less what is about the superproject. Settings from -c carry over. */
-export function submoduleEnv(env: Record<string, BStr>, gitDir: BStr | null = ".git"): Record<string, BStr> {
-  const out = { ...env };
-  for (const k of LOCAL_ENV) if (!KEPT.has(k)) delete out[k];
+/** What differs in the environment inside a submodule: nothing about the superproject stays. Settings from -c carry over. */
+export function submoduleEnvChanges(gitDir: BStr | null): Record<string, BStr | undefined> {
+  const out: Record<string, BStr | undefined> = {};
+  for (const k of LOCAL_ENV) if (!KEPT.has(k)) out[k] = undefined;
   if (gitDir !== null) out["GIT_DIR"] = gitDir;
   return out;
 }
-
-/** Git directory a submodule has, or will have, inside the superproject. */
-export function submoduleGitDir(repo: Repository, name: BStr): BStr {
-  if (repo.layout.extensions.has("submodulepathconfig")) {
-    const p = repo.config.get(`submodule.${name}.gitdir`);
-    if (p === null) {
-      throw fatal(`the 'submodule.${name}.gitdir' config does not exist in '${repo.show(repo.configPath)}'. Please ensure it is set, for example by running something like: 'git config submodule.${name}.gitdir .git/modules/${name}'. For details see the extensions.submodulePathConfig documentation.`);
-    }
-    return join(repo.workTree ?? repo.gitDir, p);
+/** The complete environment for work inside a submodule. */
+export function submoduleEnv(env: Record<string, BStr>, gitDir: BStr | null = ".git"): Record<string, BStr> {
+  const out = { ...env };
+  for (const [k, v] of Object.entries(submoduleEnvChanges(gitDir))) {
+    if (v === undefined) delete out[k];
+    else out[k] = v;
   }
-  return `${repo.gitDir}/modules/${name}`;
+  return out;
 }
 
 /** Git directory that the ".git" entry of a populated submodule leads to; null when there is none. */
