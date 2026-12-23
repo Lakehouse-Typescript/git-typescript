@@ -1,6 +1,6 @@
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
-import type { HashAlgo } from "../objects/hash.js";
+import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -41,11 +41,28 @@ export interface Transport {
   /** The refs as the receiving end sees them. */
   listForPush(): Promise<RemoteRef[]>;
   fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult>;
+  /** Only find out which commits below `tips` the other end has too. Null after a warning when it cannot tell. */
+  negotiate(tips: readonly Oid[], include?: readonly Oid[]): Promise<Oid[] | null>;
   /** Whether the server lets refs be deleted; known after listForPush. */
   readonly canDelete: boolean;
   /** Carry out updates and note in each what became of it. False when something else went wrong. */
   push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean>;
-  close(): Promise<void>;
+  /** Hang up; `break` without the usual goodbye. */
+  close(how?: "break"): Promise<void>;
+}
+
+/** Use a transport and hang up in the end, whatever happens. */
+export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>): Promise<T> {
+  let result: T;
+  try {
+    result = await work(t);
+  } catch (e) {
+    // Nobody has to wait for what the other end thinks of that.
+    t.close("break").catch(() => {});
+    throw e;
+  }
+  await t.close();
+  return result;
 }
 
 /** Choose the way to reach an address. */

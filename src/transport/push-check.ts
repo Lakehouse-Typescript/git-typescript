@@ -1,4 +1,5 @@
 import { isNullOid, type Oid } from "../objects/hash.js";
+import { isValidRefName } from "../refs/names.js";
 import type { Repository } from "../repository.js";
 import { CommitQueue, isAncestor } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
@@ -20,7 +21,7 @@ export function parseLease(repo: Repository, arg: BStr | null): Lease {
   if (arg === null) return { ref: null };
   const colon = arg.indexOf(":");
   const ref = colon < 0 ? arg : arg.slice(0, colon);
-  if (ref === "" ) {
+  if (!isValidRefName(ref, { onelevel: true })) {
     repo.ctx.error(`'${ref}' is not a valid refname`);
     throw new ExitError(129);
   }
@@ -55,9 +56,15 @@ export function checkPush(repo: Repository, updates: readonly PushUpdate[], o: C
       continue;
     }
     const lease = leaseOn(repo, u, o);
-    const objection = lease === undefined ? fastForward(repo, u, deletes) : lease;
-    if (objection !== null && objection !== "kept" && !u.force) u.status = objection;
-    else if (objection !== null) u.forced = !isNullOid(u.old) && !deletes;
+    if (lease !== undefined && lease !== "kept") {
+      if (u.force) u.forced = true;
+      else u.status = lease;
+      continue;
+    }
+    const objection = fastForward(repo, u, deletes);
+    if (objection === null) continue;
+    if (lease !== undefined || u.force) u.forced = true;
+    else u.status = objection;
   }
 }
 
@@ -69,9 +76,8 @@ function leaseOn(repo: Repository, u: PushUpdate, o: CheckOptions): "stale" | "u
   if (lease.expect !== undefined) return u.old === (lease.expect ?? nullOid) ? "kept" : "stale";
   const ref = applyRefspecs(o.tracking, u.name)?.dst || null;
   const seen = ref === null ? null : repo.refs.oid(ref);
-  if (seen === null) return isNullOid(u.old) && lease.ref === null ? "kept" : "stale";
-  if (seen !== u.old) return "stale";
-  return o.ifIncludes && !integrated(repo, u, seen) ? "updated-since" : "kept";
+  if ((seen ?? nullOid) !== u.old) return "stale";
+  return seen !== null && o.ifIncludes && !integrated(repo, u, seen) ? "updated-since" : "kept";
 }
 
 function fastForward(repo: Repository, u: PushUpdate, deletes: boolean): PushStatus | null {
@@ -84,21 +90,17 @@ function fastForward(repo: Repository, u: PushUpdate, deletes: boolean): PushSta
   return isAncestor(repo, from, to) ? null : "non-fast-forward";
 }
 
-/** Whether the branch pushed from has ever contained this commit. */
+/** Whether our branch of the same name has ever contained this commit. */
 function integrated(repo: Repository, u: PushUpdate, seen: Oid): boolean {
   if (u.from === null) return true;
-  const branch = repo.refs.resolve(u.from)?.name ?? null;
+  const branch = repo.refs.resolve(u.name)?.name ?? null;
   const target = repo.peelTo(seen, "commit");
-  if (branch === null || target === null) return true;
+  if (target === null) return true;
   const since = repo.node(target).date;
   const tips = new Set<Oid>();
   const now = repo.peelTo(u.new, "commit");
   if (now !== null) tips.add(now);
-  const log = repo.refs.reflog(branch);
-  for (let i = log.length - 1; i >= 0; i--) {
-    tips.add(log[i]!.new);
-    if (log[i]!.time < since) break;
-  }
+  if (branch !== null) for (const e of repo.refs.reflog(branch)) tips.add(e.new);
   if (tips.has(target)) return true;
   const queue = new CommitQueue();
   const known = new Set<Oid>();

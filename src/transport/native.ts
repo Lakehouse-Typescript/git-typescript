@@ -1,14 +1,16 @@
 import type { Context } from "../context.js";
-import type { HashAlgo } from "../objects/hash.js";
+import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { traceGreeting } from "./capability.js";
 import { LinkChannel, type Channel } from "./channel.js";
 import { connect, preferredVersion, type ConnectOptions } from "./connect.js";
+import { FetchSession } from "./fetch-common.js";
 import { fetchPack, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-pack.js";
+import { findCommon } from "./fetch-v2.js";
 import { listRemoteRefs, type ListOptions } from "./ls-refs.js";
-import { PacketTrace } from "./pktline.js";
+import { PacketTrace, PacketWriter } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
 import { sendPack, type SendPackOptions } from "./send-pack.js";
@@ -18,6 +20,8 @@ import { parseAddress, splitHostPort } from "./url.js";
 export interface Session {
   channel: Channel;
   greeting: Greeting;
+  /** The server waits for a request. */
+  open?: boolean;
 }
 
 /** Start a server program and hear what it has to say about itself. */
@@ -57,7 +61,7 @@ export class NativeTransport implements Transport {
 
   private async use(service: "git-upload-pack" | "git-receive-pack"): Promise<Session> {
     if (!this.session) {
-      this.session = await this.open(service);
+      this.session = { ...(await this.open(service)), open: true };
       this.algo = this.session.greeting.algo;
     }
     return this.session;
@@ -73,8 +77,10 @@ export class NativeTransport implements Transport {
   }
 
   async fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult> {
-    const { channel, greeting } = await this.use("git-upload-pack");
+    const session = await this.use("git-upload-pack");
+    const { channel, greeting } = session;
     const refs = greeting.version < 2 ? greeting.refs : (this.refs ?? []);
+    session.open = false;
     try {
       return await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.o.serverOptions ?? [], url: this.url, ...o });
     } finally {
@@ -82,13 +88,34 @@ export class NativeTransport implements Transport {
     }
   }
 
+  async negotiate(tips: readonly Oid[], include: readonly Oid[] = []): Promise<Oid[] | null> {
+    const session = await this.use("git-upload-pack");
+    const { channel, greeting } = session;
+    const { ctx } = this.by;
+    if (greeting.version < 2) {
+      ctx.warning("--negotiate-only requires protocol v2");
+      return null;
+    }
+    if (!greeting.caps.lists("fetch", "wait-for-done")) {
+      ctx.warning("server does not support wait-for-done");
+      return null;
+    }
+    session.open = false;
+    return findCommon(new FetchSession(this.repo, channel, greeting, [], { who: this.o.who, serverOptions: this.o.serverOptions ?? [], tips, include }), tips);
+  }
+
   async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean> {
-    const { channel, greeting } = await this.use("git-receive-pack");
-    let ok = await sendPack(this.repo, channel, greeting, updates, o);
+    const session = await this.use("git-receive-pack");
+    const { channel, greeting } = session;
+    const sent = !o.dryRun && updates.some((u) => u.status === "none");
+    const ok = await sendPack(this.repo, channel, greeting, updates, o);
+    // An atomic push may have been called off.
+    session.open = !sent || updates.some((u) => u.status === "atomic");
+    if (!updates.length && !ok) await this.close("break");
+    if (session.open) return ok;
     this.session = null;
     await channel.finish();
-    if ((await channel.close()) !== 0) ok = false;
-    return ok;
+    return (await channel.close()) === 0 && ok;
   }
 
   get canDelete(): boolean {
@@ -100,12 +127,15 @@ export class NativeTransport implements Transport {
     return this.by.repo;
   }
 
-  async close(): Promise<void> {
+  /** Say goodbye the way the server expects it, unless there is a reason to `break` off. */
+  async close(how?: "break"): Promise<void> {
     const { session } = this;
     if (!session) return;
     this.session = null;
-    await session.channel.finish();
-    await session.channel.close();
+    const { channel } = session;
+    if (session.open && !how && !channel.stateless) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
+    await channel.finish();
+    await channel.close();
   }
 }
 

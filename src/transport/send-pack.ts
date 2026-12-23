@@ -26,8 +26,8 @@ export interface SendPackOptions {
   atomic?: boolean;
   signed?: SignPolicy;
   pushOptions?: readonly BStr[];
-  /** Commits that the server turned out to have, on top of its refs. */
-  common?: readonly Oid[];
+  /** Find out what the server has on top of its refs. */
+  negotiate?: (tips: Oid[]) => Promise<readonly Oid[]>;
 }
 
 /** How the numbers in a complaint about an atomic push are assigned. */
@@ -49,6 +49,7 @@ export async function sendPack(repo: Repository, channel: Channel, greeting: Gre
 
 class PushSession {
   private readonly todo: PushUpdate[];
+  private common: readonly Oid[] = [];
 
   constructor(
     private readonly repo: Repository,
@@ -64,10 +65,12 @@ class PushSession {
     const { o, updates, channel, greeting } = this;
     const { caps } = greeting;
     const { ctx, config } = this.repo;
-    if (!updates.length) {
+    if (!updates.length && !greeting.refs.length) {
       ctx.err("No refs in common and none specified; doing nothing.\nPerhaps you should specify a branch.\n");
-      return true;
+      return false;
     }
+    const pushed = updates.filter((u) => !isNullOid(u.new)).map((u) => u.new);
+    if (o.negotiate && pushed.length) this.common = await o.negotiate(pushed);
     const nonce = this.wantsCertificate() ? caps.get("push-cert") : null;
     if (o.atomic && !caps.has("atomic")) throw fatal("the receiving end does not support --atomic push", "UNSUPPORTED");
     if (o.pushOptions?.length && !caps.has("push-options")) throw fatal("the receiving end does not support push options", "UNSUPPORTED");
@@ -104,10 +107,6 @@ class PushSession {
       }
       for (const u of todo) u.status = report ? "waiting" : "ok";
       return this.exchange(w.take(), report !== null, bands);
-    }
-    if (!channel.stateless) {
-      const w = new PacketWriter(channel.reader.trace);
-      await channel.send(w.flush().take());
     }
     if (o.dryRun) for (const u of todo) u.status = "ok";
     return true;
@@ -188,7 +187,7 @@ class PushSession {
     if (!repo.config.bool("push.usebitmaps", true)) args.push("--no-use-bitmap-index");
     if (o.quiet || !o.progress) args.push("--quiet");
     else args.push("--all-progress");
-    const have = [...(o.common ?? []), ...greeting.refs.filter((r) => !isNullOid(r.oid)).map((r) => r.oid)].filter((x) => odb.has(x, true));
+    const have = [...this.common, ...greeting.refs.filter((r) => !isNullOid(r.oid)).map((r) => r.oid)].filter((x) => odb.has(x, true));
     const lines = [...this.todo.filter((u) => !isNullOid(u.new)).map((u) => u.new), "--not", ...have, ""];
     const status = await runPackObjects(repo, args, lines.map((l) => l + "\n").join(""), {
       stdout: async (data) => {

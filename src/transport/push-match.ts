@@ -53,19 +53,52 @@ export interface PushUpdate {
 export interface MatchOptions {
   /** Delete refs that the refspecs cover and that are gone here. */
   prune?: boolean;
+  /** Delete every other ref. */
+  mirror?: boolean;
   /** Take annotated tags along. */
   followTags?: boolean;
   force?: boolean;
 }
 
-interface Ours {
+export interface Ours {
   name: BStr;
   oid: Oid;
 }
 
+/** What the refspecs that name something here stand for; null for those that delete. */
+export type Sources = ReadonlyMap<Refspec, Ours | null>;
+
+/** Look up what is to be pushed. Null after complaints. */
+export function findSources(repo: Repository, specs: readonly Refspec[]): Sources | null {
+  const ours = ourRefs(repo);
+  const out = new Map<Refspec, Ours | null>();
+  let failed = false;
+  for (const s of specs) {
+    if (s.pattern || s.matching || s.negative) continue;
+    const from = s.src === "" ? null : sourceOf(repo, ours, s.src);
+    if (typeof from === "string") {
+      repo.ctx.error(from);
+      failed = true;
+    } else out.set(s, from);
+  }
+  return failed ? null : out;
+}
+
+function ourRefs(repo: Repository): Ours[] {
+  return repo.refs.list("refs/").flatMap((r) => (r.oid === null ? [] : [{ name: r.name, oid: r.oid }]));
+}
+
+function sourceOf(repo: Repository, ours: readonly Ours[], src: BStr): Ours | BStr {
+  const here = findRefs(ours, src);
+  if (here.length === 1) return here[0]!;
+  if (here.length > 1) return `src refspec ${src} matches more than one`;
+  const oid = revisions(repo).find(src)?.oid ?? null;
+  return oid === null ? `src refspec ${src} does not match any` : { name: src, oid };
+}
+
 /** Work out which refs of the server a push changes. Null after complaints about refspecs. */
-export function matchPush(repo: Repository, theirs: readonly RemoteRef[], specs: readonly Refspec[], o: MatchOptions = {}): PushUpdate[] | null {
-  return new Matcher(repo, theirs, specs, o).run();
+export function matchPush(repo: Repository, theirs: readonly RemoteRef[], specs: readonly Refspec[], sources: Sources, o: MatchOptions = {}): PushUpdate[] | null {
+  return new Matcher(repo, theirs, specs, o).run(sources);
 }
 
 class Matcher {
@@ -80,16 +113,16 @@ class Matcher {
     private readonly specs: readonly Refspec[],
     private readonly o: MatchOptions,
   ) {
-    this.ours = repo.refs.list("refs/").flatMap((r) => (r.oid === null ? [] : [{ name: r.name, oid: r.oid }]));
+    this.ours = ourRefs(repo);
     this.theirs = [...theirs];
   }
 
-  run(): PushUpdate[] | null {
-    for (const s of this.specs) if (!s.pattern && !s.matching && !s.negative) this.explicit(s);
+  run(sources: Sources): PushUpdate[] | null {
+    for (const [s, from] of sources) this.assign(s, from);
     if (this.failed) return null;
     this.wide();
     if (this.o.followTags) this.followTags();
-    if (this.o.prune) this.prune();
+    if (this.o.prune || this.o.mirror) this.prune();
     // What the server has comes first, in its own order.
     const out: PushUpdate[] = [];
     for (const r of this.theirs) {
@@ -115,18 +148,12 @@ class Matcher {
     this.updates.set(name, { name, old, new: value, from, force: force || !!this.o.force, forced: false, status: "none", message: null, reports: [] });
   }
 
-  private explicit(s: Refspec): void {
+  /** Find out which ref of the server a refspec means; `from` null deletes it. */
+  private assign(s: Refspec, from: Ours | null): void {
     const { repo } = this;
-    const deletes = s.src === "";
-    let from: Ours = { name: "(delete)", oid: repo.algo.nullOid };
-    if (!deletes) {
-      const found = this.source(s.src);
-      if (!found) return;
-      from = found;
-    }
     let { dst } = s;
     if (dst === null) {
-      dst = from.name;
+      dst = from!.name;
       const target = repo.refs.resolve(dst);
       if (target && target.chain.length) {
         dst = target.name;
@@ -140,7 +167,7 @@ class Matcher {
       this.complain(`dst refspec ${dst} matches more than one`);
       return;
     } else if (dst.startsWith("refs/")) name = dst;
-    else if (deletes) {
+    else if (from === null) {
       this.complain(`unable to delete '${dst}': remote ref does not exist`);
       return;
     } else {
@@ -151,20 +178,7 @@ class Matcher {
       }
       name = guess;
     }
-    this.add(name, from.oid, deletes ? null : from.name, s.force);
-  }
-
-  private source(src: BStr): Ours | null {
-    const here = findRefs(this.ours, src);
-    if (here.length === 1) return here[0]!;
-    if (here.length > 1) {
-      this.complain(`src refspec ${src} matches more than one`);
-      return null;
-    }
-    const oid = revisions(this.repo).find(src)?.oid ?? null;
-    if (oid !== null) return { name: src, oid };
-    this.complain(`src refspec ${src} does not match any`);
-    return null;
+    this.add(name, from?.oid ?? repo.algo.nullOid, from?.name ?? null, s.force);
   }
 
   /** Full name for a new ref: of the same kind as the one it comes from. */
@@ -209,6 +223,8 @@ class Matcher {
   private followTags(): void {
     const { repo } = this;
     const values = [...this.updates.values()].map((u) => u.new).filter((x) => x !== repo.algo.nullOid);
+    // What the server has already counts as well.
+    for (const t of this.theirs) if (!this.updates.has(t.name) && repo.odb.has(t.oid, true)) values.push(t.oid);
     const tags = this.ours.flatMap((r) => {
       if (!r.name.startsWith("refs/tags/") || this.theirs.some((t) => t.name === r.name) || this.updates.has(r.name)) return [];
       const commit = repo.odb.typeOf(r.oid) === "tag" ? repo.peelTo(r.oid, "commit") : null;
@@ -222,12 +238,11 @@ class Matcher {
 
   private prune(): void {
     const { nullOid } = this.repo.algo;
-    const specs = this.specs.filter((s) => !s.negative && (s.pattern || s.matching));
-    const all = this.specs.filter((s) => !s.negative);
+    const specs = this.specs.filter((s) => !s.negative);
     for (const r of this.theirs) {
       if (this.updates.has(r.name)) continue;
-      const src = specs.length || all.length ? this.origin(r.name, all) : null;
-      if (src !== null && !this.ours.some((x) => x.name === src)) this.add(r.name, nullOid, null, false);
+      const src = this.origin(r.name, specs);
+      if (this.o.mirror || (src !== null && !this.ours.some((x) => x.name === src))) this.add(r.name, nullOid, null, false);
     }
   }
 

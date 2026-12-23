@@ -7,6 +7,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { shQuote, splitCommand } from "../util/quote.js";
 import { PacketTrace, PacketWriter } from "./pktline.js";
+import { requireTransport } from "./allow.js";
 import { parseAddress, splitHostPort, type Address } from "./url.js";
 
 /** Reaching the server programs through the ways that need no helper: this machine, ssh, and git://. */
@@ -45,6 +46,7 @@ export function preferredVersion(ctx: Context, config: Config): ProtocolVersion 
 
 export async function connect(ctx: Context, url: BStr, o: ConnectOptions): Promise<Link> {
   const a = parseAddress(url);
+  requireTransport(ctx, o.config, a.protocol);
   const program = o.program ?? o.service;
   if (a.protocol === "git") return daemonLink(ctx, a, program, o);
   if (a.protocol === "ssh") {

@@ -256,6 +256,15 @@ export class Trace {
       this.leave(cat, label);
     }
   }
+  async regionAsync<T>(cat: string, label: string, f: () => Promise<T>): Promise<T> {
+    if (!this.on) return f();
+    this.enter(cat, label);
+    try {
+      return await f();
+    } finally {
+      this.leave(cat, label);
+    }
+  }
   data(cat: string, key: string, value: string | number): void {
     if (!this.on) return;
     const o = { abs: true, rel: Number((this.elapsed() - (this.stack[this.stack.length - 1] ?? 0)).toFixed(6)), cat, repo: true };

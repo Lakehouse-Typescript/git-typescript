@@ -107,6 +107,9 @@ export class AtomScope {
   }
 }
 
+/** Whether a format field has this name. */
+export const isField = (name: BStr): boolean => Object.hasOwn(ATOMS, name.replace(/^\*/, "").replace(/:[^]*$/, ""));
+
 interface Request {
   scope: AtomScope;
   repo: Repository;

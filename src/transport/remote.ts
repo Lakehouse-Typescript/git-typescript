@@ -1,5 +1,5 @@
 import type { Context } from "../context.js";
-import type { Config } from "../config/config.js";
+import { badVariable, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { readText } from "../util/fsutil.js";
@@ -74,6 +74,8 @@ export class Remotes {
     readonly config: Config,
     readonly repo: Repository | null,
   ) {
+    const nameless = config.entries.find((e) => e.key.startsWith("branch..") && !e.key.includes(".", 8));
+    if (nameless) throw badVariable(nameless);
     for (const base of config.subsections("url")) {
       for (const from of config.list(`url.${base}.insteadof`)) this.instead.push({ base, from });
       for (const from of config.list(`url.${base}.pushinsteadof`)) this.pushInstead.push({ base, from });

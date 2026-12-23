@@ -3,7 +3,7 @@ import { isNullOid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { autoColor, colorWhen, GREEN, RED, RESET } from "../util/color.js";
+import { autoColor, colorWhen, RED, RESET } from "../util/color.js";
 import type { PushReport, PushUpdate } from "./push-match.js";
 import { anonymizeUrl } from "./url.js";
 
@@ -12,24 +12,25 @@ export function prettyRef(name: BStr): BStr {
   return name.replace(/^refs\/(heads|tags|remotes)\//, "");
 }
 
-/** Colors of the table that push prints. */
-interface Paint {
-  error: BStr;
-  success: BStr;
+/** Color for bad news on stderr, "" for none. */
+function alarm(repo: Repository, slot: "color.push" | "color.transport", detail: string): BStr {
+  const { ctx, config } = repo;
+  const e = config.entry(slot) ?? config.entry("color.ui");
+  const when = e ? colorWhen(e.value, e.key) : "auto";
+  if (when === "never" || (when === "auto" && !autoColor(ctx, config, ctx.stderr))) return "";
+  return config.color(`${slot}.${detail}`, RED);
 }
 
-function paint(repo: Repository): Paint {
-  const { ctx, config } = repo;
-  const e = config.entry("color.transport");
-  const when = e ? colorWhen(e.value, e.key) : "auto";
-  if (when === "never" || (when === "auto" && !autoColor(ctx, config, ctx.stderr))) return { error: "", success: "" };
-  return { error: config.color("color.transport.rejected", RED), success: config.color("color.transport.success", GREEN) };
+/** The last word on a push that did not work out. */
+export function reportFailedPush(repo: Repository, url: BStr): void {
+  const color = alarm(repo, "color.push", "error");
+  repo.ctx.err(`${color}error: failed to push some refs to '${anonymizeUrl(url)}'${color === "" ? "" : RESET}\n`);
 }
 
 /** The table of what a push did. */
 export class PushTable {
   private headed = false;
-  private readonly color: Paint;
+  private readonly color: BStr;
   private readonly width: number;
 
   constructor(
@@ -37,7 +38,7 @@ export class PushTable {
     private readonly url: BStr,
     private readonly o: { verbose: boolean; porcelain: boolean; updates: readonly PushUpdate[] },
   ) {
-    this.color = paint(repo);
+    this.color = alarm(repo, "color.transport", "rejected");
     const names = revisions(repo);
     this.width = Math.max(17, ...o.updates.map((u) => 2 * Math.max(...[u.old, u.new].map((x) => (isNullOid(x) ? 0 : names.abbrev(x).length))) + 3));
   }
@@ -98,16 +99,15 @@ export class PushTable {
       this.headed = true;
       say(`To ${anonymizeUrl(this.url)}\n`);
     }
-    const deleted = u.status === "ok" && isNullOid(r.new ?? u.new);
+    const from = u.from ?? (u.status === "ok" || u.status === "refused" ? null : "(delete)");
     const note = why === null ? "" : ` (${why})`;
     if (porcelain) {
-      say(`${flag}\t${u.from ?? ""}:${to}\t${summary}${note}\n`);
+      say(`${flag}\t${from ?? ""}:${to}\t${summary}${note}\n`);
       return;
     }
-    const [on, off] = this.color.error === "" && this.color.success === "" ? ["", ""] : [bad ? this.color.error : this.color.success, RESET];
-    const hue = bad ? on : "";
-    const end = bad ? off : "";
-    const names = deleted ? prettyRef(to) : u.from === null ? `(delete) -> ${prettyRef(to)}` : `${prettyRef(u.from)} -> ${prettyRef(to)}`;
+    const hue = bad ? this.color : "";
+    const end = hue === "" ? "" : RESET;
+    const names = from === null ? prettyRef(to) : `${prettyRef(from)} -> ${prettyRef(to)}`;
     say(` ${hue}${flag} ${summary.padEnd(this.width)}${end} ${names}${note}\n`);
   }
 }
@@ -132,7 +132,7 @@ export function pushAdvice(repo: Repository, updates: readonly PushUpdate[]): vo
   } else if (held("fetch-first").length) {
     say("pushFetchFirst", `Updates were rejected because the remote contains work that you do not\nhave locally. This is usually caused by another repository pushing to\nthe same ref. If you want to integrate the remote changes, use\n'git pull' before pushing again.\n${note}`);
   } else if (held("needs-force").length) {
-    say("pushNeedsForce", "You cannot update a remote ref that points at a non-commit object,\nor update a remote ref to make it point at a non-commit object,\nwithout using the '--force' option.\n");
+    say("pushNeedsForce", "You cannot update a remote ref that points at a non-commit object,\nor update a remote ref to make it point at a non-commit object,\nwithout using the '--force' option.");
   } else if (held("updated-since").length) {
     say("pushRefNeedsUpdate", "Updates were rejected because the tip of the remote-tracking branch has\nbeen updated since the last checkout. If you want to integrate the\nremote changes, use 'git pull' before pushing again.\n" + note);
   }
