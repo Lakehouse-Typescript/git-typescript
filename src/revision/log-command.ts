@@ -202,7 +202,7 @@ export class LogCommand {
     const format = log.format ?? { kind: "medium" };
     const user = format.kind === "user" || format.kind === "reference";
     const { selective } = this;
-    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode;
+    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode || log.mergeDiff === "remerge";
     let merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
     if (merges === "separate" && query.settings.firstParent) merges = "first-parent";
     const logDiff: LogDiff | null = wanted

@@ -19,7 +19,7 @@ export interface CommitDiffOptions {
   /** Print the header of commits without changes too. */
   always: boolean;
   /** Prints what comes before the changes; `parent` when a merge is shown against each parent. */
-  header: (parent: Oid | null) => void;
+  header: (parent: Oid | null, changesFollow?: boolean) => void;
   /** Compares two trees in another way than usual. */
   compare?: (from: Oid | null, to: Oid, parent: Oid | null) => DiffPair[];
 }
@@ -42,9 +42,8 @@ export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly 
   else if (o.merges === "separate") for (const p of parents) against(repo.node(p).tree, p);
   else if (o.merges === "remerge") {
     if (parents.length > 2) {
-      o.header(null);
-      cx.out.flush();
-      repo.ctx.err("diff: warning: Skipping remerge-diff for octopus merges.\n");
+      o.header(null, false);
+      cx.out.write("diff: warning: Skipping remerge-diff for octopus merges.\n");
       return true;
     }
     const again = remerge(repo, parents[0]!, parents[1]!);

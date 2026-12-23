@@ -189,7 +189,7 @@ export class LogPrinter {
       return lines.merges;
     }
     const user = options.linePrefix;
-    const header = (parent: Oid | null): void => this.header(c, parent, true);
+    const header: CommitDiffOptions["header"] = (parent, changesFollow = true) => this.header(c, parent, changesFollow);
     follow?.enter(c.oid);
     const spec = options.pathspec;
     // Changes against all parents have to be in the same file.
