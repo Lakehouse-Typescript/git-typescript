@@ -1,16 +1,16 @@
-import * as dns from "node:dns/promises";
 import * as fs from "node:fs";
-import * as net from "node:net";
+import type { Socket } from "node:net";
 import type { BStr } from "../util/bytes.js";
 import { toText } from "../util/bytes.js";
+import { dns, net } from "./builtins.js";
 import { retry, sinkOf, sourceOf } from "./node.js";
 import type { Connection, Duplex, Listener, Network } from "./types.js";
 
-function duplex(s: net.Socket): Duplex {
+function duplex(s: Socket): Duplex {
   return { source: sourceOf(s), sink: sinkOf(s), close: () => void s.destroy() };
 }
 
-const peerOf = (s: net.Socket): Connection["peer"] => (s.remoteAddress === undefined ? null : { address: s.remoteAddress.replace(/^::ffff:(?=\d+\.)/, ""), port: s.remotePort ?? 0 });
+const peerOf = (s: Socket): Connection["peer"] => (s.remoteAddress === undefined ? null : { address: s.remoteAddress.replace(/^::ffff:(?=\d+\.)/, ""), port: s.remotePort ?? 0 });
 
 async function canonicalName(host: string): Promise<string> {
   const same = (name: string): boolean => name.toLowerCase() === host.toLowerCase();
@@ -24,14 +24,14 @@ async function canonicalName(host: string): Promise<string> {
   }
   let name = host;
   for (let i = 0; i < 8; i++) {
-    const next = await dns.resolveCname(name).catch(() => []);
+    const next = await dns().resolveCname(name).catch(() => []);
     if (!next[0]) break;
     name = next[0];
   }
   return name;
 }
 
-function connect(open: () => net.Socket): Promise<Connection> {
+function connect(open: () => Socket): Promise<Connection> {
   return new Promise((resolve, reject) => {
     const s = open();
     s.once("error", reject);
@@ -61,10 +61,10 @@ let client: Network["http"] | null = null;
 
 export const nodeNetwork: Network = {
   http: async (req) => (client ??= (await import("./node-http.js")).httpClient())(req),
-  tcp: (host, port, opts) => connect(() => net.connect({ host, port, family: opts?.family ?? 0 })),
-  unix: (path) => connect(() => withShortPath(path, (p) => net.connect({ path: p }))),
+  tcp: (host, port, opts) => connect(() => net().connect({ host, port, family: opts?.family ?? 0 })),
+  unix: (path) => connect(() => withShortPath(path, (p) => net().connect({ path: p }))),
   unixSync(path) {
-    const s = withShortPath(path, (p) => net.connect({ path: p }));
+    const s = withShortPath(path, (p) => net().connect({ path: p }));
     s.on("error", () => {});
     s.unref();
     // Connecting to a path is done at once; only the news of it would come later.
@@ -90,15 +90,15 @@ export const nodeNetwork: Network = {
   },
   async resolve(host) {
     try {
-      const found = await dns.lookup(host, { all: true });
-      return { addresses: [...new Set(found.map((a) => a.address))], canonical: net.isIP(host) ? host : await canonicalName(host) };
+      const found = await dns().lookup(host, { all: true });
+      return { addresses: [...new Set(found.map((a) => a.address))], canonical: net().isIP(host) ? host : await canonicalName(host) };
     } catch {
       return null;
     }
   },
   listen(where, onConnection) {
     return new Promise<Listener>((resolve, reject) => {
-      const server = net.createServer({ allowHalfOpen: true }, (s) => {
+      const server = net().createServer({ allowHalfOpen: true }, (s) => {
         onConnection({ ...duplex(s), peer: peerOf(s) });
       });
       server.once("error", reject);

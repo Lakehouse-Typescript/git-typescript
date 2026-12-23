@@ -1,16 +1,14 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
-import * as zlib from "node:zlib";
-import * as crypto from "node:crypto";
-import * as cp from "node:child_process";
-import * as net from "node:net";
-import * as tty from "node:tty";
+import type { ChildProcess as NodeChild } from "node:child_process";
+import type { Hash } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
+import type { ZlibOptions } from "node:zlib";
 import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.js";
 import { shellArgv } from "../util/quote.js";
 import { dirname, resolve } from "../util/paths.js";
 import { offsetFor } from "./timezone.js";
 import { inflateRaw, InflateSize } from "./zlib/inflate.js";
+import { childProcess, crypto, isatty, net, os, tty, zlib } from "./builtins.js";
 import { nodeNetwork } from "./node-net.js";
 import { nodeWatcher } from "./node-watch.js";
 import type {
@@ -181,11 +179,11 @@ const nodeZlib: Zlib = {
     // zlib would copy a huge tail around for nothing, so hand it a window first.
     const cap = size === undefined ? input.length : Math.min(input.length, size + (size >>> 6) + 1024);
     const attempt = (view: Uint8Array): { data: Uint8Array; consumed: number } => {
-      const r = zlib.inflateSync(view, {
+      const r = zlib().inflateSync(view, {
         info: true,
         chunkSize: size === undefined ? 65536 : Math.max(64, size + 1),
         maxOutputLength: size === undefined ? undefined : size + 1,
-      } as zlib.ZlibOptions) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      } as ZlibOptions) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
       return { data: r.buffer, consumed: r.engine.bytesWritten };
     };
     try {
@@ -202,11 +200,11 @@ const nodeZlib: Zlib = {
     }
   },
   inflatePrefix: (input, count) => inflateRaw(input, undefined, count).data,
-  deflate: (data, level) => zlib.deflateSync(data, { level: level ?? -1 }),
-  deflatePart: (data, level, last) => zlib.deflateRawSync(data, { level, finishFlush: last ? zlib.constants.Z_FINISH : zlib.constants.Z_SYNC_FLUSH }),
-  gzip: (data, level) => zlib.gzipSync(data, { level: level ?? 6 }),
-  gunzip: (data) => zlib.gunzipSync(data),
-  crc32: (data, seed) => zlib.crc32(data, seed),
+  deflate: (data, level) => zlib().deflateSync(data, { level: level ?? -1 }),
+  deflatePart: (data, level, last) => zlib().deflateRawSync(data, { level, finishFlush: last ? zlib().constants.Z_FINISH : zlib().constants.Z_SYNC_FLUSH }),
+  gzip: (data, level) => zlib().gzipSync(data, { level: level ?? 6 }),
+  gunzip: (data) => zlib().gunzipSync(data),
+  crc32: (data, seed) => zlib().crc32(data, seed),
 };
 
 function envFor(env: Record<string, BStr> | undefined): NodeJS.ProcessEnv {
@@ -216,7 +214,7 @@ function envFor(env: Record<string, BStr> | undefined): NodeJS.ProcessEnv {
   return out;
 }
 
-const SIGNO = os.constants.signals as Record<string, number>;
+const signalNumber = (name: string): number => (os().constants.signals as Record<string, number>)[name] ?? 0;
 
 function stdioFor(spec: StdioSpec | undefined, dflt: "inherit" | "pipe" | "ignore"): "inherit" | "pipe" | "ignore" | number {
   if (spec === undefined) return dflt;
@@ -339,13 +337,13 @@ function fileDuplex(fd: number): Duplex {
 export const nodeProcesses: Processes = {
   openPipe(argv0, opts): SyncPipe {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
-    const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+    const child = childProcess().spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit"), ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore"))],
     });
     const gone = new Promise<number>((resolve) => {
-      child.once("exit", (code, sig) => resolve(sig ? 128 + (SIGNO[sig] ?? 0) : (code ?? -1)));
+      child.once("exit", (code, sig) => resolve(sig ? 128 + signalNumber(sig) : (code ?? -1)));
       child.once("error", () => resolve(-1));
     });
     child.on("error", () => {});
@@ -386,7 +384,7 @@ export const nodeProcesses: Processes = {
   runSync(argv0, opts): SpawnResult {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const input = opts.stdin instanceof Uint8Array ? opts.stdin : undefined;
-    const r = cp.spawnSync(toText(argv[0]!), argv.slice(1).map(toText), {
+    const r = childProcess().spawnSync(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       input,
@@ -403,7 +401,7 @@ export const nodeProcesses: Processes = {
     const err = r.error && (r.error as NodeJS.ErrnoException).code !== "EPIPE" ? (r.error as NodeJS.ErrnoException).code : undefined;
     return {
       pid: r.pid,
-      status: r.signal ? 128 + (SIGNO[r.signal] ?? 0) : (r.status ?? -1),
+      status: r.signal ? 128 + signalNumber(r.signal) : (r.status ?? -1),
       signal: r.signal,
       stdout: r.stdout ?? new Uint8Array(0),
       stderr: r.stderr ?? new Uint8Array(0),
@@ -413,12 +411,12 @@ export const nodeProcesses: Processes = {
   attach(fd, how) {
     if (fd < 0) throw Object.assign(new Error("bad file descriptor"), { code: "EBADF" });
     if (fs.fstatSync(fd).isFile()) return fileDuplex(fd);
-    const s = new net.Socket({ fd, readable: how !== "w", writable: how !== "r", allowHalfOpen: true });
+    const s = new (net().Socket)({ fd, readable: how !== "w", writable: how !== "r", allowHalfOpen: true });
     return { source: sourceOf(s), sink: sinkOf(s), close: () => void s.destroy() };
   },
   spawn(argv0, opts): ChildProcess {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
-    const start = (): cp.ChildProcess => cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+    const start = (): NodeChild => childProcess().spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       argv0: opts.argv0 === undefined ? undefined : toText(opts.argv0),
@@ -431,7 +429,7 @@ export const nodeProcesses: Processes = {
       ],
       detached: opts.detached ?? false,
     });
-    let child: cp.ChildProcess;
+    let child: NodeChild;
     try {
       child = start();
     } catch (e) {
@@ -441,7 +439,7 @@ export const nodeProcesses: Processes = {
     if (opts.detached) child.unref();
     const done = new Promise<{ status: number; signal: string | null }>((resolve, reject) => {
       child.once("error", reject);
-      child.once("close", (status, signal) => resolve({ status: signal ? 128 + (SIGNO[signal] ?? 0) : (status ?? -1), signal }));
+      child.once("close", (status, signal) => resolve({ status: signal ? 128 + signalNumber(signal) : (status ?? -1), signal }));
     });
     done.catch(() => {});
     if (opts.stdin instanceof Uint8Array) {
@@ -474,8 +472,6 @@ function passwd(match: (f: string[]) => boolean): { name: BStr; gecos: BStr; hom
   return null;
 }
 
-const oneShot = (crypto as { hash?: (a: string, d: Uint8Array, e: "hex") => string }).hash;
-
 /** What destroy() does, except that it does not set up process.stderr on the way, which keeps a terminal open. */
 function closeNow(stream: object): void {
   const s = stream as { _handle: { close(): void } | null };
@@ -483,7 +479,7 @@ function closeNow(stream: object): void {
   s._handle = null;
 }
 
-function feed(h: crypto.Hash, data: Uint8Array): void {
+function feed(h: Hash, data: Uint8Array): void {
   if (data.length <= MOST) h.update(data);
   else for (let at = 0; at < data.length; at += MOST) h.update(data.subarray(at, at + MOST));
 }
@@ -493,13 +489,13 @@ export const nodePlatform: Platform = {
   fs: nodeFs,
   zlib: nodeZlib,
   hash(algo: HashName, ...parts) {
-    if (parts.length === 1 && oneShot && parts[0]!.length <= MOST) return oneShot(algo, parts[0]!, "hex");
-    const h = crypto.createHash(algo);
+    if (parts.length === 1 && parts[0]!.length <= MOST) return crypto().hash(algo, parts[0]!, "hex");
+    const h = crypto().createHash(algo);
     for (const p of parts) feed(h, p);
     return h.digest("hex");
   },
   createHash(algo) {
-    const h = crypto.createHash(algo);
+    const h = crypto().createHash(algo);
     return {
       update(d) {
         feed(h, d);
@@ -508,8 +504,8 @@ export const nodePlatform: Platform = {
       digest: () => h.digest("hex"),
     };
   },
-  hmac: (algo, key, data) => crypto.createHmac(algo, key).update(data).digest("hex"),
-  randomBytes: (n) => crypto.randomBytes(n),
+  hmac: (algo, key, data) => crypto().createHmac(algo, key).update(data).digest("hex"),
+  randomBytes: (n) => crypto().randomBytes(n),
   now: () => Date.now(),
   tzOffset(epochSec, tz) {
     const system = (s: number): number => -new Date(s * 1000).getTimezoneOffset();
@@ -543,12 +539,12 @@ export const nodePlatform: Platform = {
   },
   uid: () => process.geteuid?.() ?? 0,
   umask: () => process.umask(),
-  hostname: () => os.hostname(),
+  hostname: () => os().hostname(),
   facts: () => ({
-    system: os.type(),
-    release: os.release(),
-    version: os.version(),
-    machine: os.machine(),
+    system: os().type(),
+    release: os().release(),
+    version: os().version(),
+    machine: os().machine(),
     runtime: [["node", process.versions.node], ["OpenSSL", process.versions.openssl ?? "none"], ["zlib", process.versions.zlib ?? "none"]],
   }),
   user() {
@@ -556,14 +552,14 @@ export const nodePlatform: Platform = {
     const found = passwd((f) => f[2] === uid);
     if (found) return found;
     try {
-      const u = os.userInfo();
+      const u = os().userInfo();
       return { name: fromText(u.username), gecos: "", home: fromText(u.homedir) };
     } catch {
       return null;
     }
   },
   homeOf: (user) => passwd((f) => f[0] === user)?.home ?? null,
-  cpus: () => os.availableParallelism(),
+  cpus: () => os().availableParallelism(),
   sleep(ms) {
     if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   },
@@ -602,10 +598,10 @@ export const nodePlatform: Platform = {
     };
   },
   dieOf: (signal) => void process.kill(process.pid, signal),
-  isatty: (fd) => tty.isatty(fd),
+  isatty,
   askTerminal(prompt, echo) {
     const fd = fs.openSync("/dev/tty", "r+");
-    const stty = (how: string): void => void cp.spawnSync("stty", [how], { stdio: [fd, "ignore", "ignore"] });
+    const stty = (how: string): void => void childProcess().spawnSync("stty", [how], { stdio: [fd, "ignore", "ignore"] });
     try {
       if (!echo) stty("-echo");
       fs.writeSync(fd, Buffer.from(prompt, "latin1"));
@@ -622,7 +618,7 @@ export const nodePlatform: Platform = {
     }
   },
   readKey() {
-    const stty = (...how: string[]): string => cp.spawnSync("stty", how, { stdio: [0, "pipe", "ignore"], encoding: "latin1" }).stdout.trim();
+    const stty = (...how: string[]): string => childProcess().spawnSync("stty", how, { stdio: [0, "pipe", "ignore"], encoding: "latin1" }).stdout.trim();
     const before = stty("-g");
     const one = Buffer.alloc(1);
     const read = (): string => (fs.readSync(0, one, 0, 1, null) === 1 ? String.fromCharCode(one[0]!) : "");
@@ -643,8 +639,8 @@ export const nodePlatform: Platform = {
     }
   },
   columns() {
-    if (tty.isatty(1)) {
-      const out = new tty.WriteStream(1);
+    if (isatty(1)) {
+      const out = new (tty().WriteStream)(1);
       const n = out.columns;
       closeNow(out);
       return n || null;

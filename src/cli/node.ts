@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import tty from "node:tty";
 import { Context, type Env } from "../context.js";
+import { isatty } from "../platform/builtins.js";
 import { nodePlatform } from "../platform/node.js";
 import { fromText, type BStr } from "../util/bytes.js";
 import { FdOutput, Input } from "../util/io.js";
@@ -64,9 +64,9 @@ export async function run(l: Launch): Promise<number> {
     platform: nodePlatform,
     env,
     cwd: currentDir(),
-    stdin: Input.fromFd(pfs, 0, tty.isatty(0)),
-    stdout: new FdOutput(pfs, 1, tty.isatty(1)),
-    stderr: new FdOutput(pfs, 2, tty.isatty(2), true),
+    stdin: Input.fromFd(pfs, 0, isatty(0)),
+    stdout: new FdOutput(pfs, 1, isatty(1)),
+    stderr: new FdOutput(pfs, 2, isatty(2), true),
   });
   return main(ctx, argvBytes(l.argv));
 }
@@ -79,9 +79,9 @@ export async function runRequest(r: { argv: BStr[]; env: Env; cwd: BStr | null; 
     platform: nodePlatform,
     env: r.env,
     cwd: r.cwd,
-    stdin: Input.fromFd(pfs, 0, tty.isatty(0)),
-    stdout: new FdOutput(pfs, 1, tty.isatty(1)),
-    stderr: new FdOutput(pfs, 2, tty.isatty(2), true),
+    stdin: Input.fromFd(pfs, 0, isatty(0)),
+    stdout: new FdOutput(pfs, 1, isatty(1)),
+    stderr: new FdOutput(pfs, 2, isatty(2), true),
   });
   return main(ctx, r.argv);
 }
