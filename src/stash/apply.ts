@@ -1,5 +1,4 @@
 import { listTree } from "../diff/compare.js";
-import { applyToIndex, treeChanges } from "../diff/tree-patch.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
@@ -11,7 +10,7 @@ import type { BStr } from "../util/bytes.js";
 import { writeText } from "../util/fsutil.js";
 import { resetEntries } from "../worktree/reset.js";
 import { WorkTree } from "../worktree/worktree.js";
-import { lockForStash, refuse, type StashEntry } from "./entry.js";
+import { lockForStash, type StashEntry } from "./entry.js";
 
 /** Bringing saved changes back. */
 
@@ -44,7 +43,11 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
       return { outcome: "refused", showStatus: false };
     }
     const current = ix.writeTree();
-    const staged = o.index ? stagedTree(repo, ix, s, current) : null;
+    const staged = o.index ? stagedTree(repo, s, current) : null;
+    if (staged === "conflicts") {
+      ctx.err("error: conflicts in index. Try without --index.\n");
+      return { outcome: "refused", showStatus: false };
+    }
     const before = ix.clone();
     let outcome = mergeIn(repo, ix, wt, s, current, o);
     if (outcome === "applied") {
@@ -57,7 +60,7 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
       ix.writeTo(lock);
     }
     if (outcome === "conflicts") runRerere(repo, null, ix);
-    if (outcome !== "applied" && o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
+    if (outcome !== "applied" && o.index) ctx.err("Index was not unstashed.\n");
     if (s.untracked !== null && !restoreUntracked(repo, s.untracked, wt)) {
       ctx.error("could not restore untracked files from stash");
       outcome = "refused";
@@ -69,11 +72,10 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
 }
 
 /** The current index with the staged changes of the stash; null when there are none. */
-function stagedTree(repo: Repository, ix: Index, s: StashEntry, current: Oid): Oid | null {
+function stagedTree(repo: Repository, s: StashEntry, current: Oid): Oid | "conflicts" | null {
   if (s.baseTree === s.indexTree || current === s.indexTree) return null;
-  const copy = ix.clone();
-  if (!applyToIndex(repo, copy, treeChanges(repo, s.baseTree, s.indexTree))) throw refuse(repo, "error: conflicts in index. Try without --index.");
-  return copy.writeTree();
+  const r = mergeTrees(repo, s.baseTree, current, s.indexTree, mergeOptions(repo, { ours: "", theirs: "", base: "" }));
+  return r.clean ? r.tree : "conflicts";
 }
 
 function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, current: Oid, o: ApplyRequest): ApplyOutcome {

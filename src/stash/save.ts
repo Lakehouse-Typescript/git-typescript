@@ -143,7 +143,9 @@ export class Saver {
         if (!this.restoreAll()) return this.status;
       }
     }
-    if (o.keepIndex && !o.choose) restorePaths(repo, o.paths?.length ? o.paths : [":/"], { tree: s.indexTree, staged: true, worktree: true, overlay: false });
+    if (!o.keepIndex || o.choose) return 0;
+    if (o.staged) this.withIndex((ix) => resetEntries(repo, ix, s.indexTree));
+    else if (repo.tree(s.indexTree).length) restorePaths(repo, o.paths?.length ? o.paths : [":/"], { tree: s.indexTree, staged: true, worktree: true, overlay: false });
     return 0;
   }
 
@@ -317,8 +319,9 @@ export class Saver {
       if ((this.o.untracked ?? "none") !== "none") this.addStrays(ix, wt, spec);
       const changed = new Set(this.staged(ix));
       for (const p of diffTreeIndex(repo, headTree, ix, wt, this.options())) changed.add(p.two.mode ? p.two.path : p.one.path);
-      this.withFiles(ix, wt, [...changed]);
-      this.yieldToDirectories(ix, wt, [...changed]);
+      const tracked = [...changed].filter((p) => ix.has(p));
+      this.withFiles(ix, wt, tracked);
+      this.yieldToDirectories(ix, wt, tracked);
       return ix.writeTree();
     });
     if (!this.unapply(treePatch(repo, headTree, now, { context: 3, binary: true, pathspec: spec }), ["--index"])) throw new ExitError(this.status);
@@ -334,19 +337,25 @@ export class Saver {
     this.withFiles(ix, wt, files);
   }
 
+  /** Undo a patch. False when that did not work, which has been told then. */
   private unapply(patch: BStr, args: readonly string[]): boolean {
     const { repo } = this;
-    if (patch === "") return true;
     const { options } = applyArguments(repo.ctx, repo.config, [...args, "-R"]);
     options.prefix = "";
-    return new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) === 0;
+    try {
+      return new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) === 0;
+    } catch (e) {
+      if (e instanceof GitError) repo.ctx.err(`fatal: ${e.message}\n`);
+      else if (!(e instanceof ExitError)) throw e;
+      return false;
+    }
   }
 
   /** Undo in the files what was saved, and in the index too as far as it was selected. */
   private takeBack(s: Saved): boolean {
     const { repo, o, spec, headTree } = this;
     if (!this.unapply(treePatch(repo, headTree, s.tree, { context: 1, binary: !o.choose }), [])) {
-      repo.ctx.err("Cannot remove worktree changes\n");
+      if (!o.quiet) repo.ctx.err("Cannot remove worktree changes\n");
       return false;
     }
     if (o.choose && o.keepIndex) return true;
