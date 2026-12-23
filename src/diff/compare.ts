@@ -257,7 +257,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     for (const e of repo.tree(oid)) {
       const path = base + e.name;
       if ((e.mode & S_IFMT) === MODE_TREE) {
-        if (!spec || wild || spec.mayContain(path) || spec.matches(path, true)) visit(e.oid, path + "/", node?.children.get(e.name) ?? null);
+        if (!spec || spec.mayContain(path) || spec.matches(path, true)) visit(e.oid, path + "/", node?.children.get(e.name) ?? null);
       } else if (want(path, e.mode)) old.push({ path, mode: canonMode(e.mode), oid: e.oid });
     }
   };
