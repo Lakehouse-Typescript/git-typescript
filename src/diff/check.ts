@@ -1,3 +1,4 @@
+import { DEFAULT_MARKER_SIZE } from "../merge/merge3.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import type { Attributes } from "../worktree/attributes.js";
 import type { DiffColors } from "./colors.js";
@@ -13,7 +14,7 @@ import { diffLines } from "./xdiff.js";
 
 /** What a line looks like that a merge left in a file. */
 export function conflictMarker(attributes: Attributes | null, path: BStr): RegExp {
-  const size = Number(attributes?.get(path, "conflict-marker-size") ?? 7) || 7;
+  const size = attributes?.markerSize(path) ?? DEFAULT_MARKER_SIZE;
   return new RegExp(`^(?:<{${size}} |>{${size}} |(?:={${size}}|\\|{${size}})[\\t\\n\\r ])`);
 }
 

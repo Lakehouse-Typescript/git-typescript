@@ -196,6 +196,7 @@ class Restorer {
     for (const path of this.conflicts) {
       const [base, ours, theirs] = ix.stages(path);
       const r = merger.merge(base ? blobToMerge(repo, base.oid) : new Uint8Array(0), blobToMerge(repo, ours!.oid), blobToMerge(repo, theirs!.oid), { path, labels, style });
+      if (r.status === "binary") repo.ctx.warning(`Cannot merge binary files: ${path} (ours vs. theirs)`);
       good = wt.checkout(ours!, { force: true, content: r.text, refreshStat: false }) && good;
     }
     return good;

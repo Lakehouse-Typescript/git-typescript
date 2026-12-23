@@ -2,6 +2,7 @@ import type { Repository } from "../repository.js";
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Index } from "../index/index.js";
+import { DEFAULT_MARKER_SIZE } from "../merge/merge3.js";
 import type { Oid } from "../objects/hash.js";
 import type { TreeEntry } from "../objects/tree.js";
 import { isDir, isLnk, type Stat } from "../platform/types.js";
@@ -153,6 +154,7 @@ export class Attributes {
   private tree: Oid | null | undefined;
   private readonly memo = new Map<BStr, Map<BStr, AttrValue>>();
   private readonly repo: Repository | null;
+  private readonly ctx: Context;
   private readonly names = new Set<BStr>();
   /** What --attr-source said. */
   private readonly named: BStr | undefined;
@@ -165,6 +167,7 @@ export class Attributes {
     treeish: Oid | null = null,
   ) {
     const { ctx, config } = place;
+    this.ctx = ctx;
     this.repo = "odb" in place ? place : null;
     this.icase = config.bool("core.ignorecase", false);
     const load = (p: BStr | null, shown = p): Rule[] => {
@@ -307,6 +310,16 @@ export class Attributes {
   get(path: BStr, name: BStr): AttrValue | undefined {
     const all = this.all(path);
     return name === OBJECT_MODE ? this.modeOf(path) : all.get(name);
+  }
+
+  /** How long the markers around conflicts in a file are. */
+  markerSize(path: BStr): number {
+    const v = this.get(path, "conflict-marker-size");
+    if (typeof v !== "string") return DEFAULT_MARKER_SIZE;
+    const n = /^[ \t]*[-+]?\d+$/.test(v) ? Number(v) : NaN;
+    if (Math.abs(n) < 2 ** 31) return n > 0 ? n : DEFAULT_MARKER_SIZE;
+    this.ctx.warning(`invalid marker-size '${v}', expecting an integer`);
+    return DEFAULT_MARKER_SIZE;
   }
 
   /** `all` in the order in which the names turn up in the files. */

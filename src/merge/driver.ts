@@ -6,7 +6,7 @@ import { removeFile } from "../util/fsutil.js";
 import { shQuote } from "../util/quote.js";
 import { Attributes, type AttrValue } from "../worktree/attributes.js";
 import { Converter, isBinary } from "../worktree/convert.js";
-import { DEFAULT_MARKER_SIZE, merge3, type Merge3Options } from "./merge3.js";
+import { merge3, type Merge3Options } from "./merge3.js";
 
 /** Merging one file with the driver its attributes ask for. */
 
@@ -66,9 +66,7 @@ export class FileMerger {
   }
 
   markerSize(path: BStr): number {
-    const v = this.attributes.get(path, "conflict-marker-size");
-    const n = typeof v === "string" && /^[ \t]*\+?\d+/.test(v) ? parseInt(v, 10) : 0;
-    return n > 0 ? n : DEFAULT_MARKER_SIZE;
+    return this.attributes.markerSize(path);
   }
 
   /** Name of the driver, following merge.default and, for ancestors, merge.<name>.recursive. */
