@@ -65,7 +65,8 @@ export function isBundle(ctx: Context, path: BStr): boolean {
 }
 
 const failure = (text: BStr): GitError => new GitError("INVALID_ARGUMENT", text, { exitCode: 1 });
-const unknown = (name: BStr): GitError => failure(`'${name}' does not look like a v2 or v3 bundle file`);
+export const noBundle = (name: BStr): BStr => `'${name}' does not look like a v2 or v3 bundle file`;
+const unknown = (name: BStr): GitError => failure(noBundle(name));
 
 function readHeader(input: Input, name: BStr): BundleHeader {
   const m = SIGNATURE.exec(input.readLine() ?? "");

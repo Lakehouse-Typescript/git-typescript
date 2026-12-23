@@ -1,4 +1,4 @@
-import { Bundle } from "../bundle/header.js";
+import { Bundle, isBundle, noBundle } from "../bundle/header.js";
 import { splitAssignment } from "../cli/main.js";
 import { defaultTemplateDir } from "../cli/install.js";
 import { canonicalKey, keyProblem } from "../config/config.js";
@@ -272,7 +272,8 @@ class Clone {
   /** Whether the source's own files can be used. */
   private checkSource(): void {
     const { ctx, o, found, repo } = this;
-    if (found?.bundle) {
+    if (found?.bundle && !isBundle(ctx, found.path)) ctx.error(noBundle(found.path));
+    else if (found?.bundle) {
       const b = Bundle.open(ctx, found.path);
       b.close();
       if (b.header.filter) throw fatal("cannot clone from filtered bundle", "UNSUPPORTED");

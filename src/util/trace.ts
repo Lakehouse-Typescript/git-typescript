@@ -1,10 +1,10 @@
 import type { Context } from "../context.js";
 import { unbin, type BStr } from "./bytes.js";
+import { trace2Target, traceTarget, type Sink } from "./trace-target.js";
 import { shQuotePretty } from "./quote.js";
 import { wildmatch } from "./wildmatch.js";
 
 type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
-type Sink = (line: BStr) => void;
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, "0");
 
@@ -46,41 +46,6 @@ export class Trace {
     this.start = ctx.platform.now() / 1000;
   }
 
-  private sink(v: BStr | undefined, name: string, sidFile = false): Sink | null {
-    if (v === undefined) return null;
-    const l = v.toLowerCase();
-    if (v === "" || v === "0" || l === "false") return null;
-    const { fs } = this.ctx;
-    const toFd = (fd: number): Sink => (line) => {
-      try {
-        if (fd === 2) this.ctx.stderr.flush();
-        if (fd === this.ctx.stderr.fd || (fd === 2 && this.ctx.stderr.fd === null)) this.ctx.stderr.write(line);
-        else if (fd === 1) this.ctx.stdout.write(line);
-        else fs.write(fd, unbin(line));
-      } catch {
-        // tracing never breaks the command
-      }
-    };
-    if (v === "1" || l === "true") return toFd(2);
-    if (/^[2-9]$/.test(v)) return toFd(Number(v));
-    if (v[0] === "/") {
-      let path = v;
-      if (sidFile && fs.stat(v)) {
-        if ((fs.stat(v)!.mode & 0o170000) === 0o040000) path = `${v}/${this.sid.split("/").pop()}`;
-      }
-      return (line) => {
-        try {
-          fs.writeFile(path, unbin(line), { flag: "a" });
-        } catch {
-          // same here
-        }
-      };
-    }
-    if (l.startsWith("af_unix:")) return null;
-    this.ctx.warning(`unknown trace value for '${name}': ${v}\n         If you want to trace into a file, then please set ${name}\n         to an absolute pathname (starting with /)`);
-    return null;
-  }
-
   // ---- GIT_TRACE and friends
 
   /** Whether GIT_TRACE_<key> is on; "" is GIT_TRACE itself. */
@@ -92,7 +57,7 @@ export class Trace {
     if (s === undefined) {
       const name = key === "" ? "GIT_TRACE" : `GIT_TRACE_${key}`;
       // The older variable of this name always writes to standard error.
-      s = this.sink(key === "CURL" && this.ctx.env["GIT_CURL_VERBOSE"] !== undefined ? "1" : this.ctx.env[name], name);
+      s = traceTarget(this.ctx, key === "CURL" && this.ctx.env["GIT_CURL_VERBOSE"] !== undefined ? "1" : this.ctx.env[name], name);
       this.keys.set(key, s);
     }
     return s;
@@ -136,13 +101,20 @@ export class Trace {
   /** Begin tracing a command. `config` supplies trace2.* settings from the system and global files. */
   begin(argv: readonly BStr[], version: string, config: (key: string) => BStr | null): void {
     const { env } = this.ctx;
+    this.started = argv;
     if (!("GIT_TRACE2" in env || "GIT_TRACE2_EVENT" in env || "GIT_TRACE2_PERF" in env) && env["GIT_TRACE2_PARENT_SID"] === undefined && !this.configured(config)) return;
     this.nameSession();
     const pick = (name: string, key: string): BStr | undefined => env[name] ?? config(key) ?? undefined;
-    this.event = this.sink(pick("GIT_TRACE2_EVENT", "trace2.eventtarget"), "GIT_TRACE2_EVENT", true);
-    this.perf = this.sink(pick("GIT_TRACE2_PERF", "trace2.perftarget"), "GIT_TRACE2_PERF", true);
-    this.normal = this.sink(pick("GIT_TRACE2", "trace2.normaltarget"), "GIT_TRACE2", true);
     const yes = (v: BStr | undefined): boolean => v !== undefined && /^(true|yes|on|[1-9]\d*)$/i.test(v);
+    const how = {
+      file: this.sid.split("/").pop()!,
+      debug: yes(pick("GIT_TRACE2_DST_DEBUG", "trace2.destinationdebug")),
+      maxFiles: Number(pick("GIT_TRACE2_MAX_FILES", "trace2.maxfiles") ?? 0) || 0,
+    };
+    const event = trace2Target(this.ctx, pick("GIT_TRACE2_EVENT", "trace2.eventtarget"), "GIT_TRACE2_EVENT", how);
+    this.event = event?.sink ?? null;
+    this.perf = trace2Target(this.ctx, pick("GIT_TRACE2_PERF", "trace2.perftarget"), "GIT_TRACE2_PERF", how)?.sink ?? null;
+    this.normal = trace2Target(this.ctx, pick("GIT_TRACE2", "trace2.normaltarget"), "GIT_TRACE2", how)?.sink ?? null;
     this.brief = {
       event: yes(pick("GIT_TRACE2_EVENT_BRIEF", "trace2.eventbrief")),
       perf: yes(pick("GIT_TRACE2_PERF_BRIEF", "trace2.perfbrief")),
@@ -154,6 +126,7 @@ export class Trace {
     env["GIT_TRACE2_PARENT_SID"] = this.sid;
     if (!this.on) return;
     this.emit("version", { evt: "4", exe: version }, version, `version ${version}`);
+    if (event?.last) this.emit("too_many_files", {}, null, null);
     this.keepPasswords = env["GIT_TRACE2_REDACT"] !== undefined && !yes(env["GIT_TRACE2_REDACT"]);
     argv = this.redacted(argv);
     this.emit("start", { t_abs: this.elapsed(), argv: [...argv] }, this.quote(argv), `start ${this.quote(argv)}`, { abs: true });
@@ -328,10 +301,13 @@ export class Trace {
     this.counters.set(key, (this.counters.get(key) ?? 0) + 1);
   }
 
+  private started: readonly BStr[] = [];
   private ended = false;
   end(code: number): void {
-    if (!this.on || this.ended) return;
+    if (this.ended) return;
     this.ended = true;
+    if (this.enabled("PERFORMANCE")) this.log("PERFORMANCE", `performance: ${this.elapsed().toFixed(9)} s: git command: ${this.quote(this.started)}`);
+    if (!this.on) return;
     this.stack.length = 0;
     this.nesting = 0;
     const t = this.elapsed();
