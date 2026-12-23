@@ -7,7 +7,7 @@ import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, re
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { askHook, cleanReflogMessage, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { askHook, cleanReflogMessage, parseRef, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
 import { PackedRefs, type PackedEdit, type PackedRef } from "./packed.js";
 import { isPseudoRef, isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
@@ -111,15 +111,6 @@ export class FilesBackend implements RefBackend {
 
   // ---- reading
 
-  private parse(name: BStr, text: BStr): RawRef {
-    if (text.startsWith("ref:")) return { symref: text.slice(4).replace(/^[ \t\n\r]+/, "").replace(/[ \t\n\r]+$/, "") };
-    const { hexsz } = this.o.algo;
-    if (/^[0-9a-f]+$/i.test(text.slice(0, hexsz)) && text.length >= hexsz && (text.length === hexsz || /[ \t\n\r]/.test(text[hexsz]!))) {
-      return { oid: text.slice(0, hexsz).toLowerCase() };
-    }
-    throw new GitError("REF_INVALID", `reference broken: ${name}`);
-  }
-
   private readLoose(name: BStr): RawRef | null {
     const path = this.path(name);
     let data: Uint8Array;
@@ -145,7 +136,7 @@ export class FilesBackend implements RefBackend {
         if (t.startsWith("refs/") && isValidRefName(t)) return { symref: t };
       }
     }
-    return this.parse(name, bin(data));
+    return parseRef(name, bin(data), this.o.algo);
   }
 
   read(name: BStr): RawRef | null {

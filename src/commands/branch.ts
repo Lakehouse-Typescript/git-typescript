@@ -2,6 +2,8 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { EditorError, launchEditor } from "../commit/editor.js";
 import { commentLines, commentPrefix, stripSpace } from "../commit/message.js";
+import type { Repository } from "../repository.js";
+import { StorageError } from "../refs/backend.js";
 import { createBranch } from "../refs/branch.js";
 import { deleteBranches, deleteMerged } from "../refs/branch-delete.js";
 import { listBranches, type BranchListRequest } from "../refs/branch-list.js";
@@ -15,8 +17,8 @@ import { adviceOn, adviceText } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { columnLayout } from "../util/column.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
-import { StorageError } from "../refs/backend.js";
 import { readText, writeText } from "../util/fsutil.js";
+import { listWorktrees } from "../worktree/linked.js";
 
 const USAGE = [
   "git branch [<options>] [-r | -a] [--merged] [--no-merged] [(--forked <branch>)...]",
@@ -143,7 +145,7 @@ export function branch(c: Invocation): number | void | Promise<number> {
   if (describe) {
     if (args.length > 1) throw fatal("cannot edit description of more than one branch", "INVALID_ARGUMENT");
     const name = args.length ? (branchName(repo, args[0]!) ?? args[0]!) : attached("cannot give description to detached HEAD");
-    return editDescription(c, name, name === head);
+    return editDescription(c, name);
   }
   if (move || copy) {
     if (args.length === 0) throw fatal("branch name required", "INVALID_ARGUMENT");
@@ -167,7 +169,7 @@ export function branch(c: Invocation): number | void | Promise<number> {
         const advice = adviceText(ctx, config, "setUpstreamFailure", `Did you mean to use: git branch --set-upstream-to=${upstream}/${name}?`);
         throw new GitError("INVALID_ARGUMENT", "--set-upstream-to takes a single <remote>/<branch> argument", { advice });
       }
-      throw fatal(name === head ? `no commit on branch '${name}' yet` : `branch '${name}' does not exist`, "REF_NOT_FOUND");
+      throw fatal(isUnborn(repo, name) ? `no commit on branch '${name}' yet` : `branch '${name}' does not exist`, "REF_NOT_FOUND");
     }
     if (!setUpTracking(repo, name, branchPoint(repo, upstream, true).ref!, "direct", quiet)) return 1;
     return;
@@ -190,10 +192,13 @@ export function branch(c: Invocation): number | void | Promise<number> {
   else createBranch(repo, args[0]!, start, o);
 }
 
-async function editDescription(c: Invocation, name: BStr, isCurrent: boolean): Promise<number> {
+/** Whether a work tree is on this branch without commits. */
+const isUnborn = (repo: Repository, name: BStr): boolean => listWorktrees(repo).some((w) => w.branch === `refs/heads/${name}`);
+
+async function editDescription(c: Invocation, name: BStr): Promise<number> {
   const { ctx, repo } = c;
   if (!repo.refs.exists(`refs/heads/${name}`)) {
-    ctx.error(isCurrent ? `no commit on branch '${name}' yet` : `no branch named '${name}'`);
+    ctx.error(isUnborn(repo, name) ? `no commit on branch '${name}' yet` : `no branch named '${name}'`);
     return 1;
   }
   const key = `branch.${name}.description`;

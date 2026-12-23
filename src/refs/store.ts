@@ -1,10 +1,9 @@
 import type { HashAlgo, ObjectType, Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
-
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import { RefRejected, StorageError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type ReflogEntry } from "./backend.js";
-import { isSafeRefName, isValidRefName } from "./names.js";
+import { parseRef, RefRejected, StorageError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type ReflogEntry } from "./backend.js";
+import { isPseudoRef, isSafeRefName, isValidRefName, locateRef, type RefHome } from "./names.js";
 import { NameRoom } from "./room.js";
 import { RefTransaction, type UpdateOptions } from "./transaction.js";
 
@@ -21,6 +20,8 @@ export interface RefStoreOptions {
   algo: HashAlgo;
   /** Who and when for reflog entries. */
   identity: () => { who: BStr; time: number; tz: number };
+  /** Text of FETCH_HEAD or MERGE_HEAD, which are files whatever the storage; null when there is none. */
+  pseudoRef?: (at: RefHome) => BStr | null;
   /** Type of an object, null when it does not exist. */
   typeOf?: (oid: Oid) => ObjectType | null;
   /** Runs the reference-transaction hook; returns false to refuse. */
@@ -38,6 +39,13 @@ export class RefStore {
 
   readRaw(name: BStr): RawRef | null {
     if (!isValidRefName(name, { onelevel: true }) && !isSafeRefName(name)) return null;
+    if (this.o.pseudoRef && name.endsWith("_HEAD")) {
+      const at = locateRef(name);
+      if (isPseudoRef(at.name)) {
+        const text = this.o.pseudoRef(at);
+        return text === null ? null : parseRef(name, text, this.o.algo);
+      }
+    }
     return this.backend.read(name);
   }
 

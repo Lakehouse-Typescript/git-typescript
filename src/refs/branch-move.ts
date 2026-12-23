@@ -20,7 +20,7 @@ export function moveBranch(repo: Repository, fromText: BStr, toText: BStr, o: { 
   const unborn = refs.oid(old) === null;
   if (unborn && (o.copy || !trees.some((w) => w.branch === old))) {
     const shown = /^@?@\{(u|upstream)\}$/i.test(fromText) ? fromText : from;
-    throw fatal(repo.headRef() === old ? `no commit on branch '${from}' yet` : `no branch named '${shown}'`, "REF_NOT_FOUND");
+    throw fatal(trees.some((w) => w.branch === old) ? `no commit on branch '${from}' yet` : `no branch named '${shown}'`, "REF_NOT_FOUND");
   }
   // Moving a branch onto itself renews its log entry and nothing else.
   const same = good !== null && (toText === from || (revisions(repo).expandBranch(toText, { local: true }) ?? toText) === from);

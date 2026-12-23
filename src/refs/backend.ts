@@ -1,4 +1,4 @@
-import type { Oid } from "../objects/hash.js";
+import type { HashAlgo, Oid } from "../objects/hash.js";
 import { trimEndBytes, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import type { Verifier } from "./verify.js";
@@ -139,4 +139,14 @@ export interface RefBackend {
   destroy(): void;
   /** Look for damage; `worktree` is the id of a linked one. Storage as plain files is checked without this. */
   verify?(worktree: BStr | null, v: Verifier): void;
+}
+
+/** What a file that holds one ref says. */
+export function parseRef(name: BStr, text: BStr, algo: HashAlgo): RawRef {
+  if (text.startsWith("ref:")) return { symref: text.slice(4).replace(/^[ \t\n\r]+/, "").replace(/[ \t\n\r]+$/, "") };
+  const { hexsz } = algo;
+  if (/^[0-9a-f]+$/i.test(text.slice(0, hexsz)) && text.length >= hexsz && (text.length === hexsz || /[ \t\n\r]/.test(text[hexsz]!))) {
+    return { oid: text.slice(0, hexsz).toLowerCase() };
+  }
+  throw new GitError("REF_INVALID", `reference broken: ${name}`);
 }

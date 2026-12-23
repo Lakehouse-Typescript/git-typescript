@@ -413,6 +413,10 @@ export class Repository {
         const i = this.reflogIdent();
         return { who: `${i.name} <${i.email}>`, time: i.date.time, tz: i.date.tz };
       },
+      pseudoRef: ({ kind, worktree, name }) => {
+        const dir = kind === "current" ? gitDir : kind === "other" ? `${this.commonDir}/worktrees/${worktree}` : this.commonDir;
+        return readText(this.ctx.fs, `${dir}/${name}`);
+      },
       typeOf: (oid) => this.odb.typeOf(oid),
       hook: this.refHook,
       hooked: () => this.hasHook("reference-transaction"),

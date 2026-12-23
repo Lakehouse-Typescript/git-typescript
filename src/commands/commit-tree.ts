@@ -13,8 +13,8 @@ export function commitTree(c: Invocation): number {
   let message: BStr | null = null;
   let sign: BStr | false = false;
 
-  const lookUp = (name: BStr, type: ObjectType): Oid => {
-    const oid = revisions(c.repo).find(name)?.oid;
+  const lookUp = (name: BStr, type: "commit" | "tree"): Oid => {
+    const oid = revisions(c.repo).find(name, { want: type })?.oid;
     if (oid === undefined) throw fatal(`not a valid object name ${name}`, "REVISION_NOT_FOUND");
     if (c.repo.odb.typeOf(oid) !== type) throw fatal(`${oid} is not a valid '${type}' object`, "OBJECT_TYPE_MISMATCH");
     return oid;
