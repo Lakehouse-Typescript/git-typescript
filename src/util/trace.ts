@@ -96,6 +96,10 @@ export class Trace {
     const bare = /^(1|true|yes|on)$/i.test(this.ctx.env["GIT_TRACE_BARE"] ?? "");
     s((bare ? "" : `${this.clock()} ${where.padEnd(23)} `) + msg + (msg.endsWith("\n") ? "" : "\n"));
   }
+  /** Bytes as they are, for traces that copy data. */
+  raw(key: string, data: BStr): void {
+    this.keyed(key)?.(data);
+  }
   argv(key: string, lead: BStr, argv: readonly BStr[]): void {
     if (this.enabled(key)) this.log(key, `trace: ${lead}: ${argv.map(shQuotePretty).join(" ")}`);
   }

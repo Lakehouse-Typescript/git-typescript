@@ -52,6 +52,17 @@ export class Context implements ConfigEnvironment {
     this.trace = new Trace(this);
   }
 
+  /** The same invocation seen from another directory or with other variables; output, traces and clean-up are shared. */
+  derive(o: { cwd?: BStr; env?: Env; stdin?: Input; stdout?: Output; stderr?: Output }): Context {
+    const c = Object.create(this) as Context;
+    c.env = { ...(o.env ?? this.env) };
+    if (o.cwd !== undefined) c.cwd = o.cwd;
+    if (o.stdin) c.stdin = o.stdin;
+    if (o.stdout) c.stdout = o.stdout;
+    if (o.stderr) c.stderr = o.stderr;
+    return c;
+  }
+
   home(): BStr | null {
     return this.env["HOME"] ?? null;
   }
