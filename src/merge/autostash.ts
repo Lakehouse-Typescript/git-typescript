@@ -108,6 +108,7 @@ export interface AutostashRequest {
 /** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. */
 export async function applyAutostash(repo: Repository, oid: Oid, o: AutostashRequest = {}): Promise<AutostashEnd> {
   const { ctx } = repo;
+  ctx.stdout.flush();
   const style = o.conflictStyle === undefined ? [] : ["-c", `merge.conflictstyle=${o.conflictStyle}`];
   const run = async (args: BStr[]): Promise<number> => (await runGit(ctx, [...style, "stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status;
   let broken = false;
@@ -138,9 +139,10 @@ const REF = "MERGE_AUTOSTASH";
 /** The stash that belongs to the merge in progress. */
 export const mergeAutostash = {
   async create(repo: Repository): Promise<void> {
-    await createAutostash(repo, (oid) => repo.refs.update(REF, oid, undefined, { noDeref: true }));
+    await createAutostash(repo, (oid) => this.keep(repo, oid));
   },
   exists: (repo: Repository): boolean => repo.refs.oid(REF) !== null,
+  keep: (repo: Repository, oid: Oid): void => repo.refs.update(REF, oid, undefined, { noDeref: true }),
   /** Forget it, for the caller to look after. */
   take(repo: Repository): Oid | null {
     const oid = repo.refs.oid(REF);
@@ -153,10 +155,11 @@ export const mergeAutostash = {
     const oid = this.take(repo);
     if (oid === null) return;
     storeStash(repo, oid, "autostash");
+    repo.ctx.stdout.flush();
     repo.ctx.err(KEPT);
   },
   /** Apply or store it, and forget it. */
-  async finish(repo: Repository, o: { keep?: boolean } = {}): Promise<void> {
+  async finish(repo: Repository, o: AutostashRequest = {}): Promise<void> {
     const oid = this.take(repo);
     if (oid !== null) await applyAutostash(repo, oid, o);
   },

@@ -191,6 +191,7 @@ async function resume(c: Invocation, mode: "abort" | "quit" | "continue"): Promi
   if (mode === "continue") return (await runGit(ctx, ["commit"], { stdin: "inherit", stdout: "inherit", cwd })).status;
   const stash = mergeAutostash.take(repo);
   const { status } = await runGit(ctx, ["reset", "--merge"], { stdout: "inherit", cwd });
-  if (stash !== null) await mergeAutostash.apply(repo, stash, { tidy: false });
+  if (stash !== null && status !== 0) mergeAutostash.keep(repo, stash);
+  else if (stash !== null) await mergeAutostash.apply(repo, stash, { tidy: false });
   return status;
 }

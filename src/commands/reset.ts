@@ -93,8 +93,9 @@ export async function reset(c: Invocation): Promise<number> {
     }
   }
   if (some) return 0;
-  moveHead(repo, target.commit, rev);
-  if (kind === "hard" && !quiet && target.commit !== null) ctx.out(`HEAD is now at ${commitLine(repo, target.commit)}\n`);
+  moveHead(repo, target.commit, rev, () => {
+    if (kind === "hard" && !quiet && target.commit !== null) ctx.out(`HEAD is now at ${commitLine(repo, target.commit)}\n`);
+  });
   return 0;
 }
 

@@ -228,7 +228,7 @@ export class Committer {
     staging.commit();
     await this.afterwards(staging, oid, old);
     if (!r.quiet) printCommitSummary(repo, oid, { showDate: showsDate, amended: r.amend });
-    await mergeAutostash.finish(repo);
+    await mergeAutostash.finish(repo, { tidy: false });
     return 0;
   }
 

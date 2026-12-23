@@ -140,8 +140,8 @@ function unseenChange(repo: Repository, ix: Index, wt: WorkTree, tree: Oid | nul
   return null;
 }
 
-/** Let HEAD, or the branch it is on, point to a commit, and end whatever operation was in progress. */
-export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
+/** Let HEAD, or the branch it is on, point to a commit, call `moved`, and end whatever operation was in progress. */
+export function moveHead(repo: Repository, to: Oid | null, name: BStr, moved?: () => void): void {
   if (to !== null) {
     const { refs, ctx } = repo;
     const action = ctx.env["GIT_REFLOG_ACTION"];
@@ -156,6 +156,7 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
       throw new ExitError(1);
     }
   }
+  moved?.();
   clearOperationState(repo);
   mergeAutostash.setAside(repo);
   leaveConflicts(repo);
