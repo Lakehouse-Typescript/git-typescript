@@ -89,6 +89,8 @@ export function* indexRoots(repo: Repository): Generator<Root> {
       if (e.mode === MODE_TREE) yield { oid: e.oid, name: e.path.replace(/\/$/, ""), type: "tree" };
       else if (e.mode !== MODE_GITLINK) yield { oid: e.oid, name: e.path, type: "blob" };
     }
+    // The trees of a sparse index are filled in when it is unfolded.
+    if (ix.sparse && ix.cacheTree?.count === -1 && ix.entries.every((e) => e.stage === 0)) ix.writeTree({ missingOk: true });
     if (ix.cacheTree) yield* treeRoots(ix.cacheTree, "");
     for (const [path, u] of ix.resolveUndo ?? []) {
       for (let i = 0; i < 3; i++) if (u.oids[i] && u.modes[i] !== MODE_GITLINK) yield { oid: u.oids[i]!, name: path, type: "blob" };

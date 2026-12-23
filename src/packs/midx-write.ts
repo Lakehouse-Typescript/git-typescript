@@ -5,12 +5,13 @@ import { PackIndex } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import { putU32, putU64, toHex, u32, unbin, type BStr } from "../util/bytes.js";
 import { layChunks } from "../util/chunks.js";
-import { fatal, GitError, isErrno } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { exists, mkdirs, readDirOrEmpty, removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { Progress } from "../util/progress.js";
 import { createTemp, encodeReverse, fanout, installFile, sealed, trailer } from "./index-file.js";
 import { midxBitmaps, sourceBelow } from "./midx-bitmap.js";
+import { commitChain, sweepMidx } from "./midx-chain.js";
 
 /** Writing the index over the packs of one directory. */
 
@@ -117,8 +118,9 @@ class MidxWriter {
     const members = this.members(taken);
     if (members === null) return { status: -1, checksum: null };
     const preferred = this.preferredOf(members);
+    if (preferred === null) return { status: -1, checksum: null };
     if (this.upToDate(members, version)) {
-      if (!o.bitmap) this.sweep(dir, new Set());
+      if (!o.bitmap) sweepMidx(ctx.fs, dir, new Set());
       return none;
     }
     if (!o.incremental && members.length === 0) {
@@ -144,8 +146,8 @@ class MidxWriter {
         lock.closeFile();
         repo.adjustShared(lock.lockPath, false);
         lock.commit();
-        this.sweep(dir, new Set([checksum]));
-        this.sweep(`${dir}/${MIDX_DIR}`, new Set());
+        sweepMidx(ctx.fs, dir, new Set([checksum]));
+        sweepMidx(ctx.fs, `${dir}/${MIDX_DIR}`, new Set());
         removeFile(ctx.fs, `${dir}/${MIDX_CHAIN}`);
       }
       return { status: 0, checksum };
@@ -243,15 +245,17 @@ class MidxWriter {
     return layers.slice(layers.indexOf(from)).flatMap((l) => l.packs.map((name): Member => ({ name, index: null, mtime: 0, known: true })));
   }
 
-  private preferredOf(members: readonly Member[]): number {
+  /** The number of the pack that comes first, -1 for none; null, after a complaint, when it cannot be the one asked for. */
+  private preferredOf(members: readonly Member[]): number | null {
     const { o, repo, dir } = this;
     if (o.preferred) {
       const i = members.findIndex((m) => names(m.name, o.preferred!));
       if (i < 0) repo.ctx.warning(`unknown preferred pack: '${o.preferred}'`);
       else {
         this.openIndex(members[i]!);
-        if (members[i]!.index!.count === 0) throw fatal(`cannot select preferred pack ${repo.odb.shown(`${dir}/${members[i]!.name.replace(/\.idx$/, ".pack")}`)} with no objects`);
-        return i;
+        if (members[i]!.index!.count > 0) return i;
+        repo.ctx.error(`cannot select preferred pack ${repo.odb.shown(`${dir}/${members[i]!.name.replace(/\.idx$/, ".pack")}`)} with no objects`);
+        return null;
       }
     }
     if (!o.bitmap || o.compact) return -1;
@@ -376,44 +380,12 @@ class MidxWriter {
     repo.adjustShared(tmp, false);
     fs.rename(tmp, `${dir}/${layerFile(checksum)}`);
     if (!lock) return;
-    if (old && old.path === `${dir}/${MIDX_FILE}`) this.relink(old.checksum);
     const above = o.compact ? this.layersAbove(o.compact.to) : [];
-    const chain = [...(base?.layers() ?? []).map((l) => l.checksum), checksum, ...above];
-    lock.write(chain.map((c) => c + "\n").join(""));
-    lock.closeFile();
-    repo.adjustShared(lock.lockPath, false);
-    lock.commit();
-    this.sweep(`${dir}/${MIDX_DIR}`, new Set(chain));
-    removeFile(fs, `${dir}/${MIDX_FILE}`);
-    this.sweep(dir, new Set());
+    commitChain(repo, dir, lock, [...(base?.layers() ?? []).map((l) => l.checksum), checksum, ...above], old);
   }
   private layersAbove(l: MultiPackIndex): Oid[] {
     const all = this.old?.layers() ?? [];
     return all.slice(all.findIndex((x) => x.checksum === l.checksum) + 1).map((x) => x.checksum);
-  }
-
-  /** The index for all packs becomes the lowest layer of a chain. */
-  private relink(checksum: Oid): void {
-    const { fs } = this.repo.ctx;
-    const to = `${this.dir}/${MIDX_DIR}/multi-pack-index-${checksum}`;
-    const link = (from: BStr, target: BStr): void => {
-      try {
-        fs.link(from, target);
-      } catch (e) {
-        if (!isErrno(e, "ENOENT") && !isErrno(e, "EEXIST")) throw e;
-      }
-    };
-    link(`${this.dir}/${MIDX_FILE}`, `${to}.midx`);
-    for (const ext of ["bitmap", "rev"]) link(`${this.dir}/multi-pack-index-${checksum}.${ext}`, `${to}.${ext}`);
-  }
-
-  /** Remove files that belong to indexes that are gone. */
-  private sweep(dir: BStr, keep: ReadonlySet<Oid>): void {
-    const { fs } = this.repo.ctx;
-    for (const { name } of readDirOrEmpty(fs, dir)) {
-      const m = /^multi-pack-index-([0-9a-z]+)\.(midx|bitmap|rev)$/.exec(name);
-      if (m && !keep.has(m[1]!)) removeFile(fs, `${dir}/${name}`);
-    }
   }
 }
 

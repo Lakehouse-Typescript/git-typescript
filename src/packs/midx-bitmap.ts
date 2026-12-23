@@ -4,6 +4,7 @@ import { NotClosed } from "../bitmap/reach.js";
 import { LayeredSource, ListSource, MissingOrder, type BitSource } from "../bitmap/source.js";
 import { isOid, type Oid } from "../objects/hash.js";
 import type { MultiPackIndex } from "../objects/midx.js";
+import { promisedObjects } from "../objects/promised.js";
 import type { Repository } from "../repository.js";
 import { walkCommits } from "../revision/graph.js";
 import { bin, lines, toHex, type BStr } from "../util/bytes.js";
@@ -70,7 +71,9 @@ export function midxBitmaps(repo: Repository, dir: BStr, s: Selection, checksum:
     }
   }
   const candidates: Oid[] = [];
-  for (const c of walkCommits(repo, { include: tips })) if (own.find(c.oid) >= 0) candidates.push(c.oid);
+  // Not all that a remote has promised is here, so what leads to it has no bitmap.
+  const promised = repo.partial ? promisedObjects(repo) : null;
+  for (const c of walkCommits(repo, { include: tips })) if (own.find(c.oid) >= 0 && !promised?.has(c.oid)) candidates.push(c.oid);
 
   const previous = openBitmaps(repo);
   const hash = (bit: number): number => {

@@ -162,6 +162,18 @@ export class MultiPackIndex {
     return u64(this.file.slice(this.large.at + at, 8), 0);
   }
 
+  /** The pack that bitmaps start with, null when nothing is known about their order. */
+  firstPack(): BStr | null {
+    const c = chunkOf(this.chunks, "BTMP");
+    if (!c || c.size !== this.packs.length * 8) return null;
+    const table = this.file.slice(c.at, c.size);
+    let best = -1;
+    this.packs.forEach((_, i) => {
+      if (u32(table, i * 8 + 4) > 0 && (best < 0 || u32(table, i * 8) < u32(table, best * 8))) best = i;
+    });
+    return this.packs[best] ?? null;
+  }
+
   /** Position of the first name that does not sort before `want`. */
   private lower(want: Uint8Array): number {
     const first = want[0]!;
