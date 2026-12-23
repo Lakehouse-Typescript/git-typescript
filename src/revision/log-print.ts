@@ -297,7 +297,7 @@ export class LogPrinter {
     const { kind } = s.format;
     this.dashed = kind === "email" || kind === "mboxrd";
     if (this.dashed) body += "---\n";
-    return body + (kind === "oneline" ? "\n" : "") + notes;
+    return body + notes;
   }
 }
 

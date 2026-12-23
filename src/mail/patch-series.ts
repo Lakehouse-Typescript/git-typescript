@@ -7,6 +7,7 @@ import { prepareDiff } from "../diff/run.js";
 import type { Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { Decorations, decorationFilter } from "../revision/decorations.js";
+import type { DisplayNotes } from "../notes.js";
 import { LogPrinter, type MailFrame } from "../revision/log-print.js";
 import { patchTwins } from "../revision/patch-twins.js";
 import { expandFormat, type EmailOptions, type PrettyFormat } from "../revision/pretty.js";
@@ -80,6 +81,8 @@ export class PatchSeries {
 
   async run(): Promise<number> {
     const { o, repo, c } = this;
+    const { log } = this.query;
+    const notes = log.usesNotes(false) ? log.notes.open(repo) : null;
     const list = this.commits();
     if (!list.length) return 0;
     const head = list[list.length - 1]!;
@@ -101,7 +104,7 @@ export class PatchSeries {
     const previous = new PreviousRound(this, head);
     await previous.load(origin);
     let base = o.base === null ? "" : baseInfo(repo, o.base, list.map((x) => x.oid));
-    const printer = this.printer();
+    const printer = this.printer(notes);
     const progress = o.progress ? Progress.delayed(c.ctx, "Generating patches", list.length) : null;
     const finish = (out: Output, closing: BStr): void => {
       out.write((base === "" ? "" : `\n${base}`) + closing);
@@ -153,7 +156,7 @@ export class PatchSeries {
     return list.reverse();
   }
 
-  private printer(): LogPrinter {
+  private printer(notes: DisplayNotes | null): LogPrinter {
     const { repo, query, context, diff } = this;
     const { log } = query;
     const given = log.format;
@@ -163,7 +166,7 @@ export class PatchSeries {
       out: context.out, options: log, format, date: undefined, color: false, mailmap: false,
       decorations: new Decorations(repo, decorationFilter(repo, { include: [], exclude: [], all: false }), false), decorate: false,
       source: false, parents: query.parents, children: query.children,
-      notes: log.usesNotes(false) ? log.notes.open(repo) : null,
+      notes,
       email: this.email, mail: this.frame, highlight: null,
       diff: {
         options: diff, context, merges: log.mergeDiff ?? "off", root: true, always: true, allPaths: log.combinedAllPaths,

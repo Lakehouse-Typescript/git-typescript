@@ -192,12 +192,13 @@ export function diffTree(c: Invocation): number {
   const end = d.nul ? "\0" : "\n";
   const follow = d.follow ? new FileFollower(repo, d, cx) : null;
   const shown = { merges, root: log.root, always: log.always, allPaths: log.combinedAllPaths };
+  const notes = log.usesNotes(false) ? log.notes.open(repo) : null;
   const printer =
     pretty && !log.noCommitId
       ? new LogPrinter(repo, {
           out, options: log, format: pretty, date: log.date ?? undefined, color: d.useColor(out), mailmap: false,
           decorations: new Decorations(repo, decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
-          children: false, notes: log.usesNotes(false) ? log.notes.open(repo) : null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, follow, ...shown }, nul: d.nul, linePrefix: d.linePrefix,
+          children: false, notes, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, follow, ...shown }, nul: d.nul, linePrefix: d.linePrefix,
         })
       : null;
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {

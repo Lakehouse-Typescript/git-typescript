@@ -81,7 +81,7 @@ export class DisplayNotes {
       if (!raw) out += t.ref === DEFAULT_NOTES_REF ? "\nNotes:\n" : `\nNotes (${t.ref.replace(/^refs\/(notes\/)?/, "")}):\n`;
       if (text.endsWith("\n")) text = text.slice(0, -1);
       if (text === "") continue;
-      const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+      const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split(/[\n\0]/);
       for (const l of lines) out += (raw ? "" : "    ") + l + "\n";
     }
     return out;

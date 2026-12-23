@@ -127,7 +127,7 @@ export class NotesTree {
     const note = this.find(oid);
     if (note === null) return null;
     const o = this.repo.odb.tryRead(note);
-    return o?.type === "blob" && o.data.length ? bin(o.data) : null;
+    return o?.type === "blob" ? bin(o.data) : null;
   }
 
   set(oid: Oid, note: Oid, combine: Combine = COMBINE.overwrite): void {
