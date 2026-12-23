@@ -125,7 +125,10 @@ export function attributeFiles(ctx: Context, config: Config): { system: BStr | n
 }
 
 /** Where .gitattributes blobs are looked up by path. */
-export type AttributeIndex = Pick<Index, "get"> | { get(path: BStr): { mode: number; oid: Oid } | null };
+export interface AttributeIndex {
+  peek(path: BStr): { mode: number; oid: Oid } | null;
+  get(path: BStr, stage: number): { mode: number; oid: Oid } | null;
+}
 
 const OBJECT_MODE = "builtin_objectmode";
 
@@ -181,7 +184,7 @@ export class Attributes {
   private fromIndex(repo: Repository, dir: BStr): BStr | null {
     const ix = this.index();
     const p = `${dir}.gitattributes`;
-    const e = ix?.get(p) ?? ix?.get(p, 2) ?? null;
+    const e = ix?.peek(p) ?? ix?.get(p, 2) ?? null;
     if (!e || (e.mode & 0o170000) !== 0o100000) return null;
     const o = repo.odb.tryRead(e.oid);
     return o ? bin(o.data) : null;
@@ -292,7 +295,7 @@ export class Attributes {
     const { repo } = this;
     if (!repo) return undefined;
     if (path.endsWith("/")) path = path.slice(0, -1);
-    const e = this.index()?.get(path);
+    const e = this.index()?.peek(path);
     const octal = (mode: number): BStr => mode.toString(8).padStart(6, "0");
     if (this.direction === "index" || repo.workTree === null) return e ? octal(e.mode) : undefined;
     if (this.direction === "checkout" && e) return octal(e.mode);

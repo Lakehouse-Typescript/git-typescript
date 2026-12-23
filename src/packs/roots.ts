@@ -84,7 +84,7 @@ export function* reflogRoots(repo: Repository): Generator<Root> {
 export function* indexRoots(repo: Repository): Generator<Root> {
   for (const dir of gitDirs(repo)) {
     const ix = Index.read(repo, dir === repo.gitDir ? repo.indexPath : dir + "/index");
-    for (const e of ix.entries) {
+    for (const e of ix.rows) {
       if (e.mode === MODE_TREE) yield { oid: e.oid, name: e.path.replace(/\/$/, ""), type: "tree" };
       else if (e.mode !== MODE_GITLINK) yield { oid: e.oid, name: e.path, type: "blob" };
     }
@@ -98,7 +98,7 @@ export function* indexRoots(repo: Repository): Generator<Root> {
 
 /** The trees of a sparse index are filled in when it is unfolded. */
 export function fillTrees(ix: Index): void {
-  if (ix.sparse && ix.cacheTree?.count === -1 && ix.entries.every((e) => e.stage === 0)) ix.writeTree({ missingOk: true });
+  if (ix.sparse && ix.cacheTree?.count === -1 && ix.rows.every((e) => e.stage === 0)) ix.writeTree({ missingOk: true });
 }
 
 function* treeRoots(t: CacheTree, path: BStr): Generator<Root> {

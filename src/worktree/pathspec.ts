@@ -212,8 +212,9 @@ export class Pathspec {
     return true;
   }
 
-  /** `matches` for an entry of the index; submodules count as directories. */
+  /** `matches` for an entry of the index; submodules count as directories, and so does what stands for a whole one. */
   selects(e: { path: BStr; mode: number }, used?: Set<number>): boolean {
+    if (e.path.endsWith("/")) return this.matches(e.path.slice(0, -1), true, used);
     return this.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK, used);
   }
 
@@ -241,6 +242,16 @@ export class Pathspec {
       } else if (this.reaches(it, dir)) part = true;
     }
     return whole && (sure || !part) && !this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir));
+  }
+
+  /** Whether an item may take some files below a directory (no trailing slash) and leave others. */
+  splits(dir: BStr): boolean {
+    return this.items.some((it) => it.attrs.length > 0 || (this.reaches(it, dir) && !this.takesAll(it, dir)));
+  }
+  private takesAll(it: PathspecItem, dir: BStr): boolean {
+    if (it.match === "" || this.textMatches({ ...it, plain: true }, dir, true)) return true;
+    // A star at the end goes on through all that follows.
+    return !it.plain && it.match.endsWith(it.glob ? "/**" : "*") && this.textMatches(it, dir + "/", true);
   }
 
   /** Whether something below a directory (no trailing slash) might be selected. */

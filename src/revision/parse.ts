@@ -367,7 +367,7 @@ export class Revisions {
       let path = spec.slice(m ? 3 : 1);
       path = this.relativePath(path) ?? path;
       const ix = o.index ?? this.repo.readIndex();
-      const e = ix.get(path, stage) ?? this.fromSparseDir(ix, path, stage);
+      const e = ix.get(path, stage);
       return e ? { oid: e.oid, mode: e.mode, path } : null;
     }
     const at = this.place(spec, o);
@@ -395,12 +395,6 @@ export class Revisions {
     const m = /^([0-9a-fA-F]+)[~^0-9]*$/.exec(spec);
     if (!m || m[1]!.length < MIN_ABBREV || m[1]!.length >= this.repo.algo.hexsz) return false;
     return this.expandShort(m[1]!, m[0] === m[1] ? undefined : "committish").length > 1;
-  }
-
-  private fromSparseDir(ix: Index, path: BStr, stage: number): { oid: Oid; mode: number } | null {
-    if (stage !== 0 || !ix.sparse) return null;
-    for (const e of ix.entries) if ((e.mode & S_IFMT) === MODE_TREE && path.startsWith(e.path)) return this.repo.treeEntry(e.oid, path.slice(e.path.length));
-    return null;
   }
 
   /** `./x` and `../x` count from the user's directory. */

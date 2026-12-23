@@ -188,7 +188,7 @@ function gitmodulesText(repo: Repository): { text: BStr; shown: BStr; blob: bool
     const p = repo.workTree + "/.gitmodules";
     const ix = repo.readIndex();
     // In the middle of a merge the file may hold anything.
-    if (ix.entries[~ix.find(".gitmodules")]?.path === ".gitmodules") return null;
+    if (ix.has(".gitmodules") && !ix.get(".gitmodules")) return null;
     if (fs.lstat(p)) {
       try {
         return { text: bin(fs.readFile(p)), shown: p, blob: false };

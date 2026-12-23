@@ -1,5 +1,5 @@
 import type { Repository } from "../repository.js";
-import type { Index, IndexEntry } from "../index/index.js";
+import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { isDir, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
@@ -191,7 +191,7 @@ interface RefreshOption {
 export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: IndexFilesOptions = {}): DiffPair[] {
   if (opts.maxDepth !== null) throw fatal("max-depth is not supported for worktree diffs");
   const out = new PairList(repo, opts);
-  const { entries } = ix;
+  const entries = ix.rows;
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   for (let i = 0; i < entries.length; i++) {
     let e = entries[i]!;
@@ -253,7 +253,10 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
   const cacheTree = ix.cacheTree;
   // Directories whose tree id is already known to be equal need no visit when only the index counts.
   const same = new Set<BStr>();
+  const folded = new Set<BStr>();
+  if (ix.sparse) for (const e of ix.rows) if (isFolded(e)) folded.add(e.path);
   const visit = (oid: Oid, base: BStr, node: typeof cacheTree): void => {
+    if (folded.has(base)) return;
     if (node && node.count >= 0 && node.oid === oid && o.cached && !opts.copiesHarder) {
       same.add(base);
       return;
@@ -273,14 +276,14 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (same.has(path.slice(0, s + 1))) return true;
     return false;
   };
-  const { entries } = ix;
+  const entries = ix.rows;
   let i = 0;
   let k = 0;
   while (i < entries.length || k < old.length) {
     if (opts.settled) break;
     let e: IndexEntry | null = entries[i] ?? null;
     const t = old[k] ?? null;
-    if (e && !want(e.path, e.mode)) {
+    if (e && (isFolded(e) ? spec && !spec.mayContain(e.path.slice(0, -1)) : !want(e.path, e.mode))) {
       i++;
       continue;
     }
@@ -288,21 +291,18 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
       i++;
       continue;
     }
-    if (e && (e.mode & S_IFMT) === MODE_TREE) {
-      // Sparse directory: compare the whole subtree.
-      const dir = e.path;
-      const had = tree === null ? null : repo.treeEntry(tree, dir);
-      const sub = opts.clone();
-      sub.found = opts.found;
-      sub.recursive = true;
-      out.pairs.push(...diffTrees(repo, had?.oid ?? null, e.oid, sub, dir));
-      while (old[k]?.path.startsWith(dir)) k++;
-      i++;
-      continue;
-    }
     if (t && (!e || t.path < e.path)) {
       k++;
       out.removed(side(t.path, t.mode, t.oid));
+      continue;
+    }
+    if (e && isFolded(e)) {
+      const had = tree === null ? null : repo.treeEntry(tree, e.path);
+      const sub = opts.clone();
+      sub.found = opts.found;
+      sub.recursive = true;
+      out.pairs.push(...diffTrees(repo, had?.oid ?? null, e.oid, sub, e.path));
+      i++;
       continue;
     }
     e = e!;

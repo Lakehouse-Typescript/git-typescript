@@ -1,4 +1,4 @@
-import { CacheTree, copyStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { CacheTree, copyStat, isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { isDir, S_IFGITLINK, S_IFMT } from "../platform/types.js";
@@ -47,6 +47,8 @@ export interface UnpackOptions {
   keepIgnored?: boolean;
   /** Leave the sparse checkout state of entries as it is. */
   skipSparse?: boolean;
+  /** Other sparse patterns than those of the repository. */
+  patterns?: SparsePatterns;
   /** Fail when a file needs a real merge. */
   trivialOnly?: boolean;
   /** Return after the first problem. */
@@ -81,13 +83,15 @@ const isLink = (mode: number): boolean => (mode & S_IFMT) === S_IFGITLINK;
 const file = (s: Slot): TreeEntry | null => (s === DIRECTORY ? null : s);
 
 class Unpacker {
-  private readonly out: IndexEntry[] = [];
+  /** The index as it was to begin with. */
+  private readonly rows: readonly IndexEntry[];
+  private out: IndexEntry[] = [];
   /** Files to write, being entries of the result. */
   private readonly writes = new Set<IndexEntry>();
   private readonly removals: { path: BStr; link: boolean }[] = [];
   private readonly failures: { kind: FailureKind; path: BStr; entry?: BStr }[] = [];
   /** What kept paths from following the sparse patterns. */
-  private readonly left: { kind: FailureKind; path: BStr }[] = [];
+  private readonly left: { kind: FailureKind | "unmerged"; path: BStr }[] = [];
   private readonly sparse: SparsePatterns | null;
   private readonly initial: boolean;
   private readonly rules: PathRules;
@@ -103,9 +107,11 @@ class Unpacker {
     private readonly wt: WorkTree | null,
     private readonly o: UnpackOptions,
   ) {
-    this.sparse = o.skipSparse || !o.update ? null : loadSparse(repo);
+    this.sparse = o.skipSparse || !o.update ? null : (o.patterns ?? loadSparse(repo));
     this.rules = new PathRules(repo.config);
     this.initial = !ix.existed && !o.keepMissing;
+    if (this.sparse) ix.unfoldWanted(this.sparse);
+    this.rows = ix.rows;
   }
 
   run(): UnpackResult {
@@ -113,18 +119,30 @@ class Unpacker {
     const root = new CacheTree();
     let good = false;
     if (o.prefix !== undefined) this.bind(o.prefix, o.trees[0] ?? null);
-    else good = this.walk("", o.trees.slice(), 0, ix.entries.length, o.merge ? ix.cacheTree : null, root);
+    else good = this.walk("", o.trees.slice(), 0, this.rows.length, o.merge ? ix.cacheTree : null, root);
     for (const path of this.strays) this.fail("overwrite", path);
     if (this.failures.length === 0) this.applySparse();
     if (this.failures.length) return { ok: false, failures: this.grouped() };
     if (o.dryRun) return { ok: true };
     this.reportLeft();
-    ix.entries = this.out;
+    ix.setRows(this.out, this.out.some(isFolded));
     ix.cacheTree = good || root.children.size ? root : null;
     ix.changed = true;
     if (!o.merge && o.prefix === undefined) ix.untracked = null;
     if (o.update && this.wt && !this.updateFiles(this.wt)) return { ok: false, failures: [] };
     return { ok: true };
+  }
+
+  /** Keep the index, but have the files that the sparse patterns want. */
+  retrace(): boolean {
+    const { ix, wt } = this;
+    this.out = [...ix.rows];
+    for (const path of new Set(this.out.filter((e) => e.stage !== 0).map((e) => e.path))) this.left.push({ kind: "unmerged", path });
+    this.applySparse();
+    this.reportLeft();
+    ix.changed = true;
+    ix.skipWorktreeUpdated = true;
+    return this.updateFiles(wt!);
   }
 
   /** Failures by kind; just the first one when nobody wants the rest. */
@@ -161,7 +179,7 @@ class Unpacker {
       }
     };
     if (tree !== null) visit(prefix, tree);
-    for (const e of ix.entries) if (!this.consumed.has(e.path)) this.out.push(e);
+    for (const e of this.rows) if (!this.consumed.has(e.path)) this.out.push(e);
     this.out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
   }
 
@@ -173,8 +191,7 @@ class Unpacker {
    * the last tree, and fills `node` accordingly.
    */
   private walk(dir: BStr, trees: (Oid | null | typeof DIRECTORY)[], lo: number, hi: number, known: CacheTree | null, node: CacheTree): boolean {
-    const { entries } = this.ix;
-    const { o } = this;
+    const { o, rows: entries } = this;
     const from = this.out.length;
     const n = trees.length;
     const last = trees[n - 1]!;
@@ -221,7 +238,12 @@ class Unpacker {
         const kid = new CacheTree();
         const old = known?.children.get(name) ?? null;
         const ids = slots.map((s) => (s === DIRECTORY ? s : s === null ? null : s.oid));
-        const ok = this.settled(ids, old, i, end) ? this.keepAll(i, end, old!, kid) : this.walk(path, ids, i, end, old, kid);
+        const row = end > i && isFolded(entries[i]!) && entries[i]!.path === path ? entries[i]! : null;
+        const ok = row
+          ? this.wholeDirectory(row, ids, kid)
+          : this.settled(ids, old, i, end)
+            ? this.keepAll(i, end, old!, kid)
+            : this.walk(path, ids, i, end, old, kid);
         if (kid.count >= 0 || kid.children.size) node.children.set(name, kid);
         if (this.out.length > mark) this.uncover(dir + name, mark);
         // A directory that is gone from the last tree must have left nothing behind.
@@ -236,6 +258,31 @@ class Unpacker {
       node.oid = last as Oid;
     }
     return exact;
+  }
+
+  /** A directory in one row of the index stays one if the trees agree about all that is in it. */
+  private wholeDirectory(row: IndexEntry, ids: (Oid | null | typeof DIRECTORY)[], node: CacheTree): boolean {
+    const { o } = this;
+    const last = ids[ids.length - 1]!;
+    if (!o.merge) return this.walk(row.path, ids, 0, 0, null, node);
+    if (ids.includes(DIRECTORY)) throw new NeedsFiles();
+    let oid = row.oid as Oid | null;
+    if (ids.length === 1) oid = last as Oid | null;
+    else if (ids.length === 2) {
+      if (ids[0] === oid) oid = last as Oid | null;
+      else if (ids[0] !== last && oid !== last) throw new NeedsFiles();
+    } else {
+      const [ours, theirs] = ids.slice(-2) as (Oid | null)[];
+      const bases = ids.slice(0, -2);
+      if (ours !== oid || theirs === null || bases.length > 1) throw new NeedsFiles();
+      if (bases[0] === ours) oid = theirs!;
+      else if (theirs !== ours && theirs !== bases[0]) throw new NeedsFiles();
+    }
+    if (oid === null) return last === null;
+    this.out.push(oid === row.oid ? row : { ...row, oid });
+    node.oid = oid;
+    node.count = 1;
+    return oid === last;
   }
 
   /** A directory replaces a file of the same name and stage that was put in the result before it. */
@@ -254,13 +301,13 @@ class Unpacker {
 
   /** All trees and the index agree on a directory, and nobody wants its files looked at. */
   private settled(ids: (Oid | null | typeof DIRECTORY)[], known: CacheTree | null, lo: number, hi: number): boolean {
-    if (this.consumed.size && this.consumed.has(this.ix.entries[lo]?.path ?? "")) return false;
+    if (this.consumed.size && this.consumed.has(this.rows[lo]?.path ?? "")) return false;
     if (!known || known.count !== hi - lo || known.count <= 0 || this.sparse) return false;
     if (this.o.reset && this.o.update) return false;
     return ids.every((x) => x === known.oid);
   }
   private keepAll(lo: number, hi: number, old: CacheTree, into: CacheTree): boolean {
-    for (let i = lo; i < hi; i++) this.out.push(this.ix.entries[i]!);
+    for (let i = lo; i < hi; i++) this.out.push(this.rows[i]!);
     into.count = old.count;
     into.oid = old.oid;
     for (const [k, v] of old.children) into.children.set(k, v);
@@ -274,7 +321,7 @@ class Unpacker {
     const { o } = this;
     const want = file(slots[slots.length - 1]!);
     const before = this.out.length;
-    const { entries } = this.ix;
+    const { rows: entries } = this;
     let cur: IndexEntry | null = null;
     if (hi > lo) {
       if (entries[lo]!.stage !== 0) {
@@ -300,7 +347,7 @@ class Unpacker {
   private unmerged(path: BStr, slots: Slot[], lo: number, hi: number): boolean {
     const { o } = this;
     if (o.merge && o.skipUnmerged) {
-      for (let i = lo; i < hi; i++) this.out.push(this.ix.entries[i]!);
+      for (let i = lo; i < hi; i++) this.out.push(this.rows[i]!);
       return true;
     }
     if (o.merge && !o.reset && !o.dropUnmerged) {
@@ -315,7 +362,7 @@ class Unpacker {
     if (want) this.push(path, want, null, true);
     else {
       this.leaving.add(path);
-      this.drop(path, isLink(this.ix.entries[lo]!.mode));
+      this.drop(path, isLink(this.rows[lo]!.mode));
     }
     return true;
   }
@@ -584,7 +631,7 @@ class Unpacker {
     const { sparse, wt, o } = this;
     if (!sparse || !wt || !o.update) return;
     for (const e of this.out) {
-      if (e.stage !== 0) continue;
+      if (e.stage !== 0 || isFolded(e)) continue;
       const skip = !sparse.includes(e.path);
       if (skip === e.skipWorktree) {
         if (skip) this.writes.delete(e);
@@ -694,7 +741,21 @@ function sameEntry(a: TreeEntry | null, b: TreeEntry | null): boolean {
 
 /** Changes `ix` in memory (the caller writes it) and, with `update`, the files. Nothing changes on failure. */
 export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o: UnpackOptions): UnpackResult {
-  return new Unpacker(repo, ix, wt, o).run();
+  try {
+    return new Unpacker(repo, ix, wt, o).run();
+  } catch (e) {
+    if (!(e instanceof NeedsFiles)) throw e;
+    ix.unfold();
+    return new Unpacker(repo, ix, wt, o).run();
+  }
+}
+/** The files of a folded directory have to be looked at one by one. */
+class NeedsFiles extends Error {}
+
+/** Check out what sparse patterns want and remove the rest. Changes `ix` in memory; false when some files could not be written. */
+export function followSparse(repo: Repository, ix: Index, wt: WorkTree, patterns: SparsePatterns, progress = false): boolean {
+  ix.unfoldWanted(patterns);
+  return new Unpacker(repo, ix, wt, { trees: [], update: true, patterns, command: "sparse-checkout", progress }).retrace();
 }
 
 const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
@@ -749,7 +810,8 @@ const PLAIN: Partial<Record<FailureKind, string>> = {
   submodule: "Submodule '%s' cannot checkout new HEAD.",
 };
 /** One line, or the start of a list, about files that the sparse patterns do not move. */
-const LEFT: readonly (readonly [FailureKind, string, string])[] = [
+const LEFT: readonly (readonly [FailureKind | "unmerged", string, string])[] = [
   ["modified", "Path '%s' not uptodate; will not remove from working tree.", "The following paths are not up to date and were left despite sparse patterns"],
+  ["unmerged", "%s", "The following paths are unmerged and were left despite sparse patterns"],
   ["untracked-overwritten", "Path '%s' already present; will not overwrite with sparse update.", "The following paths were already present and thus not updated despite sparse patterns"],
 ];

@@ -59,10 +59,10 @@ function ask(repo: Repository, ix: Index, how: BStr | true): void {
       ctx.trace.data("fsmonitor", "apply_count", paths.length);
     }
     if (ix.monitor!.complete) {
-      for (const e of ix.entries) if (e.fsmonitorValid && (e.mode & S_IFMT) !== S_IFGITLINK) e.upToDate = true;
+      for (const e of ix.rows) if (e.fsmonitorValid && (e.mode & S_IFMT) !== S_IFGITLINK) e.upToDate = true;
       return;
     }
-    for (const e of ix.entries) e.fsmonitorValid = false;
+    for (const e of ix.rows) e.fsmonitorValid = false;
     const { untracked } = ix;
     if (untracked) untracked.doubtful = true;
   });
@@ -79,12 +79,7 @@ function now(repo: Repository): BStr {
 /** A path was reported; with a slash, or when it is a directory, everything below it as well. */
 function changed(ix: Index, reported: BStr): void {
   const path = reported.endsWith("/") ? reported.slice(0, -1) : reported;
-  const { entries } = ix;
-  let i = ix.find(path);
-  if (i < 0) i = ~i;
-  for (; entries[i]?.path === path; i++) entries[i]!.fsmonitorValid = false;
-  i = ix.find(path + "/");
-  for (i = i < 0 ? ~i : i; entries[i]?.path.startsWith(path + "/"); i++) entries[i]!.fsmonitorValid = false;
+  for (const e of ix.rowsWithin(path)) e.fsmonitorValid = false;
   if (!/(^|\/)\.git(\/|$)/.test(path)) ix.untracked?.forget(path, true);
 }
 

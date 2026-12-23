@@ -23,7 +23,7 @@ import { readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { hookExists } from "./hook-list.js";
 import { runHook, type HookOptions } from "./hooks.js";
-import { Index } from "./index/index.js";
+import { Index, wantsFolding } from "./index/index.js";
 import { noticePresentFiles } from "./index/present.js";
 import { LockFile } from "./util/lock.js";
 import { followMonitor } from "./worktree/fsmonitor.js";
@@ -641,13 +641,18 @@ export class Repository {
     const e = this.ctx.env["GIT_INDEX_FILE"];
     return e ? this.ctx.abs(e) : this.gitDir + "/index";
   }
+  /** The user knows that a sparse index had to be unfolded. */
+  sparseHintGiven = false;
   readIndex(path = this.indexPath): Index {
     const ix = Index.read(this, path);
     followMonitor(this, ix);
+    if (wantsFolding(this)) {
+      if (!ix.sparse && ix.existed) ix.cacheChanged = true;
+    } else ix.unfold();
     noticePresentFiles(this, ix);
     if (this.workTree !== null) {
       ix.beforeWrite = (x) => {
-        if (x.entries.length) new WorkTree(this, () => x).markRacy(x);
+        if (x.rows.length) new WorkTree(this, () => x).markRacy(x);
       };
     }
     return ix;

@@ -120,7 +120,7 @@ class TreeMerge {
     private readonly finder: RenameFinder,
   ) {
     this.branch = [o.labels.base ?? "", o.labels.ours, o.labels.theirs];
-    this.files = o.renormalize ? files.with(new Attributes(repo, "checkout", () => ({ get: (p: BStr) => this.attributesFile(p) }))) : files;
+    this.files = o.renormalize ? files.with(new Attributes(repo, "checkout", () => ({ peek: (p) => this.attributesFile(p), get: () => null }))) : files;
   }
 
   private say(type: BStr, text: BStr, ...paths: BStr[]): void {

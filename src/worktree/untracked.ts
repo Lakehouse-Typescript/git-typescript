@@ -84,7 +84,7 @@ export class Walker {
 
   /** First entry in [from, to) that is not before `key`. */
   private seek(key: BStr, from: number, to: number): number {
-    const { entries } = this.ix;
+    const entries = this.ix.rows;
     while (from < to) {
       const mid = (from + to) >>> 1;
       if (entries[mid]!.path < key) from = mid + 1;
@@ -150,7 +150,7 @@ export class Walker {
     });
   }
   private enter(base: BStr, lead: BStr): void {
-    const all = this.ix.entries.length;
+    const all = this.ix.rows.length;
     const { memory } = this;
     if (memory) {
       memory.checkOuterRules(this.ignore!);
@@ -173,7 +173,7 @@ export class Walker {
         return;
       }
       from = this.seek(dir, from, to);
-      const own = this.ix.entries[from];
+      const own = this.ix.rows[from];
       if (own?.path === dir && modeType(own.mode) === "commit") return;
       if (!this.wantIgnored && this.ignore?.ignored(dir, true)) return;
       from = this.seek(dir + "/", from, to);
@@ -197,7 +197,7 @@ export class Walker {
     if (known && memory!.knows(dir, known, false, this.ignore!)) return this.recall(dir, from, to, known);
     const done = known && memory!.begin(dir, known, false);
     let holds = NOTHING;
-    const { entries } = this.ix;
+    const entries = this.ix.rows;
     for (const e of this.read(dir)) {
       this.pathsSeen++;
       if (e.name === ".git") continue;
@@ -244,7 +244,7 @@ export class Walker {
 
   /** A directory inside another; [from, to) of the index includes all that lies below it. */
   private subdirectory(path: BStr, name: BStr, from: number, to: number, inIgnored: boolean, parent: CachedDir | null, sameParent = false): number {
-    const { entries } = this.ix;
+    const entries = this.ix.rows;
     const below = path + "/";
     const first = this.seek(below, from, to);
     if (first < to && entries[first]!.path.startsWith(below)) {

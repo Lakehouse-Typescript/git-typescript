@@ -10,9 +10,9 @@ export function uncommittedChanges(repo: Repository): { files: boolean; index: b
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);
   wt.refresh(ix);
-  if (ix.entries.length) ix.tryWrite();
+  if (ix.rows.length) ix.tryWrite();
   return {
-    files: ix.entries.some((e) => e.stage !== 0 || (!isGitlink(e.mode) && !wt.isKnown(ix, e) && wt.isModified(ix, e))),
+    files: ix.rows.some((e) => e.stage !== 0 || (!isGitlink(e.mode) && !wt.isKnown(ix, e) && wt.isModified(ix, e))),
     index: ix.unmerged() || ix.writeTree({ dryRun: true, missingOk: true }) !== repo.peelTo(head, "tree"),
   };
 }

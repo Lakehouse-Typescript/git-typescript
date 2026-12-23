@@ -260,7 +260,7 @@ export class WorkTree {
     const out: Refreshed = { modified: [], missing: [], unmerged: [], typed: [] };
     let lastUnmerged = "";
     ix.askMonitor();
-    for (const e of ix.entries) {
+    for (const e of ix.rows) {
       if (e.stage !== 0) {
         if (lastUnmerged !== e.path && (!opts.paths || opts.paths(e.path))) out.unmerged.push(e.path);
         lastUnmerged = e.path;
@@ -313,7 +313,7 @@ export class WorkTree {
    * look clean forever, so forget its size and force a real comparison.
    */
   markRacy(ix: Index): void {
-    for (const e of ix.entries) {
+    for (const e of ix.rows) {
       if (e.stage !== 0 || e.upToDate || e.size === 0 || !this.isRacy(ix, e)) continue;
       const st = this.lstat(e.path);
       if (st && this.statMatches(e, st) && !this.contentMatches(e, st)) e.size = 0;

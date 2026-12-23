@@ -135,7 +135,7 @@ export class Ignore {
         }
         if (t === null) {
           // Sparse checkouts still honour ignore files that were not written out.
-          const e = this.opts.index?.()?.get(rel);
+          const e = this.opts.index?.()?.peek(rel);
           if (e && e.skipWorktree) t = this.repo.blob(e.oid);
         }
         this.opts.onRules?.(dir, t);

@@ -46,6 +46,7 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
     const staged = o.index ? stagedTree(repo, ix, s, current) : null;
     const before = ix.clone();
     let outcome = mergeIn(repo, ix, wt, s, current, o);
+    if (outcome !== "refused") writeHidden(ix, wt, before);
     if (outcome === "applied") settleIndex(repo, ix, before, staged);
     else if (o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
     if (outcome !== "refused") {
@@ -88,6 +89,16 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
   return "conflicts";
 }
 
+/** Changes to files that a sparse checkout leaves out would go unnoticed, so check these out. */
+function writeHidden(ix: Index, wt: WorkTree, before: Index): void {
+  if (!ix.rows.some((e) => e.skipWorktree && before.peek(e.path)?.oid !== e.oid)) return;
+  for (const e of ix.entries) {
+    if (!e.skipWorktree || before.peek(e.path)?.oid === e.oid) continue;
+    e.skipWorktree = false;
+    wt.checkout(e, { force: true });
+  }
+}
+
 /** Unstage what the merge staged, except for new files, or stage what was staged when the stash was made. */
 function settleIndex(repo: Repository, ix: Index, before: Index, staged: Oid | null): void {
   const { ctx } = repo;
@@ -101,14 +112,14 @@ function settleIndex(repo: Repository, ix: Index, before: Index, staged: Oid | n
     const list: IndexEntry[] = [];
     listTree(repo, staged, (path, mode, oid) => {
       const e = best(path, mode, oid) ?? makeEntry(path, mode, oid);
-      e.skipWorktree = merged.get(path)?.skipWorktree ?? before.get(path)?.skipWorktree ?? false;
+      e.skipWorktree = merged.get(path)?.skipWorktree ?? false;
       list.push(e);
     });
     ix.replaceAll(list);
     return;
   }
   const fresh = ix.entries.filter((e) => !before.has(e.path));
-  ix.replaceAll(before.entries.map((e) => best(e.path, e.mode, e.oid) ?? e));
+  ix.replaceAll(before.entries.map((e) => best(e.path, e.mode, e.oid) ?? { ...e, skipWorktree: merged.get(e.path)?.skipWorktree ?? false }));
   for (const e of fresh) {
     if (ix.add(e, { replace: false })) continue;
     ctx.error(`'${e.path}' appears as both a file and as a directory`);

@@ -4,79 +4,22 @@ import { encodeTree, MODE_TREE, modeStr, modeType, type TreeEntry } from "../obj
 import type { Oid } from "../objects/hash.js";
 import { S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
 import { bin, ByteWriter, toHex, u16, u32, type BStr } from "../util/bytes.js";
+import { advise } from "../util/advice.js";
 import { fatal, GitError } from "../util/errors.js";
 import { readOrNull } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
+import type { Pathspec } from "../worktree/pathspec.js";
+import { loadSparse, type SparsePatterns } from "../worktree/sparse.js";
 import { makeEntry, type IndexEntry } from "./entry.js";
+import { CacheTree } from "./cache-tree.js";
 import { decodeMonitor, encodeMonitor, type MonitorState } from "./monitor.js";
+import { fold, isFolded, unfold } from "./sparse-index.js";
 import { COLLAPSED, UntrackedCache } from "./untracked-cache.js";
 
 export type { IndexEntry } from "./entry.js";
+export { CacheTree } from "./cache-tree.js";
+export { isFolded } from "./sparse-index.js";
 export { makeEntry, fillStat, copyStat, sizeForIndex } from "./entry.js";
-
-/** Remembered tree ids for unchanged directories ("TREE" extension). */
-export class CacheTree {
-  /** Index entries covered, or -1 when stale. */
-  count = -1;
-  oid: Oid | null = null;
-  readonly children = new Map<BStr, CacheTree>();
-
-  invalidate(path: BStr): void {
-    let at: CacheTree | undefined = this;
-    let from = 0;
-    while (at) {
-      at.count = -1;
-      at.oid = null;
-      const s = path.indexOf("/", from);
-      if (s < 0) {
-        at.children.delete(path.slice(from));
-        return;
-      }
-      at = at.children.get(path.slice(from, s));
-      from = s + 1;
-    }
-  }
-
-  static decode(b: Uint8Array, rawsz: number): CacheTree | null {
-    let at = 0;
-    const node = (): { name: BStr; t: CacheTree } | null => {
-      const nul = b.indexOf(0, at);
-      if (nul < 0) return null;
-      const name = bin(b, at, nul);
-      const nl = b.indexOf(10, nul);
-      if (nl < 0) return null;
-      const m = /^(-?\d+) (\d+)$/.exec(bin(b, nul + 1, nl));
-      if (!m) return null;
-      at = nl + 1;
-      const t = new CacheTree();
-      t.count = Number(m[1]);
-      if (t.count >= 0) {
-        if (at + rawsz > b.length) return null;
-        t.oid = toHex(b, at, at + rawsz);
-        at += rawsz;
-      }
-      for (let i = Number(m[2]); i > 0; i--) {
-        const c = node();
-        if (!c) return null;
-        t.children.set(c.name, c.t);
-      }
-      return { name, t };
-    };
-    return b.length ? (node()?.t ?? null) : null;
-  }
-
-  encode(): Uint8Array {
-    const w = new ByteWriter();
-    const put = (name: BStr, t: CacheTree): void => {
-      w.str(`${name}\0${t.count} ${t.children.size}\n`);
-      if (t.count >= 0) w.hex(t.oid!);
-      const kids = [...t.children].sort((a, b) => a[0].length - b[0].length || (a[0] < b[0] ? -1 : 1));
-      for (const [n, c] of kids) put(n, c);
-    };
-    put("", this);
-    return w.done();
-  }
-}
 
 /** What a path looked like before its conflict was resolved ("REUC" extension). */
 export interface ResolveUndo {
@@ -100,7 +43,35 @@ export function newUntrackedCache(repo: Repository, flags = repo.config.get("sta
 export const untrackedPlace = (repo: Repository): BStr => `Location ${repo.requireWorkTree()}, system ${repo.ctx.platform.facts().system}`;
 
 export class Index {
-  entries: IndexEntry[] = [];
+  /** Every file. Reading this unfolds a sparse index; see `rows` for what can do without. */
+  get entries(): IndexEntry[] {
+    if (this.sparse) this.unfold();
+    return this.list;
+  }
+  set entries(entries: IndexEntry[]) {
+    this.list = entries;
+    this.sparse = false;
+  }
+  /** The entries as they are, with whole directories of a sparse index in one row (`isFolded`). */
+  get rows(): readonly IndexEntry[] {
+    return this.list;
+  }
+  /** The rows, with directories left folded when a pathspec takes them as a whole or not at all. */
+  rowsFor(spec: Pathspec | null): readonly IndexEntry[] {
+    if (this.sparse && spec && this.list.some((e) => isFolded(e) && spec.splits(e.path.slice(0, -1)))) this.unfold();
+    return this.list;
+  }
+  /** The rows, with every file that a pathspec selects. */
+  filesFor(spec: Pathspec): readonly IndexEntry[] {
+    if (this.sparse && this.list.some((e) => isFolded(e) && (spec.selects(e) || spec.mayContain(e.path.slice(0, -1))))) this.unfold();
+    return this.list;
+  }
+  /** Give the index new rows, with folded directories among them when `sparse`. */
+  setRows(rows: IndexEntry[], sparse: boolean): void {
+    this.list = rows;
+    this.sparse = sparse;
+  }
+  private list: IndexEntry[] = [];
   version = 2;
   /** Modification time of the file we read; entries at or after it may hide later edits. */
   timeSec = 0;
@@ -122,7 +93,7 @@ export class Index {
   checksum: Oid | null = null;
   /** Whether a file existed. */
   existed = false;
-  /** Directory entries of a sparse index are present. */
+  /** Some rows may stand for whole directories. */
   sparse = false;
 
   constructor(
@@ -235,7 +206,7 @@ export class Index {
       if (q.stage > entries[i]!.stage) throw fatal(`unordered stage entries for '${name}'`, "INDEX_CORRUPT");
     }
     if (!sorted) entries.sort(byPathAndStage);
-    this.entries = entries;
+    this.list = entries;
     while (at + 8 <= b.length - raw) {
       const sig = bin(b, at, at + 4);
       const len = u32(b, at + 4);
@@ -258,7 +229,7 @@ export class Index {
         this.storedUntracked = { data: body.slice(), paths: this.paths() };
         return;
       case "FSMN":
-        this.monitor = decodeMonitor(body, this.entries);
+        this.monitor = decodeMonitor(body, this.list);
         return;
       case "EOIE":
       case "IEOT":
@@ -300,9 +271,17 @@ export class Index {
 
   // ---- lookup
 
-  /** Position of (path, stage), or where it would go as ~position. */
-  find(path: BStr, stage = 0): number {
-    const { entries } = this;
+  /** Position of (path, stage) in `rows`, or where it would go as ~position. Unfolds a directory that hides the path. */
+  private find(path: BStr, stage = 0): number {
+    const at = this.search(path, stage);
+    if (at >= 0 || !this.sparse) return at;
+    const above = this.list[~at - 1];
+    if (!above || !isFolded(above) || !path.startsWith(above.path)) return at;
+    this.unfold();
+    return this.search(path, stage);
+  }
+  private search(path: BStr, stage: number): number {
+    const entries = this.list;
     let lo = 0;
     let hi = entries.length;
     while (lo < hi) {
@@ -317,22 +296,31 @@ export class Index {
   /** Merged entry for a path. */
   get(path: BStr, stage = 0): IndexEntry | null {
     const i = this.find(path, stage);
-    return i < 0 ? null : this.entries[i]!;
+    return i < 0 ? null : this.list[i]!;
+  }
+  /** What `get` has for a merged path, but read from the tree of a folded directory instead of unfolding it. */
+  peek(path: BStr): Pick<IndexEntry, "mode" | "oid" | "skipWorktree"> | null {
+    const at = this.search(path, 0);
+    if (at >= 0) return this.list[at]!;
+    const above = this.list[~at - 1];
+    if (!above || !isFolded(above) || !path.startsWith(above.path)) return null;
+    const e = this.repo.treeEntry(above.oid, path.slice(above.path.length));
+    return e && { mode: canonIndexMode(e.mode), oid: e.oid, skipWorktree: true };
   }
   /** Any entry for a path, merged or not. */
   has(path: BStr): boolean {
     const i = this.find(path);
-    return i >= 0 || this.entries[~i]?.path === path;
+    return i >= 0 || this.list[~i]?.path === path;
   }
-  /** First position whose path is not before `path`. */
-  position(path: BStr): number {
+  /** First row whose path is not before `path`. */
+  private position(path: BStr): number {
     const i = this.find(path, 0);
     return i < 0 ? ~i : i;
   }
   /** Whether anything lies below a directory (given without a trailing slash). */
   hasDir(dir: BStr): boolean {
     const p = dir + "/";
-    return this.entries[this.position(p)]?.path.startsWith(p) ?? false;
+    return this.list[this.position(p)]?.path.startsWith(p) ?? false;
   }
   /** Entries below a directory; "" is everything. */
   under(dir: BStr): IndexEntry[] {
@@ -340,14 +328,26 @@ export class Index {
     const p = dir + "/";
     const from = this.position(p);
     let to = from;
-    while (to < this.entries.length && this.entries[to]!.path.startsWith(p)) to++;
-    return this.entries.slice(from, to);
+    while (to < this.list.length && this.list[to]!.path.startsWith(p)) to++;
+    const found = this.list.slice(from, to);
+    if (!this.sparse || !found.some(isFolded)) return found;
+    this.unfold();
+    return this.under(dir);
+  }
+  /** The rows for a path and all below it, folded as they are. */
+  rowsWithin(path: BStr): IndexEntry[] {
+    const out: IndexEntry[] = [];
+    let i = this.search(path, 0);
+    for (i = i < 0 ? ~i : i; this.list[i]?.path === path; i++) out.push(this.list[i]!);
+    i = this.search(path + "/", 0);
+    for (i = i < 0 ? ~i : i; this.list[i]?.path.startsWith(path + "/"); i++) out.push(this.list[i]!);
+    return out;
   }
   stages(path: BStr): [IndexEntry | null, IndexEntry | null, IndexEntry | null] {
     return [this.get(path, 1), this.get(path, 2), this.get(path, 3)];
   }
   unmerged(): boolean {
-    return this.entries.some((e) => e.stage !== 0);
+    return this.list.some((e) => e.stage !== 0);
   }
 
   // ---- changes
@@ -366,22 +366,22 @@ export class Index {
     const replace = opts.replace ?? true;
     let i = this.find(e.path, e.stage);
     if (i >= 0) {
-      this.entries[i] = e;
+      this.list[i] = e;
       this.touch(e.path);
       return true;
     }
     i = ~i;
     if (e.stage === 0) {
       let n = 0;
-      while (this.entries[i + n]?.path === e.path) n++;
+      while (this.list[i + n]?.path === e.path) n++;
       if (n > 0) {
         if (!opts.keepUndo) this.recordUndo(e.path);
-        this.entries.splice(i, n);
+        this.list.splice(i, n);
       }
     }
     if (!this.clearWay(e, replace)) return false;
     i = this.find(e.path, e.stage);
-    this.entries.splice(~i, 0, e);
+    this.list.splice(~i, 0, e);
     this.touch(e.path);
     return true;
   }
@@ -398,8 +398,8 @@ export class Index {
       if (this.get(e.path) === null && this.has(e.path)) this.recordUndo(e.path);
       this.touch(e.path);
     }
-    this.entries = this.entries.filter((e) => !fresh.has(e.path)).concat([...fresh.values()]);
-    this.entries.sort(byPathAndStage);
+    this.list = this.list.filter((e) => !fresh.has(e.path)).concat([...fresh.values()]);
+    this.list.sort(byPathAndStage);
   }
 
   /** Remove a file where `e` needs a directory, or a directory where it needs a file. */
@@ -407,22 +407,22 @@ export class Index {
     for (let s = e.path.indexOf("/"); s > 0; s = e.path.indexOf("/", s + 1)) {
       const up = e.path.slice(0, s);
       let i = this.position(up);
-      while (this.entries[i]?.path === up) {
-        if (this.entries[i]!.stage === e.stage) {
+      while (this.list[i]?.path === up) {
+        if (this.list[i]!.stage === e.stage) {
           if (!replace) return false;
           this.touch(up);
-          this.entries.splice(i, 1);
+          this.list.splice(i, 1);
         } else i++;
       }
     }
     const p = e.path + "/";
     const from = this.position(p);
     let k = from;
-    while (this.entries[k]?.path.startsWith(p)) {
-      if (this.entries[k]!.stage === e.stage) {
+    while (this.list[k]?.path.startsWith(p)) {
+      if (this.list[k]!.stage === e.stage) {
         if (!replace) return false;
-        this.touch(this.entries[k]!.path);
-        this.entries.splice(k, 1);
+        this.touch(this.list[k]!.path);
+        this.list.splice(k, 1);
       } else k++;
     }
     return true;
@@ -432,10 +432,10 @@ export class Index {
   remove(path: BStr, opts: { keepUndo?: boolean } = {}): boolean {
     const i = this.position(path);
     let n = 0;
-    while (this.entries[i + n]?.path === path) n++;
+    while (this.list[i + n]?.path === path) n++;
     if (n === 0) return false;
     if (!opts.keepUndo) this.recordUndo(path);
-    this.entries.splice(i, n);
+    this.list.splice(i, n);
     this.touch(path);
     return true;
   }
@@ -451,7 +451,7 @@ export class Index {
       this.recordUndo(p);
       this.touch(p);
     }
-    this.entries = this.entries.filter((e) => !gone.has(e.path));
+    this.list = this.list.filter((e) => !gone.has(e.path));
   }
 
   /** Remember the stages of a path that is about to be resolved. */
@@ -514,7 +514,7 @@ export class Index {
     }
     const u = this.untrackedCache;
     if (!u) return null;
-    const { entries } = this;
+    const entries = this.list;
     let changed = false;
     const forget = (path: BStr): void => {
       u.cache.forget(path);
@@ -538,23 +538,22 @@ export class Index {
     return this.storedUntracked !== null || this.untrackedCache !== null;
   }
   private paths(): BStr[] {
-    return this.entries.map((e) => e.path);
+    return this.list.map((e) => e.path);
   }
   private encodeUntracked(): Uint8Array | null {
-    const { storedUntracked: s, entries } = this;
+    const { storedUntracked: s, list: entries } = this;
     if (s && s.paths.length === entries.length && s.paths.every((p, i) => entries[i]!.path === p)) return s.data;
     return this.untracked?.encode(this.repo.algo.rawsz) ?? null;
   }
 
   clone(): Index {
     const c = new Index(this.repo, this.path);
-    c.entries = this.entries.map((e) => ({ ...e }));
+    c.setRows(this.list.map((e) => ({ ...e })), this.sparse);
     c.version = this.version;
     c.timeSec = this.timeSec;
     c.timeNsec = this.timeNsec;
     c.resolveUndo = this.resolveUndo ? new Map(this.resolveUndo) : null;
     c.existed = this.existed;
-    c.sparse = this.sparse;
     c.changed = this.changed;
     for (const [k, v] of this.extra) c.extra.set(k, v);
     this.askMonitor();
@@ -562,6 +561,77 @@ export class Index {
     const data = this.encodeUntracked();
     if (data) c.storedUntracked = { data, paths: this.paths() };
     return c;
+  }
+
+  // ---- whole directories in one row
+
+  /** Put the files of folded directories back. */
+  unfold(): void {
+    if (!this.sparse) return;
+    const { repo } = this;
+    this.sparse = false;
+    if (!this.list.some(isFolded)) return;
+    this.askMonitor();
+    // The files are no news for the untracked cache.
+    const known = this.hasUntracked ? this.untracked : null;
+    repo.ctx.trace.region("index", "ensure_full_index", () => {
+      this.list = unfold(this.list, this.cacheTree, (oid) => repo.tree(oid));
+    });
+    if (known) this.untracked = known;
+    if (repo.sparseHintGiven) return;
+    repo.sparseHintGiven = true;
+    advise(repo.ctx, repo.config, "sparseIndexExpanded", UNFOLDED);
+  }
+
+  /** Put files back only for directories that are wanted now, at least in part. */
+  unfoldWanted(patterns: SparsePatterns): void {
+    if (!this.sparse) return;
+    const known = this.hasUntracked ? this.untracked : null;
+    this.list = unfold(this.list, this.cacheTree, (oid) => this.repo.tree(oid), (dir) => patterns.dir(dir) === "none");
+    if (known) this.untracked = known;
+  }
+  /** Directories that a sparse index has in one row, or would have. */
+  foldable(patterns: SparsePatterns): BStr[] {
+    if (!patterns.cone || patterns.full || this.unmerged()) return [];
+    return fold(this.list, { wanted: (dir) => patterns.dir(dir), tree: () => "" }).rows.filter(isFolded).map((e) => e.path.slice(0, -1));
+  }
+
+  /** Patterns that decide about folding, when they are not the stored ones. */
+  patterns: SparsePatterns | null = null;
+  /** The rows for a sparse index, if index.sparse wants one and it can be done. */
+  private fold(): { rows: IndexEntry[]; cache: CacheTree | null } | null {
+    const { repo } = this;
+    if (!wantsFolding(repo) || this.extra.has("link") || this.unmerged()) return null;
+    const patterns = this.patterns ?? loadSparse(repo, true);
+    if (!patterns?.cone || patterns.full) return null;
+    const make = (): { rows: IndexEntry[]; cache: CacheTree | null } => {
+      const cache = (this.cacheTree ??= new CacheTree());
+      const { rows, dirs } = fold(this.list, {
+        wanted: (dir) => patterns.dir(dir),
+        tree: (dir, from) => {
+          const node = cache.at(dir, true)!;
+          this.buildTree(from, dir + "/", node, { missingOk: true });
+          return node.count > 0 ? node.oid : null;
+        },
+      });
+      if (!dirs.length) return { rows, cache };
+      const copy = cache.clone();
+      for (const d of dirs) {
+        const node = new CacheTree();
+        node.oid = copy.at(d.dir)!.oid;
+        node.count = 1;
+        copy.graft(d.dir, node, d.rows);
+      }
+      return { rows, cache: copy };
+    };
+    return this.sparse ? make() : repo.ctx.trace.region("index", "convert_to_sparse", make);
+  }
+  /** What `rows` would be in the index file. */
+  foldRows(): void {
+    const folded = this.fold();
+    if (!folded) return;
+    this.setRows(folded.rows, true);
+    this.cacheTree = folded.cache;
   }
 
   // ---- trees
@@ -575,17 +645,16 @@ export class Index {
   }
   /** Files with the name of a directory, which only broken programs write. */
   private doubles(): string[] {
-    const { entries } = this;
     const out: string[] = [];
     let last: BStr = "";
-    entries.forEach((e, i) => {
+    this.list.forEach((e, i) => {
       const slash = e.path.lastIndexOf("/");
       if (slash < 0) return;
       const dir = e.path.slice(0, slash);
       if (dir === last) return;
       last = dir;
       for (let s = slash; s > 0; s = e.path.lastIndexOf("/", s - 1)) {
-        const file = this.find(e.path.slice(0, s));
+        const file = this.search(e.path.slice(0, s), 0);
         if (file >= 0 && file < i) out.push(`You have both ${e.path.slice(0, s)} and ${e.path}`);
       }
     });
@@ -595,57 +664,57 @@ export class Index {
   /** Store the trees this index describes. Throws when entries are unmerged or objects are missing. */
   writeTree(opts: { missingOk?: boolean; prefix?: BStr; dryRun?: boolean } = {}): Oid {
     const { repo } = this;
-    const { entries } = this;
-    this.refuse(entries.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})`));
+    this.refuse(this.list.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})`));
     this.refuse(this.doubles());
-    const build = (from: number, prefix: BStr, node: CacheTree): number => {
-      if (node.count >= 0 && node.oid && (opts.dryRun || repo.odb.has(node.oid, true))) return from + node.count;
-      const list: TreeEntry[] = [];
-      let i = from;
-      const live = new Set<BStr>();
-      while (i < entries.length) {
-        const e = entries[i]!;
-        if (!e.path.startsWith(prefix)) break;
-        const slash = e.path.indexOf("/", prefix.length);
-        if (slash >= 0 && !((e.mode & S_IFMT) === 0o040000 && slash === e.path.length - 1)) {
-          const name = e.path.slice(prefix.length, slash);
-          let sub = node.children.get(name);
-          if (!sub) node.children.set(name, (sub = new CacheTree()));
-          live.add(name);
-          const next = build(i, e.path.slice(0, slash + 1), sub);
-          i = next;
-          // A directory holding only intent-to-add files has no tree yet.
-          if (sub.oid !== repo.algo.emptyTree) list.push({ mode: MODE_TREE, name, oid: sub.oid! });
-          continue;
-        }
-        i++;
-        if ((e.mode & S_IFMT) === 0o040000) {
-          list.push({ mode: MODE_TREE, name: e.path.slice(prefix.length, -1), oid: e.oid });
-          continue;
-        }
-        if (e.intentToAdd) continue;
-        if (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid)) {
-          throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
-        }
-        list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
-      }
-      for (const k of [...node.children.keys()]) if (!live.has(k)) node.children.delete(k);
-      const data = encodeTree(list);
-      node.oid = opts.dryRun ? repo.odb.hash("tree", data) : repo.odb.write("tree", data);
-      const pending = entries.slice(from, i).some((e) => e.intentToAdd);
-      node.count = i - from;
-      if (pending) node.count = -1;
-      return i;
-    };
     const root = (this.cacheTree ??= new CacheTree());
     const before = root.count;
-    repo.odb.transaction(() => build(0, "", root));
+    repo.odb.transaction(() => this.buildTree(0, "", root, opts));
     if (before !== root.count) this.cacheChanged = true;
     const top = root.oid!;
     if (!opts.prefix) return top;
     const e = this.repo.treeEntry(top, opts.prefix.replace(/\/+$/, ""));
     if (!e || modeType(e.mode) !== "tree") throw fatal(`git-write-tree: prefix ${opts.prefix} not found`);
     return e.oid;
+  }
+  /** Trees for the rows from `from` on that start with `prefix`. Returns the first row after them. */
+  private buildTree(from: number, prefix: BStr, node: CacheTree, opts: { missingOk?: boolean; dryRun?: boolean }): number {
+    const { repo, list: rows } = this;
+    if (node.count >= 0 && node.oid && (opts.dryRun || repo.odb.has(node.oid, true))) return from + node.count;
+    const list: TreeEntry[] = [];
+    let i = from;
+    const live = new Set<BStr>();
+    while (i < rows.length) {
+      const e = rows[i]!;
+      if (!e.path.startsWith(prefix)) break;
+      const slash = e.path.indexOf("/", prefix.length);
+      if (slash >= 0) {
+        const name = e.path.slice(prefix.length, slash);
+        let sub = node.children.get(name);
+        if (!sub) node.children.set(name, (sub = new CacheTree()));
+        live.add(name);
+        if (isFolded(e)) {
+          sub.children.clear();
+          sub.oid = e.oid;
+          sub.count = 1;
+          i++;
+        } else i = this.buildTree(i, e.path.slice(0, slash + 1), sub, opts);
+        // A directory holding only intent-to-add files has no tree yet.
+        if (sub.oid !== repo.algo.emptyTree) list.push({ mode: MODE_TREE, name, oid: sub.oid! });
+        continue;
+      }
+      i++;
+      if (e.intentToAdd) continue;
+      if (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid)) {
+        throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
+      }
+      list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
+    }
+    for (const k of [...node.children.keys()]) if (!live.has(k)) node.children.delete(k);
+    const data = encodeTree(list);
+    node.oid = opts.dryRun ? repo.odb.hash("tree", data) : repo.odb.write("tree", data);
+    const pending = rows.slice(from, i).some((e) => e.intentToAdd);
+    node.count = pending ? -1 : i - from;
+    return i;
   }
   /** Only the remembered tree ids changed, which is worth saving but not required. */
   cacheChanged = false;
@@ -656,11 +725,11 @@ export class Index {
     const walk = (t: Oid, p: BStr): void => {
       for (const e of repo.tree(t)) {
         if (modeType(e.mode) === "tree") walk(e.oid, `${p}${e.name}/`);
-        else ix.entries.push(makeEntry(p + e.name, canonIndexMode(e.mode), e.oid));
+        else ix.list.push(makeEntry(p + e.name, canonIndexMode(e.mode), e.oid));
       }
     };
     walk(tree, prefix);
-    ix.entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    ix.list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     ix.changed = true;
     return ix;
   }
@@ -670,15 +739,18 @@ export class Index {
   encode(): Uint8Array {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
-    const needExt = this.entries.some((e) => e.skipWorktree || e.intentToAdd);
+    const folded = this.fold();
+    const rows = folded?.rows ?? this.list;
+    const cacheTree = folded ? folded.cache : this.cacheTree;
+    const needExt = rows.some((e) => e.skipWorktree || e.intentToAdd);
     let version = this.version;
     if (version === 2 && needExt) version = 3;
     if (version === 3 && !needExt) version = 2;
     this.version = version;
-    const w = new ByteWriter(this.entries.length * 96 + 1024);
-    w.u32(0x44495243).u32(version).u32(this.entries.length);
+    const w = new ByteWriter(rows.length * 96 + 1024);
+    w.u32(0x44495243).u32(version).u32(rows.length);
     let prev = "";
-    for (const e of this.entries) {
+    for (const e of rows) {
       const start = w.length;
       w.u32(e.ctimeSec).u32(e.ctimeNsec).u32(e.mtimeSec).u32(e.mtimeNsec).u32(e.dev).u32(e.ino).u32(e.mode).u32(e.uid).u32(e.gid).u32(e.size).hex(e.oid);
       const ext = (e.skipWorktree ? 0x4000 : 0) | (e.intentToAdd ? 0x2000 : 0);
@@ -702,13 +774,13 @@ export class Index {
     const ext = (sig: string, body: Uint8Array): void => void w.str(sig).u32(body.length).bytes(body);
     const link = this.extra.get("link");
     if (link) ext("link", link);
-    if (this.cacheTree) ext("TREE", this.cacheTree.encode());
+    if (cacheTree) ext("TREE", cacheTree.encode());
     if (this.resolveUndo?.size) ext("REUC", this.encodeUndo());
     const untracked = this.encodeUntracked();
     if (untracked) ext("UNTR", untracked);
-    if (this.monitor) ext("FSMN", encodeMonitor(this.monitor.token, this.entries));
+    if (this.monitor) ext("FSMN", encodeMonitor(this.monitor.token, rows));
     for (const [k, v] of this.extra) if (k !== "link") ext(k, v);
-    if (this.sparse) ext("sdir", new Uint8Array(0));
+    if (rows.some(isFolded)) ext("sdir", new Uint8Array(0));
     const skip = this.repo.config.bool("index.skiphash", this.repo.config.bool("feature.manyfiles", false));
     const body = w.view();
     if (skip) w.bytes(new Uint8Array(raw));
@@ -810,6 +882,17 @@ export class Index {
     }
   }
 }
+
+export const wantsFolding = (repo: Repository): boolean =>
+  repo.config.bool("index.sparse", false) && repo.config.bool("core.sparsecheckout", false) && repo.config.bool("core.sparsecheckoutcone", false);
+
+const UNFOLDED = `The sparse index is expanding to a full index, a slow operation.
+Your working directory likely has contents that are outside of
+your sparse-checkout patterns. Use 'git sparse-checkout list' to
+see your sparse-checkout definition and compare it to your working
+directory contents. Cleaning up any merge conflicts or staged
+changes before running 'git sparse-checkout clean' or 'git
+sparse-checkout reapply' may assist in this cleanup.`;
 
 /** Add or drop the untracked cache as core.untrackedCache wants it. */
 function followUntrackedSetting(ix: Index): void {
