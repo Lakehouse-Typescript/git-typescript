@@ -8,11 +8,12 @@ import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { exists, isDirectory } from "../util/fsutil.js";
 import { isAbs, isInside, normalizeAbs, resolve } from "../util/paths.js";
+import { wildmatch } from "../util/wildmatch.js";
 import { cloneSubmodule, refuseSymlinks, type CloneOptions } from "./clone.js";
 import { editGitmodules, gitmodulesFile, setOwn } from "./edit.js";
 import { recordGitDir, submoduleGitDir } from "./gitdir.js";
 import { superprojectUrl } from "./init.js";
-import { forgetSubmodules, isActiveSubmodule, submodules, validSubmoduleName } from "./modules.js";
+import { forgetSubmodules, submodules, validSubmoduleName } from "./modules.js";
 import { forgetOpened, openSubmodule, openSubmoduleStore } from "./repo.js";
 import { gitInside } from "./run.js";
 import { isRelativeUrl } from "./url.js";
@@ -140,5 +141,5 @@ async function register(repo: Repository, name: BStr, path: BStr, url: BStr, fro
   if (again.status !== 0) throw fatal(`Failed to register submodule '${path}'`);
   // submodule.active may cover it already.
   forgetSubmodules(repo);
-  if (!repo.config.has("submodule.active") || !isActiveSubmodule(repo, path, name)) setOwn(repo, `submodule.${name}.active`, "true");
+  if (!repo.config.all("submodule.active").some((e) => e.value !== null && wildmatch(e.value, path))) setOwn(repo, `submodule.${name}.active`, "true");
 }

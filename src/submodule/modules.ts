@@ -221,7 +221,9 @@ export function isActiveSubmodule(repo: Repository, path: BStr, name: BStr | nul
   const all = c.all("submodule.active");
   if (all.some((e) => e.value === null)) repo.ctx.error("missing value for 'submodule.active'");
   else if (all.length) {
-    return Pathspec.parse(repo, all.map((e) => e.value!), { preferFull: true }).matches(path, true);
+    // Whatever the directory of the user, these start at the top.
+    const top = { ctx: repo.ctx, workTree: repo.workTree, prefix: "" };
+    return Pathspec.parse(top, all.map((e) => e.value!), { preferFull: true }).matches(path, true);
   }
   return c.has(`submodule.${name}.url`);
 }
