@@ -41,7 +41,7 @@ export function status(c: Invocation): number {
   const pathspec = Pathspec.parse(repo, rest, { preferFull: true });
   const wt = new WorkTree(repo);
   const ix = repo.readIndex();
-  wt.refresh(ix);
+  wt.refresh(ix, pathspec.empty ? {} : { paths: (p) => pathspec.matches(p) });
   const result = collectStatus(repo, ix, wt, s.collectOptions(pathspec.empty ? null : pathspec));
   saveRefreshed(repo, ix, wt);
 
