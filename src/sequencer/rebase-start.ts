@@ -119,7 +119,11 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
     clearRebase(repo, state);
     return status;
   };
-  if (!r.autostash) refuseLocalChanges(repo, "cannot rebase");
+  // Some files count as changed whatever is done to them.
+  if (blamesLocalChanges(repo)) {
+    if (r.autostash) return giveUp(1);
+    throw new ExitError(1);
+  }
   if (!r.interactive) repo.refs.setNote("AUTO_MERGE", null);
 
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
@@ -184,12 +188,12 @@ function findOnto(repo: Repository, r: RebaseRequest, upstream: Oid | null, upst
   return { onto: commitNamed(repo, r.onto, `Does not point to a valid commit '${r.onto}'`), name: r.onto };
 }
 
-function refuseLocalChanges(repo: Repository, what: string): void {
+function blamesLocalChanges(repo: Repository): boolean {
   const site = new Site(repo);
   site.refresh();
-  if (!reportLocalChanges(repo, site.ix, site.wt, what)) return;
+  if (!reportLocalChanges(repo, site.ix, site.wt, "cannot rebase")) return false;
   repo.ctx.error("Please commit or stash them.");
-  throw new ExitError(1);
+  return true;
 }
 
 /** Whether the commits are on top of `onto` in one line already. */
