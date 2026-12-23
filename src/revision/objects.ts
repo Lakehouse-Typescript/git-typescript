@@ -63,7 +63,8 @@ export interface ObjectListOptions extends ObjectWalkOptions {
  * no earlier commit held.
  */
 export class ObjectWalk {
-  private readonly done = new Set<Oid>();
+  /** What was hidden or listed. */
+  readonly done = new Set<Oid>();
   private readonly hiddenTrees = new Set<Oid>();
   /** Trees that were named, hidden or listed, and blobs that were named: they cannot be anything else later. */
   private readonly trees = new Set<Oid>();
@@ -135,33 +136,6 @@ export class ObjectWalk {
         if (kind === "tree") todo.push(child);
         else if (kind === "blob") this.done.add(child);
       });
-    }
-  }
-
-  /** Hide what `hidden` trees hold, but only at the paths where `wanted` trees have something else. */
-  hideChanged(hidden: Iterable<Oid>, wanted: Iterable<Oid>): void {
-    const { algo, odb } = this.repo;
-    const todo: { hidden: Set<Oid>; wanted: Set<Oid> }[] = [{ hidden: new Set(hidden), wanted: new Set(wanted) }];
-    while (todo.length) {
-      const at = todo.pop()!;
-      for (const t of at.hidden) this.done.add(t);
-      if (at.hidden.size === 0 || [...at.wanted].every((t) => this.done.has(t))) continue;
-      const below = new Map<BStr, { hidden: Set<Oid>; wanted: Set<Oid> }>();
-      const look = (tree: Oid, side: "hidden" | "wanted"): void => {
-        const o = odb.tryRead(tree);
-        if (o?.type !== "tree") return;
-        eachTreeEntry(o.data, algo, (kind, child, from, to) => {
-          if (kind === "blob" && side === "hidden") this.done.add(child);
-          if (kind !== "tree") return;
-          const name = bin(o.data, from, to);
-          let b = below.get(name);
-          if (!b) below.set(name, (b = { hidden: new Set(), wanted: new Set() }));
-          b[side].add(child);
-        });
-      };
-      for (const t of at.hidden) look(t, "hidden");
-      for (const t of at.wanted) if (!at.hidden.has(t)) look(t, "wanted");
-      todo.push(...below.values());
     }
   }
 
@@ -424,5 +398,31 @@ export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly Com
       edge?.(p);
     }
   }
-  if (trees.length) walk.hideChanged(trees, list.map((c) => c.tree));
+  if (trees.length) hideChanged(repo, trees, list.map((c) => c.tree), walk.done);
+}
+
+/** Mark what the `hidden` trees hold as done, but only at the paths where `wanted` trees have something else. */
+export function hideChanged(repo: Repository, hidden: Iterable<Oid>, wanted: Iterable<Oid>, done: Set<Oid>): void {
+  const todo: { hidden: Set<Oid>; wanted: Set<Oid> }[] = [{ hidden: new Set(hidden), wanted: new Set(wanted) }];
+  while (todo.length) {
+    const at = todo.pop()!;
+    for (const t of at.hidden) done.add(t);
+    if (at.hidden.size === 0 || [...at.wanted].every((t) => done.has(t))) continue;
+    const below = new Map<BStr, { hidden: Set<Oid>; wanted: Set<Oid> }>();
+    const look = (tree: Oid, side: "hidden" | "wanted"): void => {
+      const o = repo.odb.tryRead(tree);
+      if (o?.type !== "tree") return;
+      eachTreeEntry(o.data, repo.algo, (kind, child, from, to) => {
+        if (kind === "blob" && side === "hidden") done.add(child);
+        if (kind !== "tree") return;
+        const name = bin(o.data, from, to);
+        let b = below.get(name);
+        if (!b) below.set(name, (b = { hidden: new Set(), wanted: new Set() }));
+        b[side].add(child);
+      });
+    };
+    for (const t of at.hidden) look(t, "hidden");
+    for (const t of at.wanted) if (!at.hidden.has(t)) look(t, "wanted");
+    todo.push(...below.values());
+  }
 }

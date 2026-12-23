@@ -22,8 +22,8 @@ interface Candidate {
 /** Deltas are kept until they are written, as long as all of them together stay below this. */
 const KEEP_DELTAS = 256 << 20;
 
-/** A delta may take up to this part of the whole object. */
-const WORTH = 0.75;
+/** How long a delta may get for an object of this size. Short objects gain little. */
+const worth = (size: number): number => Math.max(size / 2 - 24, 0.75 * size - 124);
 
 /** The contents of an object, from the copy that was picked if that one is sound. */
 export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
@@ -69,7 +69,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
     if (!target.outside) {
       o.onProgress?.(++done, wanted.length);
       let best: Candidate | null = null;
-      let cost = target.size * WORTH - 20;
+      let cost = worth(target.size);
       for (let i = win.length - 1; i >= 0; i--) {
         const c = win[i]!;
         const src = c.item;

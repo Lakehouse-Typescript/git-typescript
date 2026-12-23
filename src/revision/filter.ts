@@ -309,14 +309,17 @@ export function makeFilter(repo: Repository, spec: FilterSpec): Filter {
     case "blob:limit": return new BlobFilter(repo, spec.limit);
     case "tree": return new DepthFilter(spec.depth);
     case "type": return new TypeFilter(spec.type);
-    case "sparse": {
-      const found = new Revisions(repo).find(spec.oid, { want: "blob", quiet: true });
-      if (!found) throw fatal(`unable to access sparse blob in '${spec.oid}'`);
-      const o = repo.odb.tryRead(found.oid);
-      if (!o || o.type !== "blob") throw fatal(`unable to parse sparse filter data in ${found.oid}`);
-      return new SparseFilter(parseIgnore(bin(o.data), "", ""));
-    }
+    case "sparse": return new SparseFilter(sparsePatterns(repo, spec.oid));
     case "combine": return new CombinedFilter(spec.parts.map((p) => makeFilter(repo, p)));
     case "auto": throw fatal("'auto' filter not supported by this command");
   }
+}
+
+/** The patterns in the blob that a "sparse:oid" filter names. */
+export function sparsePatterns(repo: Repository, name: BStr): IgnorePattern[] {
+  const found = new Revisions(repo).find(name, { want: "blob", quiet: true });
+  if (!found) throw fatal(`unable to access sparse blob in '${name}'`);
+  const o = repo.odb.tryRead(found.oid);
+  if (!o || o.type !== "blob") throw fatal(`unable to parse sparse filter data in ${found.oid}`);
+  return parseIgnore(bin(o.data), "", "");
 }

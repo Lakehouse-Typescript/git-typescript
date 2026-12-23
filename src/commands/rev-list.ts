@@ -284,15 +284,13 @@ class RevList {
   private collected(list: Entry[]): Entry[] {
     const { objects, query: q } = this;
     if (objects) {
-      const edges = new Set<Oid>();
-      const edge = (oid: Oid, tree: Oid): void => {
-        if (edges.has(oid)) return;
-        edges.add(oid);
+      for (const { tree } of this.machine.strays()) objects.hideTree(tree);
+      for (const { oid, tree } of q.edges(this.machine, list)) {
         objects.hideTree(tree);
-        if (q.edgeHint) this.out(`-${oid}\n`);
-      };
-      for (const n of this.machine.borders(list)) edge(n.oid, n.tree);
-      if (q.edgeHint === "aggressive") for (const s of q.starts()) if (s.hidden) edge(s.oid, this.repo.node(s.oid).tree);
+        if (!q.edgeHint) continue;
+        this.out(`-${oid}\n`);
+        this.machine.mentioned(oid);
+      }
     }
     if (!this.bisect) return list;
     const b = Bisection.among(list);

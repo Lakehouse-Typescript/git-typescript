@@ -66,7 +66,7 @@ export function liveObjects(repo: Repository, o: LiveOptions = {}): Set<Oid> {
   let n = 0;
   const reach = new Reach(repo, { skip: o.skip, visit: () => bar?.update(++n), missing: refuse });
   for (const r of indexRoots(repo)) reach.add(r.oid, r.type ?? null, r.name);
-  for (const r of refRoots(repo)) reach.add(r.oid);
+  for (const r of refRoots(repo, "unable to parse object:")) reach.add(r.oid);
   for (const r of reflogRoots(repo)) reach.add(r.oid);
   for (const r of autostashRoots(repo)) reach.add(r.oid);
   for (const oid of o.heads ?? []) reach.add(oid);

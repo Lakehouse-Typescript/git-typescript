@@ -1,6 +1,7 @@
 import type { RefRecord } from "../refs/backend.js";
 import type { Repository } from "../repository.js";
 import { HiddenRefs, type HiddenSection } from "../refs/hidden.js";
+import { isValidRefName } from "../refs/names.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { wildmatch } from "../util/wildmatch.js";
@@ -70,10 +71,12 @@ export class RefSets {
       if (!/[*?[]/.test(pattern)) p = p.replace(/\/*$/, "") + "/*";
     }
     const out: SelectedRef[] = [];
-    for (const r of this.repo.refs.list(dir)) {
+    for (const r of this.repo.refs.list(dir, { broken: true })) {
+      // One that cannot be read must not go unnoticed; one that points nowhere may.
+      if (r.broken && (r.symref !== undefined || !isValidRefName(r.name))) continue;
       if (p !== null && !wildmatch(p, r.name)) continue;
       const name = full ? r.name : r.name.slice(dir.length);
-      if (!exclude.some((x) => wildmatch(x, name)) && !hidden?.hides(r.name)) out.push({ ...r, name, full: r.name });
+      if (!exclude.some((x) => wildmatch(x, name)) && !hidden?.hides(r.name)) out.push({ ...r, oid: r.oid ?? this.repo.algo.nullOid, name, full: r.name });
     }
     return out;
   }

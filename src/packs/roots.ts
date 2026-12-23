@@ -30,27 +30,27 @@ const storesOf = (repo: Repository): { dir: BStr; refs: RefStore }[] =>
   gitDirs(repo).map((dir) => ({ dir, refs: dir === repo.gitDir ? repo.refs : repo.openRefs(dir) }));
 
 /** Whoever deletes what is unreachable must not go on when a ref cannot be followed. */
-function* sound(repo: Repository, refs: Iterable<{ name: BStr; oid: Oid | null; symref?: BStr }>): Generator<Root> {
+function* sound(repo: Repository, complaint: string, refs: Iterable<{ name: BStr; oid: Oid | null; symref?: BStr }>): Generator<Root> {
   const strict = repo.ctx.envBool("GIT_REF_PARANOIA", true);
   for (const { name, oid, symref } of refs) {
     if (symref !== undefined && oid === null) continue;
     const named = oid !== null && (name === "HEAD" || isValidRefName(name));
     if (named && (repo.odb.has(oid) || repo.partial)) yield { oid, name };
-    else if (strict) throw fatal(`bad object ${name}`, "REF_INVALID");
+    else if (strict) throw fatal(`${complaint} ${name}`, "REF_INVALID");
     else if (named) repo.ctx.error(`${name} does not point to a valid object!`);
   }
 }
 
 /** All refs, and HEAD of every work tree. */
-export function* refRoots(repo: Repository): Generator<Root> {
+export function* refRoots(repo: Repository, complaint = "bad object"): Generator<Root> {
   for (const { dir, refs } of storesOf(repo)) {
     if (dir === repo.gitDir) {
-      yield* sound(repo, refs.list("refs/", { broken: true }));
+      yield* sound(repo, complaint, refs.list("refs/", { broken: true }));
     } else {
-      for (const p of PER_WORKTREE) yield* sound(repo, refs.list(p, { broken: true }));
+      for (const p of PER_WORKTREE) yield* sound(repo, complaint, refs.list(p, { broken: true }));
     }
     const oid = refs.oid("HEAD");
-    if (oid) yield* sound(repo, [{ oid, name: "HEAD" }]);
+    if (oid) yield* sound(repo, complaint, [{ oid, name: "HEAD" }]);
   }
 }
 

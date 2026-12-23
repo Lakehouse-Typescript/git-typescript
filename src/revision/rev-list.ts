@@ -37,6 +37,8 @@ export interface WalkedCommit extends CommitNode {
   /** ">" or "<" for --left-right, "=" or "+" for --cherry-mark, "-" for boundary commits, "^" for hidden ones. */
   readonly mark: "" | "<" | ">" | "=" | "+" | "-" | "^";
   readonly boundary: boolean;
+  /** On the excluded side. */
+  readonly hidden: boolean;
   /** On the left of `a...b`. */
   readonly left: boolean;
   /** Has an equivalent on the other side (--cherry-mark). */
@@ -260,7 +262,7 @@ export class RevisionQuery {
         for (const r of set.refs) {
           if (r.oid === null) continue;
           if (!repo.odb.has(r.oid)) {
-            if (this.ignoreMissing || this.excludePromisor || this.o.lost?.(r.oid, r.name)) continue;
+            if ((this.ignoreMissing && !r.broken) || this.excludePromisor || this.o.lost?.(r.oid, r.name)) continue;
             throw fatal(`bad object ${r.name}`, "OBJECT_NOT_FOUND");
           }
           this.add({ oid: r.oid, name: r.name, exclude: this.not, implied: true, ref: r.full });
@@ -713,6 +715,33 @@ export class RevisionQuery {
     for (const s of steps) yield this.present(w, s);
   }
 
+  /** The excluded commits next to those of a range and, for a closer look, all others that were named or met. */
+  *edges(w: HistoryWalk, list: readonly Entry[]): Generator<CommitNode> {
+    if (this.edgeHint !== "aggressive") {
+      yield* w.borders(list);
+      return;
+    }
+    const seen = new Set<Oid>();
+    const kept = new Set(list);
+    for (const e of w.found.length ? w.found : list) {
+      for (const n of e.hidden ? [e.node] : kept.has(e) ? w.borders([e]) : []) {
+        if (seen.has(n.oid)) continue;
+        seen.add(n.oid);
+        yield n;
+      }
+    }
+    for (const n of this.excluded(w)) if (!seen.has(n.oid)) yield n;
+  }
+
+  /** Named commits, not by way of tags, that are excluded in the end. */
+  *excluded(w: HistoryWalk): Generator<CommitNode> {
+    for (const it of this.items) {
+      if (this.repo.odb.tryInfo(it.oid)?.type !== "commit") continue;
+      const e = w.entry(it.oid);
+      if (e.hidden) yield e.node;
+    }
+  }
+
   /** One commit on its own, if the options let it pass. Call it again with the same `w`: commits are shown once. */
   *single(w: HistoryWalk, start: Start): Generator<WalkedCommit> {
     w.start([start]);
@@ -722,7 +751,7 @@ export class RevisionQuery {
   private present(w: HistoryWalk, step: Step): WalkedCommit {
     const e: Entry = step.entry;
     const { oid, tree, parents, date, generation } = e.node;
-    const c = { oid, tree, parents, date, generation, shown: e.parents, unread: e.unread, mark: this.mark(e, step.boundary), boundary: step.boundary, left: e.left, twin: e.twin, source: e.source ?? undefined };
+    const c = { oid, tree, parents, date, generation, shown: e.parents, unread: e.unread, mark: this.mark(e, step.boundary), boundary: step.boundary, hidden: e.hidden, left: e.left, twin: e.twin, source: e.source ?? undefined };
     const extra: { children?: readonly Oid[]; reflog?: ReflogStep; links?: GraphLinks } = {};
     if (this.log.graph) extra.links = w.links(e);
     if (w.children) extra.children = w.children.get(oid) ?? [];

@@ -107,6 +107,11 @@ export class SparsePatterns {
     return this.own(path, false) ?? (slash < 0 ? false : (this.dirVerdict(path.slice(0, slash)) ?? false));
   }
 
+  /** Whether a file is wanted by its own path, whatever is said about its directories. */
+  names(path: BStr): boolean {
+    return this.own(path, false) === true;
+  }
+
   private dirVerdict(dir: BStr): boolean | null {
     let v = this.verdicts.get(dir);
     if (v === undefined) {
@@ -147,7 +152,11 @@ export const sparseFile = (repo: Repository): BStr => repo.gitPath("info/sparse-
 
 /** The sparse checkout in force, or null when all files are wanted. */
 export function loadSparse(repo: Repository, quiet = false): SparsePatterns | null {
-  if (!repo.config.bool("core.sparsecheckout", false)) return null;
+  return repo.config.bool("core.sparsecheckout", false) ? readSparse(repo, quiet) : null;
+}
+
+/** The patterns in the file for sparse checkouts, or null when there is none. */
+export function readSparse(repo: Repository, quiet = false): SparsePatterns | null {
   const text = readText(repo.ctx.fs, sparseFile(repo));
   if (text === null) return null;
   return new SparsePatterns(repo, parseIgnore(text, "", ""), repo.config.bool("core.sparsecheckoutcone", false), quiet);

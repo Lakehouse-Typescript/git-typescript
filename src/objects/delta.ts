@@ -162,7 +162,8 @@ export class DeltaIndex {
       if (bestLen < BLOCK) {
         if (at + BLOCK < n) h = (Math.imul(h, PRIME) + target[at + BLOCK]! - Math.imul(target[at]!, LEAVING)) | 0;
         at++;
-        if (op + at - lit > max) return null;
+        // The block just looked at counts, too: a delta this close to the limit gains little.
+        if (op + at + BLOCK - lit > max) return null;
         continue;
       }
       while (at > lit && bestOff > 0 && src[bestOff - 1] === target[at - 1]) {

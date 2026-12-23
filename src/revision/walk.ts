@@ -334,6 +334,9 @@ export class HistoryWalk {
     }
   }
 
+  /** The commits of a range as they were found, with those that turned out to be excluded. */
+  found: readonly Entry[] = [];
+
   /** All commits of the range, once it is certain that nothing excluded is among them. */
   private limit(): Entry[] {
     const { s } = this;
@@ -360,6 +363,7 @@ export class HistoryWalk {
     }
     // Also those that turned out to be excluded, or go for other reasons, count as children.
     if (this.children) this.collectChildren(s.sort === "none" ? list : this.sorted(list));
+    this.found = list;
     list = list.filter((e) => !e.hidden);
     // What was excluded later may decide whether a merge changed something.
     if (s.prune && !s.firstParent) this.refreshMerges(list);
@@ -700,6 +704,11 @@ export class HistoryWalk {
     for (const e of this.sorted(edge)) yield { entry: e, boundary: true };
   }
 
+  /** Take note that a commit was mentioned as an edge: it does not come again as boundary. */
+  mentioned(oid: Oid): void {
+    this.entry(oid).flags |= SHOWN;
+  }
+
   /** The parents of a listed commit are the border, until they are listed themselves. */
   private lookBehind(e: Entry, border: Entry[]): void {
     for (const oid of e.parents) {
@@ -735,6 +744,11 @@ export class HistoryWalk {
         yield b.node;
       }
     }
+  }
+
+  /** Commits taken for part of the range until something excluded led to them. */
+  strays(): CommitNode[] {
+    return this.found.filter((e) => e.hidden).map((e) => e.node);
   }
 
   /** The place of a commit in a graph. */

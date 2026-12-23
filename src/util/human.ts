@@ -14,6 +14,16 @@ export function humanBytes(n: number, rate = false): string {
   return `${n} ${n === 1 ? "byte" : "bytes"}${s}`;
 }
 
+/** 1536 becomes "1.54" and "k". */
+export function humanCount(n: number): [number: string, unit: string] {
+  for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "k"]] as const) {
+    if (n < size) continue;
+    const cents = Math.floor((n + size / 200) / (size / 100));
+    return [`${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`, unit];
+  }
+  return [String(n), ""];
+}
+
 /** The number in "10", "0x20" or "4k"; null when it is none. */
 export function byteCount(text: string): number | null {
   const m = /^[ \t\n\v\f\r]*\+?(0[xX][0-9a-fA-F]+|\d+)([kKmMgG]?)$/.exec(text);
