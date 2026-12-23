@@ -10,6 +10,7 @@ import type { Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import { Bisection, bisectSteps, type Midpoint } from "../revision/bisect.js";
 import { Decorations } from "../revision/decorations.js";
+import { IncrementalCheck } from "../revision/connectivity.js";
 import { reduceHeads } from "../revision/graph.js";
 import { LaneGraph, type Upcoming } from "../revision/graph-draw.js";
 import { graphStyle, GraphText } from "../revision/graph-text.js";
@@ -104,7 +105,8 @@ class RevList {
   private progressTitle: BStr | null = null;
   private missing: Missing | null = null;
   private missingOnly = false;
-  private connectivity: "full" | "incremental" | { cutoff: number } = "full";
+  /** With this many commits at most, they are compared with their parents instead of looking at all that the border has. */
+  private cutoff = -1;
 
   private progress: Progress | null = null;
   private seen = 0;
@@ -160,6 +162,7 @@ class RevList {
     for (const a of args) {
       if (a === "--") break;
       if (a.startsWith("--missing=") && MISSING.includes(a.slice(10))) this.missing = a.slice(10) as Missing;
+      if (a.startsWith("--connectivity-check=")) this.repo.odb.replacements = null;
       if (a === "--exclude-promisor-objects" || (this.missing !== null && this.missing !== "error")) this.repo.promisorFetch = () => false;
     }
   }
@@ -202,7 +205,7 @@ class RevList {
   private setConnectivity(v: BStr): void {
     const m = /^(?:(full)|(incremental)|auto(?:=(\d+))?)$/.exec(v);
     if (!m) throw fatal(`unknown --connectivity-check mode '${v}'`, "INVALID_ARGUMENT");
-    this.connectivity = m[1] ? "full" : m[2] ? "incremental" : { cutoff: Number(m[3] ?? 1000) };
+    this.cutoff = m[1] ? -1 : m[2] ? Infinity : Number(m[3] ?? 1000);
   }
 
   private check(): void {
@@ -222,7 +225,7 @@ class RevList {
       throw fatal("-z option used with unsupported option", "INVALID_ARGUMENT");
     }
     if (this.counting && q.objects && (q.leftRight || q.cherryMark)) throw fatal("marked counting and '--objects' cannot be used together", "INVALID_ARGUMENT");
-    if (this.bisect) s.limited = true;
+    if (this.bisect || this.cutoff >= 0) s.limited = true;
   }
 
   // ---- running
@@ -284,6 +287,11 @@ class RevList {
   /** The commits of a range, before they are listed. */
   private collected(list: Entry[]): Entry[] {
     const { objects, query: q } = this;
+    if (objects && list.length <= this.cutoff && q.items.some((x) => x.exclude)) {
+      const check = new IncrementalCheck(this.repo, (oid) => q.excludePromisor && this.lose(oid, null, ""));
+      if (!check.run(list.map((e) => e.node))) throw fatal("connectivity check failed", "OBJECT_NOT_FOUND");
+      return [];
+    }
     if (objects) {
       for (const { tree } of this.machine.strays()) objects.hideTree(tree);
       for (const { oid, tree } of q.edges(this.machine, list)) {

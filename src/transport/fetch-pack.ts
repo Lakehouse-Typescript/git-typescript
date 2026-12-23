@@ -43,7 +43,7 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   const now = new Map(wants.map((r) => [r.name, r.oid]));
   for (const x of task.sought) if (!x.exact) x.oid = now.get(x.name) ?? x.oid;
   if (s.shallow) {
-    s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: true, shallowFile: s.shallow.path });
+    s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: !o.cloning, shallowFile: s.shallow.path });
     if (!s.connected) {
       repo.ctx.error("remote did not send all necessary objects");
       s.shallow.abort();

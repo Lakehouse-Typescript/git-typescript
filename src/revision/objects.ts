@@ -59,6 +59,14 @@ export interface ObjectListOptions extends ObjectWalkOptions {
   sparse?: boolean;
 }
 
+interface Item {
+  oid: Oid;
+  kind: "tree" | "blob";
+  path: BStr;
+  /** What it is an entry of. */
+  tree: Oid;
+}
+
 /**
  * Finds the trees, blobs and tags that a set of commits needs. Commits come from
  * the caller, one by one or all at once; `objects` then yields what they hold and
@@ -68,8 +76,8 @@ export class ObjectWalk {
   /** What was hidden or listed. */
   readonly done = new Set<Oid>();
   private readonly hiddenTrees = new Set<Oid>();
-  /** Trees that were named, hidden or listed, and blobs that were named: they cannot be anything else later. */
-  private readonly trees = new Set<Oid>();
+  /** What was taken for a tree, and blobs that were named. No object can be something else later. */
+  readonly trees = new Set<Oid>();
   private readonly blobs = new Set<Oid>();
   private readonly filter: Filter | null;
   private queue: { oid: Oid; type: ObjectType | null; name: BStr; given: boolean }[] = [];
@@ -222,26 +230,33 @@ export class ObjectWalk {
       this.repo.ctx.error(`Object ${oid} not a tree`);
       throw new GitError("OBJECT_TYPE_MISMATCH", `bad tree object ${oid}`);
     }
-    this.trees.add(oid);
     return o.data;
   }
 
-  /** The mode of an entry has to go with what is known about the object. */
-  private checkEntry(kind: "tree" | "blob", oid: Oid, tree: Oid, data: Uint8Array, from: number, to: number): void {
-    const wrong = kind === "blob" ? this.trees.has(oid) : this.blobs.has(oid);
-    if (!wrong) return;
-    this.repo.ctx.error(`object ${oid} is a ${kind === "blob" ? "tree" : "blob"}, not a ${kind}`);
-    throw new GitError("OBJECT_TYPE_MISMATCH", `entry '${bin(data, from, to)}' in tree ${tree} has ${kind} mode, but is not a ${kind}`);
+  /** Whether an object is known to be something else than a tree has it. */
+  private clashes(kind: "tree" | "blob", oid: Oid): boolean {
+    const { trees } = this;
+    if (this.done.has(oid)) return (kind === "tree") !== trees.has(oid);
+    return kind === "tree" ? this.blobs.has(oid) : trees.has(oid);
+  }
+  private checkEntry(e: Item): void {
+    const { oid, kind } = e;
+    let is: ObjectType | undefined;
+    if (this.clashes(kind, oid)) is = kind === "blob" ? "tree" : (this.repo.odb.tryInfo(oid)?.type ?? "blob");
+    else if (this.repo.knownNode(oid)) is = "commit";
+    if (is === undefined || is === kind) return;
+    this.repo.ctx.error(`object ${oid} is a ${is}, not a ${kind}`);
+    throw new GitError("OBJECT_TYPE_MISMATCH", `entry '${e.path.slice(e.path.lastIndexOf("/") + 1)}' in tree ${e.tree} has ${kind} mode, but is not a ${kind}`);
   }
 
   private *tree(root: Oid, name: BStr): Generator<ListedObject> {
     const { done, o } = this;
     // A stack of open trees keeps deep nesting off the call stack and generators flat.
-    type Item = { oid: Oid; kind: "tree" | "blob"; path: BStr };
-    const stack: Item[] = [{ oid: root, kind: "tree", path: name }];
+    const stack: Item[] = [{ oid: root, kind: "tree", path: name, tree: "" }];
     const block: Item[] = [];
     while (stack.length) {
       const it = stack.pop()!;
+      if (it.tree !== "") this.checkEntry(it);
       if (done.has(it.oid)) continue;
       if (o.want && !o.want(it.oid)) continue;
       if (it.kind === "blob") {
@@ -253,6 +268,7 @@ export class ObjectWalk {
         yield { oid: it.oid, type: "blob", path: it.path };
         continue;
       }
+      this.trees.add(it.oid);
       const data = this.readTree(it.oid, it.path);
       if (!data) continue;
       done.add(it.oid);
@@ -260,10 +276,9 @@ export class ObjectWalk {
       const lead = it.path === "" ? "" : it.path + "/";
       eachTreeEntry(data, this.repo.algo, (kind, oid, from, to) => {
         if (kind === "commit") return;
-        this.checkEntry(kind, oid, it.oid, data, from, to);
-        if (done.has(oid)) return;
+        if (done.has(oid) && !this.clashes(kind, oid)) return;
         const path = lead + bin(data, from, to);
-        if (!o.select || o.select(path, kind === "tree")) block.push({ oid, kind, path });
+        if (!o.select || o.select(path, kind === "tree")) block.push({ oid, kind, path, tree: it.oid });
       });
       while (block.length) stack.push(block.pop()!);
     }
@@ -272,6 +287,7 @@ export class ObjectWalk {
   private *filtered(oid: Oid, path: BStr, given: boolean, shown: Set<Oid> = this.shownTrees): Generator<ListedObject> {
     const { done, o } = this;
     const filter = this.filter!;
+    this.trees.add(oid);
     if (done.has(oid)) return;
     if (o.want && !o.want(oid)) return;
     const v = given ? SHOW : filter.enter(oid, path);
@@ -290,16 +306,16 @@ export class ObjectWalk {
     } else {
       const data = this.readTree(oid, path);
       const lead = path === "" ? "" : path + "/";
-      const items: { kind: "tree" | "blob"; oid: Oid; path: BStr }[] = [];
+      const items: Item[] = [];
       if (data) {
         eachTreeEntry(data, this.repo.algo, (kind, child, from, to) => {
           if (kind === "commit") return;
-          this.checkEntry(kind, child, oid, data, from, to);
           const path = lead + bin(data, from, to);
-          if (!o.select || o.select(path, kind === "tree")) items.push({ kind, oid: child, path });
+          if (!o.select || o.select(path, kind === "tree")) items.push({ kind, oid: child, path, tree: oid });
         });
       }
       for (const i of items) {
+        this.checkEntry(i);
         if (i.kind === "tree") {
           yield* this.filtered(i.oid, i.path, false, shown);
           continue;
@@ -385,15 +401,18 @@ export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly Com
       edge?.(p);
     }
   }
-  if (trees.length) hideChanged(repo, trees, list.map((c) => c.tree), walk.done);
+  if (trees.length) hideChanged(repo, trees, list.map((c) => c.tree), walk.done, walk.trees);
 }
 
 /** Mark what the `hidden` trees hold as done, but only at the paths where `wanted` trees have something else. */
-export function hideChanged(repo: Repository, hidden: Iterable<Oid>, wanted: Iterable<Oid>, done: Set<Oid>): void {
+export function hideChanged(repo: Repository, hidden: Iterable<Oid>, wanted: Iterable<Oid>, done: Set<Oid>, trees: Set<Oid> = done): void {
   const todo: { hidden: Set<Oid>; wanted: Set<Oid> }[] = [{ hidden: new Set(hidden), wanted: new Set(wanted) }];
   while (todo.length) {
     const at = todo.pop()!;
-    for (const t of at.hidden) done.add(t);
+    for (const t of at.hidden) {
+      done.add(t);
+      trees.add(t);
+    }
     if (at.hidden.size === 0 || [...at.wanted].every((t) => done.has(t))) continue;
     const below = new Map<BStr, { hidden: Set<Oid>; wanted: Set<Oid> }>();
     const look = (tree: Oid, side: "hidden" | "wanted"): void => {

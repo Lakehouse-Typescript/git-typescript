@@ -433,7 +433,7 @@ class Clone {
       if (got.failed) throw fatal("remote did not send all necessary objects", "PROTOCOL_ERROR");
       repo.odb.refresh();
       repo.resetGrafts();
-      if (!got.connected && !(await checkConnected(repo, wanted.map((w) => w.oid), { fresh: true, progress: o.progress }))) {
+      if (!got.connected && !(await checkConnected(repo, wanted.map((w) => w.oid), { progress: o.progress }))) {
         throw fatal("remote did not send all necessary objects", "PROTOCOL_ERROR");
       }
     } finally {
