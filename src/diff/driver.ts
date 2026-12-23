@@ -106,7 +106,8 @@ export class DriverSet {
     }
     d = bare(name);
     if (lang) {
-      const rules = (l: readonly RegExp[], not: boolean): { not: boolean; re: RegExp }[] => l.map((re) => ({ not, re }));
+      // Without "s", a carriage return would end what "." matches.
+      const rules = (l: readonly RegExp[], not: boolean): { not: boolean; re: RegExp }[] => l.map((re) => ({ not, re: new RegExp(re.source, `${re.flags}s`) }));
       d.func = firstRule([...rules(lang.not ?? [], true), ...rules(lang.heads, false)]);
       d.words = lang.words ?? null;
     }

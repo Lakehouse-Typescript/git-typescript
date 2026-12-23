@@ -40,7 +40,7 @@ export const LANGUAGES: Readonly<Record<string, Language>> = {
     words: bySyntax([/[^={}" \t\n]+/y]),
   },
   cpp: {
-    not: [/^[ \t]*[A-Za-z_]\w*:[ \t]*($|\/[/*])/],
+    not: [/^[ \t]*[A-Za-z_]\w*:[ \t\r\v\f]*($|\/[/*])/],
     heads: [/^(?:::[ \t]*)?[A-Za-z_].*$/],
     words: bySyntax(
       [NAME, /0[xXbB][\da-fA-F]+[lLuU]*/y, /(\d[\d.]*|\.\d[\d.]*)([eE][-+]?\d+)?[fFlLuU]*/y],
@@ -91,7 +91,7 @@ export const LANGUAGES: Readonly<Record<string, Language>> = {
     heads: [/^[ \t]*(<h[1-6]([ \t].*)?>.*)$/i],
     words: bySyntax([/[^<>= \t\n]+/y]),
   },
-  ini: { heads: [/^[ \t]*\[[^\]]+\]/] },
+  ini: { heads: [/^[ \t]*\[[^\]]+\]/], words: bySyntax([/[^ \t\n]+/y]) },
   java: {
     not: [/^[ \t]*(catch|do|for|if|instanceof|new|return|switch|throw|while)/],
     heads: [
@@ -112,7 +112,7 @@ export const LANGUAGES: Readonly<Record<string, Language>> = {
     words: bySyntax([/[^<>= \t\n]+/y]),
   },
   matlab: {
-    heads: [/^[ \t]*((classdef|function)[ \t].*)$/, /^((%%%?|##)[ \t].*)$/],
+    heads: [/^[ \t\r\v\f]*((classdef|function)[ \t\r\v\f].*)$/, /^((%%%?|##)[ \t\r\v\f].*)$/],
     words: bySyntax([NAME, NUMBER], "&& .' .* ./ .\\ .^ <= == >= || ~="),
   },
   objc: {
@@ -155,7 +155,7 @@ export const LANGUAGES: Readonly<Record<string, Language>> = {
     heads: [/^[ \t]*((class|(async[ \t]+)?def)[ \t].*)$/],
     words: bySyntax([NAME, /[-+.\de]+[jJlL]?/y, RADIX_L], "!= %= &= ** **= *= += -= // //= /= << <<= <= == >= >> >>= ^= |="),
   },
-  r: { heads: [/^[ \t]*([A-Z[\]\\^_`a-z][\w.]*[ \t]*(<-|=)[ \t]*function.*)$/] },
+  r: { heads: [/^[ \t]*([A-Z[\]\\^_`a-z][\w.]*[ \t]*(<-|=)[ \t]*function.*)$/], words: bySyntax([/[^ \t\n]+/y]) },
   ruby: {
     heads: [/^[ \t]*((class|module|def)[ \t].*)$/],
     words: bySyntax(

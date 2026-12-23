@@ -36,6 +36,8 @@ export function byPattern(re: RegExp): Splitter {
   };
 }
 
+const isBlank = (c: number): boolean => c === 32 || (c >= 9 && c <= 13);
+
 /** The longest of several kinds of words, an operator, or any other single character. The patterns must be sticky. */
 export function bySyntax(kinds: readonly RegExp[], operators = ""): Splitter {
   const byFirst = new Map<number, BStr[]>();
@@ -54,7 +56,7 @@ export function bySyntax(kinds: readonly RegExp[], operators = ""): Splitter {
       if (o.length <= n) break;
       if (text.startsWith(o, at)) return o.length;
     }
-    if (n > 0) return n;
+    if (n > 0 || isBlank(c)) return n;
     n = 1;
     if (c >= 0xc0) while ((text.charCodeAt(at + n) & 0xc0) === 0x80) n++;
     return n;
@@ -63,11 +65,13 @@ export function bySyntax(kinds: readonly RegExp[], operators = ""): Splitter {
     const out: Word[] = [];
     for (let at = 0; at < text.length; ) {
       const c = text.charCodeAt(at);
-      if (c === 32 || (c >= 9 && c <= 13)) {
+      // Some languages count carriage returns and the like as part of a word.
+      const n = c === 32 || c === 9 || c === 10 ? 0 : lengthAt(text, at, c);
+      if (n === 0) {
         at++;
         continue;
       }
-      let to = at + lengthAt(text, at, c);
+      let to = at + n;
       const nl = text.indexOf("\n", at);
       if (nl >= 0 && nl < to) to = nl;
       out.push({ from: at, to });

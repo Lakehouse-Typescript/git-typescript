@@ -24,14 +24,12 @@ export interface Hunk {
 }
 
 const MAX_FUNC = 80;
-const chomp = (l: BStr): BStr => (l.endsWith("\n") ? l.slice(0, -1) : l);
+const chomp = (l: BStr): BStr => l.replace(/\r?\n$/, "");
 
 /** The text a hunk header shows for a line, or null when the line does not start a function. */
 export function funcText(line: BStr, match: FuncMatcher | null): BStr | null {
-  let t: BStr | null;
-  if (match) t = match(chomp(line));
-  else t = /^[A-Za-z_$]/.test(line) ? line.slice(0, MAX_FUNC) : null;
-  return t === null ? null : t.replace(/[\t\n\r ]+$/, "").slice(0, MAX_FUNC);
+  const t = match ? match(chomp(line)) : /^[A-Za-z_$]/.test(line) ? line : null;
+  return t === null ? null : t.slice(0, MAX_FUNC).replace(/[\t\n\r ]+$/, "");
 }
 
 const isEmpty = (l: BStr): boolean => /^[\t\n\r ]*$/.test(l);
