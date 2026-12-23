@@ -141,7 +141,7 @@ export class ObjectWalker {
           break;
         }
         case "tree":
-          eachTreeEntry(odb.read(oid, "tree").data, algo, oid, (kind, entry) => {
+          eachTreeEntry(odb.read(oid, "tree").data, algo, (kind, entry) => {
             if (kind !== "commit") add(entry, kind);
           });
           break;

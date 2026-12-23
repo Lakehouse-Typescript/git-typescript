@@ -261,11 +261,13 @@ export function sourceOf(stream: Readable): ByteSource {
 export function sinkOf(stream: Writable): ByteSink {
   let failure: Error | null = null;
   stream.on("error", (e) => (failure = e));
+  /** Node has its own word for writing to somebody who went away. */
+  const plain = (e: NodeJS.ErrnoException): Error => (e.code === "ERR_STREAM_DESTROYED" ? Object.assign(new Error("broken pipe"), { code: "EPIPE" }) : e);
   return {
     write: (data) =>
       new Promise((resolve, reject) => {
         if (failure) return reject(failure);
-        stream.write(data, (e) => (e ? reject(e) : resolve()));
+        stream.write(data, (e) => (e ? reject(plain(e)) : resolve()));
       }),
     end: () =>
       new Promise((resolve) => {
