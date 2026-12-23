@@ -64,7 +64,7 @@ export async function rm(c: Invocation): Promise<number> {
   const unmatched = new Set(spec.unused(used));
   spec.items.forEach((it, i) => {
     if (used.has(i) && !it.exclude) {
-      if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original || "."}' recursively without -r`);
+      if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original}' recursively without -r`);
     } else if (unmatched.has(it) && !o.unmatched) {
       const here = new Set<number>();
       for (const e of outside) spec.selects(e, here);

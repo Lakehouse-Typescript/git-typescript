@@ -9,7 +9,9 @@ import { Attributes, type AttrValue } from "./attributes.js";
 type AttrTest = { name: BStr; want: AttrValue | null };
 
 export interface PathspecItem {
+  /** As it was given; "." when it is only implied by exclusions. */
   original: BStr;
+  implied?: boolean;
   /** Pattern relative to the work tree, magic removed. */
   match: BStr;
   exclude: boolean;
@@ -177,7 +179,7 @@ export class Pathspec {
       items.push({ original, match, exclude, icase, literal, glob, plain, prefixLen, attrs, dirOnly: match.endsWith("/"), lead: plain ? match : match.slice(0, match.search(/[*?[\\]/)) });
     }
     if (items.length && items.every((i) => i.exclude)) {
-      items.push({ original: "", match: repo.workTree !== null && opts.preferCwd ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: "" });
+      items.push({ original: ".", implied: true, match: repo.workTree !== null && opts.preferCwd ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: "" });
     }
     return new Pathspec(items, attributes);
   }
@@ -334,6 +336,7 @@ export class Pathspec {
 
   /** An item as it looks from the top of the work tree: ":(top,prefix:0)a". */
   static fromTop(it: PathspecItem): BStr {
+    if (it.implied) return it.original;
     const long = it.original.startsWith(":(");
     const given = long ? splitMagic(it.original.slice(2, matchingParen(it.original))) : [];
     const short = /^:([/!^]*)/.exec(it.original)?.[1] ?? "";
@@ -345,7 +348,7 @@ export class Pathspec {
   /** Items that matched nothing, as `git add` and `ls-files --error-unmatch` report them. */
   unused(used: Set<number>): PathspecItem[] {
     const none = !this.items.some((it, i) => !it.exclude && used.has(i));
-    return this.items.filter((it, i) => (it.exclude ? none : !used.has(i)) && it.original !== "");
+    return this.items.filter((it, i) => (it.exclude ? none : !used.has(i)));
   }
 }
 

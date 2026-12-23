@@ -143,7 +143,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
     else spec.selects(e, used);
   }
   for (const it of spec.unused(used)) {
-    if (it.exclude) continue;
+    if (it.exclude || it.implied) continue;
     if (apart.length) {
       const here = new Set<number>();
       const at = spec.items.indexOf(it);
@@ -169,7 +169,7 @@ function complainIgnored(repo: Repository, ix: Index, wt: WorkTree, spec: Pathsp
   if (missing) {
     const ignore = new Ignore(repo, { standard: true, index: () => ix });
     for (const it of spec.items) {
-      if (it.original !== "" && !ix.has(it.match) && !ctx.fs.lstat(wt.abs(it.match)) && ignore.ignored(it.match, false)) list.push(it.match);
+      if (!it.implied && !ix.has(it.match) && !ctx.fs.lstat(wt.abs(it.match)) && ignore.ignored(it.match, false)) list.push(it.match);
     }
   }
   if (!list.length) return false;

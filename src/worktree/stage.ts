@@ -232,7 +232,7 @@ export function refuseEmptySubmodule(ix: Index, prefix: BStr): void {
 /** Refuse paths that lead through a symbolic link or into a submodule. */
 export function refuseDetours(ix: Index, wt: WorkTree, spec: Pathspec): void {
   for (const it of spec.items) {
-    if (it.original === "") continue;
+    if (it.implied) continue;
     const path = it.match;
     for (let s = path.indexOf("/"); s > 0 && s < path.length - 1; s = path.indexOf("/", s + 1)) {
       const e = ix.get(path.slice(0, s));
@@ -268,7 +268,7 @@ export function ignoredByName(repo: Repository, ix: Index, wt: WorkTree, spec: P
       } else if (s >= 0 && !spec.excludes(path)) find(path + "/", rest.slice(s + 1), icase);
     }
   };
-  for (const it of spec.items) if (it.original !== "") find("", it.lead, it.icase);
+  for (const it of spec.items) if (!it.implied) find("", it.lead, it.icase);
   return [...out].sort((a, b) => (a < b ? -1 : 1));
 }
 
