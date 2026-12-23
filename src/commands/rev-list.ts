@@ -4,7 +4,7 @@ import { openBitmaps } from "../bitmap/open.js";
 import { testBitmap } from "../bitmap/test.js";
 import { BitmapWalk } from "../bitmap/walk.js";
 import { DiffOptions } from "../diff/options.js";
-import type { ObjectType, Oid } from "../objects/hash.js";
+import type { ObjectType, Oid, RawObject } from "../objects/hash.js";
 import { promisedObjects } from "../objects/promised.js";
 import type { Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
@@ -244,6 +244,7 @@ class RevList {
   private walk(): void {
     const { query: q } = this;
     const { log } = q;
+    if (q.verifyObjects) this.verifyTips();
     if (q.objects) this.objects = this.objectWalk();
     const color = this.diff.useColor(this.repo.ctx.stdout);
     if (log.graph) this.graph = new LaneGraph(graphStyle(this.repo, { color, limit: log.graphLaneLimit, indent: log.graphIndent }));
@@ -371,6 +372,32 @@ class RevList {
 
   // ---- objects
 
+  /** Read what was named to the full, and nothing from the commit-graph after that. */
+  private verifyTips(): void {
+    const { repo, query: q } = this;
+    repo.withoutCommitGraph();
+    for (const it of q.items) {
+      const end = unwrapTags(repo, it.oid);
+      for (const o of [...end.tags, end]) if (!this.intact(o.oid)) throw fatal(`bad object ${it.name}`, "OBJECT_CORRUPT");
+    }
+  }
+
+  /** Whether the contents of an object belong to its name. */
+  private intact(oid: Oid): boolean {
+    const { odb } = this.repo;
+    const at = odb.tryInfo(oid, false);
+    let raw: RawObject | null = null;
+    try {
+      raw = odb.tryRead(oid, false, true);
+    } catch (e) {
+      // Damage in loose blobs is no reason to stop.
+      if (!(e instanceof GitError) || at?.type !== "blob" || at.where !== "loose") throw e;
+    }
+    if (raw && odb.hash(raw.type, raw.data) === oid) return true;
+    this.repo.ctx.error(`hash mismatch ${oid}`);
+    return false;
+  }
+
   private objectWalk(): ObjectWalk {
     const { repo, query: q } = this;
     const { paths } = q;
@@ -408,6 +435,7 @@ class RevList {
       if (skipPacks && odb.packs().some((p) => skipPacks(p) && p.index.find(o.oid) >= 0)) continue;
       this.count();
       this.totals.right++;
+      if (this.query.verifyObjects && o.type === "blob") this.intact(o.oid);
       if (this.diskUsage !== "no") this.size += odb.info(o.oid).diskSize;
       if (!print) continue;
       if (nul) this.out(objectNames && o.path !== "" ? `${o.oid}\0path=${o.path}\0` : o.oid + "\0");

@@ -493,6 +493,12 @@ export class Repository {
     this.graph?.close();
     this.graph = undefined;
   }
+  /** From here on commits themselves are read. */
+  withoutCommitGraph(): void {
+    this.resetCommitGraph();
+    this.graph = null;
+    this.nodes.clear();
+  }
   /** The commit-graph's idea of a commit; it can know some that are gone. */
   private storedNode(oid: Oid): CommitNode | null {
     const n = this.commitGraph?.get(oid) ?? null;

@@ -151,7 +151,7 @@ export class FetchSession {
     const { repo } = this;
     const queue = new CommitQueue();
     const add = (oid: Oid): void => {
-      if (this.complete.has(oid)) return;
+      if (this.complete.has(oid) || !repo.odb.has(oid, true)) return;
       this.complete.add(oid);
       const c = commitOf(repo, oid);
       if (c === null || (c !== oid && this.complete.has(c))) return;

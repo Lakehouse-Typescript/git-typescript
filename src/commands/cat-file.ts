@@ -139,7 +139,7 @@ function resolve(repo: Repository, name: BStr): { oid: Oid; mode?: number; path?
 
 function single(repo: Repository, name: BStr, mode: Mode, useMailmap: boolean): number {
   const { oid } = resolve(repo, name);
-  if (mode === "exists") return repo.odb.has(oid) ? 0 : 1;
+  if (mode === "exists") return repo.odb.has(oid) || (repo.partial && repo.odb.tryInfo(oid, false) !== null) ? 0 : 1;
   const info = repo.odb.tryInfo(oid);
   if (mode === "pretty") {
     if (!info) throw fatal(`Not a valid object name ${name}`, "OBJECT_NOT_FOUND");

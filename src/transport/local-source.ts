@@ -1,9 +1,9 @@
 import type { Context } from "../context.js";
-import { isDir, isLnk, isReg } from "../platform/types.js";
+import { isDir, isLnk, isReg, type FileSystem } from "../platform/types.js";
 import { Repository } from "../repository.js";
 import { isGitDir, openLayout, readGitFile } from "../setup.js";
 import { LOCAL_ENV } from "../submodule/repo.js";
-import type { BStr } from "../util/bytes.js";
+import { alloc, type BStr } from "../util/bytes.js";
 import { fatal, isErrno, isMissing } from "../util/errors.js";
 import { exists, readText } from "../util/fsutil.js";
 import { isAbs, normalizeAbs } from "../util/paths.js";
@@ -77,13 +77,13 @@ export function copyObjects(ctx: Context, from: BStr, to: BStr, link: boolean, b
         if (!exists(fs, to + name)) fs.mkdir(to + name);
         walk(name);
       } else if (name === "/info/alternates") borrowAll(readText(fs, from + name) ?? "");
-      else if (isReg(st.mode)) copyFile(name, st.mode);
+      else if (isReg(st.mode)) copyFile(name, st.mtimeSec);
     }
   };
   const borrowAll = (text: BStr): void => {
     for (const line of text.split("\n")) if (line !== "" && line[0] !== "#") borrow(isAbs(line) ? line : normalizeAbs(`${from}/${line}`));
   };
-  const copyFile = (name: BStr, mode: number): void => {
+  const copyFile = (name: BStr, time: number): void => {
     if (link) {
       try {
         fs.link(from + name, to + name);
@@ -94,7 +94,25 @@ export function copyObjects(ctx: Context, from: BStr, to: BStr, link: boolean, b
         link = false;
       }
     }
-    fs.writeFile(to + name, fs.readFile(from + name), { mode: mode & 0o777 });
+    copyBytes(fs, from + name, to + name);
+    // The age tells later whether something nobody refers to may go.
+    fs.utimes(to + name, time, time);
   };
   walk("");
+}
+
+/** Packs can be bigger than what fits into memory. */
+function copyBytes(fs: FileSystem, from: BStr, to: BStr): void {
+  const src = fs.open(from, "r");
+  try {
+    const dst = fs.open(to, "wx", 0o666);
+    try {
+      const buf = alloc(1 << 20);
+      for (let n: number; (n = fs.read(src, buf, 0, buf.length, null)) > 0; ) fs.write(dst, buf, 0, n);
+    } finally {
+      fs.close(dst);
+    }
+  } finally {
+    fs.close(src);
+  }
 }

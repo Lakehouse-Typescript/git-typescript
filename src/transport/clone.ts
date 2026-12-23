@@ -570,6 +570,7 @@ class Clone {
     const { ctx, repo } = this;
     const r = await innerGit(ctx, ["-C", this.shownTree, "sparse-checkout", "set"], { stdout: "inherit" });
     if (r.status !== 0) throw fatal("failed to initialize sparse-checkout", "FATAL");
+    repo.layout.extensions.set("worktreeconfig", "true");
     repo.reloadConfig();
   }
 
