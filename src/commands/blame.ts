@@ -198,6 +198,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
     else if (o.coloring === "age") o.ages = recent;
   }
   const path = repo.workTree === null ? named.path : repo.tryRepoPath(named.path);
+  if (path === null) repo.refuseLost(named.path);
   if (path === null) throw fatal(`'${named.path}' is outside repository at '${repo.workTree}'`);
   if (grafts !== null) {
     const text = readText(ctx.fs, ctx.abs(grafts));

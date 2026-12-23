@@ -52,7 +52,7 @@ export function lsTree(c: Invocation): number {
   const revs = revisions(repo);
   const oid = revs.find(name)?.oid;
   if (oid === undefined) throw fatal(`Not a valid object name ${name}`, "REVISION_NOT_FOUND");
-  const place = fullTree ? { ctx, prefix: "", workTree: repo.workTree, tryRepoPath: (f: BStr) => repo.tryRepoPath(f) } : repo;
+  const place = fullTree ? { ctx, prefix: "", workTree: repo.workTree, tryRepoPath: (f: BStr) => repo.tryRepoPath(f), refuseLost: (f: BStr) => repo.refuseLost(f) } : repo;
   const wanted = Pathspec.parse(place, paths, { preferCwd: true, reject: ["exclude", "icase", "glob", "attr"] }).items.map(
     (it) => new Wanted(it.match, /(?:^|[/)])\.{0,2}$/.test(it.original)),
   );

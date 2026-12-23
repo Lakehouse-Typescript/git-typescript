@@ -20,7 +20,7 @@ import { RefStore } from "./refs/store.js";
 import { absentLayout, globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { adviceOn } from "./util/advice.js";
 import { toHex, trimEndBytes, type BStr } from "./util/bytes.js";
-import { fatal, GitError } from "./util/errors.js";
+import { fatal, GitError, isErrno, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { hookExists } from "./hook-list.js";
@@ -147,8 +147,9 @@ export class Repository {
   toRepoPath(arg: BStr): BStr {
     const top = this.requireWorkTree();
     const p = this.tryRepoPath(arg);
-    if (p === null) throw fatal(`${arg}: '${arg}' is outside repository at '${top}'`, "INVALID_ARGUMENT");
-    return p;
+    if (p !== null) return p;
+    this.refuseLost(arg);
+    throw fatal(`${arg}: '${arg}' is outside repository at '${top}'`, "INVALID_ARGUMENT");
   }
   tryRepoPath(arg: BStr): BStr | null {
     const top = this.requireWorkTree();
@@ -172,6 +173,27 @@ export class Repository {
     if (!isInside(top, abs)) return null;
     const p = abs.slice(top === "/" ? 1 : top.length + 1);
     return arg.endsWith("/") && p !== "" ? p + "/" : p;
+  }
+  /** Complain when a directory on the way to an absolute path is not there. */
+  refuseLost(path: BStr): void {
+    if (!isAbs(path)) return;
+    let at = "";
+    const parts = path.split(/\/+/).slice(1);
+    for (const [i, name] of parts.entries()) {
+      if (name === "." || name === "") continue;
+      if (name === "..") {
+        at = at.slice(0, at.lastIndexOf("/"));
+        continue;
+      }
+      const next = `${at}/${name}`;
+      try {
+        at = this.ctx.fs.realpath(next);
+      } catch (e) {
+        if (i === parts.length - 1 && isErrno(e, "ENOENT")) return;
+        throw fatal(`Invalid path '${next}': ${strerror(e)}`, "INVALID_ARGUMENT");
+      }
+      if (at === "/") at = "";
+    }
   }
   /** Repo path the way the user sees it from their directory. */
   relPath(path: BStr): BStr {
