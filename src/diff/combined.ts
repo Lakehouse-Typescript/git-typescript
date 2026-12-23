@@ -151,7 +151,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     const path = two.path;
     let s = meta(`diff --${cx.dense ? "cc" : "combined"} ${prefixed("", path, high)}`);
     const len = opts.fullIndex ? two.oid.length : null;
-    s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(two.oid, opts, len)}`);
+    s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(two.worktree ? "0".repeat(two.oid.length) : two.oid, opts, len)}`);
     if (modesDiffer) {
       if (two.mode === 0) s += meta(`deleted file mode ${sides.map((x) => modeStr(x.mode)).join(",")}`);
       else if (sides.every((x) => x.mode === 0)) s += meta(`new file mode ${modeStr(two.mode)}`);
