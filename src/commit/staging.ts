@@ -113,8 +113,10 @@ function settle(repo: Repository, ix: Index, wt: WorkTree, conflictsOk: boolean)
   }
   try {
     ix.writeTree();
-  } catch {
-    // Missing objects are reported when the commit is made.
+  } catch (e) {
+    // There may be no need for these trees, so go on.
+    if (!(e instanceof GitError)) throw e;
+    if (e.code === "OBJECT_NOT_FOUND") repo.ctx.error(e.message);
   }
   return unmerged;
 }

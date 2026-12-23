@@ -9,7 +9,7 @@ import type { Oid } from "../objects/hash.js";
 import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
-import { ExitError } from "../util/errors.js";
+import { ExitError, GitError } from "../util/errors.js";
 import { TempFile } from "../util/tempfile.js";
 import { originOf } from "../worktree/origin.js";
 import { Cleaner, findCleanable } from "../worktree/clean.js";
@@ -102,7 +102,7 @@ export class Saver {
       ctx.err(ix.rows.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})\n`).join(""));
       throw this.refuse("Cannot save the current index state");
     }
-    const indexTree = ix.writeTree();
+    const indexTree = this.indexTree(ix);
     const index = commit(indexTree, [this.head], `index on ${about}\n`);
     const extra: Oid[] = (o.untracked ?? "none") !== "none" ? [commit(this.straysTree(strays, wt), [], `untracked files on ${about}\n`)] : [];
 
@@ -150,10 +150,26 @@ export class Saver {
       const ix = repo.readIndex();
       const r = new WorkTree(repo, () => ix).refresh(ix);
       repo.ctx.out(r.unmerged.map((p) => `${p}: needs merge\n`).join(""));
-      if (ix.changed) ix.writeTo(lock);
+      try {
+        ix.writeTo(lock);
+      } catch (e) {
+        if (!(e instanceof GitError)) throw e;
+        repo.ctx.error("could not write index");
+        throw new ExitError(this.status);
+      }
       return ix;
     } finally {
       lock.rollback();
+    }
+  }
+
+  private indexTree(ix: Index): Oid {
+    try {
+      return ix.writeTree();
+    } catch (e) {
+      if (!(e instanceof GitError) || e.code !== "OBJECT_NOT_FOUND") throw e;
+      this.repo.ctx.error(e.message);
+      throw this.refuse("Cannot save the current index state");
     }
   }
 
