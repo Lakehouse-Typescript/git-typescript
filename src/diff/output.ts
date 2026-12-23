@@ -37,7 +37,7 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   const lead = opts.linePrefix;
   const total = pairs.length;
   /** Some changes may turn out not to count, so ids are not enough to tell. */
-  const selective = opts.wsAll || opts.wsChange || opts.wsAtEol || opts.wsCrAtEol || opts.ignoreBlankLines || opts.ignoreRegex.length > 0;
+  const selective = opts.forgives;
   const program = (p: DiffPair): boolean => opts.extDiff && (externalFor(DriverSet.of(opts.repo, cx).forPath(p.two.path), opts, cx)?.trustExitCode ?? false);
   const hidden = new Painter(NOWHERE, opts, colors, { silent: true });
   const differs = (p: DiffPair, i: number): boolean => showPatch(p, opts, { ...cx, out: NOWHERE }, { painter: hidden, counter: i + 1, total });

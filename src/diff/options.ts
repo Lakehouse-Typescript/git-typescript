@@ -175,6 +175,23 @@ export class DiffOptions {
     return this.pickaxe.needle !== null || this.pickaxe.touches !== null || this.pickaxe.objects.length > 0;
   }
 
+  private checkFollow(): void {
+    const [item, ...more] = this.pathspec?.items ?? [];
+    if (!item || more.length) throw fatal("--follow requires exactly one pathspec");
+    const magic = [item.glob && "glob", item.icase && "icase", item.attrs.length > 0 && "attr"].filter(Boolean);
+    if (magic.length) throw fatal(`pathspec magic not supported by --follow: ${magic.map((m) => `'${m}'`).join(", ")}`);
+  }
+
+  /** Whether some changes in contents do not count. */
+  get forgives(): boolean {
+    return this.wsAll || this.wsChange || this.wsAtEol || this.wsCrAtEol || this.ignoreBlankLines || this.ignoreRegex.length > 0;
+  }
+
+  /** With --quiet, once the answer cannot change any more. */
+  get settled(): boolean {
+    return this.quick && this.found.changes && !this.filter && !this.picks && !this.forgives;
+  }
+
   has(f: DiffFormat): boolean {
     return this.formats.has(f);
   }
@@ -279,7 +296,6 @@ export class DiffOptions {
     if (all && objects.length) throw fatal("options '--pickaxe-all' and '--find-object' cannot be used together, use '--pickaxe-all' with '-G' and '-S'");
     if (this.copiesHarder) this.detectRename = "copy";
     if (["numstat", "stat", "shortstat", "dirstat", "summary", "check", "patch"].some((f) => this.formats.has(f as DiffFormat))) this.recursive = true;
-    // Relative output cannot include what lies elsewhere, so hunks of moved code stay honest.
     if (this.picks) this.recursive = true;
     if (this.quiet) {
       this.formats.clear();
@@ -288,7 +304,7 @@ export class DiffOptions {
       this.quick = true;
     }
     if (this.formats.has("no-output") || this.exitCode) this.recursive = true;
-    if (this.follow && this.pathspec && this.pathspec.items.length !== 1) throw fatal("--follow requires exactly one pathspec");
+    if (this.follow) this.checkFollow();
   }
 }
 
