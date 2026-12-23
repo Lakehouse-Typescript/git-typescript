@@ -488,7 +488,7 @@ export class Revisions {
       const full = prefix + typed;
       const at2 = prefix === "" ? null : has(full);
       if (at2 !== null) return missing(`path '${full}' is in the index, but not '${typed}'\nhint: Did you mean ':${at2}:${full}' aka ':${at2}:./${typed}'?`);
-      if (onDisk(prefix + path)) return missing(`path '${path}' exists on disk, but not in the index`);
+      if (onDisk(path)) return missing(`path '${path}' exists on disk, but not in the index`);
       return missing(`path '${path}' does not exist (neither on disk nor in the index)`);
     }
     const colon = spec.startsWith(":") ? -1 : topColon(spec);
@@ -499,7 +499,7 @@ export class Revisions {
     const tree = left === null ? null : repo.peelTo(left, "tree");
     if (tree === null) return missing(`invalid object name '${name}'.`);
     const path = this.relativePath(typed) ?? typed;
-    if (onDisk(prefix + path)) return missing(`path '${path}' exists on disk, but not in '${name}'`);
+    if (onDisk(path)) return missing(`path '${path}' exists on disk, but not in '${name}'`);
     const full = prefix + typed;
     if (prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${typed}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${typed}'?`);
     return missing(`path '${path}' does not exist in '${name}'`);
@@ -757,7 +757,6 @@ export function shortRef(ref: BStr): BStr {
   for (const p of ["refs/heads/", "refs/tags/", "refs/remotes/"]) if (ref.startsWith(p)) return ref.slice(p.length);
   return ref;
 }
-
 
 const cache = new WeakMap<Repository, Revisions>();
 /** The shared instance for a repository. */

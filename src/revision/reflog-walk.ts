@@ -50,7 +50,9 @@ export class ReflogWalk {
     const r = revisions(repo).findLog(name);
     if (!r) return false;
     if (name === "@") name = "HEAD";
-    else if (name.includes("@{")) name = r.ref;
+    else if (name.includes("@{")) name = this.names.shorten(r.ref);
+    // Names found by the other lookup rules are told in full.
+    if (r.name !== name && r.name !== `refs/${name}` && r.name !== `refs/heads/${name}`) name = r.name;
     const log = repo.refs.reflog(r.ref);
     let next = 0;
     let dates = this.date !== null;
