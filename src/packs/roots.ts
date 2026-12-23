@@ -54,11 +54,11 @@ export function* refRoots(repo: Repository, complaint = "bad object"): Generator
   }
 }
 
-/** Local changes that a rebase put aside; only a file knows them. */
-export function* autostashRoots(repo: Repository): Generator<Root> {
+/** Where a rebase began and the local changes it put aside; only files know them. */
+export function* rebaseRoots(repo: Repository): Generator<Root> {
   for (const dir of gitDirs(repo)) {
-    for (const kind of ["merge", "apply"]) {
-      const oid = readText(repo.ctx.fs, `${dir}/rebase-${kind}/autostash`)?.slice(0, repo.algo.hexsz);
+    for (const file of ["merge/autostash", "merge/orig-head", "apply/autostash", "apply/orig-head"]) {
+      const oid = readText(repo.ctx.fs, `${dir}/rebase-${file}`)?.slice(0, repo.algo.hexsz);
       if (oid && repo.odb.has(oid)) yield { oid, name: "" };
     }
   }
