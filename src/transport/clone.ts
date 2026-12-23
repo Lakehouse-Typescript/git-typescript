@@ -195,9 +195,12 @@ class Clone {
     for (const given of o.config) {
       const [key, value] = splitAssignment(given);
       const dot = key.lastIndexOf(".");
-      const problem = key === "" ? `bogus config parameter: ${given}` : dot <= 0 ? `key does not contain a section: ${key}` : dot === key.length - 1 ? `key does not contain variable name: ${key}` : canonicalKey(key) === null ? `invalid key: ${key}` : null;
-      if (problem !== null) throw new GitError("CONFIG_INVALID", "unable to write parameters to config file", { detail: problem });
-      file.add(key, value ?? "true");
+      const canonical = canonicalKey(key);
+      const problem = key === "" ? `bogus config parameter: ${given}` : dot <= 0 ? `key does not contain a section: ${key}` : dot === key.length - 1 ? `key does not contain variable name: ${key}` : canonical === null ? `invalid key: ${key}` : null;
+      if (canonical === null || problem !== null) throw new GitError("CONFIG_INVALID", "unable to write parameters to config file", { detail: problem ?? "" });
+      file.add(canonical, value ?? "true");
+      // Older versions must not touch such a repository.
+      if (canonical === "extensions.submodulepathconfig") file.set("core.repositoryformatversion", "1");
     }
     repo.reloadConfig();
     this.origin = o.remote ?? repo.config.get("clone.defaultremotename") ?? "origin";
