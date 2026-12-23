@@ -134,7 +134,7 @@ class RepositoryDiff {
 
   run(): number {
     const { c, d, q, repo } = this;
-    if (isUsageRequest(c.args)) throw this.usage();
+    if (isUsageRequest(c.args)) throw this.usage(c.args[0] === "-h" ? undefined : `invalid option: ${c.args[0]}`);
     completeDiffOptions(c);
     q.parse(c.args);
     const merges = q.log.mergeDiff;

@@ -173,20 +173,24 @@ class Grep {
     const options = this.options();
     const args = options.parse(c.args, { keepDashDash: true, stopAtNonOption: true });
     if (!c.maybeRepo && !this.noIndex && this.config.bool("grep.fallbacktonoindex", false)) this.noIndex = true;
-    const repo = this.noIndex ? c.maybeRepo ?? Repository.absent(ctx) : c.repo;
+    const inTree = !this.noIndex && !this.untracked;
+    const around = this.noIndex ? c.maybeRepo : c.repo;
+    // Without a work tree there still is the directory of the user.
+    const repo = !around || (!inTree && around.layout.prefix === null) ? Repository.absent(ctx) : around;
     if (!given.length) {
       if (args[0] === "--" && args.length > 1) args.shift();
       const text = args.shift();
       if (text === undefined || text === "--") throw fatal("no pattern given");
       given.push({ text, origin: "command line, " });
     }
-    const inTree = !this.noIndex && !this.untracked;
     const expr = this.expression(show.columns);
     const { objects, paths } = this.split(repo, args, inTree);
     if (this.recurse && this.untracked) throw fatal("option not supported with --recurse-submodules");
     if (this.untracked && this.cached) throw fatal("options '--untracked' and '--cached' cannot be used together");
     if (this.noIndex && this.cached) throw fatal("options '--no-index' and '--cached' cannot be used together");
     if (inTree && this.standard !== null) throw fatal("--[no-]exclude-standard cannot be used for tracked contents");
+    if (this.cached && objects.length) throw fatal("both --cached and trees are given");
+    if (inTree && !this.cached && !objects.length && repo.layout.prefix === null) throw fatal("this operation must be run in a work tree");
     if (show.most === 0) return 1;
 
     const attributes = new Attributes(repo, "checkin", lazyIndex(repo));
@@ -236,7 +240,7 @@ class Grep {
         if (dashes >= 0) throw fatal("--no-index or --untracked cannot be used with revs");
         break;
       }
-      const oid = revisions(repo).find(name, { quiet: true })?.oid;
+      const oid = revisions(repo).find(name)?.oid;
       if (oid === undefined) {
         if (dashes >= 0) throw fatal(`unable to resolve revision: ${name}`);
         break;

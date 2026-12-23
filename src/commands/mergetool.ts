@@ -3,7 +3,7 @@ import { execPath } from "../cli/install.js";
 import { byOrderFile } from "../diff/diffcore.js";
 import { conflictedPaths, Rerere } from "../merge/rerere.js";
 import { ToolSession } from "../merge/tool-session.js";
-import type { Repository } from "../repository.js";
+import { Repository } from "../repository.js";
 import { Toolbox, type ChosenTool } from "../tools/toolbox.js";
 import type { BStr } from "../util/bytes.js";
 import { quotePath } from "../util/quote.js";
@@ -68,12 +68,7 @@ function pathsToMerge(repo: Repository, r: Request): BStr[] {
 }
 
 export async function mergetool(c: Invocation): Promise<number> {
-  const { ctx, repo } = c;
-  const { config } = repo;
-  if (repo.workTree === null || repo.layout.prefix === null) {
-    ctx.err(`fatal: ${execPath(ctx)}/git-mergetool cannot be used without a working tree.\n`);
-    return 1;
-  }
+  const { ctx } = c;
   const r = readArguments(c.args);
   if (r === null) {
     ctx.err(USAGE);
@@ -83,11 +78,18 @@ export async function mergetool(c: Invocation): Promise<number> {
     ctx.out(USAGE);
     return 0;
   }
-  const toolbox = new Toolbox(ctx, config, "merge", repo.workTree);
   if (r === "list") {
-    ctx.out(toolbox.help());
+    const { config, workTree } = c.maybeRepo ?? Repository.absent(ctx);
+    ctx.out(new Toolbox(ctx, config, "merge", workTree ?? ctx.cwd).help());
     return 0;
   }
+  const { repo } = c;
+  const { config } = repo;
+  if (repo.workTree === null || repo.layout.prefix === null) {
+    ctx.err(`fatal: ${execPath(ctx)}/git-mergetool cannot be used without a working tree.\n`);
+    return 1;
+  }
+  const toolbox = new Toolbox(ctx, config, "merge", repo.workTree);
   const tool: ChosenTool = r.tool ? { name: r.tool, guessed: false } : toolbox.choose(r.gui);
   const paths = pathsToMerge(repo, r);
   if (!paths.length) {

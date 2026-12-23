@@ -45,8 +45,6 @@ export interface LogDefaults {
   /** Obey log.follow. */
   follow?: boolean;
   unknown?: RevisionOptions["unknown"];
-  /** Takes options of one command only. */
-  own?: (option: BStr) => boolean;
 }
 
 /** What can be limited to some lines. */
@@ -63,6 +61,8 @@ export class LogCommand {
   private readonly lineArgs: BStr[] = [];
   private readonly lines: LineLog | null;
   private readonly notes: DisplayNotes | null;
+  /** Whether the user insists on a command that is about to go. */
+  stillUsed = false;
   private quiet = false;
   private source = false;
   private mailmap = true;
@@ -93,7 +93,7 @@ export class LogCommand {
       objects: d.objects ?? false,
       own: (o) => {
         if (o === "--exclude-promisor-objects") throw fatal(`unrecognized argument: ${o}`, "INVALID_ARGUMENT");
-        return d.own?.(o) ?? false;
+        return false;
       },
       ...(d.unknown ? { unknown: d.unknown } : {}),
       ...(d.want ? { want: d.want } : {}),
@@ -126,7 +126,8 @@ export class LogCommand {
       .bool("q,quiet", "suppress diff output", (v) => (this.quiet = v))
       .bool("source", "show source", (v) => (this.source = v))
       .bool("use-mailmap", "use mail map file", (v) => (this.mailmap = v))
-      .bool("mailmap", "alias of --use-mailmap", (v) => (this.mailmap = v), { complete: "never" })
+      .bool("i-still-use-this", "<use this deprecated command>", (v) => (this.stillUsed = v), { hidden: true })
+      .bool("mailmap", "alias of --use-mailmap", (v) => (this.mailmap = v), { aliasOf: "use-mailmap" })
       .flag("clear-decorations", "clear all previously-defined decoration filters", () => {
         this.include.length = this.exclude.length = 0;
         this.allRefs = true;

@@ -1,5 +1,4 @@
 import type { Invocation } from "../cli/command.js";
-import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { LogCommand } from "../revision/log-command.js";
 
@@ -35,14 +34,8 @@ If you need a replacement:
 `;
 
 export function whatchanged(c: Invocation): number {
-  let kept = false;
-  const own = (o: BStr): boolean => {
-    const known = o === "--i-still-use-this" || o === "--no-i-still-use-this";
-    if (known) kept = !o.startsWith("--no-");
-    return known;
-  };
-  const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", own, want: "committish" });
-  if (!kept) {
+  const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", want: "committish" });
+  if (!l.stillUsed) {
     c.ctx.err(FAREWELL);
     throw fatal("refusing to run without --i-still-use-this", "INVALID_ARGUMENT");
   }
