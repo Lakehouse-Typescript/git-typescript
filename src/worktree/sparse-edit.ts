@@ -67,14 +67,14 @@ function splitConfig(repo: Repository): void {
   }
 }
 
-/** Make the checkout sparse, as directories unless told or set otherwise. */
-export function turnOnSparse(repo: Repository, mode: SparseMode): void {
+/** Make the checkout sparse, as directories unless it was otherwise. Tells whether it goes by directories. */
+export function turnOnSparse(repo: Repository, mode: SparseMode): boolean {
   const values: [BStr, boolean][] = [];
-  if (mode.cone !== undefined || !isSparse(repo)) {
-    values.push(["core.sparseCheckout", true], ["core.sparseCheckoutCone", mode.cone ?? repo.config.bool("core.sparsecheckoutcone", true)]);
-  }
+  const cone = mode.cone ?? (isSparse(repo) ? isCone(repo) : true);
+  if (mode.cone !== undefined || !isSparse(repo)) values.push(["core.sparseCheckout", true], ["core.sparseCheckoutCone", cone]);
   if (mode.sparseIndex !== undefined) values.push(["index.sparse", mode.sparseIndex]);
   configure(repo, values);
+  return cone;
 }
 
 /** Go back to a full checkout. The patterns stay in their file for the next time. */
@@ -162,7 +162,10 @@ export function coneDirectory(repo: Repository, arg: BStr, prefix: BStr): BStr {
   arg = arg.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "");
   if (prefix !== "") {
     const path = repo.tryRepoPath(arg);
-    if (path === null) throw fatal(`'${arg}' is outside repository at '${repo.workTree}'`);
+    if (path === null) {
+      repo.refuseLost(arg);
+      throw fatal(`'${arg}' is outside repository at '${repo.workTree}'`);
+    }
     return path;
   }
   // The top has a name that no path can come back to.

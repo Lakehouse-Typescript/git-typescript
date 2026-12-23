@@ -53,10 +53,10 @@ const init: Sub = (c, args) => {
   repo.requireWorkTree();
   const mode: SparseMode = {};
   modeOptions(new Options(c.ctx, ["git sparse-checkout init [--cone] [--[no-]sparse-index]"]), mode).parse(args);
-  turnOnSparse(repo, mode);
+  const cone = turnOnSparse(repo, mode);
   const old = storedPatterns(repo);
   const text = old ?? coneText(SparsePatterns.ofDirectories(repo, []));
-  applyPatterns(repo, readPatterns(repo, text, isCone(repo)), old === null ? text : null);
+  applyPatterns(repo, readPatterns(repo, text, cone), old === null ? text : null);
   return 0;
 };
 
@@ -67,9 +67,9 @@ const set: Sub = (c, args) => {
   const from = { checks: true, stdin: false };
   const p = modeOptions(new Options(c.ctx, ["git sparse-checkout set [--[no-]cone] [--[no-]sparse-index] [--skip-checks] (--stdin | <patterns>)"]), mode);
   const rest = sourceOptions(p, from, true).parse(args);
-  turnOnSparse(repo, mode);
-  const given = readArguments(c, rest, from);
-  if (isCone(repo) || (!from.stdin && !given.length)) applyCone(repo, given);
+  const cone = turnOnSparse(repo, mode);
+  const given = readArguments(c, rest, from, cone);
+  if (cone || (!from.stdin && !given.length)) applyCone(repo, given);
   else applyList(repo, given);
   return 0;
 };
@@ -78,7 +78,7 @@ const add: Sub = (c, args) => {
   const repo = sparseRepo(c, "no sparse-checkout to add to");
   const from = { checks: true, stdin: false };
   const rest = sourceOptions(new Options(c.ctx, ["git sparse-checkout add [--skip-checks] (--stdin | <patterns>)"]), from).parse(args);
-  const given = readArguments(c, rest, from);
+  const given = readArguments(c, rest, from, isCone(repo));
   const old = storedPatterns(repo);
   if (old === null) throw fatal("unable to load existing sparse-checkout patterns");
   const before = readPatterns(repo, old, isCone(repo));
@@ -108,9 +108,8 @@ function sourceOptions(p: Options, from: Source, noNeg = false): Options {
 }
 
 /** Directories for a cone, otherwise patterns; from the command line or standard input. */
-function readArguments(c: Invocation, args: readonly BStr[], from: Source): BStr[] {
+function readArguments(c: Invocation, args: readonly BStr[], from: Source, cone: boolean): BStr[] {
   const { repo, ctx } = c;
-  const cone = isCone(repo);
   if (from.stdin) {
     const lines = bin(ctx.stdin.readAll()).split("\n");
     if (lines[lines.length - 1] === "") lines.pop();
@@ -151,8 +150,8 @@ const reapply: Sub = (c, args) => {
   const repo = sparseRepo(c, "must be in a sparse-checkout to reapply sparsity patterns");
   const mode: SparseMode = {};
   modeOptions(new Options(c.ctx, ["git sparse-checkout reapply [--[no-]cone] [--[no-]sparse-index]"]), mode).parse(args);
-  turnOnSparse(repo, mode);
-  applyPatterns(repo, readPatterns(repo, storedPatterns(repo) ?? "", isCone(repo)));
+  const cone = turnOnSparse(repo, mode);
+  applyPatterns(repo, readPatterns(repo, storedPatterns(repo) ?? "", cone));
   return 0;
 };
 
