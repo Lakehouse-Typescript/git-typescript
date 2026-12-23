@@ -115,7 +115,7 @@ export function refreshIndex(repo: Repository): void {
 /** All of the changes, and what the user makes of them. */
 class PatchSession {
   private readonly c: PromptColors;
-  private readonly diffOptions: DiffOptions;
+  readonly diffOptions: DiffOptions;
   /** Whether the diff has colors, which is not up to the settings for questions. */
   private readonly colored: boolean;
   readonly colors: DiffColors;
@@ -552,9 +552,10 @@ class FileSession {
       pattern = s.line("search for regex? ")?.replace(/^\//, "") ?? "";
       if (pattern === "") return;
     }
-    const problem = regexProblem(pattern, { extended: true });
+    const o = { extended: true, utf8: s.diffOptions.utf8 };
+    const problem = regexProblem(pattern, o);
     if (problem !== null) return s.complain(`Malformed search regexp ${pattern}: ${problem}`);
-    const re = posixRegExp(pattern, { extended: true });
+    const re = posixRegExp(pattern, o);
     for (let i = 0; i < hunks.length; i++) {
       const at = (this.at + i) % hunks.length;
       const h = hunks[at]!;

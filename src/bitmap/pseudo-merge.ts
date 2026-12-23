@@ -4,7 +4,7 @@ import type { CommitNode, Repository } from "../repository.js";
 import { alloc, putU32, putU64, type BStr } from "../util/bytes.js";
 import { parseExpiry } from "../util/date.js";
 import { fatal } from "../util/errors.js";
-import { posixRegExp, regexProblem } from "../util/regex.js";
+import { posixRegExp, regexProblem, usesUtf8 } from "../util/regex.js";
 import type { BitmapIndex } from "./open.js";
 import { Bits } from "./bits.js";
 import { ewahSize, packBits, writeEwah } from "./ewah.js";
@@ -73,7 +73,7 @@ export function mergeSettings(repo: Repository): MergeSettings[] {
     switch (e.key.slice(dot + 1)) {
       case "pattern": {
         const p = "^" + text();
-        const o = { extended: true };
+        const o = { extended: true, utf8: usesUtf8(ctx.env) };
         if (regexProblem(p, o)) throw fatal(`failed to load pseudo-merge regex for ${name}: '${p}'`, "CONFIG_INVALID");
         g.pattern = posixRegExp(p, o);
         break;

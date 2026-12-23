@@ -14,7 +14,7 @@ import { ExitError, fatal, GitError, isMissing, strerror } from "../util/errors.
 import { readDirOrEmpty, writeText } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
 import { quotePath, shQuotePretty } from "../util/quote.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 
 const LIST = "git config list [<file-option>] [<display-option>] [--includes]";
 const GET =
@@ -286,7 +286,7 @@ function valueTest(call: Call, pattern: BStr | null, fixed: boolean): ((v: BStr 
 
 function compile(call: Call, pattern: BStr, what: string): RegExp {
   try {
-    return posixRegExp(pattern, { extended: true, multiline: false });
+    return posixRegExp(pattern, { extended: true, multiline: false, utf8: usesUtf8(call.c.ctx.env) });
   } catch {
     call.c.ctx.error(`${what}: ${pattern}`);
     throw new ExitError(INVALID_PATTERN);

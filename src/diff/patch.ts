@@ -249,7 +249,7 @@ function eofMarker(a: readonly BStr[], b: readonly BStr[], rule: Rule): (old: nu
 
 /** What counts as a word: the option, the language of the file, or the setting. */
 function wordsFor(opts: DiffOptions, own: DiffDriver, other: DiffDriver): Splitter {
-  const set = opts.wordRegex === null ? null : wordPattern(opts.wordRegex);
+  const set = opts.wordRegex === null ? null : wordPattern(opts.wordRegex, opts.utf8);
   return (opts.wordRegexSet ? set : (own.words ?? other.words ?? set)) ?? byBlanks;
 }
 

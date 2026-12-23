@@ -3,7 +3,7 @@ import { isLnk, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import { posixRegExp, regexProblem } from "../util/regex.js";
+import { posixRegExp, regexProblem, usesUtf8 } from "../util/regex.js";
 import { Attributes } from "../worktree/attributes.js";
 import { isBinary } from "../worktree/convert.js";
 import { sideBytes } from "./content.js";
@@ -37,13 +37,13 @@ const bare = (name: BStr): DiffDriver => ({
 });
 
 /** Rules tried in order; the first that matches decides, and one starting with "!" means "not a function". */
-export function funcMatcher(patterns: BStr, extended: boolean, ignoreCase = false): FuncMatcher {
+export function funcMatcher(patterns: BStr, extended: boolean, utf8 = false): FuncMatcher {
   const list = patterns.split("\n");
   const rules = list.map((p, i) => {
     const not = p[0] === "!";
     if (not && i === list.length - 1) throw fatal(`Last expression must not be negated: ${p}`, "CONFIG_INVALID");
     try {
-      return { not, re: posixRegExp(not ? p.slice(1) : p, { extended, ignoreCase }) };
+      return { not, re: posixRegExp(not ? p.slice(1) : p, { extended, utf8 }) };
     } catch (e) {
       if (e instanceof GitError) throw fatal(`Invalid regexp to look for hunk header: ${not ? p.slice(1) : p}`, "CONFIG_INVALID");
       throw e;
@@ -62,9 +62,10 @@ function firstRule(rules: readonly { not: boolean; re: RegExp }[]): FuncMatcher 
   };
 }
 
-export function wordPattern(p: BStr): Splitter {
-  if (regexProblem(p, { extended: true }) !== null) throw fatal(`invalid regular expression: ${p}`);
-  return byPattern(posixRegExp(p, { extended: true, global: true }));
+export function wordPattern(p: BStr, utf8: boolean): Splitter {
+  const o = { extended: true, global: true, utf8 };
+  if (regexProblem(p, o) !== null) throw fatal(`invalid regular expression: ${p}`);
+  return byPattern(posixRegExp(p, o));
 }
 
 export class DriverSet {
@@ -75,6 +76,7 @@ export class DriverSet {
     readonly attributes: Attributes | null,
     private readonly config: Config | null,
     private readonly bigFile: number,
+    private readonly utf8 = false,
   ) {
     this.plain = this.named("default") ?? bare("default");
   }
@@ -85,7 +87,7 @@ export class DriverSet {
     const key = attributes ?? repo;
     let s = DriverSet.cache.get(key);
     if (!s) {
-      s = new DriverSet(attributes ?? new Attributes(repo), repo.config, repo.config.int("core.bigfilethreshold", 512 * 1024 * 1024));
+      s = new DriverSet(attributes ?? new Attributes(repo), repo.config, repo.config.int("core.bigfilethreshold", 512 * 1024 * 1024), usesUtf8(repo.ctx.env));
       DriverSet.cache.set(key, s);
     }
     return s;
@@ -113,7 +115,7 @@ export class DriverSet {
       const ext = c.entry(key + "xfuncname");
       if (plain || ext) {
         const late = plain && ext ? c.entries.indexOf(plain) > c.entries.indexOf(ext) : !!plain;
-        d.func = funcMatcher(c.get(key + (late ? "funcname" : "xfuncname"))!, !late);
+        d.func = funcMatcher(c.get(key + (late ? "funcname" : "xfuncname"))!, !late, this.utf8);
       }
       const b = c.entry(key + "binary");
       if (b) d.binary = b.value?.toLowerCase() === "auto" ? null : c.bool(key + "binary", true);
@@ -122,7 +124,7 @@ export class DriverSet {
       d.textconv = c.get(key + "textconv");
       d.cacheTextconv = c.bool(key + "cachetextconv", false);
       const w = c.get(key + "wordregex");
-      if (w !== null) d.words = wordPattern(w);
+      if (w !== null) d.words = wordPattern(w, this.utf8);
       const a = c.get(key + "algorithm");
       if (a !== null) {
         d.algorithm = algorithmName(a);
@@ -171,6 +173,6 @@ function outside(cx: DiffContext): DriverSet {
   const { ctx, config } = cx;
   if (!ctx || !config) return new DriverSet(null, null, Infinity);
   let s = elsewhere.get(ctx);
-  if (!s) elsewhere.set(ctx, (s = new DriverSet(new Attributes({ ctx, config }), config, Infinity)));
+  if (!s) elsewhere.set(ctx, (s = new DriverSet(new Attributes({ ctx, config }), config, Infinity, usesUtf8(ctx.env))));
   return s;
 }

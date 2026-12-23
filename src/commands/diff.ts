@@ -19,6 +19,7 @@ import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
+import { usesUtf8 } from "../util/regex.js";
 import { hostWithoutRepository, LooseFiles } from "../worktree/loose-files.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
@@ -58,6 +59,7 @@ function compareFiles(c: Invocation, guessed: boolean): number {
   const { ctx, maybeRepo: repo } = c;
   const config: Config = repo?.config ?? protectedConfig(ctx);
   const d = new DiffOptions(repo);
+  d.utf8 = usesUtf8(ctx.env);
   d.loadUiConfig(config);
   d.abbrev = -1;
   const p = new Options(ctx, ["git diff --no-index [<options>] <path> <path> [<pathspec>...]"]);

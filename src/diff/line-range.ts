@@ -43,6 +43,7 @@ export class LineRangeReader {
   constructor(
     private readonly lines: readonly BStr[],
     private readonly func: FuncMatcher | null,
+    private readonly utf8: boolean,
   ) {}
 
   /** `anchor`: the line where searches begin, counted from 1. Ends that go beyond the file are cut off, starts are left to the caller. */
@@ -52,7 +53,12 @@ export class LineRangeReader {
       anchor = 1;
       spec = spec.slice(1);
     }
-    if (spec[0] === ":") return this.functionRange(spec.slice(1), anchor);
+    if (spec[0] === ":") {
+      if (/^:?$/.test(spec.slice(1, 2))) return null;
+      const end = functionEnd(spec);
+      const range = this.functionRange(spec.slice(1, end ?? spec.length), anchor);
+      return end === null ? range : null;
+    }
     const count = this.lines.length;
     let start = 0;
     let at = match(POINT, spec, 0);
@@ -82,13 +88,13 @@ export class LineRangeReader {
 
   private search(pattern: BStr, anchor: number): number {
     const where = `-L parameter '${pattern}' starting at line ${anchor}`;
-    const re = compile(pattern, where);
+    const re = this.compile(pattern, where);
     for (let i = anchor - 1; i < this.lines.length; i++) if (re.test(chomp(this.lines[i]!))) return i + 1;
     throw fatal(`${where}: No match`);
   }
 
   private functionRange(pattern: BStr, anchor: number): LineRange {
-    const re = compile(pattern, `-L parameter '${pattern}'`);
+    const re = this.compile(pattern, `-L parameter '${pattern}'`);
     const { lines } = this;
     const starts = (i: number): boolean => funcText(lines[i]!, this.func) !== null;
     let from = anchor - 1;
@@ -98,18 +104,18 @@ export class LineRangeReader {
     while (to < lines.length && !starts(to)) to++;
     return { from, to };
   }
+
+  private compile(pattern: BStr, where: string): RegExp {
+    try {
+      return posixRegExp(pattern, { utf8: this.utf8 });
+    } catch (e) {
+      if (e instanceof GitError) throw fatal(`${where}: Invalid regular expression`);
+      throw e;
+    }
+  }
 }
 
 const chomp = (l: BStr): BStr => (l.endsWith("\n") ? l.slice(0, -1) : l);
-
-function compile(pattern: BStr, where: string): RegExp {
-  try {
-    return posixRegExp(pattern);
-  } catch (e) {
-    if (e instanceof GitError) throw fatal(`${where}: Invalid regular expression`);
-    throw e;
-  }
-}
 
 /** Sorted, without empty ones, and those that touch joined. */
 export function joinRanges(list: readonly LineRange[]): LineRange[] {

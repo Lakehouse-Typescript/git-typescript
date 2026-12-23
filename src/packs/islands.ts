@@ -5,7 +5,7 @@ import { parseTree } from "../objects/tree.js";
 import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 import { unwrapTags } from "../revision/objects.js";
 import { refRoots } from "./roots.js";
 
@@ -35,7 +35,7 @@ export class Islands {
       if (e.value === null) throw missingValue(e);
       const pattern = "^" + e.value;
       try {
-        rules.push({ re: posixRegExp(pattern, { extended: true }), pattern });
+        rules.push({ re: posixRegExp(pattern, { extended: true, utf8: usesUtf8(repo.ctx.env) }), pattern });
       } catch {
         throw fatal(`failed to load island regex for 'pack.island': ${pattern}`, "CONFIG_INVALID");
       }

@@ -5,7 +5,7 @@ import { parseBool, type Config } from "../config/config.js";
 import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
-import { regexProblem } from "../util/regex.js";
+import { regexProblem, usesUtf8 } from "../util/regex.js";
 import { fatal, GitError } from "../util/errors.js";
 import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import type { Output } from "../util/io.js";
@@ -117,6 +117,8 @@ export class DiffOptions {
   colorMovedWs: MovedWs = {};
   wordDiff: "none" | "color" | "plain" | "porcelain" = "none";
   wordRegex: BStr | null = null;
+  /** Whether a character may be several bytes for regular expressions. */
+  utf8 = false;
   /** Given on the command line, so drivers do not override it. */
   wordRegexSet = false;
   wsErrorHighlight: WsHighlight = { old: false, new: true, context: false };
@@ -161,9 +163,9 @@ export class DiffOptions {
 
   constructor(readonly repo: Repository | null) {
     this.config = repo?.config ?? null;
+    if (repo) this.utf8 = usesUtf8(repo.ctx.env);
   }
 
-  /** Independent copy, for running another comparison with small changes. */
   /** False when there is no such algorithm. */
   chooseAlgorithm(name: BStr): boolean {
     const a = algorithmName(name);
@@ -174,6 +176,7 @@ export class DiffOptions {
     return a !== null;
   }
 
+  /** Independent copy, for running another comparison with small changes. */
   clone(): DiffOptions {
     const c = Object.assign(new DiffOptions(this.repo), this);
     c.formats = new Set(this.formats);
@@ -573,7 +576,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.str("I,ignore-matching-lines", "regex", "ignore changes whose all lines match <regex>", (v) => {
     if (v === null) d.ignoreRegex = [];
     else {
-      if (regexProblem(v, { extended: true }) !== null) throw fail(`invalid regex given to -I: '${v}'`);
+      if (regexProblem(v, { extended: true, utf8: d.utf8 }) !== null) throw fail(`invalid regex given to -I: '${v}'`);
       d.ignoreRegex.push(v);
     }
   });

@@ -7,7 +7,7 @@ import { CommitQueue } from "../revision/graph.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { approxidate, formatTz, parseDate } from "../util/date.js";
 import { fatal } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 import { forNewCommit } from "./draft.js";
 
 export interface AuthorOptions {
@@ -57,7 +57,7 @@ function authorLine(repo: Repository, oid: Oid): BStr | null {
 
 /** The author of the newest commit whose author matches. */
 function findPerson(repo: Repository, pattern: BStr): BStr {
-  const wanted = posixRegExp(pattern, { ignoreCase: true });
+  const wanted = posixRegExp(pattern, { ignoreCase: true, utf8: usesUtf8(repo.ctx.env) });
   const seen = new Set<Oid>();
   const queue = new CommitQueue();
   const add = (oid: Oid): void => {

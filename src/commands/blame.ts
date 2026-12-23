@@ -24,6 +24,7 @@ import { approxidate, parseDateMode, type DateMode } from "../util/date.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { Progress } from "../util/progress.js";
+import { usesUtf8 } from "../util/regex.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 const usage = (name: string): string[] => [`git ${name} [<options>] [<rev-opts>] [<rev>] [--] <file>`, "", "<rev-opts> are documented in git-rev-list(1)"];
@@ -299,7 +300,7 @@ function childrenOf(list: readonly CommitNode[]): (n: CommitNode) => CommitNode[
 
 function readRanges(name: string, specs: readonly BStr[], lines: readonly BStr[], path: BStr, repo: Repository, cx: ShowContext): LineRange[] {
   if (!specs.length) return lines.length ? [{ from: 0, to: lines.length }] : [];
-  const reader = new LineRangeReader(lines, DriverSet.of(repo, cx).forPath(path).func);
+  const reader = new LineRangeReader(lines, DriverSet.of(repo, cx).forPath(path).func, usesUtf8(repo.ctx.env));
   let anchor = 1;
   const list = specs.map((spec) => {
     const r = reader.read(spec, anchor);

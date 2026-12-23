@@ -5,7 +5,7 @@ import { splitIdent } from "../ident.js";
 import type { BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
 import { fatal } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 import { reencode, sameEncoding } from "../worktree/convert.js";
 import { outputEncoding } from "./pretty.js";
 
@@ -46,7 +46,7 @@ export class MessageFilter {
     if (this.compiled || !this.active) return;
     const type = this.type ?? configuredType(this.repo);
     if (type === "perl") throw fatal("cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE", "UNSUPPORTED");
-    const o = { extended: type === "extended", fixed: type === "fixed", ignoreCase: this.ignoreCase };
+    const o = { extended: type === "extended", fixed: type === "fixed", ignoreCase: this.ignoreCase, utf8: usesUtf8(this.repo.ctx.env) };
     const all = (l: BStr[]): RegExp[] => l.map((p) => posixRegExp(p, o));
     const t = this.texts;
     this.compiled = { author: all(t.author), committer: all(t.committer), message: all(t.message), reflog: all(t.reflog) };

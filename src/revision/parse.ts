@@ -15,7 +15,7 @@ import { trackingRef } from "../transport/refspec.js";
 import { fatal, GitError } from "../util/errors.js";
 import { StorageError } from "../refs/backend.js";
 import { join, normalizeAbs, relative } from "../util/paths.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 import { mergeBases, newestFirst } from "./graph.js";
 
 /** Names for objects: refs, reflog entries, ids, and the operators that walk from one to another. */
@@ -722,7 +722,7 @@ export class Revisions {
     }
     let re: RegExp;
     try {
-      re = posixRegExp(p, { extended: true });
+      re = posixRegExp(p, { extended: true, multiline: false, utf8: usesUtf8(this.repo.ctx.env) });
     } catch {
       return null;
     }

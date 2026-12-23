@@ -22,7 +22,7 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
   } else {
     const { repo } = opts;
     const lines = pick.touches !== null;
-    const count = counter(pick);
+    const count = counter(pick, opts.utf8);
     const drivers = DriverSet.of(repo, cx);
     const textOf = (s: DiffSide, d: DiffDriver | null): BStr => (d ? convertedText(s, d, opts, cx) : bin(sideBytes(s, repo, cx)));
     fetchContents(pairs, repo);
@@ -46,7 +46,7 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
 
 type Counter = (text: BStr) => number;
 
-function counter({ needle, touches, regex, ignoreCase }: Pickaxe): Counter {
+function counter({ needle, touches, regex, ignoreCase }: Pickaxe, utf8: boolean): Counter {
   const fixed = touches === null && !regex;
   const wanted = touches ?? needle ?? "";
   if (fixed && !ignoreCase) {
@@ -56,7 +56,7 @@ function counter({ needle, touches, regex, ignoreCase }: Pickaxe): Counter {
       return n;
     };
   }
-  const o = { extended: true, fixed, ignoreCase, global: true };
+  const o = { extended: true, fixed, ignoreCase, global: true, utf8 };
   const problem = regexProblem(wanted, o);
   if (problem !== null) throw fatal(`invalid regex: ${problem}`);
   const re = posixRegExp(wanted, o);

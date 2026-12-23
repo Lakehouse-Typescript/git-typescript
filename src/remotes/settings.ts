@@ -2,7 +2,7 @@ import type { EditOptions } from "../config/edit.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, usesUtf8 } from "../util/regex.js";
 import { remotesOf, type Remote } from "../transport/remote.js";
 
 /** Change one setting of the repository; null takes it away. */
@@ -65,7 +65,7 @@ export function changeUrl(repo: Repository, remote: Remote, o: UrlChange): void 
   if (o.how === "add") return changeSetting(repo, key, o.url, { append: true });
   if (o.how === "set" && o.old === null) return changeSetting(repo, key, o.url, { untraced: true });
   const pattern = o.how === "delete" ? o.url : o.old!;
-  const re = compile(pattern);
+  const re = compile(pattern, usesUtf8(repo.ctx.env));
   const all = o.push ? remote.pushUrls : remote.urls;
   const hits = all.filter((u) => re.test(u)).length;
   if (o.how === "set" && !hits) throw fatal(`No such URL found: ${o.old}`, "NOT_FOUND");
@@ -75,9 +75,9 @@ export function changeUrl(repo: Repository, remote: Remote, o: UrlChange): void 
   else changeSetting(repo, key, null, { match, all: true });
 }
 
-function compile(pattern: BStr): RegExp {
+function compile(pattern: BStr, utf8: boolean): RegExp {
   try {
-    return posixRegExp(pattern, { extended: true });
+    return posixRegExp(pattern, { extended: true, utf8 });
   } catch {
     throw fatal(`Invalid old URL pattern: ${pattern}`, "INVALID_ARGUMENT");
   }

@@ -4,6 +4,7 @@ import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { usesUtf8 } from "../util/regex.js";
 import { pathArgument } from "../worktree/arguments.js";
 import { diffTrees, side } from "./compare.js";
 import { diffcore, type DiffContext } from "./diffcore.js";
@@ -66,7 +67,7 @@ export class LineLog {
         if (!e) throw fatal(`There is no path ${path} in the commit`);
         if ((e.mode & S_IFMT) === S_IFDIR) throw fatal(`Cannot read blob ${e.oid}`);
         const lines = this.lines(e.oid);
-        f = { lines, reader: new LineRangeReader(lines, DriverSet.of(repo, this.cx).forPath(path).func), ranges: [], anchor: 1 };
+        f = { lines, reader: new LineRangeReader(lines, DriverSet.of(repo, this.cx).forPath(path).func, usesUtf8(repo.ctx.env)), ranges: [], anchor: 1 };
         wanted.set(path, f);
       }
       const r = f.reader.read(parts.spec, f.anchor);
