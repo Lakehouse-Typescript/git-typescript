@@ -673,15 +673,19 @@ class Merger {
   }
 
   private head(oid: Oid): Head {
-    return { tree: this.repo.node(oid).tree, tips: [oid] };
+    const { repo } = this;
+    if (repo.odb.info(oid).type === "commit") return { tree: repo.node(oid).tree, tips: [oid] };
+    const tree = repo.peelTo(oid, "tree");
+    if (tree === null) throw fatal(`${oid} is not a tree`, "OBJECT_TYPE_MISMATCH");
+    return { tree, tips: [] };
   }
 
   private heads(bases: readonly Oid[], ours: Head, theirs: Head, labels: TreeMergeOptions["labels"], depth: number): TreeMergeResult {
     const { repo } = this;
     // Oldest first; each step merges the next base into what the earlier ones gave.
     const [first, ...rest] = [...bases].reverse();
-    if (first === undefined) return this.trees(repo.algo.emptyTree, ours.tree, theirs.tree, { base: "empty tree", ...labels }, depth);
-    const name = rest.length ? "merged common ancestors" : revisions(repo).abbrev(first);
+    if (first === undefined) return this.trees(repo.algo.emptyTree, ours.tree, theirs.tree, { base: baseName(repo, bases), ...labels }, depth);
+    const name = baseName(repo, bases);
     let sum = this.head(first);
     for (const next of rest) {
       const inner = mergeBasesMany(repo, next, sum.tips);
@@ -690,6 +694,14 @@ class Merger {
     }
     return this.trees(sum.tree, ours.tree, theirs.tree, { base: name, ...labels }, depth);
   }
+}
+
+/** What conflicts call the common ancestor. */
+export function baseName(repo: Repository, bases: readonly Oid[]): BStr {
+  const [first] = bases;
+  if (first === undefined) return "empty tree";
+  if (bases.length > 1) return "merged common ancestors";
+  return revisions(repo).abbrev(repo.odb.info(first).type === "commit" ? first : repo.algo.nullOid);
 }
 
 /** A commit, or the outcome of merging several. */

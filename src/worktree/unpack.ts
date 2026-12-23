@@ -113,7 +113,11 @@ class Unpacker {
   /** Failures by kind; just the first one when nobody wants the rest. */
   private grouped(): UnpackFailure[] {
     const { failures } = this;
-    if (this.o.stopEarly) return [{ kind: failures[0]!.kind, paths: [failures[0]!.path], entry: failures[0]!.entry }];
+    if (this.o.stopEarly) {
+      // That files need merging only matters when nothing else is in the way.
+      const f = failures.find((x) => x.kind !== "merge") ?? failures[0]!;
+      return [{ kind: f.kind, paths: [f.path], entry: f.entry }];
+    }
     const by = new Map<FailureKind, BStr[]>();
     for (const f of failures) {
       const l = by.get(f.kind);
@@ -380,12 +384,12 @@ class Unpacker {
       this.fail("overwrite", path);
       return;
     }
-    if (this.o.trivialOnly) {
-      this.fail("merge", path);
-      return;
-    }
     if (cur && !this.clean(cur)) {
       this.fail("modified", path);
+      return;
+    }
+    if (this.o.trivialOnly) {
+      this.fail("merge", path);
       return;
     }
     const base = crossed ? null : (bases.find((b) => b !== null) ?? null);

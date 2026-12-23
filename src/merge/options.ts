@@ -85,3 +85,9 @@ export function strategyOption(o: TreeMergeOptions, s: BStr): boolean {
 export function strategyOptions(o: TreeMergeOptions, list: readonly BStr[]): void {
   for (const s of list) if (!strategyOption(o, s)) throw fatal(`unknown strategy option: -X${s}`, "INVALID_ARGUMENT");
 }
+
+/** merge.verbosity and GIT_MERGE_VERBOSITY: 0 is quiet, 2 the default. */
+export function mergeVerbosity(repo: Repository): number {
+  const env = repo.ctx.env["GIT_MERGE_VERBOSITY"];
+  return env !== undefined && env !== "" ? parseInt(env, 10) || 0 : (repo.config.int("merge.verbosity") ?? 2);
+}

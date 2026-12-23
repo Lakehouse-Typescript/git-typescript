@@ -10,6 +10,7 @@ import { LockFile } from "../util/lock.js";
 import type { Pathspec } from "../worktree/pathspec.js";
 import { Stager } from "../worktree/stage.js";
 import { WorkTree } from "../worktree/worktree.js";
+import { refuseUnmerged } from "./unfinished.js";
 
 export type StagingMode =
   /** Commit the index as it is. */
@@ -107,22 +108,13 @@ function settle(repo: Repository, ix: Index, wt: WorkTree, conflictsOk: boolean)
   const { unmerged } = wt.refresh(ix);
   if (unmerged.length) {
     if (conflictsOk) return;
-    refuseConflicts(repo, unmerged);
+    throw refuseUnmerged(repo, "Committing", unmerged);
   }
   try {
     ix.writeTree();
   } catch {
     // Missing objects are reported when the commit is made.
   }
-}
-
-function refuseConflicts(repo: Repository, paths: readonly BStr[]): never {
-  const { ctx, config } = repo;
-  ctx.error("Committing is not possible because you have unmerged files.");
-  if (config.bool("advice.resolveconflict", true)) ctx.hint("Fix them up in the work tree, and then use 'git add/rm <file>'\nas appropriate to mark resolution and make a commit.");
-  ctx.err("fatal: Exiting because of an unresolved conflict.\n");
-  for (const p of paths) ctx.out(`U\t${p}\n`);
-  throw new ExitError(128);
 }
 
 /** The index of HEAD, with what the current index knows about unchanged files. */

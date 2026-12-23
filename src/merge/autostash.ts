@@ -1,0 +1,112 @@
+import { runGit } from "../cli/nested.js";
+import { diffFiles, diffTreeIndex } from "../diff/compare.js";
+import { DiffOptions } from "../diff/options.js";
+import type { Index } from "../index/index.js";
+import type { Oid } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
+import { revisions } from "../revision/parse.js";
+import { trimEndBytes, type BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
+import { removeFile } from "../util/fsutil.js";
+import { unpackTrees } from "../worktree/unpack.js";
+import { WorkTree } from "../worktree/worktree.js";
+
+/** Local changes put aside for the time an operation takes. */
+
+/** Whether tracked files differ from the index, or the index from HEAD. Submodules do not count. */
+export function hasLocalChanges(repo: Repository, ix: Index, wt: WorkTree): { unstaged: boolean; staged: boolean } {
+  const o = new DiffOptions(repo);
+  o.recursive = true;
+  o.ignoreSubmodules = "all";
+  const head = repo.head();
+  return {
+    unstaged: diffFiles(repo, ix, wt, o).length > 0,
+    staged: diffTreeIndex(repo, head === null ? null : repo.node(head).tree, ix, null, o, { cached: true }).length > 0,
+  };
+}
+
+/** Put local changes into a stash commit and clean up. Null when there are none. */
+export async function createAutostash(repo: Repository): Promise<Oid | null> {
+  const { ctx } = repo;
+  const lock = repo.lockIndex();
+  const ix = repo.readIndex();
+  const wt = new WorkTree(repo, () => ix);
+  wt.refresh(ix);
+  const { staged, unstaged } = hasLocalChanges(repo, ix, wt);
+  if (ix.changed || ix.cacheChanged) ix.writeTo(lock);
+  else lock.rollback();
+  if (!staged && !unstaged) return null;
+  const r = await runGit(ctx, ["stash", "create", "autostash"], { cwd: repo.workTree ?? ctx.cwd });
+  const oid = trimEndBytes(r.stdout);
+  if (r.status !== 0 || oid === "") throw fatal("Cannot autostash");
+  ctx.out(`Created autostash: ${revisions(repo).abbrev(oid)}\n`);
+  resetHard(repo);
+  return oid;
+}
+
+/** Make index and files what HEAD has. */
+export function resetHard(repo: Repository): void {
+  const head = repo.head();
+  const lock = repo.lockIndex();
+  try {
+    const ix = repo.readIndex();
+    const wt = new WorkTree(repo, () => ix);
+    const r = unpackTrees(repo, ix, wt, { trees: [head === null ? null : repo.node(head).tree], merge: true, update: true, reset: "untracked", command: "reset" });
+    if (!r.ok) throw fatal("could not reset --hard");
+    ix.clearUndo();
+    ix.writeTo(lock);
+  } finally {
+    lock.rollback();
+  }
+}
+
+const KEPT = 'Autostash exists; creating a new stash entry.\nYour changes are safe in the stash.\nYou can run "git stash pop" or "git stash drop" at any time.\n';
+const CONFLICTS = `Your local changes are stashed, however applying them
+resulted in conflicts.  You can either resolve the conflicts
+and then discard the stash with "git stash drop", or, if you
+do not want to resolve them now, run "git reset --hard" and
+apply the local changes later by running "git stash pop".
+`;
+
+/** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. */
+export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boolean; labels?: readonly [BStr, BStr, BStr] } = {}): Promise<void> {
+  const { ctx } = repo;
+  const run = async (args: BStr[]): Promise<boolean> => (await runGit(ctx, ["stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status === 0;
+  if (!o.keep) {
+    const labels = o.labels ? [`--label-ours=${o.labels[0]}`, `--label-theirs=${o.labels[1]}`, `--label-base=${o.labels[2]}`] : [];
+    const applied = await run(["apply", ...labels, oid]);
+    for (const f of ["AUTO_MERGE", "MERGE_LABELS"]) removeFile(ctx.fs, repo.gitPath(f));
+    if (applied) {
+      ctx.err("Applied autostash.\n");
+      return;
+    }
+  }
+  if (!(await run(["store", "-m", "autostash", "-q", oid]))) {
+    ctx.error(`cannot store ${oid}`);
+    return;
+  }
+  ctx.err(o.keep ? KEPT : CONFLICTS);
+}
+
+const REF = "MERGE_AUTOSTASH";
+
+/** The stash that belongs to the merge in progress. */
+export const mergeAutostash = {
+  async create(repo: Repository): Promise<void> {
+    const oid = await createAutostash(repo);
+    if (oid !== null) repo.refs.update(REF, oid, undefined, { noDeref: true });
+  },
+  exists: (repo: Repository): boolean => repo.refs.oid(REF) !== null,
+  /** Forget it, for the caller to look after. */
+  take(repo: Repository): Oid | null {
+    const oid = repo.refs.oid(REF);
+    if (oid !== null) repo.refs.delete(REF, undefined, { noDeref: true, skipLog: true });
+    return oid;
+  },
+  apply: applyAutostash,
+  /** Apply or store it, and forget it. */
+  async finish(repo: Repository, o: { keep?: boolean } = {}): Promise<void> {
+    const oid = this.take(repo);
+    if (oid !== null) await applyAutostash(repo, oid, o);
+  },
+};
