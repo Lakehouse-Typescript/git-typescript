@@ -13,6 +13,7 @@ export function readForShow(repo: Repository, oid: Oid, type: ObjectType, people
     o = repo.odb.tryRead(oid, replace, type === "blob");
   } catch (e) {
     if (!(e instanceof GitError) || e.code !== "OBJECT_CORRUPT" || type !== "blob") throw e;
+    if (typeof e.cause === "string") repo.ctx.error(e.cause);
     throw fatal(`unable to stream ${oid} to stdout`, "OBJECT_CORRUPT");
   }
   if (!o) throw fatal(`object ${oid} disappeared`, "OBJECT_NOT_FOUND");

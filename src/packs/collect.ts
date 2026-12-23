@@ -133,7 +133,7 @@ function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectTy
       seen.add(oid);
       const { data } = repo.odb.read(oid, "tree");
       const lead = path === "" ? "" : path + "/";
-      eachTreeEntry(data, repo.algo, oid, (kind, child, from, to) => {
+      eachTreeEntry(data, repo.algo, (kind, child, from, to) => {
         const it = kind === "commit" ? undefined : plan.byOid.get(child);
         if (!it) return;
         const name = lead + bin(data, from, to);

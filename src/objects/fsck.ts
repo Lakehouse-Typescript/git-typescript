@@ -365,11 +365,11 @@ export class Fsck {
     const link = kind === 0o120000;
     if (isDotName(name, DOT_GITMODULES)) {
       if (link) bad = this.report(tree, "tree", "gitmodulesSymlink", ".gitmodules is a symbolic link");
-      else if (kind !== 0o040000) this.modules.add(hexAt(b, idAt, this.algo.rawsz));
+      else this.modules.add(hexAt(b, idAt, this.algo.rawsz));
     }
     if (isDotName(name, DOT_GITATTRIBUTES)) {
       if (link) bad = this.report(tree, "tree", "gitattributesSymlink", ".gitattributes is a symlink") || bad;
-      else if (kind !== 0o040000) this.attributes.add(hexAt(b, idAt, this.algo.rawsz));
+      else this.attributes.add(hexAt(b, idAt, this.algo.rawsz));
     }
     if (link) {
       if (isDotName(name, DOT_GITIGNORE)) bad = this.report(tree, "tree", "gitignoreSymlink", ".gitignore is a symlink") || bad;

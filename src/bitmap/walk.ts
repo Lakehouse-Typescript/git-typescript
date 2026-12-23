@@ -218,7 +218,7 @@ export class BitmapWalk {
       if (!got || got.type !== "tree") return;
       base.set(this.bitFor(oid, "tree", path));
       const lead = path === "" ? "" : path + "/";
-      eachTreeEntry(got.data, algo, oid, (type, child, from, to) => {
+      eachTreeEntry(got.data, algo, (type, child, from, to) => {
         if (type === "commit") return;
         const bit = this.bitOf(child);
         if (bit >= 0 && known(bit)) return;

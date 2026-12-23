@@ -73,7 +73,14 @@ export class Verifier {
     const { fs } = this.repo.ctx;
     this.walk(`${dir}/refs`, "refs/", prefix);
     for (const e of fs.readdir(dir).sort((a, b) => cmp(a.name, b.name))) {
-      if (e.kind !== "dir" && isRootRef(e.name) && !isPseudoRef(e.name)) this.file(`${dir}/${e.name}`, e.name, prefix);
+      if (e.kind === "dir" || !isRootRef(e.name) || isPseudoRef(e.name)) continue;
+      const before = this.ok;
+      this.ok = true;
+      this.file(`${dir}/${e.name}`, e.name, prefix);
+      const fine = this.ok;
+      this.ok = before && fine;
+      // The first bad one ends it.
+      if (!fine) break;
     }
     if (prefix === "") this.packed(`${dir}/packed-refs`);
   }
@@ -83,7 +90,7 @@ export class Verifier {
     try {
       list = this.repo.ctx.fs.readdir(dir);
     } catch (e) {
-      if (!isErrno(e, "ENOENT")) this.fail(`cannot open directory ${this.repo.show(dir)}: ${strerror(e)}`);
+      if (!isErrno(e, "ENOENT")) this.fail(`cannot open directory ${this.repo.showFile(dir)}: ${strerror(e)}`);
       return;
     }
     for (const e of list) {
@@ -145,7 +152,7 @@ export class Verifier {
 
   private packed(path: BStr): void {
     const { fs } = this.repo.ctx;
-    this.note(`Checking packed-refs file ${this.repo.show(path)}`);
+    this.note(`Checking packed-refs file ${this.repo.showFile(path)}`);
     const st = fs.lstat(path);
     if (!st) return;
     const kind = st.mode & 0o170000;

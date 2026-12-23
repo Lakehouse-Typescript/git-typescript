@@ -11,6 +11,63 @@ export interface Link {
   oid: Oid;
 }
 
+/**
+ * What a commit or tag points at: the tree and then the parents, or the one
+ * target. `as` notes what an object is used as and gives null when it is known to be
+ * something else. Null, after telling why, when the header cannot be parsed.
+ */
+export function headerLinks<T>(
+  ctx: Context,
+  algo: HashAlgo,
+  type: "commit" | "tag",
+  oid: Oid,
+  data: Uint8Array,
+  graft: readonly Oid[] | undefined,
+  as: (type: ObjectType, oid: Oid) => T | null,
+): T[] | null {
+  const s = bin(data);
+  const { hexsz } = algo;
+  const say = (m: string): null => {
+    ctx.error(m);
+    return null;
+  };
+  if (type === "tag") {
+    if (data.length < hexsz + 24) return null;
+    const m = /^object ([0-9a-fA-F]+)\ntype ([^\n]*)\ntag [^\n]*\n/.exec(s);
+    if (!m || m[1]!.length !== hexsz) return null;
+    const kind = m[2]!;
+    if (kind.length > 19) return null;
+    if (!isObjectType(kind)) return say(`unknown tag type '${kind}' in ${oid}`);
+    const target = m[1]!.toLowerCase();
+    const to = as(kind, target);
+    return to ? [to] : say(`bad tag pointer to ${target} in ${oid}`);
+  }
+  const idAt = (at: number): Oid | null => {
+    const id = s.slice(at, at + hexsz);
+    return s[at + hexsz] === "\n" && /^[0-9a-f]+$/i.test(id) && id.length === hexsz ? id.toLowerCase() : null;
+  };
+  if (!s.startsWith("tree ") || s[5 + hexsz] !== "\n" || s.length === 6 + hexsz) return say(`bogus commit object ${oid}`);
+  const tree = idAt(5);
+  if (!tree) return say(`bad tree pointer in commit ${oid}`);
+  const root = as("tree", tree);
+  if (!root) return say(`bad tree pointer ${tree} in commit ${oid}`);
+  const out = [root];
+  for (let at = 6 + hexsz; s.startsWith("parent ", at); at += 8 + hexsz) {
+    const p = idAt(at + 7);
+    if (!p) return say(`bad parents in commit ${oid}`);
+    // The real parents are not looked at when others were put in their place.
+    const parent = graft ? null : as("commit", p);
+    if (parent) out.push(parent);
+    else if (!graft) return say(`bad parent ${p} in commit ${oid}`);
+  }
+  for (const p of graft ?? []) {
+    const parent = as("commit", p);
+    if (!parent) return say(`bad graft parent ${p} in commit ${oid}`);
+    out.push(parent);
+  }
+  return out;
+}
+
 /** Knows what type each object of a set of objects was used as, and which ones it needs. */
 export class LinkCheck {
   private readonly kinds = new Map<Oid, ObjectType>();
@@ -38,46 +95,9 @@ export class LinkCheck {
     const broken = (): GitError => fatal(`invalid ${type}`);
     if (!this.as(type, oid)) throw broken();
     if (type === "blob" || type === "tree") return [];
-    const s = bin(data);
-    const { hexsz } = this.algo;
-    const out: Link[] = [];
-    if (type === "commit") {
-      const say = (m: string): GitError => {
-        this.ctx.error(`${m} commit ${oid}`);
-        return broken();
-      };
-      const idAt = (at: number): Oid | null => {
-        const id = s.slice(at, at + hexsz);
-        return s[at + hexsz] === "\n" && /^[0-9a-f]+$/i.test(id) && id.length === hexsz ? id.toLowerCase() : null;
-      };
-      if (!s.startsWith("tree ") || s[5 + hexsz] !== "\n") throw say("bogus");
-      const tree = idAt(5);
-      if (!tree) throw say("bad tree pointer in");
-      if (!this.as("tree", tree)) throw say(`bad tree pointer ${tree} in`);
-      out.push({ type: "tree", oid: tree });
-      const graft = this.grafts.get(oid);
-      for (let at = 6 + hexsz; s.startsWith("parent ", at); at += 8 + hexsz) {
-        const p = idAt(at + 7);
-        if (!p) throw say("bad parents in");
-        if (!this.as("commit", p)) throw say(`bad parent ${p} in`);
-        if (!graft) out.push({ type: "commit", oid: p });
-      }
-      if (graft) for (const p of graft) out.push({ type: "commit", oid: p });
-      return out;
-    }
-    const m = /^object ([0-9a-fA-F]+)\ntype ([^\n]*)\ntag [^\n]*\n/.exec(s);
-    if (!m || m[1]!.length !== hexsz) throw broken();
-    const target = m[1]!.toLowerCase();
-    const kind = m[2]!;
-    if (!isObjectType(kind)) {
-      this.ctx.error(`unknown tag type '${kind}' in ${oid}`);
-      throw broken();
-    }
-    if (!this.as(kind, target)) {
-      this.ctx.error(`bad tag pointer to ${target} in ${oid}`);
-      throw broken();
-    }
-    return [{ type: kind, oid: target }];
+    const links = headerLinks(this.ctx, this.algo, type, oid, data, this.grafts.get(oid), (t, o) => (this.as(t, o) ? { type: t, oid: o } : null));
+    if (!links) throw broken();
+    return links;
   }
 
   /** Links of a parsed object; those of a tree are read here. */

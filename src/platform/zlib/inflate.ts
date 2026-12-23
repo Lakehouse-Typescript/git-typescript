@@ -11,6 +11,10 @@ export class InflateTruncated extends Error {
     super("unexpected end of file");
   }
 }
+/** The stream is sound but does not give the size that was asked for. */
+export class InflateSize extends Error {
+  readonly code = "Z_BUF_ERROR";
+}
 
 export const LEN_BASE = new Uint16Array([3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0]);
 export const LEN_EXTRA = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0]);
@@ -95,7 +99,10 @@ export function inflateRaw(input: Uint8Array, size?: number, stopAt?: number): I
   if (input[1]! & 32) throw new InflateError("need dictionary");
   const r = inflateDeflate(input, 2, size, stopAt);
   if (stopAt !== undefined && (r.data.length >= stopAt || r.consumed < 0)) return r;
-  if (r.consumed + 4 > inLen) throw new InflateTruncated();
+  if (r.consumed + 4 > inLen) {
+    if (stopAt !== undefined) return { data: r.data, consumed: -1 };
+    throw new InflateTruncated();
+  }
   const p = r.consumed;
   const want = ((input[p]! << 24) | (input[p + 1]! << 16) | (input[p + 2]! << 8) | input[p + 3]!) >>> 0;
   if (adler32(r.data) !== want) throw new InflateError("incorrect data check");
@@ -127,7 +134,7 @@ export function inflateDeflate(input: Uint8Array, pos: number, size?: number, st
     return v;
   };
   const grow = (n: number): void => {
-    if (exact) throw new InflateError("output larger than expected");
+    if (exact) throw new InflateSize("output larger than expected");
     let s = out.length * 2;
     while (s < op + n) s *= 2;
     const next = new Uint8Array(s);
@@ -180,11 +187,12 @@ export function inflateDeflate(input: Uint8Array, pos: number, size?: number, st
         const len = input[ip]! | (input[ip + 1]! << 8);
         if (((input[ip + 2]! | (input[ip + 3]! << 8)) ^ 0xffff) !== len) throw new InflateError("invalid stored block lengths");
         ip += 4;
-        if (ip + len > inLen) throw new InflateTruncated();
-        if (op + len > out.length) grow(len);
-        out.set(input.subarray(ip, ip + len), op);
-        op += len;
-        ip += len;
+        const there = Math.min(len, inLen - ip);
+        if (op + there > out.length) grow(there);
+        out.set(input.subarray(ip, ip + there), op);
+        op += there;
+        ip += there;
+        if (there < len) throw new InflateTruncated();
       } else if (type === 3) {
         throw new InflateError("invalid block type");
       } else {
@@ -275,7 +283,7 @@ export function inflateDeflate(input: Uint8Array, pos: number, size?: number, st
       if (last) break;
     }
     ip -= nb >> 3;
-    if (exact && op !== size) throw new InflateError("output shorter than expected");
+    if (exact && op !== size) throw new InflateSize("output shorter than expected");
     return { data: op === out.length ? out : out.subarray(0, op), consumed: ip };
   };
   if (stopAt === Infinity) return run();

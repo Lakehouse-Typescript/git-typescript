@@ -197,7 +197,7 @@ export class ReachBuilder {
     const got = this.repo.odb.tryRead(tree, false);
     if (!got || got.type !== "tree") throw fatal(`unable to load tree ${tree}`, "OBJECT_NOT_FOUND");
     const list: number[] = [];
-    eachTreeEntry(got.data, this.repo.algo, tree, (type: ObjectType, child) => {
+    eachTreeEntry(got.data, this.repo.algo, (type: ObjectType, child) => {
       if (type !== "commit") list.push(this.bit(child) * 2 + (type === "tree" ? 1 : 0));
     });
     const out = Uint32Array.from(list);

@@ -64,7 +64,7 @@ export class Reach {
             continue;
           }
           const lead = it.path === "" ? "" : it.path + "/";
-          eachTreeEntry(data.data, repo.algo, it.oid, (type, child, from, to) => {
+          eachTreeEntry(data.data, repo.algo, (type, child, from, to) => {
             if (type !== "commit" && !seen.has(child)) todo.push({ oid: child, type, path: lead + bin(data.data, from, to), from: it.oid });
           });
         } else {

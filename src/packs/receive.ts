@@ -287,7 +287,7 @@ export class PackIndexer {
     if (links) this.links!.follow(type, oid, data, links);
     if (this.referenced && type !== "blob") {
       const { referenced } = this;
-      if (type === "tree") eachTreeEntry(data, this.algo, oid, (kind, child) => void (kind !== "commit" && referenced.add(child)));
+      if (type === "tree") eachTreeEntry(data, this.algo, (kind, child) => void (kind !== "commit" && referenced.add(child)));
       else for (const m of bin(data, 0, headerEnd(data)).matchAll(/^(?:tree|parent|object) ([0-9a-f]+)$/gm)) referenced.add(m[1]!);
     }
   }

@@ -129,7 +129,7 @@ export class ObjectWalk {
       // Whoever has the commit is taken to have its trees, even when we lack them.
       const o = this.repo.odb.tryRead(oid);
       if (!o || o.type !== "tree") continue;
-      eachTreeEntry(o.data, this.repo.algo, oid, (kind, child) => {
+      eachTreeEntry(o.data, this.repo.algo, (kind, child) => {
         if (kind === "tree") todo.push(child);
         else if (kind === "blob") this.done.add(child);
       });
@@ -148,7 +148,7 @@ export class ObjectWalk {
       const look = (tree: Oid, side: "hidden" | "wanted"): void => {
         const o = odb.tryRead(tree);
         if (o?.type !== "tree") return;
-        eachTreeEntry(o.data, algo, tree, (kind, child, from, to) => {
+        eachTreeEntry(o.data, algo, (kind, child, from, to) => {
           if (kind === "blob" && side === "hidden") this.done.add(child);
           if (kind !== "tree") return;
           const name = bin(o.data, from, to);
@@ -290,7 +290,7 @@ export class ObjectWalk {
       done.add(it.oid);
       yield { oid: it.oid, type: "tree", path: it.path };
       const lead = it.path === "" ? "" : it.path + "/";
-      eachTreeEntry(data, this.repo.algo, it.oid, (kind, oid, from, to) => {
+      eachTreeEntry(data, this.repo.algo, (kind, oid, from, to) => {
         if (kind === "commit") return;
         this.checkEntry(kind, oid, it.oid, data, from, to);
         if (done.has(oid)) return;
@@ -324,7 +324,7 @@ export class ObjectWalk {
       const lead = path === "" ? "" : path + "/";
       const items: { kind: "tree" | "blob"; oid: Oid; path: BStr }[] = [];
       if (data) {
-        eachTreeEntry(data, this.repo.algo, oid, (kind, child, from, to) => {
+        eachTreeEntry(data, this.repo.algo, (kind, child, from, to) => {
           if (kind === "commit") return;
           this.checkEntry(kind, child, oid, data, from, to);
           const path = lead + bin(data, from, to);

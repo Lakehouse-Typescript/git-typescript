@@ -48,6 +48,10 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
     ctx.err(text + "\n");
   };
   const bar = (title: string, total: number): Progress | null => (at.progress ? new Progress(ctx, title, total) : null);
+  // Of these there are many, and each is quick.
+  const step = (p: Progress | null, done: number): void => {
+    if (p && (done % 4096 === 0 || done === p.total)) p.update(done);
+  };
   const layers = top.layers();
   if (layers.some((l) => !trailer(ctx.platform, repo.algo, l.file.slice(0, l.file.size)).ok)) report("incorrect checksum");
 
@@ -71,7 +75,7 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
     for (let i = 0; i + 1 < l.count; i++) {
       const [a, b] = [l.oidAt(i), l.oidAt(i + 1)];
       if (a >= b) report(`oid lookup out of order: oid[${l.below + i}] = ${a} >= ${b} = oid[${l.below + i + 1}]`);
-      ordering?.update(++checked);
+      step(ordering, ++checked);
     }
   }
   ordering?.stop();
@@ -80,6 +84,7 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
   const rows: { layer: MultiPackIndex; i: number; pack: number }[] = [];
   for (const layer of layers) for (let i = 0; i < layer.count; i++) rows.push({ layer, i, pack: layer.packsBelow + layer.entryAt(i).pack });
   const sorting = bar("Sorting objects by packfile", rows.length);
+  sorting?.update(0);
   rows.sort((a, b) => a.pack - b.pack);
   sorting?.update(rows.length);
   sorting?.stop();
@@ -96,7 +101,7 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
       const there = pos < 0 ? 0 : index.offsetAt(pos);
       if (entry.offset !== there) report(`incorrect object offset for ${what}: ${entry.offset.toString(16)} != ${there.toString(16)}`);
     }
-    offsets?.update(n + 1);
+    step(offsets, n + 1);
   });
   offsets?.stop();
   for (const p of packs) p?.close();

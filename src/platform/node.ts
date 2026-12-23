@@ -9,7 +9,7 @@ import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.
 import { shellArgv } from "../util/quote.js";
 import { dirname, resolve } from "../util/paths.js";
 import { offsetFor } from "./timezone.js";
-import { inflateRaw } from "./zlib/inflate.js";
+import { inflateRaw, InflateSize } from "./zlib/inflate.js";
 import { nodeNetwork } from "./node-net.js";
 import { nodeWatcher } from "./node-watch.js";
 import type {
@@ -151,14 +151,18 @@ const nodeZlib: Zlib = {
       } as zlib.ZlibOptions) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
       return { data: r.buffer, consumed: r.engine.bytesWritten };
     };
-    if (cap < input.length) {
+    try {
+      if (cap === input.length) return attempt(input);
       try {
         return attempt(input.subarray(0, cap));
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "Z_BUF_ERROR") throw e;
       }
+      return attempt(input);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") throw new InflateSize("output larger than expected");
+      throw e;
     }
-    return attempt(input);
   },
   inflatePrefix: (input, count) => inflateRaw(input, undefined, count).data,
   deflate: (data, level) => zlib.deflateSync(data, { level: level ?? -1 }),

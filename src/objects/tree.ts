@@ -36,20 +36,61 @@ export const modeStr = (mode: number): string => mode.toString(8).padStart(6, "0
  * Calls `f` for each entry without building a list. "commit" is a submodule;
  * the name lies between `from` and `to`.
  */
-export function eachTreeEntry(b: Uint8Array, algo: HashAlgo, tree: Oid, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
+export function eachTreeEntry(b: Uint8Array, algo: HashAlgo, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
   const raw = algo.rawsz;
   const n = b.length;
   let at = 0;
   while (at < n) {
+    while (b[at] === 48) at++;
     const first = b[at]!;
     const kind = first === 52 ? "tree" : first === 49 && b[at + 1] === 54 ? "commit" : "blob";
     const sp = b.indexOf(32, at);
     const nul = b.indexOf(0, sp + 1);
     const next = nul + 1 + raw;
-    if (sp < 0 || nul < 0 || next > n) throw fatal(`bad tree object ${tree}`, "OBJECT_CORRUPT");
+    if (sp < 0 || nul < 0 || next > n) throw fatal(scanTree(b, algo, () => {})?.message ?? "too-short tree object", "OBJECT_CORRUPT");
     f(kind, toHex(b, nul + 1, next), sp + 1, nul);
     at = next;
   }
+}
+
+/**
+ * Calls `f` for the entries of a tree that need not be in order. Returns null, or
+ * what is wrong with it; the entry before the bad one is not passed on then.
+ */
+export function scanTree(
+  b: Uint8Array,
+  algo: HashAlgo,
+  f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void,
+): { message: string; atOnce: boolean } | null {
+  const raw = algo.rawsz;
+  const n = b.length;
+  const bad = (message: string): { message: string; atOnce: boolean } => ({ message, atOnce: !held });
+  let held: { kind: number; at: number; from: number; to: number } | null = null;
+  const pass = (): void => {
+    if (!held) return;
+    const { kind, at, from, to } = held;
+    if (kind === S_IFDIR) f("tree", toHex(b, at, at + raw), from, to);
+    else if (kind === S_IFREG || kind === S_IFLNK) f("blob", toHex(b, at, at + raw), from, to);
+    else if (kind === S_IFGITLINK) f("commit", toHex(b, at, at + raw), from, to);
+  };
+  let at = 0;
+  while (at < n) {
+    if (n - at < raw + 3 || b[n - raw - 1] !== 0) return bad("too-short tree object");
+    let mode = 0;
+    let c = b[at]!;
+    if (c === 32) return bad("malformed mode in tree entry");
+    for (; c !== 32; c = b[++at]!) {
+      if (c < 48 || c > 55) return bad("malformed mode in tree entry");
+      mode = mode * 8 + c - 48;
+    }
+    const nul = b.indexOf(0, ++at);
+    if (nul === at) return bad("empty filename in tree entry");
+    pass();
+    held = { kind: mode & S_IFMT, at: nul + 1, from: at, to: nul };
+    at = nul + 1 + raw;
+  }
+  pass();
+  return null;
 }
 
 /** Decode a tree. Modes are kept as stored; use canonMode to normalise. */
@@ -59,6 +100,7 @@ export function parseTree(data: Uint8Array, algo: HashAlgo): TreeEntry[] {
   let at = 0;
   const n = data.length;
   while (at < n) {
+    if (n - at < raw + 3 || data[n - raw - 1] !== 0) throw new GitError("OBJECT_CORRUPT", "too-short tree object");
     let mode = 0;
     let c = data[at++]!;
     if (c === 32) throw new GitError("OBJECT_CORRUPT", "malformed mode in tree entry");
@@ -68,7 +110,6 @@ export function parseTree(data: Uint8Array, algo: HashAlgo): TreeEntry[] {
       c = data[at++]!;
     }
     const nul = data.indexOf(0, at);
-    if (nul < 0 || nul + raw >= n + 0 && nul + 1 + raw > n) throw new GitError("OBJECT_CORRUPT", "too-short tree object");
     if (nul === at) throw new GitError("OBJECT_CORRUPT", "empty filename in tree entry");
     out.push({ mode, name: bin(data, at, nul), oid: toHex(data, nul + 1, nul + 1 + raw) });
     at = nul + 1 + raw;

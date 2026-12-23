@@ -153,7 +153,7 @@ class GraphCheck {
       if (o?.type === "commit") return parseCommitLinks(o.data, repo.algo, oid);
       repo.ctx.error(`Could not read ${oid}`);
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!(e instanceof GitError) || e.code === "OBJECT_CORRUPT") throw e;
       repo.ctx.error(e.message);
     }
     return null;

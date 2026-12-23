@@ -114,6 +114,11 @@ export class Repository {
     }
     return abs;
   }
+  /** A file in complaints about it, where those of a bare repository start with "./". */
+  showFile(abs: BStr): BStr {
+    const s = this.show(abs);
+    return s !== abs && this.layout.shownGitDir === "." ? `./${s}` : s;
+  }
   /** Absolute path of a file named relative to the work tree. */
   abs(path: BStr): BStr {
     return `${this.requireWorkTree()}/${path}`;

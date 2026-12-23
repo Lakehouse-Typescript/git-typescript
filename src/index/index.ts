@@ -132,7 +132,7 @@ export class Index {
 
   // ---- reading
 
-  static read(repo: Repository, path: BStr): Index {
+  static read(repo: Repository, path: BStr, check = false): Index {
     const ix = new Index(repo, path);
     const { fs } = repo.ctx;
     const st = fs.stat(path);
@@ -143,12 +143,13 @@ export class Index {
     }
     if (st) ix.remember(st);
     ix.existed = true;
-    ix.decode(data);
+    ix.decode(data, check);
     followUntrackedSetting(ix);
     return ix;
   }
 
-  decode(b: Uint8Array): void {
+  /** `check`: also compare the checksum, and refuse entries that are out of order. */
+  decode(b: Uint8Array, check = false): void {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
     const { workTree } = this.repo;
@@ -159,12 +160,12 @@ export class Index {
       ctx.error(why);
       return fatal("index file corrupt", "INDEX_CORRUPT");
     };
-    if (u32(b, 0) !== 0x44495243) throw bad(`bad signature 0x${u32(b, 0).toString(16).padStart(8, "0")}`);
+    if (u32(b, 0) !== 0x44495243) throw bad(`bad signature 0x${[...b.subarray(0, 4)].map((c) => c.toString(16).padStart(2, "0")).reverse().join("")}`);
     this.version = u32(b, 4);
     if (this.version < 2 || this.version > 4) throw bad(`bad index version ${this.version}`);
     const stored = toHex(b, b.length - raw);
     this.checksum = stored;
-    if (stored !== algo.nullOid && VERIFY.on) {
+    if (check && stored !== algo.nullOid) {
       if (ctx.platform.hash(algo.name, b.subarray(0, b.length - raw)) !== stored) throw bad("bad index file sha1 signature");
     }
     const n = u32(b, 8);
@@ -226,7 +227,12 @@ export class Index {
       };
       if ((mode & S_IFMT) === 0o040000) this.sparse = true;
       const q = entries[i - 1];
-      if (q && (q.path > name || (q.path === name && q.stage > entries[i]!.stage))) sorted = false;
+      if (!q || q.path < name) continue;
+      if (q.path > name || q.stage > entries[i]!.stage) sorted = false;
+      if (!check) continue;
+      if (q.path > name) throw fatal("unordered stage entries in index", "INDEX_CORRUPT");
+      if (q.stage === 0) throw fatal(`multiple stage entries for merged file '${name}'`, "INDEX_CORRUPT");
+      if (q.stage > entries[i]!.stage) throw fatal(`unordered stage entries for '${name}'`, "INDEX_CORRUPT");
     }
     if (!sorted) entries.sort(byPathAndStage);
     this.entries = entries;
@@ -815,9 +821,6 @@ function followUntrackedSetting(ix: Index): void {
 }
 
 const byPathAndStage = (a: IndexEntry, b: IndexEntry): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage);
-
-/** Only `git fsck` pays for checking the trailing hash. */
-export const VERIFY = { on: false };
 
 export function canonIndexMode(mode: number): number {
   switch (mode & S_IFMT) {

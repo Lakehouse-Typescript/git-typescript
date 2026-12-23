@@ -42,7 +42,7 @@ export interface OdbOptions {
 }
 
 /** Room for the header of a loose object. */
-const MAX_HEADER = 32;
+export const MAX_HEADER = 32;
 
 /** Splits "<type> <size>\0" off an inflated loose object. */
 export function parseLooseHeader(b: Uint8Array): { type: BStr; size: number; at: number } | null {
@@ -57,6 +57,7 @@ function headerProblem(b: Uint8Array, oid: Oid): string {
   return b.subarray(0, MAX_HEADER).includes(0) ? `unable to parse ${oid} header` : `header for ${oid} too long, exceeds ${MAX_HEADER} bytes`;
 }
 
+const endsEarly = (e: unknown): boolean => (e as { code?: string }).code === "Z_BUF_ERROR";
 function inflateProblem(e: unknown): string {
   const { message } = e as Error;
   return message === "need dictionary" ? "inflate: needs dictionary" : `inflate: data stream error (${message})`;
@@ -65,6 +66,8 @@ function inflateProblem(e: unknown): string {
 /** One "objects" directory. */
 class Store {
   packs: Pack[] | null = null;
+  /** Those too that were given up since. */
+  listed: Pack[] = [];
   /** Finds objects of many packs at once; undefined before the first look. */
   private midxFile: MultiPackIndex | null | undefined;
   private readonly looseDirs = new Map<string, Set<string>>();
@@ -123,6 +126,7 @@ class Store {
       out.push(pack);
     }
     out.sort((a, b) => b.mtime - a.mtime || (a.idxPath < b.idxPath ? -1 : 1));
+    this.listed = out;
     return out;
   }
 
@@ -255,6 +259,10 @@ export class ObjectDatabase implements PackHome {
   /** All packs with a sound index, newest first, our own directory's before those of others. */
   packs(): Pack[] {
     return this.all().flatMap((s) => s.scan().filter((p) => this.usable(s, p)));
+  }
+  /** The same with those whose index is damaged. */
+  listedPacks(): Pack[] {
+    return this.all().flatMap((s) => (s.scan(), s.listed));
   }
   /** Complain about an index that cannot be read and forget its pack. */
   private usable(s: Store, pack: Pack): boolean {
@@ -407,10 +415,11 @@ export class ObjectDatabase implements PackHome {
     }
   }
 
-  private looseHead(raw: Uint8Array, oid: Oid, path: BStr, say: (m: string) => void = (m) => this.error(m)): { type: BStr; size: number } | null {
+  private looseHead(raw: Uint8Array, oid: Oid, path: BStr, say: (m: string) => void = (m) => this.error(m)): { type: BStr; size: number; at: number } | null {
     let head: Uint8Array;
     try {
-      head = this.platform.zlib.inflatePrefix(raw, 48);
+      // One byte more shows whether the data ends there and has the right checksum.
+      head = this.platform.zlib.inflatePrefix(raw, MAX_HEADER + 1);
     } catch (e) {
       if (!raw.length) say(`object file ${this.shown(path)} is empty`);
       else {
@@ -422,6 +431,15 @@ export class ObjectDatabase implements PackHome {
     const h = parseLooseHeader(head);
     if (!h) say(headerProblem(head, oid));
     return h;
+  }
+
+  /** Whether a damaged stream gives more than it should before the damage shows. */
+  private overflows(raw: Uint8Array, size: number): boolean {
+    try {
+      return this.platform.zlib.inflatePrefix(raw, size + 1).length > size;
+    } catch {
+      return false;
+    }
   }
 
   private markBad(pack: Pack, offset: number, e: unknown): void {
@@ -449,6 +467,8 @@ export class ObjectDatabase implements PackHome {
   tryRead(oid: Oid, replace = true, quiet = false): RawObject | null {
     const asked = oid;
     if (replace) oid = this.replaced(oid);
+    const v = this.virtual.get(oid);
+    if (v) return v;
     for (let round = 0; ; round++) {
       const at = this.inPacks(oid);
       if (at) {
@@ -462,8 +482,6 @@ export class ObjectDatabase implements PackHome {
       }
       const loose = this.readAnyLoose(oid, quiet);
       if (loose) return loose;
-      const v = this.virtual.get(oid);
-      if (v) return v;
       if (round === 0) {
         this.refresh();
         continue;
@@ -523,13 +541,15 @@ export class ObjectDatabase implements PackHome {
     } catch (e) {
       const h = this.looseHead(raw, oid, path, say);
       if (h) {
-        if ((e as { code?: string }).code !== "Z_BUF_ERROR") say(inflateProblem(e));
+        if (!endsEarly(e) && !this.overflows(raw, h.at + h.size)) say(inflateProblem(e));
         say(`corrupt loose object '${oid}'`);
       }
-      throw corrupt();
+      const problem = corrupt();
+      if (!endsEarly(e)) problem.cause = inflateProblem(e);
+      throw problem;
     }
     const h = parseLooseHeader(data);
-    if (!h || !isObjectType(h.type)) {
+    if (!h) {
       say(headerProblem(data, oid));
       throw corrupt();
     }
@@ -541,6 +561,7 @@ export class ObjectDatabase implements PackHome {
       say(`corrupt loose object '${oid}'`);
       throw corrupt();
     }
+    if (!isObjectType(h.type)) throw fatal("invalid object type", "OBJECT_CORRUPT");
     return { type: h.type, data: data.subarray(h.at) };
   }
 
