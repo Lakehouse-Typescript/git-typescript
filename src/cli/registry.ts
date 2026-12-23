@@ -3,7 +3,7 @@ import type { CommandSpec } from "./command.js";
 /** Every built-in command. The code of a command loads when it is first used. */
 export const COMMANDS: Record<string, CommandSpec> = {
   add: { load: () => import("../commands/add.js"), fn: "add", setup: "need", workTree: true },
-  am: { load: () => import("../commands/am.js"), fn: "am", setup: "need", workTree: true },
+  am: { load: () => import("../commands/am.js"), fn: "am", setup: "need", workTree: true, ownPager: true },
   annotate: { load: () => import("../commands/blame.js"), fn: "annotate", setup: "need", workTree: true },
   apply: { load: () => import("../commands/apply.js"), fn: "apply", setup: "maybe" },
   archive: { load: () => import("../commands/archive.js"), fn: "archive", setup: "maybe" },

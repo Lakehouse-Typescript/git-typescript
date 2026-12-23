@@ -34,6 +34,10 @@ export interface ApplyOptions {
   recount: boolean;
   unsafePaths: boolean;
   allowEmpty: boolean;
+  /** Directory that names count from; null for the one the user is in. */
+  prefix: BStr | null;
+  /** Another index to work with. */
+  indexFile: BStr | null;
   /** Write an index with the blobs that the patch was made for to this file. */
   fakeAncestor: BStr | null;
   stat: boolean;
@@ -49,6 +53,6 @@ export function applyDefaults(): ApplyOptions {
     strip: null, root: "", only: [], reverse: false, apply: true, check: false, index: false, cached: false, intentToAdd: false,
     threeWay: false, favor: null, reject: false, whitespace: "warn", showErrors: 5, ignoreSpace: false, context: null,
     zeroContext: false, allowOverlap: false, noAdd: false, inaccurateEof: false, recount: false, unsafePaths: false, allowEmpty: false,
-    fakeAncestor: null, stat: false, numstat: false, summary: false, nul: false, verbosity: 0,
+    prefix: null, indexFile: null, fakeAncestor: null, stat: false, numstat: false, summary: false, nul: false, verbosity: 0,
   };
 }

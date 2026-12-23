@@ -48,15 +48,15 @@ export function lineLength(c: string): number {
   return 0;
 }
 
-function half(ctx: Context, from: Uint8Array, to: Uint8Array): BStr {
+function half(ctx: Context, from: Uint8Array, to: Uint8Array, level: number): BStr {
   const { zlib } = ctx.platform;
-  const whole = zlib.deflate(to);
+  const whole = zlib.deflate(to, level);
   let head = `literal ${to.length}`;
   let body = whole;
   if (from.length && to.length) {
     const delta = new DeltaIndex(from).encode(to, whole.length);
     if (delta) {
-      const small = zlib.deflate(delta);
+      const small = zlib.deflate(delta, level);
       if (small.length < whole.length) {
         head = `delta ${delta.length}`;
         body = small;
@@ -71,6 +71,6 @@ function half(ctx: Context, from: Uint8Array, to: Uint8Array): BStr {
   return s + "\n";
 }
 
-export function binaryPatch(ctx: Context, a: Uint8Array, b: Uint8Array): BStr {
-  return "GIT binary patch\n" + half(ctx, a, b) + half(ctx, b, a);
+export function binaryPatch(ctx: Context, a: Uint8Array, b: Uint8Array, level: number): BStr {
+  return "GIT binary patch\n" + half(ctx, a, b, level) + half(ctx, b, a, level);
 }

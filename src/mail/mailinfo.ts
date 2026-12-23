@@ -30,6 +30,8 @@ export interface Mail {
   failed: boolean;
   /** There was nothing to read. */
   empty?: boolean;
+  /** Lines may have lost blanks at their ends on the way. */
+  flowed?: boolean;
 }
 
 type Shown = "From" | "Subject" | "Date";
@@ -84,7 +86,7 @@ class MailReader {
     this.readHeaders(true);
     this.readBody();
     this.endPart();
-    const mail: Mail = { message: this.message, patch: this.patch, failed: this.failed };
+    const mail: Mail = { message: this.message, patch: this.patch, failed: this.failed, flowed: this.flowed };
     for (const name of SHOWN) {
       // Headers in the text only count when a patch comes with it.
       let value = (this.inPatch ? this.bodyHeaders[name] : undefined) ?? this.headers[name];

@@ -10,7 +10,7 @@ import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
-import type { LockFile } from "../util/lock.js";
+import { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
 import { quotePath } from "../util/quote.js";
 import { wildmatch } from "../util/wildmatch.js";
@@ -79,7 +79,7 @@ export class Applier {
     this.files = new PatchFiles(ctx, this.wt);
     this.attributes = new Attributes(repo ?? { ctx, config });
     this.paths = repo ? new PathRules(repo.config) : null;
-    this.names = { strip: opts.strip, prefix: repo?.prefix ?? "", root: opts.root };
+    this.names = { strip: opts.strip, prefix: opts.prefix ?? repo?.prefix ?? "", root: opts.root };
   }
 
   private get usesIndex(): boolean {
@@ -165,7 +165,7 @@ export class Applier {
       throw new PatchError('No valid patches in input (allow with "--allow-empty")');
     }
     if (this.wsErrors && opts.whitespace === "error") opts.apply = false;
-    if (this.writesIndex) this.lock ??= this.repo!.lockIndex();
+    if (this.writesIndex) this.lock ??= opts.indexFile === null ? this.repo!.lockIndex() : LockFile.take(this.ctx, opts.indexFile);
     if (this.usesIndex || this.writesIndex) this.openIndex();
 
     const tasks = patches.map((patch): Task => ({ patch, result: "", rejected: false, stages: null, collides: false }));
@@ -185,7 +185,7 @@ export class Applier {
   }
 
   private openIndex(): Index {
-    return (this.ix ??= this.repo!.readIndex());
+    return (this.ix ??= this.repo!.readIndex(this.opts.indexFile ?? undefined));
   }
 
   // ---- reading patches
@@ -222,7 +222,7 @@ export class Applier {
   /** The patch with its names from the top. */
   private placed(p: FilePatch): FilePatch {
     const { root } = this.opts;
-    const lead = (p.fromTop ? "" : (this.repo?.prefix ?? "")) + root;
+    const lead = (p.fromTop ? "" : this.names.prefix) + root;
     if (lead === "") return p;
     const full = (name: BStr | null): BStr | null => (name === null ? null : root === "" ? lead + name : squeezed(lead + name));
     return { ...p, oldName: full(p.oldName), newName: full(p.newName) };
@@ -230,7 +230,7 @@ export class Applier {
 
   private wanted(p: FilePatch): boolean {
     const name = p.newName ?? p.oldName!;
-    const prefix = this.repo?.prefix ?? "";
+    const { prefix } = this.names;
     if (!name.startsWith(prefix)) return false;
     let included = false;
     for (const r of this.opts.only) {

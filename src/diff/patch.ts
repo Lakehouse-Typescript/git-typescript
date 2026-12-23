@@ -175,7 +175,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
     }
     header();
     const ctx = repo?.ctx ?? cx.ctx;
-    if (opts.binary && ctx) painter.raw(binaryPatch(ctx, x, y));
+    if (opts.binary && ctx) painter.raw(binaryPatch(ctx, x, y, repo?.config.int("core.compression") ?? 1));
     else painter.raw(`Binary files ${sideA} and ${sideB} differ\n`);
     return true;
   }

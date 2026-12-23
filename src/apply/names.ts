@@ -102,8 +102,7 @@ export function traditionalNames(before: BStr, after: BStr, rules: NameRules): N
 
 /** The name on a header line that git wrote. */
 export function gitName(rest: BStr, depth: number): BStr | null {
-  const tab = rest.indexOf("\t");
-  return quotedName(rest, depth) ?? strip(squeezed(tab < 0 ? rest : rest.slice(0, tab)), depth);
+  return quotedName(rest, depth) ?? strip(squeezed(/^[^\t]*?(?=\r*(?:\t|$))/.exec(rest)![0]), depth);
 }
 
 /** The name on a "diff --git" line, when both sides say the same. */
