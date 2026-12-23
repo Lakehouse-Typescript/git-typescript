@@ -3,7 +3,7 @@ import type { SubmoduleIgnore } from "../diff/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, isMissing, strerror } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { checkSubmoduleUrl, looksLikeOption } from "./url.js";
@@ -186,12 +186,17 @@ function gitmodulesText(repo: Repository): { text: BStr; shown: BStr; blob: bool
   const { fs } = repo.ctx;
   if (repo.workTree !== null) {
     const p = repo.workTree + "/.gitmodules";
-    const st = fs.lstat(p);
     const ix = repo.readIndex();
     // In the middle of a merge the file may hold anything.
     if (ix.entries[~ix.find(".gitmodules")]?.path === ".gitmodules") return null;
-    if (st && (st.mode & 0o170000) === 0o120000) repo.ctx.warning("unable to access '.gitmodules': Too many levels of symbolic links");
-    else if (st) return { text: bin(fs.readFile(p)), shown: p, blob: false };
+    if (fs.lstat(p)) {
+      try {
+        return { text: bin(fs.readFile(p)), shown: p, blob: false };
+      } catch (e) {
+        if (!isMissing(e)) repo.ctx.warning(`unable to access '${p}': ${strerror(e)}`);
+        return null;
+      }
+    }
     const e = ix.get(".gitmodules");
     if (e && repo.odb.has(e.oid)) return { text: bin(repo.blob(e.oid)), shown: ":.gitmodules", blob: true };
   }

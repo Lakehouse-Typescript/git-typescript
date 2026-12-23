@@ -5,12 +5,12 @@ import { isGitDir } from "../setup.js";
 import { directoryName } from "../transport/directory-name.js";
 import { remotesOf } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import { exists, isDirectory } from "../util/fsutil.js";
 import { isAbs, isInside, normalizeAbs, resolve } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
 import { cloneSubmodule, type CloneOptions } from "./clone.js";
-import { editGitmodules, gitmodulesFile, setOwn } from "./edit.js";
+import { editGitmodules, requireGitmodules, setOwn } from "./edit.js";
 import { recordGitDir, submoduleGitDir } from "./gitdir.js";
 import { superprojectUrl } from "./init.js";
 import { forgetSubmodules, submodules, validSubmoduleName } from "./modules.js";
@@ -29,7 +29,7 @@ export async function addSubmodule(repo: Repository, url: BStr, place: BStr | nu
   const { ctx } = repo;
   const { fs } = ctx;
   const top = repo.requireWorkTree();
-  gitmodulesFile(repo);
+  requireGitmodules(repo);
   submodules(repo);
   let path = place ?? directoryName(url);
   if (!isAbs(path)) path = repo.prefix + path;
@@ -131,15 +131,33 @@ function announceLeftover(repo: Repository, name: BStr, path: BStr, url: BStr, o
 async function register(repo: Repository, name: BStr, path: BStr, url: BStr, from: BStr, o: AddOptions): Promise<void> {
   const { ctx } = repo;
   const cwd = repo.requireWorkTree();
-  setOwn(repo, `submodule.${name}.url`, from);
+  // Settings that cannot be written are mentioned, no more.
+  const note = (key: BStr, value: BStr): void => {
+    try {
+      setOwn(repo, key, value);
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      ctx.error(e.message);
+    }
+  };
+  note(`submodule.${name}.url`, from);
   const stage = await runGit(ctx, ["add", "--no-warn-embedded-repo", ...(o.force ? ["--force"] : []), "--", path], { cwd, stdout: "inherit" });
   if (stage.status !== 0) throw fatal(`Failed to add submodule '${path}'`);
-  editGitmodules(repo, name, "path", path);
-  editGitmodules(repo, name, "url", url);
-  if (o.branch !== null) editGitmodules(repo, name, "branch", o.branch);
+  const failed = (): GitError => fatal(`Failed to register submodule '${path}'`);
+  for (const [item, value] of [["path", path], ["url", url], ["branch", o.branch]] as const) {
+    if (value === null) continue;
+    try {
+      editGitmodules(repo, name, item, value);
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      ctx.error(e.message);
+      if (e.code === "LOCKED") ctx.warning(`Could not update .gitmodules entry submodule.${name}.${item}`);
+      throw failed();
+    }
+  }
   const again = await runGit(ctx, ["add", "--force", "--", ".gitmodules"], { cwd, stdout: "inherit" });
-  if (again.status !== 0) throw fatal(`Failed to register submodule '${path}'`);
+  if (again.status !== 0) throw failed();
   // submodule.active may cover it already.
   forgetSubmodules(repo);
-  if (!repo.config.all("submodule.active").some((e) => e.value !== null && wildmatch(e.value, path))) setOwn(repo, `submodule.${name}.active`, "true");
+  if (!repo.config.all("submodule.active").some((e) => e.value !== null && wildmatch(e.value, path))) note(`submodule.${name}.active`, "true");
 }
