@@ -110,8 +110,7 @@ export class Sequence {
     this.write("head", `${this.headOrNull()}\n`);
     saveOptions(repo, this.o);
     this.mark();
-    repo.refs.setNote("AUTO_MERGE", null);
-    removeFile(repo.ctx.fs, repo.gitPath("MERGE_LABELS"));
+    this.forgetConflict();
     return this.run(list);
   }
 
@@ -191,8 +190,14 @@ export class Sequence {
       refuseDirty(repo, this.verb);
       throw failed(this.verb);
     }
-    repo.refs.setNote("AUTO_MERGE", null);
+    this.forgetConflict();
     return this.next(list);
+  }
+
+  /** What is noted about an earlier conflict does not hold for the commits to come. */
+  private forgetConflict(): void {
+    this.repo.refs.setNote("AUTO_MERGE", null);
+    removeFile(this.repo.ctx.fs, this.repo.gitPath("MERGE_LABELS"));
   }
 
   private async next(list: readonly TodoItem[]): Promise<number> {
