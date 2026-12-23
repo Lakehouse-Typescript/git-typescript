@@ -133,7 +133,7 @@ export class PackIndexer {
           (m) => ctx.error(m),
         )
       : null;
-    this.links = options.links ? new LinkCheck(ctx, algo) : null;
+    this.links = options.links ? new LinkCheck(ctx, algo, repo?.grafts) : null;
     this.checkLocal = repo !== null && holdsObjects(repo);
     const big = options.bigFileThreshold ?? 512 << 20;
     this.stream = new PackStream(ctx.platform, algo, {

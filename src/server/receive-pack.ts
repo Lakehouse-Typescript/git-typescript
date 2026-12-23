@@ -158,7 +158,7 @@ class Receiver {
       await this.afterwards();
     } finally {
       alive();
-      this.quarantine?.drop();
+      this.quarantine?.finish();
     }
     if (this.band) this.wire.write(unbin("0000"));
   }
@@ -201,12 +201,18 @@ class Receiver {
       return;
     }
     const err = this.messages ?? repo.ctx.stderr;
-    this.unpackStatus = await receiveObjects(repo, reader.rest(), { objectDir: this.quarantine.dir, progress: this.quiet ? null : err, err });
+    // Commits without their parents are fine where the client says that its history ends.
+    const { shallow } = this.req;
+    const file = shallow.length ? extendedShallow(repo, shallow) : null;
+    const target = file ? repo.withEnv({ GIT_SHALLOW_FILE: file.path }) : repo;
+    this.unpackStatus = await receiveObjects(target, reader.rest(), { objectDir: this.quarantine.dir, progress: this.quiet ? null : err, err });
+    file?.remove();
     await this.wire.flush();
   }
 
   private async execute(): Promise<void> {
     const { commands, req, repo } = this;
+    const { ctx } = repo;
     if (this.unpackStatus !== null) return this.failAll("unpacker error");
     const env = this.quarantine?.env ?? {};
     const inside = this.quarantine ? repo.withEnv(env) : repo;
@@ -224,7 +230,7 @@ class Receiver {
     if (commands.every((c) => c.problem !== null)) return;
     const r = await this.hook("pre-receive", [], { stdin: () => this.feed(), env: { ...env, ...this.certificate, ...this.optionEnv() } });
     if (r) return this.failAll("pre-receive hook declined");
-    this.quarantine?.release();
+    if (this.quarantine && !this.quarantine.release(`receive-pack ${ctx.platform.pid()} on ${ctx.platform.hostname()}`)) return this.failAll("unable to migrate objects to permanent storage");
     this.checkAliases();
 
     const forHook = commands.some((c) => c.toHook && c.problem === null);
@@ -303,7 +309,7 @@ class Receiver {
     }
     const r = await this.hook("update", [c.ref, c.old, c.new], {});
     if (r) {
-      this.say.error(`hook declined to update ${this.view.base}${c.ref}`);
+      this.say.error(`hook declined to update ${c.ref}`);
       c.problem = "hook declined";
       return false;
     }

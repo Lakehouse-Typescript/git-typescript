@@ -80,9 +80,8 @@ export class PushRules {
       say.error(`refusing to update funny ref '${c.ref}' remotely`);
       return no("funny refname");
     }
-    const name = this.base + c.ref;
     let after: (() => Promise<BStr | null>) | undefined;
-    const tree = this.trees.find((w) => w.branch === name);
+    const tree = this.trees.find((w) => w.branch === c.ref);
     if (tree) {
       switch (this.current) {
         case "ignore":
@@ -94,7 +93,7 @@ export class PushRules {
           after = () => this.updateTree(tree, c.new);
           break;
         default:
-          say.error(`refusing to update checked out branch: ${name}`);
+          say.error(`refusing to update checked out branch: ${c.ref}`);
           if (this.current === "default") say.error(CURRENT_HELP);
           return no("branch is currently checked out");
       }
@@ -104,25 +103,26 @@ export class PushRules {
       return no("bad pack");
     }
     if (isDelete(c)) {
-      if (this.noDeletes && name.startsWith("refs/heads/")) {
-        say.error(`denying ref deletion for ${name}`);
+      if (this.noDeletes && c.ref.startsWith("refs/heads/")) {
+        say.error(`denying ref deletion for ${c.ref}`);
         return no("deletion prohibited");
       }
-      if (tree || name === repo.refs.symref(this.base + "HEAD")) {
+      const name = this.base + c.ref;
+      if (name === repo.refs.symref("HEAD") || this.trees.some((w) => w.branch === name)) {
         if (this.deleteCurrent === "warn") say.warning("deleting the current branch");
         else if (this.deleteCurrent !== "ignore") {
           if (this.deleteCurrent !== "refuse") say.error(DELETE_HELP);
-          say.error(`refusing to delete the current branch: ${name}`);
+          say.error(`refusing to delete the current branch: ${c.ref}`);
           return no("deletion of the current branch prohibited");
         }
       }
-    } else if (this.noRewinds && !isNullOid(c.old) && name.startsWith("refs/heads/")) {
+    } else if (this.noRewinds && !isNullOid(c.old) && c.ref.startsWith("refs/heads/")) {
       if (repo.odb.typeOf(c.old) !== "commit" || repo.odb.typeOf(c.new) !== "commit") {
-        say.error(`Bad sha1 objects ${c.old} and ${c.new} for ${name}`);
+        say.error(`Bad sha1 objects ${c.old} and ${c.new} for ${c.ref}`);
         return no("bad ref");
       }
       if (!isAncestor(repo, c.old, c.new)) {
-        say.error(`denying non-fast-forward ${name} (you should pull first)`);
+        say.error(`denying non-fast-forward ${c.ref} (you should pull first)`);
         return no("non-fast-forward");
       }
     }

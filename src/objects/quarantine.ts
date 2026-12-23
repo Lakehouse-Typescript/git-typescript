@@ -1,17 +1,21 @@
 import type { Repository } from "../repository.js";
-import { toHex, type BStr } from "../util/bytes.js";
+import { toHex, unbin, type BStr } from "../util/bytes.js";
 import { GitError, strerror } from "../util/errors.js";
 import { exists, readDirOrEmpty, removeFile, removeTree } from "../util/fsutil.js";
+
+/** A path for a colon-separated list. */
+const quoted = (path: BStr): BStr => (/^"|:/.test(path) ? `"${path.replace(/["\\]/g, "\\$&")}"` : path);
 
 /** An object directory of its own for objects that may turn out to be unwanted. */
 export class Quarantine {
   private readonly forget: () => void;
-  private open = true;
+  private moved = false;
+  private readonly keeps: BStr[] = [];
   private constructor(
     private readonly repo: Repository,
     readonly dir: BStr,
   ) {
-    this.forget = repo.ctx.onExit(() => this.drop());
+    this.forget = repo.ctx.onExit(() => this.finish());
   }
 
   static create(repo: Repository, purpose: BStr): Quarantine {
@@ -34,20 +38,32 @@ export class Quarantine {
     const before = repo.ctx.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"];
     return {
       GIT_OBJECT_DIRECTORY: this.dir,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: before ? `${repo.objectDir}:${before}` : repo.objectDir,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: before ? `${quoted(repo.objectDir)}:${before}` : quoted(repo.objectDir),
       GIT_QUARANTINE_PATH: this.dir,
     };
   }
 
-  /** Move everything into the repository. */
-  release(): void {
-    if (!this.open) return;
+  /** Move everything into the repository. `keep` is written to .keep files that guard new packs until `finish`. */
+  release(keep: BStr): boolean {
     const { repo } = this;
-    this.open = false;
+    const { fs } = repo.ctx;
+    for (const e of readDirOrEmpty(fs, this.dir + "/pack")) {
+      if (!e.name.endsWith(".pack")) continue;
+      const path = `${repo.objectDir}/pack/${e.name.slice(0, -4)}keep`;
+      try {
+        fs.writeFile(path, unbin(keep + "\n"), { flag: "wx", mode: 0o600 });
+      } catch (x) {
+        repo.ctx.error(`unable to create '${repo.show(path)}': ${strerror(x)}`);
+        repo.ctx.error("unable to lock packfiles");
+        return false;
+      }
+      this.keeps.push(path);
+    }
     this.move("");
-    this.forget();
-    removeTree(repo.ctx.fs, this.dir);
+    removeTree(fs, this.dir);
+    this.moved = true;
     repo.odb.refresh();
+    return true;
   }
 
   private move(sub: BStr): void {
@@ -69,10 +85,12 @@ export class Quarantine {
     }
   }
 
-  drop(): void {
-    if (!this.open) return;
-    this.open = false;
+  /** Throw away what has not been released, and lift the guards from what has. */
+  finish(): void {
+    const { fs } = this.repo.ctx;
+    for (const k of this.keeps.splice(0)) removeFile(fs, k);
+    if (!this.moved) removeTree(fs, this.dir);
+    this.moved = true;
     this.forget();
-    removeTree(this.repo.ctx.fs, this.dir);
   }
 }

@@ -19,6 +19,8 @@ export class LinkCheck {
   constructor(
     private readonly ctx: Context,
     private readonly algo: HashAlgo,
+    /** Commits with other parents than they say, such as those where a shallow history ends. */
+    private readonly grafts: ReadonlyMap<Oid, readonly Oid[]> = new Map(),
   ) {}
 
   private as(type: ObjectType, oid: Oid): boolean {
@@ -53,12 +55,14 @@ export class LinkCheck {
       if (!tree) throw say("bad tree pointer in");
       if (!this.as("tree", tree)) throw say(`bad tree pointer ${tree} in`);
       out.push({ type: "tree", oid: tree });
+      const graft = this.grafts.get(oid);
       for (let at = 6 + hexsz; s.startsWith("parent ", at); at += 8 + hexsz) {
         const p = idAt(at + 7);
         if (!p) throw say("bad parents in");
         if (!this.as("commit", p)) throw say(`bad parent ${p} in`);
-        out.push({ type: "commit", oid: p });
+        if (!graft) out.push({ type: "commit", oid: p });
       }
+      if (graft) for (const p of graft) out.push({ type: "commit", oid: p });
       return out;
     }
     const m = /^object ([0-9a-fA-F]+)\ntype ([^\n]*)\ntag [^\n]*\n/.exec(s);

@@ -79,7 +79,7 @@ export class PackUnpacker {
           (m) => ctx.error(m),
         )
       : null;
-    this.links = options.links ? new LinkCheck(ctx, repo.algo) : null;
+    this.links = options.links ? new LinkCheck(ctx, repo.algo, repo.grafts) : null;
     this.stream = new PackStream(ctx.platform, repo.algo, {
       onHeader: (n) => options.onProgress?.("Receiving", 0, n, 0),
       onBroken: (e) => {
