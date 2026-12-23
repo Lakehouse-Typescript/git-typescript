@@ -200,7 +200,7 @@ export async function checkout(c: Invocation): Promise<number> {
   const branch = r.checkName(repo);
   if (!explicit && given.length === 0 && !r.patch) return go(repo, r, at, guessed, branch);
   refusePathOptions(r, given, at);
-  return restoreFrom(repo, r, at, given, !explicit && !r.quiet);
+  return restoreFrom(repo, r, at, given, !explicit && !r.quiet && (r.from.file === null || at !== null));
 }
 
 export async function switchBranch(c: Invocation): Promise<number> {
@@ -274,14 +274,16 @@ function refusePathOptions(r: Request, paths: readonly BStr[], at: Named | null)
   if (r.detach) throw fatal(`git checkout: --detach does not take a path argument '${paths[0]}'`);
   if (r.createReflog) throw fatal("'-l' cannot be used with updating paths");
   if (r.track !== null) throw fatal("'--track' cannot be used with updating paths");
+  if ([r.stage !== null, r.force, r.merge].filter(Boolean).length > 1) {
+    throw fatal("git checkout: --ours/--theirs, --force and --merge are incompatible when\nchecking out of the index.");
+  }
+  if (r.patch && (r.force || r.skipUnmerged)) throw fatal(`'${r.force ? "--force" : "--ignore-unmerged"}' cannot be used with updating paths`);
+  if (r.skipUnmerged && r.merge) throw fatal("options '--ignore-unmerged' and '-m' cannot be used together");
+  if (r.patch && r.merge) throw fatal("options '--merge' and '--patch' cannot be used together");
   if (r.newName !== null) throw fatal(`Cannot update paths and switch to branch '${r.newName}' at the same time.`);
   if (r.staged && r.stage !== null) throw fatal("'--ours' or '--theirs' cannot be used with --staged");
   if (r.staged && r.merge) throw fatal("'--merge' or '--conflict' cannot be used with --staged");
-  if (r.skipUnmerged && r.merge) throw fatal("options '--ignore-unmerged' and '-m' cannot be used together");
   if (at !== null && (r.stage !== null || r.merge)) throw fatal("'--merge', '--ours', or '--theirs' cannot be used when checking out of a tree");
-  if (at === null && [r.stage !== null, r.force, r.merge].filter(Boolean).length > 1) {
-    throw fatal("git checkout: --ours/--theirs, --force and --merge are incompatible when\nchecking out of the index.");
-  }
 }
 
 async function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: readonly BStr[], report: boolean): Promise<number> {
