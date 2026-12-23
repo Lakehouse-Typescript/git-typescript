@@ -1,10 +1,18 @@
 import type { Context } from "../context.js";
+import type { HashAlgo } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { traceGreeting } from "./capability.js";
 import { LinkChannel, type Channel } from "./channel.js";
-import { connect, type ConnectOptions } from "./connect.js";
+import { connect, preferredVersion, type ConnectOptions } from "./connect.js";
+import { fetchPack, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-pack.js";
+import { listRemoteRefs, type ListOptions } from "./ls-refs.js";
 import { PacketTrace } from "./pktline.js";
-import { readGreeting, type Greeting } from "./remote-refs.js";
+import type { PushUpdate } from "./push-match.js";
+import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
+import { sendPack, type SendPackOptions } from "./send-pack.js";
+import type { Party, Transport, TransportOptions } from "./transport.js";
 import { parseAddress, splitHostPort } from "./url.js";
 
 export interface Session {
@@ -22,6 +30,82 @@ export async function openSession(ctx: Context, url: BStr, o: ConnectOptions): P
   } catch (e) {
     await channel.close();
     throw e;
+  }
+}
+
+/** Talks to upload-pack and receive-pack, wherever they run. */
+export class NativeTransport implements Transport {
+  private session: Session | null = null;
+  private refs: RemoteRef[] | null = null;
+  algo: HashAlgo | null = null;
+
+  constructor(
+    protected readonly by: Party,
+    readonly url: BStr,
+    protected readonly o: TransportOptions,
+  ) {}
+
+  /** Get hold of a server program. */
+  protected open(service: "git-upload-pack" | "git-receive-pack"): Promise<Session> {
+    const { by, url, o } = this;
+    const program = service === "git-upload-pack" ? o.uploadPack : o.receivePack;
+    // Pushes only know the first generation of the protocol.
+    const wanted = preferredVersion(by.ctx, by.config);
+    const version = service === "git-receive-pack" && wanted === 2 ? 0 : wanted;
+    return openSession(by.ctx, url, { config: by.config, service, program: program ?? service, version, family: o.family, verbose: (o.verbose ?? 0) > 0, cwd: by.repo?.top, who: o.who });
+  }
+
+  private async use(service: "git-upload-pack" | "git-receive-pack"): Promise<Session> {
+    if (!this.session) {
+      this.session = await this.open(service);
+      this.algo = this.session.greeting.algo;
+    }
+    return this.session;
+  }
+
+  async listRefs(o: ListOptions = {}): Promise<RemoteRef[]> {
+    const { channel, greeting } = await this.use("git-upload-pack");
+    return (this.refs = await listRemoteRefs(this.by, channel, greeting, { serverOptions: this.o.serverOptions, ...o }));
+  }
+
+  async listForPush(): Promise<RemoteRef[]> {
+    return (await this.use("git-receive-pack")).greeting.refs;
+  }
+
+  async fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult> {
+    const { channel, greeting } = await this.use("git-upload-pack");
+    const refs = greeting.version < 2 ? greeting.refs : (this.refs ?? []);
+    try {
+      return await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.o.serverOptions ?? [], url: this.url, ...o });
+    } finally {
+      await this.close();
+    }
+  }
+
+  async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean> {
+    const { channel, greeting } = await this.use("git-receive-pack");
+    let ok = await sendPack(this.repo, channel, greeting, updates, o);
+    this.session = null;
+    await channel.finish();
+    if ((await channel.close()) !== 0) ok = false;
+    return ok;
+  }
+
+  get canDelete(): boolean {
+    return this.session?.greeting.caps.has("delete-refs") ?? true;
+  }
+
+  protected get repo(): Repository {
+    if (!this.by.repo) throw fatal("not a git repository (or any of the parent directories): .git", "NOT_A_REPOSITORY");
+    return this.by.repo;
+  }
+
+  async close(): Promise<void> {
+    const { session } = this;
+    if (!session) return;
+    this.session = null;
+    await session.channel.finish();
+    await session.channel.close();
   }
 }
 

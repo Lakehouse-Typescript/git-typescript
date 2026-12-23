@@ -11,6 +11,8 @@ export interface Channel {
   /** Where the answer to the last request is read from. */
   readonly reader: PacketReader;
   send(request: Uint8Array): Promise<void>;
+  /** For a request that is written piece by piece and complete once this ends. */
+  open(): Promise<ByteSink>;
   /** There will be no more requests. */
   finish(): Promise<void>;
   /** Hang up; returns the status of the program at the other end, if there is one. */
@@ -36,6 +38,9 @@ export class LinkChannel implements Channel {
       if ((e as { code?: string }).code !== "EPIPE") throw e;
     }
   }
+  open(): Promise<ByteSink> {
+    return Promise.resolve({ write: (data) => this.send(data), end: () => Promise.resolve() });
+  }
   async finish(): Promise<void> {
     await this.sink.end().catch(() => {});
   }
@@ -60,6 +65,22 @@ export class StdioChannel implements Channel {
     this.ctx.stdout.write(w.flush().take());
     this.ctx.stdout.flush();
     return Promise.resolve();
+  }
+  open(): Promise<ByteSink> {
+    const { stdout } = this.ctx;
+    return Promise.resolve({
+      write: (data) => {
+        const w = new PacketWriter();
+        for (let at = 0; at < data.length; at += MAX_DATA) w.data(data.subarray(at, at + MAX_DATA));
+        stdout.write(w.take());
+        return Promise.resolve();
+      },
+      end: () => {
+        stdout.write(new PacketWriter().flush().take());
+        stdout.flush();
+        return Promise.resolve();
+      },
+    });
   }
   finish(): Promise<void> {
     return Promise.resolve();
