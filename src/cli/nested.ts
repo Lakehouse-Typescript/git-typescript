@@ -1,0 +1,53 @@
+import { Context, type Env } from "../context.js";
+import { bin, unbin, type BStr } from "../util/bytes.js";
+import { Input, MemoryOutput, type Output } from "../util/io.js";
+import { main } from "./main.js";
+
+export interface NestedOptions {
+  cwd?: BStr;
+  /** Added to the environment; undefined removes a variable. */
+  env?: Record<string, BStr | undefined>;
+  stdin?: BStr | Uint8Array | "inherit";
+  /** "inherit" writes where the caller writes; "pipe" (default) collects. */
+  stdout?: "inherit" | "pipe" | "ignore" | Output;
+  stderr?: "inherit" | "pipe" | "ignore" | Output;
+  cls?: string;
+}
+export interface NestedResult {
+  status: number;
+  stdout: BStr;
+  stderr: BStr;
+}
+
+/**
+ * Run another git command the way a child process would, without starting one:
+ * `await runGit(ctx, ["repack", "-d"], { stdout: "inherit" })`. It gets its own
+ * environment, directory and repository, so close or reopen yours if it changes
+ * things you have cached.
+ */
+export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptions = {}): Promise<NestedResult> {
+  const env: Env = { ...ctx.env };
+  delete env["GIT_PREFIX"];
+  for (const [k, v] of Object.entries(o.env ?? {})) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
+  const out = new MemoryOutput();
+  const err = new MemoryOutput();
+  const pick = (how: NestedOptions["stdout"], own: Output, mine: Output): Output => (how === "inherit" ? own : how === undefined || typeof how === "string" ? mine : how);
+  const t = ctx.traceChild(["git", ...args], { cls: o.cls });
+  const child = new Context({
+    platform: ctx.platform,
+    env,
+    cwd: o.cwd ?? ctx.cwd,
+    stdin: o.stdin === "inherit" ? ctx.stdin : Input.fromBytes(typeof o.stdin === "string" ? unbin(o.stdin) : (o.stdin ?? new Uint8Array(0))),
+    stdout: pick(o.stdout, ctx.stdout, out),
+    stderr: pick(o.stderr ?? "inherit", ctx.stderr, err),
+    ...(ctx.onCredential ? { onCredential: ctx.onCredential } : {}),
+    ...(ctx.onProgress ? { onProgress: ctx.onProgress } : {}),
+  });
+  const status = await main(child, ["git", ...args]);
+  t.exit(0, status);
+  if (child.lastError) ctx.lastError = child.lastError;
+  return { status, stdout: o.stdout === "ignore" ? "" : bin(out.bytes()), stderr: o.stderr === "ignore" ? "" : bin(err.bytes()) };
+}
