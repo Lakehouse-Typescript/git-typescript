@@ -4,7 +4,7 @@ import { MIDX_FILE, openMidx, type MultiPackIndex } from "../objects/midx.js";
 import { Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import { concat, unbin } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, GitError, isErrno } from "../util/errors.js";
 import { exists, removeFile } from "../util/fsutil.js";
 import { Progress } from "../util/progress.js";
 import { trailer } from "./index-file.js";
@@ -19,19 +19,32 @@ export interface MidxPlace {
 
 const packDir = (at: MidxPlace): BStr => `${at.objectDir}/pack`;
 
-/** Null when a pack is not there or cannot be used. */
+/** A pack that the index lists; null when its file is gone. */
 function openPack(repo: Repository, at: MidxPlace, name: BStr): Pack | null {
   const path = `${packDir(at)}/${name}`;
   const st = name.endsWith(".idx") ? repo.ctx.fs.stat(path.slice(0, -4) + ".pack") : null;
-  if (!st) return null;
-  const pack = new Pack(repo.odb, path, st.mtimeSec, true);
+  return st && new Pack(repo.odb, path, st.mtimeSec, true);
+}
+
+/** Why something cannot be read: nothing more to say when the file is gone, null when all is well. */
+function trouble(read: () => unknown): BStr[] | null {
   try {
-    return pack.index && pack;
-  } catch (e) {
-    if (!(e instanceof GitError)) throw e;
-    repo.ctx.error(e.message);
+    read();
     return null;
+  } catch (e) {
+    if (e instanceof GitError) return [e.message];
+    if (isErrno(e, "ENOENT", "EACCES", "EPERM", "ENOTDIR")) return [];
+    throw e;
   }
+}
+
+/** What keeps the objects of a pack from being read. */
+function faults(repo: Repository, pack: Pack): BStr[] {
+  const shown = `packfile ${repo.odb.shown(pack.packPath)}`;
+  const index = trouble(() => pack.index);
+  if (index) return [...index, `${shown} index unavailable`];
+  const file = trouble(() => pack.file);
+  return file?.length === 0 ? [`${shown} cannot be accessed`] : (file ?? []);
 }
 
 export function verifyMidx(repo: Repository, at: MidxPlace): number {
@@ -89,14 +102,19 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
   sorting?.update(rows.length);
   sorting?.stop();
   const offsets = bar("Verifying object offsets", rows.length);
+  const wrong = new Map<Pack, readonly BStr[]>();
   rows.forEach(({ layer, i }, n) => {
     const oid = layer.oidAt(i);
     const what = `oid[${layer.below + i}] = ${oid}`;
     const hit = top.find(oid);
     const entry = hit?.layer.entryAt(hit.i);
-    const index = entry && packs[hit!.layer.packsBelow + entry.pack]?.index;
-    if (!index) report(`failed to load pack entry for ${what}`);
+    const pack = entry && packs[hit!.layer.packsBelow + entry.pack];
+    if (pack && !wrong.has(pack)) wrong.set(pack, faults(repo, pack));
+    const why = pack && wrong.get(pack)!;
+    for (const w of why ?? []) ctx.error(w);
+    if (!pack || why!.length) report(`failed to load pack entry for ${what}`);
     else {
+      const { index } = pack;
       const pos = index.find(oid);
       const there = pos < 0 ? 0 : index.offsetAt(pos);
       if (entry.offset !== there) report(`incorrect object offset for ${what}: ${entry.offset.toString(16)} != ${there.toString(16)}`);
@@ -159,10 +177,15 @@ export async function repackMidx(repo: Repository, at: MidxPlace, batch: number)
   const packs = midx.packs
     .map((name, i) => ({ i, pack: openPack(repo, at, name) }))
     .filter((p): p is { i: number; pack: Pack } => p.pack !== null && (takeKept || !p.pack.has("keep")) && !p.pack.has("mtimes"));
-  packs.sort((a, b) => a.pack.mtime - b.pack.mtime);
+  const usable = packs.filter(({ pack }) => {
+    const why = trouble(() => pack.index);
+    for (const w of why ?? []) ctx.error(w);
+    return !why;
+  });
+  usable.sort((a, b) => a.pack.mtime - b.pack.mtime);
   const chosen = new Set<number>();
   let total = 0;
-  for (const { i, pack } of packs) {
+  for (const { i, pack } of usable) {
     if (batch > 0) {
       if (total >= batch) break;
       const n = pack.index.count;
