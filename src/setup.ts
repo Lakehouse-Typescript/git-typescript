@@ -143,6 +143,8 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   // Said even when nothing has to be fetched.
   ctx.envBool("GIT_NO_LAZY_FETCH", false);
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
+  // A linked work tree has files even when the main repository is bare.
+  const bare = f.bare === true && gitDirIsMain(gitDir, commonDir, f);
   if (envTree !== undefined) {
     workTree = ctx.abs(envTree);
     requireParents(ctx, workTree, envTree.endsWith("/"));
@@ -155,13 +157,12 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     if (how.enter && path !== f.workTree) enter(ctx, path, f.workTree);
     workTree = real(ctx, normalizeAbs(path));
   } else if (how.explicit) {
-    workTree = (f.bare && gitDir === commonDir) || implicit ? null : ctx.cwd;
+    workTree = bare || implicit ? null : ctx.cwd;
   } else if (how.found === null) {
     workTree = null;
   } else {
     configured = false;
-    // A linked worktree has files even when the main repository is bare.
-    workTree = f.bare && gitDir === commonDir ? null : how.found;
+    workTree = bare ? null : how.found;
   }
   const prefix = workTree === null ? null : prefixFor(workTree, ctx.cwd);
   // With a work tree of its own, or none, the name has to fit from where the user is.
@@ -177,7 +178,7 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     refFormat: f.refs.name,
     refPayload: f.refs.payload,
     objectPayload: f.objects.payload,
-    bare: workTree === null && f.bare !== false ? true : f.bare === true && envTree === undefined && gitDir === commonDir,
+    bare: workTree === null && f.bare !== false ? true : bare && envTree === undefined,
     muddled,
     version: f.version,
     extensions: f.extensions,

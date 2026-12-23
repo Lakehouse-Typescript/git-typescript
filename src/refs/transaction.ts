@@ -287,6 +287,7 @@ export class RefTransaction {
 
   prepare(opts: { initial?: boolean } = {}): void {
     if (this.state !== "open") throw fatal("transaction is not open");
+    if (this.o.quarantined) throw fatal("ref updates forbidden inside quarantine environment");
     if (this.twice !== null) throw new GitError("REF_CONFLICT", `multiple updates for ref '${this.twice}' not allowed`);
     const lines = (): BStr => this.hookLines();
     const undo = (): void => this.abort();

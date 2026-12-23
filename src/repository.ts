@@ -454,6 +454,7 @@ export class Repository {
         return readText(this.ctx.fs, `${dir}/${name}`);
       },
       typeOf: (oid) => this.odb.typeOf(oid),
+      quarantined: this.ctx.env["GIT_QUARANTINE_PATH"] !== undefined,
       hook: this.refHook,
       hooked: () => this.hasHook("reference-transaction"),
     });

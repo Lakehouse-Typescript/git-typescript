@@ -28,6 +28,8 @@ export interface RefStoreOptions {
   hook?: RefHook;
   /** Whether that hook runs anything. */
   hooked?: () => boolean;
+  /** Objects are only here on trial, so no ref may point to them yet. */
+  quarantined?: boolean;
 }
 
 /** All refs of one worktree, on top of whichever storage the repository uses. */

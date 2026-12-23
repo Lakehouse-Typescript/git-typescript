@@ -2,6 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { isUsageRequest } from "../cli/options.js";
 import { branchName } from "../refs/branch.js";
 import { isValidRefName } from "../refs/names.js";
+import { Repository } from "../repository.js";
 import { ExitError, fatal } from "../util/errors.js";
 
 const USAGE = `usage: git check-ref-format [--normalize] [<options>] <refname>
@@ -19,7 +20,7 @@ export function checkRefFormat(c: Invocation): number {
     return 0;
   }
   if (args.length === 2 && args[0] === "--branch") {
-    const name = branchName(c.maybeRepo, args[1]!);
+    const name = branchName(Repository.discover(ctx, { gently: true }), args[1]!);
     if (name === null) throw fatal(`'${args[1]!}' is not a valid branch name`, "REF_INVALID");
     ctx.out(name + "\n");
     return 0;
