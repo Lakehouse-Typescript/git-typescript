@@ -37,10 +37,12 @@ export interface TodoFormat {
   short?: boolean;
   /** Use one-letter commands. */
   letters?: boolean;
+  /** Keep lines the way they were read. */
+  asRead?: boolean;
 }
 
 export function formatItem(repo: Repository, t: TodoItem, f: TodoFormat = {}): BStr {
-  if (t.kind === "comment" || t.kind === "invalid") return t.line;
+  if (t.kind === "comment" || t.kind === "invalid" || (f.asRead && t.line !== "")) return t.line;
   const parts: BStr[] = [f.letters ? letterOf(t.kind) : t.kind];
   if (t.oid !== null) {
     if (t.flag) parts.push(t.flag);
@@ -116,7 +118,7 @@ class TodoParser {
       return;
     }
     if (!isValidRefName(name, { onelevel: true })) throw new LineError(`'${name}' is not a valid refname`);
-    if (!isValidRefName(name)) throw new LineError("update-ref requires a fully qualified refname e.g. refs/heads/foo");
+    if (!isValidRefName(name)) throw new LineError(`update-ref requires a fully qualified refname e.g. refs/heads/${name}`);
   }
 
   private refuseMerge(kind: TodoKind): never {

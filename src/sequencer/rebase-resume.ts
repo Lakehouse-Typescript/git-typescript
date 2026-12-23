@@ -3,9 +3,9 @@ import { reflogAction } from "../commit/create.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
-import { readText, removeFile } from "../util/fsutil.js";
+import { removeFile } from "../util/fsutil.js";
 import { resumePatches } from "./rebase-apply.js";
 import { clearRebase, restoreAutostash } from "./rebase-finish.js";
 import { RebaseState } from "./rebase-state.js";
@@ -29,11 +29,11 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
   }
   if (action === "show-current-patch") {
     const args = merges ? ["show", "REBASE_HEAD", "--"] : ["am", "--show-current-patch"];
-    return (await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdout: "inherit" })).status;
+    return (await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdout: "inherit" })).status === 0 ? 0 : 1;
   }
   if (action === "quit") {
     await restoreAutostash(repo, state, true);
-    clearRebase(repo, state);
+    clearRebase(repo, state, false);
     return 0;
   }
   const { before, branch } = basics(repo, state);
@@ -51,7 +51,7 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
 function basics(repo: Repository, state: RebaseState): { before: Oid; branch: BStr } {
   const need = (name: string): BStr => {
     try {
-      return (readText(repo.ctx.fs, state.path(name)) ?? "").replace(/\n$/, "");
+      return bin(repo.ctx.fs.readFile(state.path(name))).replace(/\n$/, "");
     } catch (e) {
       repo.ctx.warning(`could not read '${repo.shownGitPath(`${state.name}/${name}`)}': ${strerror(e)}`);
       throw new ExitError(1);

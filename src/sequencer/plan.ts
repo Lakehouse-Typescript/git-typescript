@@ -1,6 +1,7 @@
 import { commentPrefix } from "../commit/message.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import { mergeBases } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { expandFormat } from "../revision/pretty.js";
 import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
@@ -209,7 +210,9 @@ class MergePlan {
   list(): TodoItem[] {
     const { p, repo } = this;
     this.taken.add("onto");
-    this.labels.set(p.upstream ?? p.onto, "onto");
+    // Where the commits left the upstream is where they go to now.
+    const left = p.upstream === null ? undefined : mergeBases(repo, p.upstream, p.head)[0];
+    this.labels.set(left ?? p.upstream ?? p.onto, "onto");
     const tips: Oid[] = [];
     for (const { c, title } of this.commits) {
       for (const parent of c.parents.slice(1)) {

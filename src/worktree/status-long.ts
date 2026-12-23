@@ -8,7 +8,7 @@ import { formatColumns } from "../util/column.js";
 import { quotePath } from "../util/quote.js";
 import type { StatusLook } from "./status-look.js";
 import { shortBranch } from "./status-short.js";
-import { rebaseHeading, stateLines } from "./status-state.js";
+import { rebaseHeading, stateBlocks } from "./status-state.js";
 
 const CHANGES: Record<DiffStatus, string> = {
   A: "new file:", C: "copied:", D: "deleted:", M: "modified:", R: "renamed:", T: "typechange:", U: "unmerged:", X: "unknown:",
@@ -44,9 +44,10 @@ export class LongStatus {
   print(): void {
     const { look, repo } = this;
     if (look.showBranch) this.heading();
-    for (const b of stateLines(repo, look)) {
-      for (const l of b) if (!l.hint || look.hints) this.line(l.text);
-      this.line("");
+    for (const b of stateBlocks(repo, look)) {
+      for (const l of b.lines) if (!l.hint || look.hints) this.line(l.text);
+      if (b.bare) look.out.write("\n");
+      else this.line("");
     }
     if (look.initial) {
       this.line("");

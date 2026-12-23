@@ -6,13 +6,13 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 
 /** Show how much two commits or trees differ, the way merge and rebase tell what they changed. */
-export function printStat(repo: Repository, from: Oid, to: Oid, compact = false): void {
+export function printStat(repo: Repository, from: Oid, to: Oid, o: { compact?: boolean; summary?: boolean } = {}): void {
   const d = new DiffOptions(repo);
   d.loadUiConfig(repo.config);
   d.recursive = true;
   d.addFormat("stat");
-  if (compact) d.compactSummary = true;
-  else d.addFormat("summary");
+  if (o.compact) d.compactSummary = true;
+  else if (o.summary !== false) d.addFormat("summary");
   d.detectRename = "rename";
   d.finish();
   const tree = (oid: Oid): Oid => repo.peelTo(oid, "tree")!;

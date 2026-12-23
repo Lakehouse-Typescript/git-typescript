@@ -50,6 +50,8 @@ export interface NestedCommit {
   file?: BStr;
   env?: Record<string, BStr>;
   quiet?: boolean;
+  /** Show what it says only when it fails, and as an error then. */
+  hushed?: boolean;
 }
 
 /** Let `git commit` do it: with an editor, or to complain about empty commits. */
@@ -67,5 +69,7 @@ export async function commitNested(repo: Repository, o: NestedCommit): Promise<n
   if (o.allowEmptyMessage) args.push("--allow-empty-message");
   const { ctx } = repo;
   const env = { ...deferMaintenance(ctx.env), ...(o.edit ? {} : { GIT_EDITOR: ":" }), ...o.env };
-  return (await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdin: "inherit", stdout: "inherit", env })).status;
+  const { status, stdout } = await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdin: "inherit", ...(o.hushed ? {} : { stdout: "inherit" }), env });
+  if (o.hushed && status !== 0) ctx.err(stdout);
+  return status;
 }

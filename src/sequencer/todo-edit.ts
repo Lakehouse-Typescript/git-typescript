@@ -3,9 +3,8 @@ import { commentLines, commentPrefix, stripSpace } from "../commit/message.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { strerror } from "../util/errors.js";
-import { readText } from "../util/fsutil.js";
 import type { RebaseState } from "./rebase-state.js";
 import { formatTodo, parseTodo, type TodoItem } from "./todo.js";
 
@@ -76,65 +75,73 @@ export class TodoEditor {
     return ok ? items : null;
   }
 
-  private open(list: readonly TodoItem[], help: BStr): BStr {
+  private get letters(): boolean {
+    return this.repo.config.bool("rebase.abbreviatecommands", false);
+  }
+  private startHelp(title: BStr): BStr {
+    const { repo } = this;
+    return `\n${commentLines(`${title}\n${COMMANDS}${missingLevel(repo) === "error" ? MUST_DROP : MAY_LOSE}${AT_START}`, commentPrefix(repo))}`;
+  }
+
+  /** Keep a copy of the list for later comparison. */
+  backUp(list: readonly TodoItem[], title: BStr): void {
+    this.state.write(BACKUP, formatTodo(this.repo, list, { letters: this.letters }) + this.startHelp(title));
+  }
+
+  private async open(list: readonly TodoItem[], help: BStr): Promise<BStr> {
     const { repo, state } = this;
-    const letters = repo.config.bool("rebase.abbreviatecommands", false);
     const prefix = commentPrefix(repo);
-    const tail = `\n${commentLines(help, prefix)}`;
-    const text = formatTodo(repo, list, { letters }) + tail;
-    if (!state.has(DROPPED)) state.write(BACKUP, text);
-    state.write(TODO, formatTodo(repo, list, { short: true, letters }) + tail);
-    runEditor(repo, state.path(TODO), { which: "sequence" });
+    state.write(TODO, formatTodo(repo, list, { short: true, letters: this.letters }) + help);
+    await runEditor(repo, state.path(TODO), { which: "sequence" });
     return stripSpace(state.read(TODO) ?? "", prefix);
   }
 
   /** Show the list for the first time. Null when nothing is left or the editor failed. */
-  start(list: readonly TodoItem[], title: BStr): { list: TodoItem[]; ok: boolean } | null {
-    const { repo, state } = this;
+  async start(list: readonly TodoItem[], title: BStr): Promise<{ list: TodoItem[]; ok: boolean } | null> {
+    const { repo } = this;
     let text: BStr;
     try {
-      text = this.open(list, `${title}\n${COMMANDS}${missingLevel(repo) === "error" ? MUST_DROP : MAY_LOSE}${AT_START}`);
+      text = await this.open(list, this.startHelp(title));
     } catch (e) {
       if (!(e instanceof EditorError)) throw e;
       repo.ctx.error(e.message);
       return null;
     }
     if (text === "") return { list: [], ok: true };
-    state.write(TODO, text);
     const items = this.parse(text);
     if (items === null) explainFix(repo);
     return { list: items ?? [], ok: items !== null && this.complete(items) };
   }
 
   /** Change the list of a rebase that has begun. Returns the exit status. */
-  again(): number {
+  async again(): Promise<number> {
     const { repo, state } = this;
     const { ctx } = repo;
     let before: BStr;
     try {
-      before = readText(ctx.fs, state.path(TODO)) ?? "";
+      before = bin(ctx.fs.readFile(state.path(TODO)));
     } catch (e) {
       ctx.error(`could not read '${repo.shownGitPath(`rebase-merge/${TODO}`)}'.: ${strerror(e)}`);
       return 1;
     }
-    const { items } = parseTodo(repo, stripSpace(before, commentPrefix(repo)), { comment: commentPrefix(repo), rebase: true, done: state.has("done") });
+    const { items, ok } = parseTodo(repo, stripSpace(before, commentPrefix(repo)), { comment: commentPrefix(repo), rebase: true, done: state.has("done") });
+    const help = commentLines(`${COMMANDS}${missingLevel(repo) === "error" ? MUST_DROP : MAY_LOSE}${LATER}`, commentPrefix(repo));
+    if (ok && !state.has(DROPPED)) state.write(BACKUP, formatTodo(repo, items, { letters: this.letters }) + help);
     let text: BStr;
     try {
-      text = this.open(items, `${COMMANDS}${missingLevel(repo) === "error" ? MUST_DROP : MAY_LOSE}${LATER}`.slice(1));
+      text = await this.open(items, help);
     } catch (e) {
-      state.write(TODO, before);
       if (!(e instanceof EditorError)) throw e;
       ctx.error(e.message);
       return 1;
     }
-    state.write(TODO, text);
     const list = this.parse(text);
     if (list === null) {
       explainFix(repo);
       return 1;
     }
     if (!this.complete(list)) return 1;
-    state.write(TODO, formatTodo(repo, list));
+    state.write(TODO, formatTodo(repo, list, { letters: this.letters }));
     trackRefs(repo, state, list);
     return 0;
   }

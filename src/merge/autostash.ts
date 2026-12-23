@@ -72,15 +72,17 @@ do not want to resolve them now, run "git reset --hard" and
 apply the local changes later by running "git stash pop".
 `;
 
-/** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. */
-export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boolean; labels?: readonly [BStr, BStr, BStr] } = {}): Promise<void> {
+/** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. With `tidy` false the traces of that merge stay. */
+export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boolean; labels?: readonly [BStr, BStr, BStr]; tidy?: boolean } = {}): Promise<void> {
   const { ctx } = repo;
   const run = async (args: BStr[]): Promise<boolean> => (await runGit(ctx, ["stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status === 0;
   if (!o.keep) {
     const labels = o.labels ? [`--label-ours=${o.labels[0]}`, `--label-theirs=${o.labels[1]}`, `--label-base=${o.labels[2]}`] : [];
     const applied = await run(["apply", ...labels, oid]);
-    repo.refs.setNote("AUTO_MERGE", null);
-    removeFile(ctx.fs, repo.gitPath("MERGE_LABELS"));
+    if (o.tidy !== false) {
+      repo.refs.setNote("AUTO_MERGE", null);
+      removeFile(ctx.fs, repo.gitPath("MERGE_LABELS"));
+    }
     if (applied) {
       ctx.err("Applied autostash.\n");
       return;

@@ -1,16 +1,14 @@
-import { reflogAction } from "../commit/create.js";
-import { commentPrefix } from "../commit/message.js";
+import { formatIdent } from "../ident.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { runRerere } from "../merge/rerere.js";
-import { mergeOptions, mergeVerbosity, strategyOption } from "../merge/options.js";
-import { mergeCommits } from "../merge/ort.js";
-import { conflictNote, writeMergeMessage } from "../merge/state.js";
+import { mergeOptions, mergeVerbosity } from "../merge/options.js";
+import { baseName, mergeCommits } from "../merge/ort.js";
+import { writeMergeMessage } from "../merge/state.js";
 import type { Oid } from "../objects/hash.js";
 import { mergeBases } from "../revision/graph.js";
-import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { writeText } from "../util/fsutil.js";
-import { labelOf, namedCommit } from "./message.js";
+import { removeFile, writeText } from "../util/fsutil.js";
+import { namedCommit } from "./message.js";
 import type { Rebase, StepResult } from "./rebase.js";
 import { usesTrees } from "./site.js";
 import type { TodoItem } from "./todo.js";
@@ -39,13 +37,13 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     if (oid === null) {
       ctx.error(`could not resolve '${h}'`);
       ctx.error(`unable to parse '${h}'`);
-      return { stop: 1 };
+      return { stop: 1, again: true };
     }
     others.push(oid);
   }
   if (!others.length) {
     ctx.error(`nothing to merge: '${t.arg}'`);
-    return { stop: 1 };
+    return { stop: 1, again: true };
   }
   const head = r.head();
   const like = t.oid;
@@ -53,10 +51,11 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     // Nothing to merge with yet: the other side is the result.
     if (others.length > 1) {
       ctx.error("octopus merge cannot be executed on top of a [new root]");
-      return { stop: 1 };
+      return { stop: 1, again: true };
     }
     if (!site.move(repo.node(head).tree, repo.node(others[0]!).tree, "merge")) return { stop: 1, again: true };
     repo.refs.update("HEAD", others[0]!, head, { message: `${r.action}: fast-forward` });
+    if (like !== null) r.record(like);
     return null;
   }
   if (like !== null && o.fastForward) {
@@ -67,64 +66,68 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
       return reword(r, t);
     }
   }
-  const author = like === null ? null : repo.commit(like).author;
-  const names = heads.map((h) => `'${h}'`);
-  const message = like !== null ? r.complete(namedCommit(repo, like).message)
-    : r.complete(title !== null && title !== "" ? `${title}\n` : `Merge branch${names.length > 1 ? "es" : ""} ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}\n`);
-  if (author !== null) state.writeAuthor(author);
+  const author = like === null ? formatIdent(repo.ident("author")) : repo.commit(like).author;
+  const message = r.complete(like !== null ? namedCommit(repo, like).message : title || `Merge branch${heads.length > 1 ? "es" : ""} '${t.arg}'`);
+  state.writeAuthor(author);
   writeMergeMessage(repo, message);
-  if (others.length > 1 || !usesTrees(o.strategy)) return withCommand(r, t, others);
+  state.write("message", message);
+  if (others.length > 1 || o.strategyOptions.length || !usesTrees(o.strategy)) return withCommand(r, t, others);
 
   const other = others[0]!;
   const bases = mergeBases(repo, head, other);
-  if (bases.includes(other)) return null;
-  writeText(ctx.fs, repo.gitPath("MERGE_HEAD"), `${other}\n`);
+  if (bases.includes(other)) {
+    if (t.oid !== null) r.record(t.oid);
+    return null;
+  }
+  writeText(ctx.fs, repo.gitPath("MERGE_HEAD"), other);
   writeText(ctx.fs, repo.gitPath("MERGE_MODE"), "no-ff");
-  const labels = { ours: "HEAD", theirs: heads[0]!, base: "" };
-  const m = mergeOptions(repo, labels);
-  for (const s of o.strategyOptions) strategyOption(m, s);
-  const result = mergeCommits(repo, bases, head, other, m);
+  const labels = { base: "", ours: "HEAD", theirs: heads[0]! };
+  const result = mergeCommits(repo, bases, head, other, mergeOptions(repo, labels));
   const applied = site.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, repo.node(head).tree, result, "merge")));
   if (!applied) return { stop: 1, again: true };
   writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${result.tree}\n`);
   if (mergeVerbosity(repo) > 0) printMergeMessages(repo, result);
+  ctx.stdout.flush();
   if (!result.clean) {
-    writeMergeMessage(repo, message + conflictNote(site.ix, repo.config.get("commit.cleanup") === "scissors", commentPrefix(repo)));
-    const c = like === null ? null : namedCommit(repo, like);
-    ctx.error(`could not apply ${c ? `${c.short}... ${c.subject}` : labelOf(namedCommit(repo, other))}`);
-    if (adviceOn(ctx, repo.config, "mergeConflict")) r.conflictHelp();
+    writeText(ctx.fs, repo.gitPath("MERGE_LABELS"), `${baseName(repo, bases)}\n${labels.ours}\n${labels.theirs}\n`);
     runRerere(repo, o.rerereAutoupdate);
     site.forget();
-    if (c) return r.stopWith(t, c, 1, false);
-    return { stop: 1 };
+    return unmerged(r, t);
   }
   const made = r.commit({
-    tree: site.ix.writeTree(), parents: [head, other], message, author: author === null ? repo.ident("author") : r.author(author), old: head,
+    tree: site.ix.writeTree(), parents: [head, other], message, author: r.author(author), old: head,
     cleanup: "verbatim", action: r.reflog("merge"),
   });
-  if (made === null) return { stop: 1 };
+  if (made === null) return unmerged(r, t);
+  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE"]) removeFile(ctx.fs, repo.gitPath(f));
   return reword(r, t);
 }
 
 /** Let `git merge` do what is beyond two heads and the usual strategy. */
 async function withCommand(r: Rebase, t: TodoItem, others: readonly Oid[]): Promise<StepResult> {
-  const { repo, o, state } = r;
-  const args: BStr[] = ["merge", "-s", o.strategy ?? "octopus", ...o.strategyOptions.map((s) => `-X${s}`), t.flag === "-C" ? "--no-edit" : "--edit", "--cleanup=verbatim", "--no-ff", "--no-log", "--no-stat"];
+  const { o, state } = r;
+  const args: BStr[] = ["merge", "-s", o.strategy ?? "octopus", ...o.strategyOptions.map((s) => `-X${s}`), t.flag === "-C" ? "--no-edit" : "--edit", "--no-ff", "--no-log", "--no-stat"];
+  args.push("-F", r.repo.shownGitPath("MERGE_MSG"));
   if (o.sign !== null) args.push(o.sign === false ? "--no-gpg-sign" : `-S${o.sign}`);
-  args.push("-F", repo.gitPath("MERGE_MSG"), ...others);
-  const status = await r.git(args, { GIT_REFLOG_ACTION: reflogAction(repo, ""), ...(state.readAuthor() ?? {}) });
-  if (status === 0) {
-    if (t.oid !== null) r.record(t.oid);
-    return null;
+  if ((await r.git([...args, ...others], state.readAuthor() ?? {})) !== 0) return unmerged(r, t);
+  if (t.oid !== null) r.record(t.oid);
+  return null;
+}
+
+/** Leave a merge to the user. Its original counts as rewritten all the same. */
+function unmerged(r: Rebase, t: TodoItem): StepResult {
+  if (t.oid !== null) {
+    r.record(t.oid);
+    return r.stopWith(t, namedCommit(r.repo, t.oid), 1, false);
   }
-  if (t.oid !== null) return r.stopWith(t, namedCommit(repo, t.oid), 1, false);
+  r.repo.ctx.err(`Could not merge ${t.arg}\n`);
   return { stop: 1 };
 }
 
 async function reword(r: Rebase, t: TodoItem): Promise<StepResult> {
   if (t.flag !== "-C") {
     const status = await r.nested("merge", { edit: true, amend: true }, r.repo.commit(r.head()).author);
-    if (status !== 0) return { stop: 1 };
+    if (status !== 0) return unmerged(r, t);
   }
   if (t.oid !== null) r.record(t.oid);
   return null;

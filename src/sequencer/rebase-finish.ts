@@ -22,7 +22,7 @@ export async function finishRebase(r: Rebase): Promise<number> {
   const before = state.line("orig-head");
   const branch = state.line("head-name") ?? "";
   moveBranch(repo, state, r.reflog("finish"));
-  if (o.verbose && before !== null) printStat(repo, before, now);
+  if (o.verbose && before !== null) printStat(repo, before, now, { summary: false });
   r.flushRewritten();
   const pairs = (state.read("rewritten-list") ?? "").split("\n").filter((l) => l !== "");
   if (pairs.length) {
@@ -33,7 +33,6 @@ export async function finishRebase(r: Rebase): Promise<number> {
   if (!o.quiet) ctx.err(`${ctx.stderr.isTTY ? "\r\x1b[K" : ""}Successfully rebased and updated ${branch}.\n`);
   const ok = moveBranches(r);
   clearRebase(repo, state);
-  removeFile(ctx.fs, repo.gitPath("AUTO_MERGE"));
   await autoMaintenance(repo, o.quiet);
   return ok ? 0 : 1;
 }
@@ -52,7 +51,7 @@ export function moveBranch(repo: Repository, state: RebaseState, action: BStr): 
 export async function restoreAutostash(repo: Repository, state: RebaseState, keep = false): Promise<void> {
   const oid = state.line("autostash");
   if (oid === null) return;
-  await applyAutostash(repo, oid, { keep });
+  await applyAutostash(repo, oid, { keep, tidy: false });
   state.remove("autostash");
 }
 
@@ -78,9 +77,9 @@ function moveBranches({ repo, state, o, action }: Rebase): boolean {
   return bad.length === 0;
 }
 
-/** Remove everything a rebase keeps for itself. */
-export function clearRebase(repo: Repository, state: RebaseState): void {
+/** Remove everything a rebase keeps for itself; with `all` also what points to the commit it was working on. */
+export function clearRebase(repo: Repository, state: RebaseState, all = true): void {
   for (const ref of (state.read("refs-to-delete") ?? "").split("\n")) if (ref !== "" && repo.refs.readRaw(ref)) repo.refs.delete(ref, undefined, { noDeref: true });
-  for (const ref of ["REBASE_HEAD", "CHERRY_PICK_HEAD"]) if (repo.refs.readRaw(ref)) repo.refs.delete(ref, undefined, { noDeref: true, skipLog: true });
+  if (all) for (const ref of ["REBASE_HEAD", "CHERRY_PICK_HEAD"]) if (repo.refs.readRaw(ref)) repo.refs.delete(ref, undefined, { noDeref: true, skipLog: true });
   state.clear();
 }

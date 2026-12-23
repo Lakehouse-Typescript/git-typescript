@@ -18,21 +18,27 @@ export function rebaseHeading(s: RepoState): BStr | null {
   return null;
 }
 
+export interface StateBlock {
+  lines: StateLine[];
+  /** The blank line below it is no comment, even where the rest is. */
+  bare?: boolean;
+}
+
 /** What is going on, with advice on how to proceed. Blocks are separated by a blank line. */
-export function stateLines(repo: Repository, look: StatusLook): StateLine[][] {
+export function stateBlocks(repo: Repository, look: StatusLook): StateBlock[] {
   const s = look.state;
   const conflicts = look.result.unmerged.size > 0;
-  const blocks: StateLine[][] = [];
+  const blocks: StateBlock[] = [];
   const block = (...items: (BStr | [BStr])[]): void => {
-    blocks.push(items.map((i) => (typeof i === "string" ? { text: i, hint: false } : { text: `  (${i[0]})`, hint: true })));
+    blocks.push({ lines: items.map((i) => (typeof i === "string" ? { text: i, hint: false } : { text: `  (${i[0]})`, hint: true })) });
   };
   const rebase = (): void => {
-    if (s.rebasing || s.interactiveRebase) blocks.push([...(s.interactiveRebase ? todoLines(repo) : []), ...rebaseLines(repo, look)]);
+    if (s.rebasing || s.interactiveRebase) blocks.push({ lines: [...(s.interactiveRebase ? todoLines(repo) : []), ...rebaseLines(repo, look)] });
   };
   if (s.merging) {
     if (s.interactiveRebase) {
       const todo = todoLines(repo);
-      if (todo.length) blocks.push(todo);
+      if (todo.length) blocks.push({ lines: todo, bare: true });
     }
     if (conflicts) block("You have unmerged paths.", ['fix conflicts and run "git merge --continue"'], ['use "git merge --abort" to abort the merge']);
     else block("All conflicts fixed but you are still merging.", ['use "git merge --continue" to conclude the merge']);
@@ -113,7 +119,7 @@ function isSplitting(repo: Repository, look: StatusLook): boolean {
 
 // ---- the to-do list of a rebase
 
-const PICKING = new Set(["pick", "p", "reword", "r", "edit", "e", "squash", "s", "fixup", "f", "drop", "d", "reset", "t"]);
+const PICKING = new Set(["pick", "p", "reword", "r", "edit", "e", "squash", "s", "fixup", "f", "drop", "d", "revert", "reset", "t"]);
 
 function todoLines(repo: Repository): StateLine[] {
   const comment = repo.config.get("core.commentstring") ?? repo.config.get("core.commentchar") ?? "#";

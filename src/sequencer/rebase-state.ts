@@ -81,7 +81,7 @@ export class RebaseState {
     if (o.strategyOptions.length) this.write("strategy_opts", `${o.strategyOptions.map((s) => `"${s.replace(/["\\]/g, "\\$&")}"`).join(" ")}\n`);
     if (o.rerereAutoupdate !== null) this.write("allow_rerere_autoupdate", `--${o.rerereAutoupdate ? "" : "no-"}rerere-autoupdate\n`);
     if (o.trailers.length) this.write("trailer", o.trailers.map((t) => `${t}\n`).join(""));
-    if (o.root !== null) this.write("squash-onto", `${o.root}\n`);
+    if (o.root !== null) this.write("squash-onto", o.root);
   }
 
   loadOptions(): RebaseOptions {

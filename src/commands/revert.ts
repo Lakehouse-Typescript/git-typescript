@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { isUsageRequest, Options } from "../cli/options.js";
+import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
 import { PickOptions } from "../sequencer/options.js";
 import type { PickKind } from "../sequencer/pick.js";
@@ -64,6 +65,7 @@ async function run(c: Invocation, kind: PickKind): Promise<number> {
   const x: { mode: ResumeMode | null; empty: Empty | null } = { mode: null, empty: null };
   const p = declare(c, kind, o, x);
   if (!isUsageRequest(c.args)) {
+    warnAutoComment(repo);
     o.reference = config.bool("revert.reference", false);
     const cleanup = config.get("commit.cleanup");
     if (cleanup !== null) o.cleanup = cleanup;

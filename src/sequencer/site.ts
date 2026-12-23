@@ -90,11 +90,11 @@ export class Site {
     });
   }
 
-  /** Make index and files what a tree has, whatever is in them. */
+  /** Make index and files what a tree has, whatever is in them. Only untracked files are left alone. */
   reset(tree: Oid): boolean {
     const { repo } = this;
     return this.edit((ix, wt) => {
-      const u = unpackTrees(repo, ix, wt, { trees: [tree], merge: true, update: true, reset: "untracked", command: "reset" });
+      const u = unpackTrees(repo, ix, wt, { trees: [tree], merge: true, update: true, reset: "tracked", command: "reset" });
       if (!u.ok) reportFailures(repo, u.failures, "reset");
       else ix.clearUndo();
       return u.ok;
@@ -123,7 +123,10 @@ export class Site {
     const result = r;
     if (!this.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, head, result, "merge")))) return "refused";
     writeText(repo.ctx.fs, repo.gitPath("AUTO_MERGE"), `${tree}\n`);
-    if (talk && !(clean && style.quiet)) printMergeMessages(repo, r);
+    if (talk && !(clean && style.quiet)) {
+      printMergeMessages(repo, r);
+      repo.ctx.stdout.flush();
+    }
     if (clean) return "clean";
     writeText(repo.ctx.fs, repo.gitPath("MERGE_LABELS"), `${c.labels.base}\n${c.labels.ours}\n${c.labels.theirs}\n`);
     return "conflict";

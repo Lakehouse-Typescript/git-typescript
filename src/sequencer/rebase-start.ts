@@ -39,6 +39,8 @@ export interface RebaseRequest {
   reapply: boolean | null;
   /** Make new commits even where nothing changes. */
   force: boolean;
+  /** Every commit may come out different, even in its old place. */
+  rewrites: boolean;
   stat: boolean;
   verify: boolean;
   /** null: only when no upstream was given. */
@@ -97,7 +99,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   const { onto, name: ontoName } = findOnto(repo, r, upstream, upstreamName, own.head);
   if (r.branch !== null && own.branch !== null) refuseIfUsed(repo, own.branch, { ignoreCurrent: true });
 
-  const points: RebasePoints = { ...own, upstream, onto, ontoName, restrict: null };
+  const points: RebasePoints = { ...own, upstream: r.keepBase && r.reapply !== false ? onto : upstream, onto, ontoName, restrict: null };
   if ((r.forkPoint ?? (r.upstream === null && !r.keepBase)) && upstreamName !== null) {
     const ref = revisions(repo).findRef(upstreamName, { warn: false })?.ref;
     if (ref !== undefined) points.restrict = forkPoint(repo, ref, own.head);
@@ -116,7 +118,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   };
   if (!r.autostash) refuseLocalChanges(repo, "cannot rebase");
 
-  if (!r.interactive && !r.execs.length && !r.autosquash && isUpToDate(repo, points)) {
+  if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
     const what = own.branch === null ? "HEAD" : `Current branch ${own.branch.replace(/^refs\/heads\//, "")}`;
     if (!r.force) {
       if (r.branch !== null) await switchTo(repo, own);
@@ -124,6 +126,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
       return giveUp(0);
     }
     if (!o.quiet) ctx.out(`${what} is up to date, rebase forced.\n`);
+    ctx.stdout.flush();
   }
 
   if (r.verify && repo.hasHook("pre-rebase")) {
@@ -221,12 +224,13 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
   state.write("onto", `${p.onto}\n`);
   state.write("orig-head", `${p.head}\n`);
   state.saveOptions(o);
-  repo.refs.update("ORIG_HEAD", p.head, undefined, { noDeref: true, skipLog: true });
 
+  const editor = new TodoEditor(repo, state);
+  editor.backUp(planned, title);
   let list: TodoItem[] = planned;
   let ok = true;
   if (r.interactive) {
-    const edited = new TodoEditor(repo, state).start(planned, title);
+    const edited = await editor.start(planned, title);
     if (edited === null) return giveUp(1);
     if (edited.ok && !edited.list.some((t) => t.kind !== "comment")) {
       await giveUp(1);
@@ -234,20 +238,22 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
       return 1;
     }
     ({ list, ok } = edited);
-  }
+  } else list = planned.filter((t) => t.kind !== "comment" || t.line === "");
   if (ok) trackRefs(repo, state, list);
-  const from = ok && !r.force ? skipDone(repo, state, list, p.onto) : p.onto;
+  const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
+  if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));
   if (ok) state.write(TODO, formatTodo(repo, list));
-  if (!moveHead(repo, from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`)) {
+  if (!moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`)) {
     await giveUp(1);
     ctx.error("could not detach HEAD");
     return 1;
   }
+  repo.refs.update("ORIG_HEAD", p.head, undefined, { noDeref: true, skipLog: true });
   if (!ok) return 1;
   const run = new Rebase(repo, state, state.loadOptions());
   if (r.force) run.o.fastForward = false;
-  run.list = list;
-  return run.run();
+  run.list = list.map((t) => (t.kind === "comment" ? t : { ...t, line: "" }));
+  return run.run(skip.count);
 }
 
 function makeList(repo: Repository, p: RebasePoints, r: RebaseRequest): { title: BStr; list: TodoItem[] } {
@@ -261,19 +267,16 @@ function makeList(repo: Repository, p: RebasePoints, r: RebaseRequest): { title:
   return { title: `Rebase ${range} onto ${abbrev(p.onto)} (${n} command${n === 1 ? "" : "s"})`, list };
 }
 
-/** Picks that would change nothing are done already. Removes them from the list and returns where that leads. */
-function skipDone(repo: Repository, state: RebaseState, list: TodoItem[], onto: Oid): Oid {
-  let at = onto;
-  let n = 0;
+/** Picks that would change nothing are done already. Returns how many lines that makes, and where they lead. */
+function countDone(repo: Repository, list: readonly TodoItem[], onto: Oid): { from: Oid; count: number } {
+  let from = onto;
+  let count = 0;
   for (const t of list) {
-    if (t.kind !== "comment") {
-      if (t.kind !== "pick" || t.oid === null || repo.node(t.oid).parents[0] !== at) break;
-      at = t.oid;
+    if (t.kind !== "comment" && t.kind !== "noop" && t.kind !== "drop") {
+      if (t.kind !== "pick" || t.oid === null || repo.node(t.oid).parents[0] !== from) break;
+      from = t.oid;
     }
-    n++;
+    count++;
   }
-  if (at === onto) return onto;
-  const done = list.splice(0, n);
-  state.write("done", done.map((t) => `${formatItem(repo, t)}\n`).join(""));
-  return at;
+  return { from, count };
 }

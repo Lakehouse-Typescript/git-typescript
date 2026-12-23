@@ -16,15 +16,15 @@ import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";
 import { adviceOn } from "../util/advice.js";
-import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal } from "../util/errors.js";
-import { removeFile } from "../util/fsutil.js";
+import { bin, type BStr } from "../util/bytes.js";
+import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
+import { removeFile, writeText } from "../util/fsutil.js";
 import { MemoryOutput } from "../util/io.js";
 import { commitDirectly, commitNested, type DirectCommit, type NestedCommit } from "./commit.js";
 import { finishRebase } from "./rebase-finish.js";
 import { mergeStep } from "./rebase-merge.js";
 import type { RebaseOptions, RebaseState } from "./rebase-state.js";
-import { labelOf, namedCommit, withTrailers, type NamedCommit } from "./message.js";
+import { labelOf, namedCommit, revertMessage, withTrailers, type NamedCommit } from "./message.js";
 import { Site, usesTrees } from "./site.js";
 import { SquashChain } from "./squash.js";
 import { explainFix, readRefs, TODO, TodoEditor, writeRefs } from "./todo-edit.js";
@@ -69,17 +69,32 @@ export class Rebase {
 
   /** Read the list back from its file. Null when it makes no sense, which was printed. */
   load(): TodoItem[] | null {
-    const text = this.state.read(TODO);
-    const editor = new TodoEditor(this.repo, this.state);
-    const items = editor.parse(text ?? "");
-    if (items === null) {
-      explainFix(this.repo);
+    const { repo, state } = this;
+    let text: BStr;
+    try {
+      text = bin(repo.ctx.fs.readFile(state.path(TODO)));
+    } catch (e) {
+      repo.ctx.error(`could not open '${repo.shownGitPath(`${state.name}/${TODO}`)}': ${strerror(e)}`);
       return null;
     }
+    const editor = new TodoEditor(repo, state);
+    const items = editor.parse(text);
+    if (items === null) {
+      repo.ctx.error("please fix this using 'git rebase --edit-todo'.");
+      return null;
+    }
+    this.count(items);
     if (!editor.recheck(items)) return null;
     this.written = text;
     this.list = items;
     return items;
+  }
+
+  /** Find out how far things are when `list` is what is left. */
+  private count(list: readonly TodoItem[]): void {
+    this.done = (this.state.read("done") ?? "").split("\n").filter((l) => l !== "").length;
+    this.total = this.done + list.filter((t) => t.kind !== "comment").length;
+    this.state.write("end", `${this.total}\n`);
   }
 
   /** Note which line is being worked on. */
@@ -87,36 +102,31 @@ export class Rebase {
     const { state } = this;
     this.list = this.list.slice(1);
     this.save();
+    state.append("done", `${formatItem(this.repo, t, { asRead: true })}\n`);
     if (t.kind === "comment") return;
-    state.append("done", `${formatItem(this.repo, t)}\n`);
     state.write("msgnum", `${++this.done}\n`);
   }
   private save(): void {
-    this.written = formatTodo(this.repo, this.list);
+    this.written = formatTodo(this.repo, this.list, { asRead: true });
     this.state.write(TODO, this.written);
   }
-  /** Put a line back that could not be carried out. */
+  /** Put a line back that could not be carried out. It counts as done nevertheless. */
   private putBack(t: TodoItem): void {
-    const { state } = this;
     this.list = [t, ...this.list];
     this.save();
-    const done = (state.read("done") ?? "").split("\n");
-    done.splice(-2, 1);
-    state.write("done", done.join("\n"));
-    state.write("msgnum", `${--this.done}\n`);
+    if (t.oid !== null) this.repo.refs.update("REBASE_HEAD", t.oid, undefined, { noDeref: true, skipLog: true });
   }
 
-  async run(): Promise<number> {
+  /** Work the list off. `skipped` counts the lines that were left out at the start, blank ones too. */
+  async run(skipped = 0): Promise<number> {
     const { state, repo, o } = this;
-    const real = (l: readonly TodoItem[]): number => l.filter((t) => t.kind !== "comment").length;
-    this.done = (state.read("done") ?? "").split("\n").filter((l) => l !== "").length;
-    this.total = this.done + real(this.list);
+    this.count(this.list);
+    this.done = Math.max(this.done, skipped);
     state.write("msgnum", `${this.done}\n`);
-    state.write("end", `${this.total}\n`);
     for (let t = this.list[0]; t; t = this.list[0]) {
       this.advance(t);
       if (t.kind === "comment") continue;
-      if (t.kind !== "noop" && t.kind !== "drop" && !o.quiet) repo.ctx.err(`Rebasing (${this.done}/${this.total})${o.verbose ? "\n" : "\r"}`);
+      if (!o.quiet) repo.ctx.err(`Rebasing (${this.done}/${this.total})${o.verbose ? "\n" : "\r"}`);
       for (const f of ["message", "author-script", "stopped-sha", "amend", "patch"]) state.remove(f);
       if (repo.refs.readRaw("REBASE_HEAD")) repo.refs.delete("REBASE_HEAD", undefined, { noDeref: true, skipLog: true });
       const r = await this.step(t);
@@ -131,7 +141,7 @@ export class Rebase {
     const { repo } = this;
     this.putBack(t);
     if (adviceOn(repo.ctx, repo.config, "rebaseTodoError")) {
-      repo.ctx.hint(`Could not execute the todo command\n\n    ${formatItem(repo, t)}\n\nIt has been rescheduled; To edit the command before continuing, please\nedit the todo list first:\n\n    git rebase --edit-todo\n    git rebase --continue`);
+      repo.ctx.hint(`Could not execute the todo command\n\n    ${formatItem(repo, t, { asRead: true })}\n\nIt has been rescheduled; To edit the command before continuing, please\nedit the todo list first:\n\n    git rebase --edit-todo\n    git rebase --continue`);
     }
   }
 
@@ -197,7 +207,7 @@ export class Rebase {
     }
     if (melds) chain.add(t, head);
     const base = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
-    const text = melds ? chain.text : this.complete(c.message);
+    const text = melds ? chain.text : this.complete(t.kind === "revert" ? revertMessage(repo, c, null, false) : c.message);
     const own = labelOf(c);
     const before = parent === null ? "(empty tree)" : `parent of ${own}`;
     const forward = { base, theirs: tree, labels: { base: before, ours: "HEAD", theirs: own }, commits: { base: parent ?? base, theirs: oid } };
@@ -205,21 +215,25 @@ export class Rebase {
     const outcome = await site.apply(headTree, t.kind === "revert" ? backward : forward, o);
     if (outcome === "failed") ctx.error(`could not ${t.kind === "revert" ? "revert" : "apply"} ${c.short}... ${c.subject}`);
     if (outcome === "refused" || outcome === "failed") {
-      if (melds) chain.dropLast();
+      this.state.writeAuthor(repo.commit(oid).author);
       return { stop: 1, again: true };
     }
     if (outcome === "conflict") return this.conflict(t, c, text, melds);
     const now = site.ix.writeTree();
     const unchanged = now === headTree;
-    if (unchanged && base !== tree && !o.keepRedundant) {
+    if (unchanged && base !== tree && (o.dropRedundant || !(o.keepRedundant || melds))) {
       if (!o.dropRedundant) return this.empty(t, c, text);
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
+      removeFile(ctx.fs, repo.gitPath("AUTO_MERGE"));
       if (melds) chain.dropLast();
-      return null;
+      if (!this.meldsOn()) this.flushRewritten();
+      if (t.kind !== "edit") return null;
+      ctx.err(`Stopped at ${c.short}...  ${t.arg}\n`);
+      return this.stopWith(t, c, 0, false);
     }
     if (melds) return this.meld(t, head, now);
     const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.adds ? "whitespace" : "verbatim", action: this.reflog(t.kind) });
-    if (made === null) return { stop: 1 };
+    if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
   }
 
@@ -246,7 +260,15 @@ export class Rebase {
   commit(c: DirectCommit & { author: Ident | BStr }): Oid | null {
     const committer = this.committer(c.author);
     const { sign } = this.o;
-    return commitDirectly(this.repo, { ...c, ...(committer ? { committer } : {}), ...(sign === null ? {} : { sign }) });
+    try {
+      const oid = commitDirectly(this.repo, { ...c, ...(committer ? { committer } : {}), ...(sign === null ? {} : { sign }) });
+      if (oid !== null) removeFile(this.repo.ctx.fs, this.repo.gitPath("MERGE_MSG"));
+      return oid;
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      this.repo.ctx.error(e.message);
+      return null;
+    }
   }
 
   async nested(kind: string, c: NestedCommit, author?: BStr): Promise<number> {
@@ -254,7 +276,7 @@ export class Rebase {
     const env: Record<string, BStr> = { GIT_REFLOG_ACTION: this.reflog(kind), ...c.env };
     const date = (author === undefined ? null : splitIdent(author)?.rawDate) ?? null;
     if (o.committerDateIsAuthorDate && date !== null) env["GIT_COMMITTER_DATE"] = `@${date}`;
-    const status = await commitNested(repo, { sign: o.sign, allowEmpty: true, allowEmptyMessage: true, ...c, env });
+    const status = await commitNested(repo, { sign: o.sign, allowEmpty: true, allowEmptyMessage: !c.edit, ...c, env });
     site.forget();
     return status;
   }
@@ -288,7 +310,12 @@ export class Rebase {
       const made = this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: more ? "verbatim" : "whitespace", action: this.reflog(t.kind) });
       if (made === null) return { stop: 1 };
     } else {
-      const status = await this.nested(t.kind, { edit: true, amend: true, file: chain.file }, author);
+      const own = namedCommit(repo, t.oid!);
+      writeMergeMessage(repo, own.message);
+      repo.refs.update("REBASE_HEAD", own.oid, undefined, { noDeref: true, skipLog: true });
+      const file = repo.gitPath("SQUASH_MSG");
+      writeText(repo.ctx.fs, file, chain.text);
+      const status = await this.nested(t.kind, { edit: true, amend: true, file }, author);
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
     }
     if (!more) chain.forget();
@@ -310,15 +337,25 @@ export class Rebase {
     site.forget();
     return this.stopWith(t, c, 1, melds);
   }
-  conflictHelp(): void {
+  private conflictHelp(): void {
     this.repo.ctx.hint(`${RESOLVE}
 Disable this message with "git config set --global advice.mergeConflict false"`);
   }
 
   private async empty(t: TodoItem, c: NamedCommit, text: BStr): Promise<StepResult> {
-    writeMergeMessage(this.repo, text);
-    if (t.kind !== "revert") this.repo.refs.update("CHERRY_PICK_HEAD", c.oid, undefined, { noDeref: true, skipLog: true });
-    await this.nested(t.kind, { edit: false, allowEmpty: false, allowEmptyMessage: true });
+    this.leaveMessage(t, c, text);
+    await this.nested(t.kind, { edit: false, allowEmpty: false, hushed: true });
+    return this.stopWith(t, c, 1, false);
+  }
+
+  private leaveMessage(t: TodoItem, c: NamedCommit, text: BStr): void {
+    const { repo, state } = this;
+    writeMergeMessage(repo, text);
+    state.write("message", text);
+    if (t.kind !== "revert") repo.refs.update("CHERRY_PICK_HEAD", c.oid, undefined, { noDeref: true, skipLog: true });
+  }
+  private uncommitted(t: TodoItem, c: NamedCommit, text: BStr): StepResult {
+    this.leaveMessage(t, c, text);
     return this.stopWith(t, c, 1, false);
   }
 
@@ -344,14 +381,16 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     repo.refs.update("REBASE_HEAD", oid, undefined, { noDeref: true, skipLog: true });
     const out = new MemoryOutput();
     const { parents, tree } = repo.node(oid);
-    const d = new DiffOptions(repo);
-    d.recursive = true;
-    d.addFormat("patch");
-    d.finish();
-    const base = parents.length ? repo.node(parents[0]!).tree : null;
-    showDiff(diffcore(diffTrees(repo, base, tree, d), d), d, { out });
+    if (parents.length < 2) {
+      const d = new DiffOptions(repo);
+      d.recursive = true;
+      d.addFormat("patch");
+      d.finish();
+      const base = parents.length ? repo.node(parents[0]!).tree : null;
+      showDiff(diffcore(diffTrees(repo, base, tree, d), d), d, { out });
+    }
     state.write("patch", out.text());
-    if (!state.has("message")) state.write("message", `${formatCommit(repo, oid, { kind: "user", text: "%B" })}\n`);
+    if (!state.has("message")) state.write("message", namedCommit(repo, oid).message);
   }
 
   // ---- the other commands
@@ -365,7 +404,10 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       env["GIT_DIR"] = repo.gitDir;
       if (repo.workTree !== null) env["GIT_WORK_TREE"] = repo.workTree;
     }
-    const { status } = ctx.run([t.arg], { shell: true, cwd: repo.workTree ?? ctx.cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const { status, error, signal } = ctx.run([t.arg], { shell: true, cwd: repo.workTree ?? ctx.cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    if (error !== undefined) ctx.cannotRun(t.arg, error);
+    // Signals that come from the keyboard or a closed pipe need no explanation.
+    else if (signal !== null && ![130, 131, 141].includes(status)) ctx.error(`${t.arg} died of signal ${status - 128}`);
     repo.odb.refresh();
     site.forget();
     this.reread();
@@ -373,24 +415,18 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const dirty = this.reportDirty("cannot rebase");
     if (status !== 0) {
       ctx.warning(`execution failed: ${t.arg}\n${dirty ? "and made changes to the index and/or the working tree.\n" : ""}You can fix the problem, and then run\n\n  git rebase --continue\n\n`);
-      return { stop: status === 127 ? 127 : 1, again: false, ...(o.reschedule && this.reput(t)) };
+      return { stop: status === 127 || error !== undefined ? 127 : 1, again: o.reschedule };
     }
     if (!dirty) return null;
     ctx.warning(`execution succeeded: ${t.arg}\nbut left changes to the index and/or the working tree.\nCommit or stash your changes, and then run\n\n  git rebase --continue\n\n`);
     state.remove("author-script");
     return { stop: 1 };
   }
-  private reput(t: TodoItem): Record<string, never> {
-    this.putBack(t);
-    return {};
-  }
   /** Somebody may have edited the list meanwhile. */
   private reread(): void {
     const text = this.state.read(TODO);
     if (text === this.written) return;
     if (this.load() === null) throw new ExitError(1);
-    this.total = this.done + this.list.filter((t) => t.kind !== "comment").length;
-    this.state.write("end", `${this.total}\n`);
   }
 
   /** Say what keeps a rebase from going on, if anything. */
@@ -424,7 +460,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     if (name === "[new root]") {
       if (o.root === null) {
         o.root = newRoot(repo);
-        state.write("squash-onto", `${o.root}\n`);
+        state.write("squash-onto", o.root);
       }
       to = o.root;
     } else {
@@ -432,7 +468,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       to = this.lookup(name);
       if (to === null) {
         repo.ctx.error(`could not resolve '${name}'`);
-        return { stop: 1 };
+        return { stop: 1, again: true };
       }
     }
     const head = this.head();
@@ -469,6 +505,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     site.refresh();
     const again = await this.settle(skipping);
     if (again !== null) return again;
+    removeFile(repo.ctx.fs, repo.gitPath("AUTO_MERGE"));
     const stopped = state.line("stopped-sha");
     if (stopped !== null) this.record(stopped);
     state.remove("stopped-sha");
@@ -526,7 +563,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       ctx.error(`you have staged changes in your working tree\nIf these changes are meant to be squashed into the previous commit, run:\n\n  git commit --amend ${sign}\n\nIf they are meant to go into a new commit, run:\n\n  git commit ${sign}\n\nIn both cases, once you're done, continue with:\n\n  git rebase --continue\n`);
       return 1;
     }
-    const status = await this.nested("continue", { edit: true, amend: amend !== null, allowEmptyMessage: false, file: state.path("message"), ...(amend === null ? { env } : {}) });
+    const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) });
     if (status !== 0) {
       ctx.error("could not commit staged changes.");
       return 1;
@@ -540,13 +577,14 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const { repo } = this;
     clearRerere(repo);
     resetHard(repo);
-    for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG"]) removeFile(repo.ctx.fs, repo.gitPath(f));
+    for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "AUTO_MERGE"]) removeFile(repo.ctx.fs, repo.gitPath(f));
     return this.proceed(true);
   }
 
   /** Run another command of ours in the work tree. */
   async git(args: readonly BStr[], env: Record<string, BStr> = {}): Promise<number> {
-    const { status } = await runGit(this.repo.ctx, args, { cwd: this.repo.workTree ?? this.repo.ctx.cwd, stdin: "inherit", stdout: "inherit", env });
+    const { repo } = this;
+    const { status } = await runGit(repo.ctx, args, { cwd: repo.workTree ?? repo.ctx.cwd, stdin: "inherit", stdout: "inherit", env: { ...deferMaintenance(repo.ctx.env), ...env } });
     this.site.forget();
     return status;
   }
@@ -554,5 +592,5 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
 
 /** A commit without files or parents, to stand on until there is a real root. */
 export function newRoot(repo: Repository): Oid {
-  return createCommit(repo, { tree: repo.algo.emptyTree, parents: [], message: "", author: repo.ident("committer"), sign: false });
+  return createCommit(repo, { tree: repo.algo.emptyTree, parents: [], message: "", sign: false });
 }

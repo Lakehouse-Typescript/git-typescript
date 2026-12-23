@@ -410,7 +410,7 @@ export class Merge {
       repo.refs.update("HEAD", now, head, { message: `${this.action}: ${what}` });
       await autoMaintenance(repo, r.verbosity < 0);
     }
-    if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, r.stat === "compact");
+    if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, { compact: r.stat === "compact" });
     repo.hook("post-merge", [r.squash ? "1" : "0"]);
     if (now !== null) await mergeAutostash.finish(repo);
   }
