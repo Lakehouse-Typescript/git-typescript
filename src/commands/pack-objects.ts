@@ -419,6 +419,8 @@ class PackCommand {
     if (s.thin) this.known = new Outsiders(repo, plan);
 
     const packed = (oid: Oid): boolean => repo.odb.findPacked(oid) !== null;
+    // What may be missing is not worth fetching either.
+    if (s.missing !== "error" || s.bestEffortPromisor || s.excludePromisor) repo.odb.options.fetchMissing = undefined;
     const promised = this.promisorRule();
     const commits: Oid[] = [];
     const list = listObjects(repo, {
@@ -449,7 +451,6 @@ class PackCommand {
   private promisorRule(): ((oid: Oid) => boolean) | null {
     const { repo, s } = this;
     if (!s.excludePromisor && !s.bestEffortPromisor) return null;
-    repo.odb.options.fetchMissing = undefined;
     const packs = repo.odb.packs().filter((p) => p.has("promisor"));
     return (oid) => packs.some((p) => p.index.find(oid) >= 0) || (s.excludePromisor && !repo.odb.has(oid, true) && this.expected(oid));
   }
