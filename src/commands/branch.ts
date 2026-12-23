@@ -171,7 +171,7 @@ export function branch(c: Invocation): number | void {
       }
       throw fatal(name === head ? `no commit on branch '${name}' yet` : `branch '${name}' does not exist`, "REF_NOT_FOUND");
     }
-    setUpTracking(repo, name, branchPoint(repo, upstream, true).ref!, "direct", quiet);
+    if (!setUpTracking(repo, name, branchPoint(repo, upstream, true).ref!, "direct", quiet)) return 1;
     return;
   }
   if (unset) {

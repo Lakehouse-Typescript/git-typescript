@@ -39,7 +39,7 @@ export function createBranchBelow(repo: Repository, text: BStr, commit: Oid, sta
   newBranchName(repo, name, o.force);
   if (dryRun) return;
   writeBranch(repo, name, commit, start, o);
-  if (ref !== null) setUpTracking(repo, name, ref, track, o.quiet);
+  if (ref !== null && !setUpTracking(repo, name, ref, track, o.quiet)) throw new ExitError(1);
   for (const s of subs) {
     const done = inside(repo, s, false, (sub) => {
       if (!o.quiet) sub.ctx.out(`creating branch '${name}'\n`);

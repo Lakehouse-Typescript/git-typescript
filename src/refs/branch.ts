@@ -4,7 +4,7 @@ import { revisions } from "../revision/parse.js";
 import { worktreeUsing } from "../worktree/linked.js";
 import type { BStr } from "../util/bytes.js";
 import { adviceText } from "../util/advice.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, ExitError, GitError } from "../util/errors.js";
 import { commitBehind } from "./item.js";
 import { isValidRefName } from "./names.js";
 import { defaultTrack, isTrackable, rebasesByDefault, setUpTracking, UPSTREAM_ADVICE, type Track } from "./tracking.js";
@@ -64,6 +64,8 @@ export interface CreateBranchOptions {
   /** Left out: what branch.autoSetupMerge says. */
   track?: Track | undefined;
   createReflog?: boolean;
+  /** Go on when the branch cannot be made to follow its starting point. */
+  lenient?: boolean;
   quiet?: boolean;
 }
 
@@ -74,7 +76,7 @@ export function createBranch(repo: Repository, text: BStr, start: BStr, o: Creat
   if (name === null) throw badBranchName(repo, `'${text}' is not a valid branch name`);
   const at = branchPoint(repo, start, o.track === "direct");
   writeBranch(repo, name, at.commit, start, o);
-  if (at.ref !== null) setUpTracking(repo, name, at.ref, track, o.quiet);
+  if (at.ref !== null && !setUpTracking(repo, name, at.ref, track, o.quiet) && !o.lenient) throw new ExitError(1);
   return name;
 }
 

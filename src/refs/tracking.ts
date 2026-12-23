@@ -56,17 +56,17 @@ function sourcesOf(repo: Repository, ref: BStr): Source[] {
 /** Whether a branch can follow the ref. */
 export const isTrackable = (repo: Repository, ref: BStr): boolean => ref.startsWith("refs/heads/") || sourcesOf(repo, ref).length > 0;
 
-/** Make `branch` follow `ref`, a local or remote-tracking branch, as far as `track` asks for it. */
-export function setUpTracking(repo: Repository, branch: BStr, ref: BStr, track: Track, quiet = false): void {
+/** Make `branch` follow `ref`, a local or remote-tracking branch, as far as `track` asks for it. False when that cannot be written down. */
+export function setUpTracking(repo: Repository, branch: BStr, ref: BStr, track: Track, quiet = false): boolean {
   const { ctx, config } = repo;
-  if (track === "never") return;
+  if (track === "never") return true;
   if (track === "inherit") {
     const from = shortBranch(ref);
     const { remote, merge } = remotesOf(repo).branch(from);
     if (remote === null) ctx.warning(`asked to inherit tracking from '${from}', but no remote is set`);
     else if (merge.length === 0) ctx.warning(`asked to inherit tracking from '${from}', but no merge configuration is set`);
-    else follow(repo, branch, remote, merge, quiet);
-    return;
+    else return follow(repo, branch, remote, merge, quiet);
+    return true;
   }
   const from = sourcesOf(repo, ref);
   if (from.length > 1) {
@@ -85,17 +85,18 @@ tracking namespaces.`);
   }
   if (from.length === 1) {
     const { remote, ref: theirs } = from[0]!;
-    if (track === "simple" && shortBranch(theirs) !== branch) return;
-    follow(repo, branch, remote, [theirs], quiet);
-  } else if (track === "always" || track === "direct") follow(repo, branch, ".", [ref], quiet);
+    if (track === "simple" && shortBranch(theirs) !== branch) return true;
+    return follow(repo, branch, remote, [theirs], quiet);
+  }
+  return (track !== "always" && track !== "direct") || follow(repo, branch, ".", [ref], quiet);
 }
 
-/** Write the settings down and say so. */
-export function follow(repo: Repository, branch: BStr, remote: BStr, merge: readonly BStr[], quiet = false): void {
+/** Write the settings down and say so. False, after a complaint, when that fails. */
+export function follow(repo: Repository, branch: BStr, remote: BStr, merge: readonly BStr[], quiet = false): boolean {
   const { ctx, config } = repo;
   if (remote === "." && merge.length === 1 && merge[0] === `refs/heads/${branch}`) {
     ctx.warning(`not setting branch '${branch}' as its own upstream`);
-    return;
+    return true;
   }
   const rebase = rebasesByDefault(config, remote);
   if (rebase && merge.length > 1) throw fatal("cannot inherit upstream tracking configuration of multiple refs when rebasing is requested", "CONFIG_INVALID");
@@ -110,14 +111,15 @@ export function follow(repo: Repository, branch: BStr, remote: BStr, merge: read
     ctx.error(e.message);
     ctx.error("unable to write upstream branch configuration");
     ctx.hint(`\nAfter fixing the error cause you may try to fix up\nthe remote tracking information by invoking:\n  git branch --set-upstream-to=${remote === "." ? "" : `${remote}/`}${shortBranch(merge[0]!)}`);
-    throw new ExitError(1);
+    return false;
   } finally {
     repo.reloadConfig();
   }
-  if (quiet) return;
+  if (quiet) return true;
   const names = merge.map((m) => (remote === "." && merge.length === 1 ? shortBranch(m) : `${remote}/${shortBranch(m)}`));
   if (names.length > 1) ctx.out(`branch '${branch}' set up to track:\n${names.map((n) => `  ${n}\n`).join("")}`);
   else ctx.out(`branch '${branch}' set up to track '${names[0]}'${rebase ? " by rebasing" : ""}.\n`);
+  return true;
 }
 
 /** Forget what the branch follows. */
