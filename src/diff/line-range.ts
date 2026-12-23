@@ -58,7 +58,7 @@ export class LineRangeReader {
     let at = match(POINT, spec, 0);
     if (at !== null) start = this.point(spec.slice(0, at), anchor);
     else at = 0;
-    if (at === spec.length) return { from: Math.max(start, 1) - 1, to: Math.max(count, start) };
+    if (at === spec.length || spec.slice(at) === ",") return { from: Math.max(start, 1) - 1, to: Math.max(count, start) };
     if (spec[at] !== ",") return null;
     const rest = spec.slice(at + 1);
     let end = count;
