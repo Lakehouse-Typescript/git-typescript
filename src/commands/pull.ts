@@ -71,6 +71,7 @@ export async function pull(c: Invocation): Promise<number> {
   cli.opt("r,rebase", "false", "incorporate changes by rebasing rather than merging", (v, off, how) => (rebase = off ? "no" : v === null ? "yes" : asked(cli, v, how)), { hint: "(false|true|merges|interactive)" });
   cli.flag("n", "do not show a diffstat at the end of the merge", () => h.set("stat", "-n"));
   on("stat", "show a diffstat at the end of the merge");
+  cli.bool("summary", "(synonym to --stat)", (v) => h.set("stat", spell("summary", null, !v)), { hidden: true });
   cli.bool("compact-summary", "show a compact-summary at the end of the merge", (v) => h.set("stat", spell("compact-summary", null, !v)));
   maybe("log", "n", "add (at most <n>) entries from shortlog to merge commit message");
   maybe("signoff", "x", "add a Signed-off-by trailer", { hint: "..." });

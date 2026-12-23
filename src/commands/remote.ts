@@ -36,7 +36,7 @@ export async function remote(c: Invocation): Promise<number> {
   const subs: Record<string, Sub> = {
     add, rename, rm: remove, remove, "set-head": setHead, "set-branches": setBranches, "get-url": getUrl, "set-url": setUrl, show, prune, update,
   };
-  for (const [name, f] of Object.entries(subs)) p.sub(name, () => (run = f));
+  for (const [name, f] of Object.entries(subs)) p.sub(name, () => (run = f), "", name === "rm" ? { complete: "never" } : {});
   const rest = p.parse(c.args, { subOptional: true });
   if (run) return (run as Sub)(c, rest, verbose);
   if (rest.length) throw p.usageError(`unknown subcommand: \`${rest[0]!}'`);

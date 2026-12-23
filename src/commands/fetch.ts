@@ -78,7 +78,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     .flag("unshallow", "convert to a complete repository", () => (o.unshallow = true))
     .flag("refetch", "re-fetch without negotiating common commits", () => (o.refetch = true))
     .str("submodule-prefix", "dir", "prepend this to submodule path output", (v) => (o.prefix = v ?? ""), { hidden: true })
-    .call("recurse-submodules-default", "mode", "default for recursive fetching of submodules (lower priority than config files)", (v) => (o.recurseDefault = recursion(v, "recurse-submodules-default argument")), { hidden: true })
+    .call("recurse-submodules-default", "on-demand", "default for recursive fetching of submodules (lower priority than config files)", (v) => (o.recurseDefault = recursion(v, "recurse-submodules-default argument")), { hidden: true })
     .bool("update-shallow", "accept refs that update .git/shallow", (v) => (o.updateShallow = v))
     .call("refmap", "refmap", "specify fetch refmap", (v) => (o.refmap = [...(o.refmap ?? []), ...(v === "" ? [] : [v])]), { noNeg: true })
     .str("o,server-option", "server-specific", "option to transmit", (v) => (o.serverOptions = v === null ? [] : [...(o.serverOptions ?? []), v]))

@@ -154,8 +154,8 @@ export class Options {
     return this.add({ kind: "number", help, noNeg: true, apply: (v) => set(Number(v)) });
   }
   /** With a description, the usage text lists the subcommand. */
-  sub(name: string, run: () => void, help = ""): this {
-    return this.add({ kind: "sub", long: name, help, apply: run });
+  sub(name: string, run: () => void, help = "", t: OptTraits = {}): this {
+    return this.add({ kind: "sub", long: name, help, ...t, apply: run });
   }
   /** Accepted and ignored. */
   noop(spec: string, t: OptTraits = {}): this {
@@ -274,8 +274,11 @@ export class Options {
     const no: string[] = [];
     const tail: string[] = [];
     for (const o of this.opts) {
-      if (o.kind === "sub") yes.push(o.long!);
-      if (!o.long || o.kind === "sub" || (o.hidden && !all) || o.complete === "never") continue;
+      if (!o.long || (o.hidden && !all) || o.complete === "never") continue;
+      if (o.kind === "sub") {
+        yes.push(o.long);
+        continue;
+      }
       const bare = o.kind !== "required" || o.whenLast !== undefined || o.complete === "bare";
       if (!o.aliasOf) yes.push(`--${o.long}${bare ? "" : "="}`);
       if (o.noNeg) continue;
@@ -512,7 +515,7 @@ export class Options {
 }
 
 /** Hints are put in brackets, except when they already describe a choice. */
-const shownArg = (arg: string): string => (/[()<>[\]|]/.test(arg) ? arg : `<${arg}>`);
+const shownArg = (arg: string): string => (/[()<>[\]|]|^\.{3}$/.test(arg) ? arg : `<${arg}>`);
 
 /** Only the usage is wanted, which works even when the configuration is broken. */
 export function isUsageRequest(args: readonly BStr[]): boolean {
