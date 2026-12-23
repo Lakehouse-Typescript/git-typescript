@@ -19,7 +19,7 @@ const LEFT = 8;
 const SAME = 16;
 /** A merge that took its content from a parent other than the first. */
 const PULLED = 32;
-/** Different from the first parent but not from another one. */
+/** A merge that differs from its first parent. */
 const SIDE = 8192;
 /** The other side has an equivalent change. */
 const TWIN = 64;
@@ -278,21 +278,17 @@ export class HistoryWalk {
       if (how === "same") {
         same[i] = true;
         // An excluded side that brought everything must not hide the other sides.
-        if (!s.simplifyHistory || !this.relevant(p.node.oid)) {
-          if (i > 0 && !same[0]) e.flags |= SIDE;
-          continue;
-        }
+        if (!s.simplifyHistory || !this.relevant(p.node.oid)) continue;
         if (i > 0) e.flags |= PULLED;
         e.parents = [p.node.oid];
         e.flags |= SAME;
         return;
       }
+      if (i === 0 && parents.length > 1) e.flags |= SIDE;
       if (how === "added" && s.removeEmpty && hooks.compare(p.node, null) === "same") this.entry(p.node.oid).parents = [];
     }
     if (parents.length > 1) e.same = same;
-    if (!this.sameOverall(e, same)) return;
-    e.flags |= SAME;
-    if (parents.length > 1 && !same[0]) e.flags |= SIDE;
+    if (this.sameOverall(e, same)) e.flags |= SAME;
   }
 
   /** A merge changed nothing when it equals all parents that matter; excluded ones do if there are no others. */
@@ -360,6 +356,8 @@ export class HistoryWalk {
       if (this.open > 0 || next.date >= last) patience = PATIENCE;
       else if (--patience <= 0) break;
     }
+    // Also those that turned out to be excluded, or go for other reasons, count as children.
+    if (this.children) this.collectChildren(s.sort === "none" ? list : this.sorted(list));
     list = list.filter((e) => !e.hidden);
     // What was excluded later may decide whether a merge changed something.
     if (s.prune && !s.firstParent) this.refreshMerges(list);
@@ -606,9 +604,10 @@ export class HistoryWalk {
     if (s.limited) {
       let list = this.limit();
       if (s.sort !== "none") list = this.sorted(list);
-      if (this.hooks.trace) list = this.trace(list, this.hooks.trace);
+      const { trace } = this.hooks;
+      if (trace) list = this.trace(list, trace);
       if (s.simplifyMerges && s.prune) list = this.simplifyMerges(list);
-      if (this.children) this.collectChildren(list);
+      if (this.children && (trace || (s.simplifyMerges && s.prune))) this.collectChildren(list);
       source = this.hooks.collected?.(list) ?? list;
     } else source = this.stream();
     yield* this.output(source, s.ancestry && s.prune && s.dense);
@@ -672,41 +671,48 @@ export class HistoryWalk {
           continue;
         }
         if (s.maxCountOldest > 0) {
+          // A commit is no border once it had its turn, unless another child comes later.
+          e.flags &= ~CHILD_SHOWN;
+          if (s.boundary) this.lookBehind(e, border);
           last.push(e);
-          if (last.length > s.maxCountOldest) for (const p of last.shift()!.parents) this.entry(p).flags |= CHILD_SHOWN;
+          if (last.length > s.maxCountOldest) for (const p of last.shift()!.parents) this.entry(p).flags &= ~CHILD_SHOWN;
           continue;
         }
-        yield this.show(e, border);
+        if (s.boundary) this.lookBehind(e, border);
+        e.flags |= SHOWN;
+        yield { entry: e, boundary: false };
+        // Children that come later do not look behind it any more.
+        if (rewrite && !s.reverse) e.parents = [];
         if (--left === 0) break;
       }
-      for (const e of last) yield this.show(e, border);
-    }
-    if (!s.boundary) return;
-    const edge = border.filter((e) => !e.has(SHOWN | DROPPED)).reverse();
-    // Commits the walk never came to are listed without parents.
-    for (const e of edge) if (e.unread) e.parents = [];
-    const sorted = this.sorted(edge);
-    if (this.children) this.collectChildren(sorted);
-    for (const e of sorted) yield { entry: e, boundary: true };
-  }
-
-  private show(e: Entry, border: Entry[]): Step {
-    e.flags |= SHOWN;
-    if (this.s.boundary) {
-      for (const oid of e.parents) {
-        const known = this.repo.knownNode(oid) !== null;
-        const p = this.entry(oid);
-        if (!known) p.unread = true;
-        if (p.has(CHILD_SHOWN | SHOWN)) continue;
-        p.flags |= CHILD_SHOWN;
-        border.push(p);
+      for (const e of last) {
+        yield { entry: e, boundary: s.boundary && e.has(CHILD_SHOWN) };
+        // In case it is listed once more as a border.
+        e.unread = true;
       }
     }
-    return { entry: e, boundary: false };
+    if (!s.boundary) return;
+    const edge = [...new Set(border)].filter((e) => e.has(CHILD_SHOWN) && !e.has(SHOWN | DROPPED)).reverse();
+    // Commits the walk never came to are listed without parents.
+    for (const e of edge) if (e.unread) e.parents = [];
+    for (const e of this.sorted(edge)) yield { entry: e, boundary: true };
+  }
+
+  /** The parents of a listed commit are the border, until they are listed themselves. */
+  private lookBehind(e: Entry, border: Entry[]): void {
+    for (const oid of e.parents) {
+      const known = this.repo.knownNode(oid) !== null;
+      const p = this.entry(oid);
+      if (!known) p.unread = true;
+      if (p.has(CHILD_SHOWN | SHOWN)) continue;
+      p.flags |= CHILD_SHOWN;
+      border.push(p);
+    }
   }
 
   private collectChildren(list: readonly Entry[]): void {
     const kids = this.children!;
+    kids.clear();
     for (const e of list) {
       for (const p of e.parents) {
         const l = kids.get(p);
