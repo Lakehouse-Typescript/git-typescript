@@ -256,6 +256,8 @@ export class Options {
     }
     const tail = no.filter((x) => !x.startsWith("--no-"));
     const neg = no.filter((x) => x.startsWith("--no-"));
+    // Something always stands before the "--", so that a user can see there is more.
+    if (!tail.length) tail.push(...neg.splice(0, 1));
     return [...subs, ...yes, ...tail, ...(neg.length ? ["--", ...neg] : [])].join(" ") + "\n";
   }
 
