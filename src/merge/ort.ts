@@ -7,7 +7,7 @@ import { revisions } from "../revision/parse.js";
 import { bytesEqual, cmp, EMPTY, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { Attributes } from "../worktree/attributes.js";
-import { blobToMerge, FileMerger, type FileMergeOptions } from "./driver.js";
+import { blobToMerge, FileMerger, MergeFailure, type FileMergeOptions } from "./driver.js";
 import type { Merge3Options } from "./merge3.js";
 import { dirOf, DirectoryRenames, RenameFinder, type FileVersion, type MovedFile, type Need, type KnownRenames } from "./renames.js";
 import { mergeSubmodule, type SubmoduleConflict } from "./submodule.js";
@@ -114,6 +114,7 @@ class TreeMerge {
   private readonly submodules: SubmoduleConflict[] = [];
   private clean = true;
   private limitNeeded = 0;
+  private trees: readonly Oid[] = [];
   private readonly branch: [BStr, BStr, BStr];
   private readonly files: FileMerger;
   /** What this merge found out about the renames of each side; null when it would mislead a later merge. */
@@ -145,13 +146,9 @@ class TreeMerge {
   }
 
   run(trees: readonly [Oid, Oid, Oid]): TreeMergeResult {
+    this.trees = trees;
     const lost = trees.find((t) => !this.known(t));
-    if (lost !== undefined) {
-      const { ctx } = this.repo;
-      ctx.error(`Could not read ${lost}`);
-      ctx.error(`collecting merge info failed for trees ${trees.join(", ")}`);
-      throw fatal("failure to merge", "OBJECT_NOT_FOUND");
-    }
+    if (lost !== undefined) this.giveUp(`Could not read ${lost}`);
     const { trace } = this.repo.ctx;
     trace.region("merge", "collect_merge_info", () => this.collect("", trees));
     for (const e of this.entries.values()) {
@@ -186,6 +183,13 @@ class TreeMerge {
     return e;
   }
 
+  private giveUp(why: BStr): never {
+    const { ctx } = this.repo;
+    ctx.error(why);
+    ctx.error(`collecting merge info failed for trees ${this.trees.join(", ")}`);
+    throw new MergeFailure(null);
+  }
+
   private known(tree: Oid): boolean {
     return tree === this.repo.algo.emptyTree || this.repo.odb.has(tree);
   }
@@ -198,7 +202,7 @@ class TreeMerge {
       for (const x of this.repo.tree(t)) {
         let l = names.get(x.name);
         if (!l) names.set(x.name, (l = [NONE, NONE, NONE]));
-        if (present(l[side]!)) throw fatal(`tree ${t} has duplicate entries for '${prefix}${x.name}'`, "OBJECT_CORRUPT");
+        if (present(l[side]!)) this.giveUp(`tree has duplicate entries for '${prefix}${x.name}'`);
         l[side] = x;
       }
     });

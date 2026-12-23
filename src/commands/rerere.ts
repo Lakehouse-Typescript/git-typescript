@@ -14,6 +14,7 @@ export function rerere(c: Invocation): number {
     .bool("skip-locked", "skip gc while another process holds the lock", (v) => (skipLocked = v), { hidden: true });
   const [verb, ...rest] = p.parse(c.args);
   conflictStyle(repo.config);
+  if (rerereEnabled(repo)) repo.config.bool("rerere.autoupdate");
   if (skipLocked && verb !== "gc") throw fatal("the option '--skip-locked' requires 'gc'");
   switch (verb) {
     case undefined:

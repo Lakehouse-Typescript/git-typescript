@@ -1,11 +1,13 @@
 import { authorOf } from "../commit/draft.js";
 import { formatIdent } from "../ident.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
+import { MergeFailure } from "../merge/driver.js";
 import { runRerere } from "../merge/rerere.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
-import { baseName, mergeCommits } from "../merge/ort.js";
+import { baseName, mergeCommits, type TreeMergeResult } from "../merge/ort.js";
 import { writeMergeMessage } from "../merge/state.js";
 import type { Oid } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
 import { mergeBases } from "../revision/graph.js";
 import type { BStr } from "../util/bytes.js";
 import { removeFile, writeText } from "../util/fsutil.js";
@@ -46,7 +48,11 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     ctx.error(`nothing to merge: '${t.arg}'`);
     return { stop: 1, again: true };
   }
-  const head = r.head();
+  const head = repo.head();
+  if (head === null) {
+    ctx.error("cannot merge without a current revision");
+    return { stop: 1, again: true };
+  }
   const like = t.oid;
   if (head === o.root) {
     // Nothing to merge with yet: the other side is the result.
@@ -84,8 +90,8 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   writeText(ctx.fs, repo.gitPath("MERGE_MODE"), "no-ff");
   const own = REWRITTEN + heads[0]!;
   const labels = { base: "", ours: "HEAD", theirs: repo.refs.oid(own) === null ? heads[0]! : own };
-  const result = mergeCommits(repo, bases, head, other, mergeOptions(repo, labels));
-  const applied = site.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, repo.node(head).tree, result, "merge")));
+  const result = attempt(repo, () => mergeCommits(repo, bases, head, other, mergeOptions(repo, labels)));
+  const applied = result !== null && site.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, repo.node(head).tree, result, "merge")));
   if (!applied) {
     ctx.error(`could not even attempt to merge '${heads[0]}'`);
     removeFile(ctx.fs, repo.gitPath("MERGE_MSG"));
@@ -109,6 +115,16 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG"]) removeFile(ctx.fs, repo.gitPath(f));
   repo.refs.setNote("AUTO_MERGE", null);
   return reword(r, t);
+}
+
+function attempt(repo: Repository, merge: () => TreeMergeResult): TreeMergeResult | null {
+  try {
+    return merge();
+  } catch (e) {
+    if (!(e instanceof MergeFailure)) throw e;
+    e.explain(repo);
+    return null;
+  }
 }
 
 /** Let `git merge` do what is beyond two heads and the usual strategy. */

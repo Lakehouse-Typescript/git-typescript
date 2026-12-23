@@ -215,6 +215,10 @@ export class Merge {
     }
     ctx.out("Trying really trivial in-index merge...\n");
     const trees = [this.bases[0]!, head, other.commit].map((c) => repo.node(c).tree);
+    if (trees.some((t) => t !== repo.algo.emptyTree && !repo.odb.has(t))) {
+      ctx.out("Nope.\n");
+      return null;
+    }
     const u = unpackTrees(repo, ix, wt, { trees, merge: true, update: true, trivialOnly: true, aggressive: true, stopEarly: true, command: "merge" });
     if (!u.ok) {
       reportFailures(repo, u.failures, null);

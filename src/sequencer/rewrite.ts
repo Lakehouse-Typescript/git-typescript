@@ -80,7 +80,6 @@ export class Rewrite {
   /** Put everything on top of `to` instead. The result says where the refs have to go. */
   replay(to: Oid): RefMove[] {
     const { repo, o } = this;
-    mergeOptions(repo, { base: "", ours: "", theirs: "" });
     const run = new Replay(repo, to, { empty: o.empty, sign: o.sign });
     const moves: RefMove[] = [];
     const move = (from: Oid, at: Oid): void => void moves.push(...(this.at.get(from) ?? []).map((ref) => ({ ref, from, to: at })));

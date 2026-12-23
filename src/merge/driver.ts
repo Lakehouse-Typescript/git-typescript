@@ -29,10 +29,14 @@ export interface FileMergeResult {
   status: "clean" | "conflict" | "binary";
 }
 
-/** A merge driver did not do its work, so nothing is known about the result. */
+/** A merge driver did not do its work or a tree is broken, so nothing is known about the result. */
 export class MergeFailure extends GitError {
-  constructor(readonly path: BStr) {
+  /** `path` is the file it is about; without one everything has been said already. */
+  constructor(readonly path: BStr | null) {
     super("MERGE_FAILED", "failure to merge");
+  }
+  explain(repo: Repository): void {
+    if (this.path !== null) repo.ctx.error(`failed to execute internal merge for ${this.path}`);
   }
 }
 

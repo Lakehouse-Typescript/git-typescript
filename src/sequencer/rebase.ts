@@ -160,13 +160,12 @@ export class Rebase {
       case "exec":
         return this.exec(t);
       case "break": {
-        const head = this.head();
-        this.repo.ctx.err(`Stopped at ${labelOf(namedCommit(this.repo, head))}\n`);
+        const head = this.repo.head();
+        this.repo.ctx.err(`Stopped at ${head === null ? "HEAD" : labelOf(namedCommit(this.repo, head))}\n`);
         return { stop: 0 };
       }
       case "label":
-        this.label(t.arg);
-        return null;
+        return this.label(t.arg);
       case "reset":
         return this.reset(t);
       case "merge":
@@ -181,7 +180,7 @@ export class Rebase {
 
   head(): Oid {
     const h = this.repo.head();
-    if (h === null) throw fatal("cannot rebase without a current revision");
+    if (h === null) throw fatal("Cannot read HEAD");
     return h;
   }
 
@@ -193,16 +192,16 @@ export class Rebase {
     const { ctx } = repo;
     const oid = t.oid!;
     const c = namedCommit(repo, oid);
-    const head = this.head();
+    const head = repo.head();
     if (site.ix.unmerged()) {
       ctx.error("Rebasing is not possible because you have unmerged files.");
       return { stop: 1, again: true };
     }
-    const headTree = repo.node(head).tree;
+    const headTree = head === null ? repo.algo.emptyTree : repo.node(head).tree;
     const { parents, tree } = repo.node(oid);
     const parent = parents[0] ?? null;
     const melds = t.kind === "fixup" || t.kind === "squash";
-    const root = head === o.root;
+    const root = head === null || head === o.root;
     if (o.fastForward && !melds && t.kind !== "revert" && (parent === null ? root : parent === head)) {
       if (!site.move(headTree, tree, "merge")) {
         this.state.writeAuthor(repo.commit(oid).author);
@@ -212,11 +211,11 @@ export class Rebase {
       return this.afterPick(t, c, true);
     }
     if (melds && root) {
-      ctx.error("cannot fixup root commit");
+      ctx.error(head === null ? "need a HEAD to fixup" : "cannot fixup root commit");
       return { stop: 1, again: true };
     }
     if (melds) {
-      chain.add(t, c.message, head, (m) => this.complete(m));
+      chain.add(t, c.message, head!, (m) => this.complete(m));
       if (chain.single === null && !meldsNext(this.list)) writeText(ctx.fs, repo.gitPath("SQUASH_MSG"), chain.text);
     }
     const base = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
@@ -242,14 +241,14 @@ export class Rebase {
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
       repo.refs.setNote("AUTO_MERGE", null);
       if (!meldsNext(this.list)) {
-        if (melds && !(await this.leaveOut(head))) return { stop: 1, again: true };
+        if (melds && !(await this.leaveOut(head!))) return { stop: 1, again: true };
         this.flushRewritten();
       }
       if (t.kind !== "edit") return null;
       ctx.err(`Stopped at ${c.short}...  ${t.arg}\n`);
       return this.stopWith(t, c, 0, false);
     }
-    if (melds) return this.meld(t, head, now, unchanged && (base === tree || o.keepRedundant));
+    if (melds) return this.meld(t, head!, now, unchanged && (base === tree || o.keepRedundant));
     const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(authorOf(repo, oid)), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
     if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
@@ -490,11 +489,17 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     if (this.load() === null) throw new ExitError(1);
   }
 
-  private label(name: BStr): void {
+  private label(name: BStr): StepResult {
     const { repo, state } = this;
     const ref = REWRITTEN + name;
-    repo.refs.update(ref, this.head(), undefined, { message: `${this.reflog("label")} '${name}'` });
+    const head = repo.head();
+    if (head === null) {
+      repo.ctx.error("could not read HEAD");
+      return { stop: 1, again: true };
+    }
+    repo.refs.update(ref, head, undefined, { message: `${this.reflog("label")} '${name}'` });
     if (!(state.read("refs-to-delete") ?? "").split("\n").includes(ref)) state.append("refs-to-delete", `${ref}\n`);
+    return null;
   }
 
   /** The commit a label or a revision stands for. */
@@ -526,8 +531,8 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
         return { stop: 1, again: true };
       }
     }
-    const head = this.head();
-    if (!site.move(repo.node(head).tree, repo.node(to).tree, "reset")) return { stop: 1, again: true };
+    const head = repo.head();
+    if (!site.move(head === null ? repo.algo.emptyTree : repo.node(head).tree, repo.node(to).tree, "reset")) return { stop: 1, again: true };
     repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")}: '${name}'` });
     return null;
   }

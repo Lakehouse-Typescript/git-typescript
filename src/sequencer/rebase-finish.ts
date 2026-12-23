@@ -16,7 +16,11 @@ import { readRefs } from "./todo-edit.js";
 export async function finishRebase(r: Rebase): Promise<number> {
   const { repo, state, o } = r;
   const { ctx } = repo;
-  const now = r.head();
+  const now = repo.head();
+  if (now === null) {
+    ctx.error("cannot read HEAD");
+    return 1;
+  }
   const before = state.line("orig-head");
   const branch = state.line("head-name") ?? "";
   if (!moveBranch(repo, state, r.reflog("finish"), true)) return 1;

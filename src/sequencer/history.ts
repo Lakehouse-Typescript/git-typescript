@@ -85,7 +85,7 @@ export async function fixupCommit(repo: Repository, spec: BStr, o: RewriteOption
   const staged = ix.writeTree();
   if (staged === headTree && !ix.rows.some((e) => e.intentToAdd)) throw new HistoryError("nothing to fixup: no staged changes");
   const { tree: before, parents } = repo.node(oid);
-  const { clean, tree } = mergeTrees(repo, headTree, before, staged, mergeOptions(repo, { base: "", ours: "", theirs: "" }));
+  const { clean, tree } = mergeTrees(repo, headTree, before, staged, mergeOptions(repo, { base: "", ours: "", theirs: "" }, true));
   if (!clean) throw new HistoryError("fixup would produce conflicts; aborting");
   const rewrite = new Rewrite(repo, oid, o);
   const start = parentTree(repo, oid);

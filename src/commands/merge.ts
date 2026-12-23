@@ -96,8 +96,11 @@ function configure(repo: Repository, r: MergeRequest): void {
     const v = e.value?.toLowerCase() ?? "true";
     r.stat = v === "compact" ? "compact" : ["false", "no", "off", "0", ""].includes(v) ? null : "full";
   }
-  const ff = config.get("merge.ff")?.toLowerCase();
-  if (config.has("merge.ff")) r.fastForward = ff === "only" ? "only" : ["false", "no", "off", "0", ""].includes(ff ?? "true") ? "never" : "allow";
+  const ff = config.entry("merge.ff");
+  if (ff) {
+    const v = ff.value?.toLowerCase() ?? "true";
+    r.fastForward = v === "only" ? "only" : ["false", "no", "off", "0", ""].includes(v) ? "never" : "allow";
+  }
   r.verifySignatures = config.bool("merge.verifysignatures", false);
   r.autostash = config.bool("merge.autostash", false);
   r.log = logEntries(repo);

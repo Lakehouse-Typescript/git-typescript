@@ -42,9 +42,16 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
     clearRebase(repo, state, false);
     return 0;
   }
-  if (action === "continue") refuseUnresolved(repo);
-  else clearRerere(repo);
+  if (action === "continue") {
+    if (merges && repo.head() === null) throw fatal("Cannot read HEAD");
+    refuseUnresolved(repo);
+  }
+  if (action !== "continue") clearRerere(repo);
   if (action === "skip") {
+    if (repo.head() === null) {
+      repo.ctx.error("could not determine HEAD revision");
+      throw fatal("could not discard worktree changes");
+    }
     resetHard(repo);
     forgetMerge(repo);
   }

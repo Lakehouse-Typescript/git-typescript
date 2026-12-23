@@ -3,7 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { mergeBasesMany } from "../revision/graph.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { writeText } from "../util/fsutil.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import type { WorkTree } from "../worktree/worktree.js";
@@ -29,6 +29,8 @@ export interface StrategyInput {
   others: readonly MergeHead[];
   /** Values of -X. */
   options: readonly BStr[];
+  /** Called by scripts. */
+  plumbing?: boolean;
 }
 /** 0: merged. 1: conflicts are left in the index. 2: the strategy cannot do this. */
 export type StrategyStatus = 0 | 1 | 2;
@@ -36,11 +38,11 @@ export type StrategyStatus = 0 | 1 | 2;
 const TWO_HEADS = new Set(["ort", "recursive", "subtree"]);
 
 export const STRATEGIES: Record<string, (i: StrategyInput) => StrategyStatus> = {
-  octopus,
+  octopus: (i) => contained(i, octopus),
   ort: (i) => ort(i, {}),
   ours,
   recursive: (i) => ort(i, {}),
-  resolve,
+  resolve: (i) => contained(i, resolve),
   subtree: (i) => ort(i, { subtree: "" }),
 };
 
@@ -49,9 +51,21 @@ export const isTreeMerge = (name: BStr): boolean => TWO_HEADS.has(name);
 
 const treeOf = (repo: Repository, oid: Oid): Oid => {
   const t = repo.peelTo(oid, "tree");
-  if (t === null) throw fatal(`failed to unpack tree object ${oid}`);
+  if (t === null || (t !== repo.algo.emptyTree && !repo.odb.has(t))) throw fatal(`failed to unpack tree object ${oid}`);
   return t;
 };
+
+/** Broken objects end the strategy, not the whole merge. */
+export function contained(i: StrategyInput, run: (i: StrategyInput) => StrategyStatus): StrategyStatus {
+  try {
+    return run(i);
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    i.repo.ctx.stdout.flush();
+    i.repo.ctx.err(`fatal: ${e.message}\n`);
+    return 2;
+  }
+}
 
 /** Merge with rename detection. AUTO_MERGE names the merged tree, MERGE_LABELS what the conflict markers mean. */
 export function ort(i: StrategyInput, more: Partial<TreeMergeOptions>): StrategyStatus {
@@ -62,7 +76,7 @@ export function ort(i: StrategyInput, more: Partial<TreeMergeOptions>): Strategy
     ctx.error("Not handling anything other than two heads merge.");
     return 2;
   }
-  const o: TreeMergeOptions = { ...mergeOptions(repo, { ours: head.name, theirs: theirs.name }), ...more };
+  const o: TreeMergeOptions = { ...mergeOptions(repo, { ours: head.name, theirs: theirs.name }, i.plumbing), ...more };
   strategyOptions(o, i.options);
   const talk = mergeVerbosity(repo) > 0;
   const headTree = treeOf(repo, head.oid);
@@ -76,7 +90,7 @@ export function ort(i: StrategyInput, more: Partial<TreeMergeOptions>): Strategy
     r = mergeCommits(repo, i.bases, head.oid, theirs.oid, o);
   } catch (e) {
     if (!(e instanceof MergeFailure)) throw e;
-    ctx.error(`failed to execute internal merge for ${e.path}`);
+    e.explain(repo);
     return 2;
   }
   if (!applyTreeMerge(repo, ix, wt, headTree, r, "merge")) return 2;

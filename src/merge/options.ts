@@ -5,16 +5,18 @@ import { fatal } from "../util/errors.js";
 import type { BStr } from "../util/bytes.js";
 import type { TreeMergeOptions } from "./ort.js";
 
-/** What configuration says about merges, before -X options. */
-export function mergeOptions(repo: Repository, labels: TreeMergeOptions["labels"]): TreeMergeOptions {
+/** What configuration says about merges, before -X options. `plumbing`: for commands that scripts rely on. */
+export function mergeOptions(repo: Repository, labels: TreeMergeOptions["labels"], plumbing = false): TreeMergeOptions {
   const { config } = repo;
-  const o: TreeMergeOptions = { labels, xdiff: {} };
-  const alg = config.get("diff.algorithm");
+  const xdiff: NonNullable<TreeMergeOptions["xdiff"]> = { algorithm: "histogram" };
+  const o: TreeMergeOptions = { labels, xdiff };
+  const alg = plumbing ? null : config.get("diff.algorithm");
   if (alg !== null) {
     const a = algorithmName(alg);
     if (!a) throw fatal(`unknown value for config 'diff.algorithm': ${alg}`, "CONFIG_INVALID");
-    o.xdiff!.algorithm = a;
-  } else o.xdiff!.algorithm = "histogram";
+    xdiff.algorithm = a;
+  }
+  mergeVerbosity(repo);
   o.style = conflictStyle(config);
   const limit = config.int("merge.renamelimit") ?? config.int("diff.renamelimit");
   if (limit !== null && limit >= 0) o.renameLimit = limit;

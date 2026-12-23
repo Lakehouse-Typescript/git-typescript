@@ -409,11 +409,11 @@ function recordIds(repo: Repository): BStr[] {
 function staleTest(repo: Repository): (id: BStr, variant: number) => boolean {
   const { fs, clock } = repo.ctx;
   const cutoff = (key: string, days: number): number => {
-    const v = repo.config.get(key);
+    let v = repo.config.get(key);
     if (v !== null && !/^\d+$/.test(v)) {
       const t = parseExpiry(v, clock);
-      if (t === null) throw fatal(`invalid config value for '${key}': '${v}'`);
-      return t;
+      if (t !== null) return t;
+      v = null;
     }
     return clock.now() - (v === null ? days : Number(v)) * 86400;
   };

@@ -116,7 +116,7 @@ export class Site {
       r = mergeTrees(repo, c.base, head, c.theirs, o);
     } catch (e) {
       if (!(e instanceof MergeFailure)) throw e;
-      repo.ctx.error(`failed to execute internal merge for ${e.path}`);
+      if (!style.quietWhenClean) e.explain(repo);
       return "refused";
     }
     const { clean, tree } = r;

@@ -4,7 +4,7 @@ import { refuseUnmerged } from "../commit/unfinished.js";
 import type { Index } from "../index/index.js";
 import { mergeOneFile as settleFile, type FileState } from "../merge/one-file.js";
 import { mergeOptions, mergeVerbosity, strategyOption } from "../merge/options.js";
-import { octopus, ort, ours, resolve, type MergeHead, type StrategyInput, type StrategyStatus } from "../merge/strategies.js";
+import { contained, octopus, ort, ours, resolve, type MergeHead, type StrategyInput, type StrategyStatus } from "../merge/strategies.js";
 import type { Repository } from "../repository.js";
 import { mergeBases } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
@@ -78,7 +78,7 @@ export function mergeRecursive(c: Invocation): number {
   const names: BStr[] = [];
   const { bases, others } = split(c.args);
   for (const b of bases) (b.startsWith("--") ? options : names).push(b.startsWith("--") ? b.slice(2) : b);
-  for (const o of options) if (!strategyOption(mergeOptions(repo, { ours: "", theirs: "" }), o)) throw fatal(`unknown option --${o}`);
+  for (const o of options) if (!strategyOption(mergeOptions(repo, { ours: "", theirs: "" }, true), o)) throw fatal(`unknown option --${o}`);
   const oids = names.map((n) => find(repo, n, (x) => fatal(`could not parse object '${x}'`)));
   if (others.length !== 2) throw fatal("not handling anything other than two heads merge.");
   const [head, other] = others.map((n) => namedHead(repo, find(repo, n, (x) => fatal(`could not resolve ref '${x}'`)), n)) as [MergeHead, MergeHead];
@@ -86,7 +86,7 @@ export function mergeRecursive(c: Invocation): number {
   const status = withIndex(repo, (ix, wt) => {
     if (ix.unmerged()) throw refuseUnmerged(repo, "Merging");
     const bs = oids.length ? oids : mergeBases(repo, head.oid, other.oid);
-    return ort({ repo, ix, wt, bases: bs, head, others: [other], options }, c.name === "merge-subtree" ? { subtree: "" } : {});
+    return ort({ repo, ix, wt, bases: bs, head, others: [other], options, plumbing: true }, c.name === "merge-subtree" ? { subtree: "" } : {});
   });
   return status === 2 ? 128 : status;
 }
@@ -113,7 +113,7 @@ function byFile(c: Invocation, run: (i: StrategyInput) => StrategyStatus): numbe
   // With many heads each step has bases of its own.
   const options = bases.filter((b) => b.startsWith("-"));
   const oids = run === octopus ? [] : bases.filter((b) => !options.includes(b)).map(get);
-  return withIndex(repo, (ix, wt) => run({ repo, ix, wt, bases: oids, head: head ?? { oid: now, name: "HEAD" }, others: rest, options: options.map((o) => o.replace(/^--?/, "")) }));
+  return withIndex(repo, (ix, wt) => contained({ repo, ix, wt, bases: oids, head: head ?? { oid: now, name: "HEAD" }, others: rest, options: options.map((o) => o.replace(/^--?/, "")) }, run));
 }
 export const mergeResolve = (c: Invocation): number => byFile(c, resolve);
 export const mergeOctopus = (c: Invocation): number => byFile(c, octopus);

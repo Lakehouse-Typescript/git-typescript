@@ -1,9 +1,11 @@
 import { createCommit, keptHeaders } from "../commit/create.js";
+import { MergeFailure } from "../merge/driver.js";
 import { mergeOptions } from "../merge/options.js";
 import { mergeSeries } from "../merge/ort.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import { ExitError } from "../util/errors.js";
 import { namedCommit, revertMessage } from "./message.js";
 
 /** Applying commits somewhere else without touching the index or files. */
@@ -35,7 +37,17 @@ export class Replay {
     private readonly o: ReplayOptions = {},
   ) {
     this.tip = onto;
-    this.merge = mergeSeries(repo, mergeOptions(repo, { base: "", ours: "", theirs: "" }));
+    this.merge = mergeSeries(repo, mergeOptions(repo, { base: "", ours: "", theirs: "" }, true));
+  }
+
+  private attempt<T>(oid: Oid, onto: Oid, merge: () => T): T {
+    try {
+      return merge();
+    } catch (e) {
+      if (!(e instanceof MergeFailure)) throw e;
+      this.repo.ctx.error(`merge of ${oid} onto ${onto} failed`);
+      throw new ExitError(128);
+    }
   }
 
   /** Apply one commit. Its parents have to come before it. They can be others than the ones it was made with. */
@@ -52,7 +64,7 @@ export class Replay {
     const before = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
     const target = repo.node(on).tree;
     const [base, theirs] = o.revert ? [tree, before] : [before, tree];
-    const merged = base === target ? { clean: true, tree: theirs } : this.merge(base, target, theirs);
+    const merged = base === target ? { clean: true, tree: theirs } : this.attempt(oid, on, () => this.merge(base, target, theirs));
     if (!merged.clean) return "conflict";
     if (merged.tree === target && before !== tree && o.empty !== "keep") {
       if (o.empty === "abort") return "empty";

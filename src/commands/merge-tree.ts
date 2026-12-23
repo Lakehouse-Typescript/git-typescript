@@ -48,7 +48,7 @@ export function mergeTree(c: Invocation): number {
   p.exclusive([a.quiet, "--quiet"], [a.nameOnly, "--name-only"]);
   p.exclusive([a.quiet, "--quiet"], [a.stdin, "--stdin"]);
   p.exclusive([a.quiet, "--quiet"], [a.nul, "-z"]);
-  strategyOptions(mergeOptions(repo, { ours: "", theirs: "" }), a.strategy);
+  strategyOptions(mergeOptions(repo, { ours: "", theirs: "" }, true), a.strategy);
   if (a.stdin) {
     p.exclusive([a.base !== null, "--merge-base"], [true, "--stdin"]);
     a.nul = true;
@@ -78,7 +78,7 @@ function trivialTree(repo: Repository, rev: BStr): Oid {
 function realMerge(c: Invocation, a: Args, one: BStr, two: BStr): boolean {
   const { repo } = c;
   const rev = revisions(repo);
-  const o = mergeOptions(repo, { ours: one, theirs: two });
+  const o = mergeOptions(repo, { ours: one, theirs: two }, true);
   strategyOptions(o, a.strategy);
   o.dryRun = a.quiet;
   let r: TreeMergeResult;
