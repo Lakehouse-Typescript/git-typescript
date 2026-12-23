@@ -23,6 +23,9 @@ export function migrateRefs(repo: Repository, format: "files" | "reftable", o: M
   if (fs.stat(`${commonDir}/worktrees`) && fs.readdir(`${commonDir}/worktrees`).length) {
     throw new GitError("UNSUPPORTED", "migrating repositories with worktrees is not supported yet");
   }
+  const refs = [...old.listRoot().filter((r) => !isPseudoRef(r.name)), ...old.list("")];
+  const damaged = refs.find((r) => r.symref === undefined && r.oid === null);
+  if (damaged) throw new GitError("REF_INVALID", `cannot read ref '${damaged.name}'`);
   const dir = `${refDir}/ref_migration.${toHex(ctx.platform.randomBytes(3))}`;
   try {
     fs.mkdir(dir, 0o700);
@@ -32,9 +35,6 @@ export function migrateRefs(repo: Repository, format: "files" | "reftable", o: M
   const next = repo.refBackend(format, dir, dir);
   if (format === "reftable" && refDir === commonDir) writeRefStubs(ctx, dir, dir, REFTABLE_STUB, (p, d) => repo.adjustShared(p, d));
   next.init();
-  const refs = [...old.listRoot().filter((r) => !isPseudoRef(r.name)), ...old.list("")];
-  const damaged = refs.find((r) => r.symref === undefined && r.oid === null);
-  if (damaged) throw new GitError("REF_INVALID", `cannot read ref '${damaged.name}'`);
   const logs = function* (): Generator<[BStr, ReflogEntry[]]> {
     if (o.noReflog) return;
     for (const name of old.listReflogs()) {

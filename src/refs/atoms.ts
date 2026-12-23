@@ -7,7 +7,7 @@ import { Mailmap } from "../mailmap.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { Describer, type DescribeOptions } from "../revision/describe.js";
-import { aheadBehind, topoLevels } from "../revision/graph.js";
+import { aheadBehind, distancesTo, topoLevels, type Distance } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { sanitizeSubject } from "../revision/pretty.js";
 import { listWorktrees } from "../worktree/linked.js";
@@ -574,18 +574,16 @@ const ATOMS: Record<string, (q: Request) => Made> = {
   worktreepath: (q) => ({ text: (x) => (x.kind === "branch" ? (q.scope.worktrees.get(x.name) ?? "") : "") }),
   "ahead-behind": (q) => {
     const base = baseCommit(q);
-    const counts = new Map<RefItem, BStr>();
-    const levels = q.scope.levels;
+    let distances: Map<Oid, Distance> | null = null;
     return {
       prepare: (items) => {
-        for (const x of items) {
-          const c = x.findCommit({ explain: true });
-          if (c === null) continue;
-          const { ahead, behind } = aheadBehind(q.repo, c, base, levels);
-          counts.set(x, `${ahead} ${behind}`);
-        }
+        const tips = items.map((x) => x.findCommit({ explain: true })).filter((c) => c !== null);
+        distances = distancesTo(q.repo, q.scope.levels, base, tips);
       },
-      text: (x) => counts.get(x) ?? "",
+      text: (x) => {
+        const d = distances?.get(x.findCommit() ?? "");
+        return d ? `${d.ahead} ${d.behind}` : "";
+      },
     };
   },
   "is-base": (q) => {

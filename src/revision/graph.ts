@@ -211,11 +211,16 @@ const soundDates = (repo: Repository): Ranks => new Ranks(repo, (c) => c.date, (
 
 const SLACK = 8;
 
-/** Commits only in `a`, and only in `b`. With `levels` the answer does not depend on dates. */
-export function aheadBehind(repo: Repository, a: Oid, b: Oid, levels?: Ranks): { ahead: number; behind: number } {
+export interface Distance {
+  ahead: number;
+  behind: number;
+}
+
+/** Commits only in `a`, and only in `b`. */
+export function aheadBehind(repo: Repository, a: Oid, b: Oid): Distance {
   if (a === b) return { ahead: 0, behind: 0 };
-  const ranks = levels ?? soundDates(repo);
-  const deepestFirst = (x: CommitNode, y: CommitNode): number => (!levels && (x.generation || y.generation) ? byGeneration(x, y) : ranks.of(y) - ranks.of(x));
+  const dates = soundDates(repo);
+  const deepestFirst = (x: CommitNode, y: CommitNode): number => (x.generation || y.generation ? byGeneration(x, y) : dates.of(y) - dates.of(x));
   const BOTH = P1 | P2;
   const flags = new Map<Oid, number>([[a, P1], [b, P2]]);
   const waiting = new Set<Oid>([a, b]);
@@ -247,7 +252,7 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid, levels?: Ranks): {
     if (!c) break;
     // Shared commits can still reach one of the others when dates are out of order.
     if (single > 0 || (deepest && deepestFirst(c, deepest) <= 0)) slack = SLACK;
-    else if (levels || --slack < 0) break;
+    else if (--slack < 0) break;
     waiting.delete(c.oid);
     const f = flags.get(c.oid)!;
     if (f !== BOTH) {
@@ -273,6 +278,69 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid, levels?: Ranks): {
     else if (f === P2) behind++;
   }
   return { ahead, behind };
+}
+
+/** How far each of `tips` is from `base`, in one walk that does not depend on dates. */
+export function distancesTo(repo: Repository, levels: Ranks, base: Oid, tips: Iterable<Oid>): Map<Oid, Distance> {
+  const result = new Map<Oid, Distance>();
+  for (const t of tips) result.set(t, { ahead: 0, behind: 0 });
+  const list = [...result];
+  const n = list.length;
+  /** A bit for every tip that reaches a commit, then one for the base. Commits reached alike share the array. */
+  const reached = new Map<Oid, Uint32Array>();
+  const has = (bits: Uint32Array, i: number): boolean => (bits[i >> 5]! & (1 << (i & 31))) !== 0;
+  const full = new Uint32Array((n >> 5) + 1);
+  for (let i = 0; i <= n; i++) full[i >> 5]! |= 1 << (i & 31);
+  const isFull = (bits: Uint32Array): boolean => bits.every((w, i) => w === full[i]);
+
+  const byLevel: CommitNode[][] = [];
+  /** Commits to come that not everything reaches. */
+  let open = 0;
+  const reach = (oid: Oid, bits: Uint32Array, known: boolean): void => {
+    const had = reached.get(oid);
+    if (had === bits) return;
+    if (!had) {
+      const node = repo.node(oid);
+      (byLevel[levels.of(node)] ??= []).push(node);
+      reached.set(oid, bits);
+      if (!known) open++;
+      return;
+    }
+    if (had.every((w, i) => (w | bits[i]!) === w)) return;
+    const both = had.map((w, i) => w | bits[i]!);
+    reached.set(oid, both);
+    if (isFull(both)) open--;
+  };
+  const bit = (i: number): Uint32Array => {
+    const bits = new Uint32Array(full.length);
+    bits[i >> 5] = 1 << (i & 31);
+    return bits;
+  };
+  reach(base, bit(n), n === 0);
+  list.forEach(([oid], i) => reach(oid, bit(i), false));
+
+  let run: Uint32Array = full;
+  let length = 0;
+  const count = (): void => {
+    const based = has(run, n);
+    for (let i = 0; i < n; i++) if (has(run, i) !== based) list[i]![1][based ? "behind" : "ahead"] += length;
+  };
+  for (let level = byLevel.length - 1; open > 0 && level > 0; level--) {
+    for (const c of byLevel[level] ?? []) {
+      const bits = reached.get(c.oid)!;
+      const known = isFull(bits);
+      if (!known) open--;
+      if (bits === run) length++;
+      else {
+        count();
+        run = bits;
+        length = 1;
+      }
+      for (const p of c.parents) reach(p, bits, known);
+    }
+  }
+  count();
+  return result;
 }
 
 export interface WalkOptions {
