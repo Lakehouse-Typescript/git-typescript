@@ -323,8 +323,9 @@ export class LaneGraph {
     const apart = shift > this.dashes;
     // Parents fit in more easily than lanes do.
     const most = 2 * (this.limit - at) - 1 - lean;
+    const room = Math.max(1, most);
     if (at >= this.limit) r.stop = 2 * this.limit;
-    else if (n - 1 - lean > most) r.stop = 2 * (at + Math.max(1, most));
+    else if (n - 1 - lean > (at < this.before.length ? most : room)) r.stop = 2 * (at + room);
     this.threads.forEach((t, i) => {
       const j = i - at;
       const own = j >= 0 && j < n;
