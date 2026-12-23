@@ -1,6 +1,7 @@
 import { formatIdent, type Ident } from "../ident.js";
 import { encodeCommit, type CommitData } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
+import { copyRewrittenNotes } from "../notes/rewrite.js";
 import type { Repository } from "../repository.js";
 import { bin, isAscii, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
@@ -128,7 +129,9 @@ export function commitHook(repo: Repository, name: string, args: readonly BStr[]
   return r === null || r === 0;
 }
 
-/** Tell the post-rewrite hook, and nobody else, which commits were replaced. */
+/** Take care of what hangs on commits that were replaced: notes, and whatever the post-rewrite hook does. */
 export function postRewrite(repo: Repository, command: "amend" | "rebase", pairs: readonly (readonly [Oid, Oid])[]): void {
-  if (pairs.length) repo.hook("post-rewrite", [command], { stdin: () => pairs.map(([a, b]) => `${a} ${b}\n`).join("") });
+  if (!pairs.length) return;
+  copyRewrittenNotes(repo, command, pairs);
+  repo.hook("post-rewrite", [command], { stdin: () => pairs.map(([a, b]) => `${a} ${b}\n`).join("") });
 }

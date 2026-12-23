@@ -1,9 +1,8 @@
 import type { Oid } from "./objects/hash.js";
+import { NotesTree, notesTip } from "./notes/tree.js";
 import type { Repository } from "./repository.js";
-import { bin, type BStr } from "./util/bytes.js";
+import type { BStr } from "./util/bytes.js";
 import { wildmatch } from "./util/wildmatch.js";
-
-/** Reading the notes attached to objects. */
 
 export const DEFAULT_NOTES_REF = "refs/notes/commits";
 
@@ -13,47 +12,24 @@ export function expandNotesRef(ref: BStr): BStr {
   return ref.startsWith("notes/") ? "refs/" + ref : "refs/notes/" + ref;
 }
 
+/** Notes are only ever written below here. */
+export const isNotesRef = (ref: BStr): boolean => ref.startsWith("refs/notes/");
+
 /** The ref that notes commands use when none is named. */
 export function defaultNotesRef(repo: Repository): BStr {
   return repo.ctx.env["GIT_NOTES_REF"] ?? repo.config.get("core.notesref") ?? DEFAULT_NOTES_REF;
 }
 
-/** The notes of one ref. Directories of the fan-out are read when something in them is asked for. */
-export class NotesTree {
-  private readonly dirs = new Map<Oid, Map<BStr, Oid>>();
-  private readonly root: Oid | null;
-  constructor(
-    readonly repo: Repository,
-    readonly ref: BStr,
-  ) {
-    const oid = repo.refs.oid(ref);
-    this.root = oid === null ? null : repo.peelTo(oid, "tree");
+/** Names from a list of refs and patterns; those that are missing get a warning. */
+export function matchingNotesRefs(repo: Repository, specs: Iterable<BStr>): Set<BStr> {
+  const names = new Set<BStr>();
+  for (const spec of specs) {
+    if (/[*?[]/.test(spec)) {
+      for (const r of repo.refs.list("")) if (wildmatch(spec, r.name)) names.add(r.name);
+    } else if (notesTip(repo, spec) === null) repo.ctx.warning(`notes ref ${spec} is invalid`);
+    else names.add(spec);
   }
-
-  private dir(tree: Oid): Map<BStr, Oid> {
-    let m = this.dirs.get(tree);
-    if (!m) this.dirs.set(tree, (m = new Map(this.repo.tree(tree).map((e) => [e.name, e.oid]))));
-    return m;
-  }
-
-  /** The object holding the note for `oid`. */
-  find(oid: Oid): Oid | null {
-    let tree = this.root;
-    for (let at = 0; tree !== null; at += 2) {
-      const d = this.dir(tree);
-      const note = d.get(oid.slice(at));
-      if (note !== undefined) return note;
-      tree = d.get(oid.slice(at, at + 2)) ?? null;
-    }
-    return null;
-  }
-
-  text(oid: Oid): BStr | null {
-    const note = this.find(oid);
-    if (note === null) return null;
-    const o = this.repo.odb.tryRead(note);
-    return o?.type === "blob" && o.data.length ? bin(o.data) : null;
-  }
+  return names;
 }
 
 /** Which notes `git log` shows, built up from its options. */
@@ -80,19 +56,14 @@ export class NotesSelection {
   open(repo: Repository): DisplayNotes {
     const names = new Set<BStr>();
     const { ctx, config } = repo;
-    const add = (spec: BStr): void => {
-      if (/[*?[]/.test(spec)) {
-        for (const r of repo.refs.list("")) if (wildmatch(spec, r.name)) names.add(r.name);
-      } else if (repo.refs.oid(spec) === null) ctx.warning(`notes ref ${spec} is invalid`);
-      else names.add(spec);
-    };
+    const add = (specs: BStr[]): void => matchingNotesRefs(repo, specs).forEach((n) => names.add(n));
     if (this.standard ?? !this.refs.length) {
       names.add(defaultNotesRef(repo));
       const env = ctx.env["GIT_NOTES_DISPLAY_REF"];
       const more = env !== undefined ? env.split(":") : config.list("notes.displayref");
-      for (const r of more) if (r !== "") add(r);
+      add(more.filter((r) => r !== ""));
     }
-    this.refs.forEach(add);
+    add(this.refs);
     return new DisplayNotes([...names].map((n) => new NotesTree(repo, n)));
   }
 }
