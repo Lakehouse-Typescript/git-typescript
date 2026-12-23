@@ -12,6 +12,8 @@ export interface RemoteRef {
   name: BStr;
   /** The null id for a HEAD on an unborn branch. */
   oid: Oid;
+  /** The other end cannot tell the value before the ref is fetched. */
+  pending?: boolean;
   /** For symbolic refs, when the server tells. */
   target?: BStr;
   /** What an annotated tag points at in the end. */

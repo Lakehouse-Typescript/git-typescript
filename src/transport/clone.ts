@@ -245,6 +245,7 @@ class Clone {
       progress: o.progress,
       serverOptions: o.serverOptions.length ? o.serverOptions : undefined,
     });
+    t.wish?.({ ...o.history, filter: o.filter ? filterText(o.filter) : undefined, promisor: !!o.filter, includeTag: this.single });
     return using(t, async () => {
       const theirs = await t.listRefs({ prefixes: this.prefixes() });
       const accepted = this.repo.acceptedPromisors;
@@ -254,7 +255,7 @@ class Clone {
       by.config = this.repo.config;
       const s = this.select(theirs);
       this.rememberSpecs(s);
-      if (o.filter && s.wanted.length) makePartial(this.repo, this.origin, filterText(o.filter));
+      if (o.filter) makePartial(this.repo, this.origin, filterText(o.filter));
       if (!this.near) await this.fetch(t, s);
       const refs = theirs.filter((r) => r.name !== "HEAD" || r.target === undefined || s.head);
       if (!refs.length || !s.wanted.length) ctx.warning("You appear to have cloned an empty repository.");
@@ -336,7 +337,7 @@ class Clone {
 
   private select(theirs: readonly RemoteRef[]): Selection {
     const { o } = this;
-    const real = theirs.filter((r) => r.name !== "HEAD" || !isNullOid(r.oid));
+    const real = theirs.filter((r) => r.name !== "HEAD" || r.pending || !isNullOid(r.oid));
     const byName = new Map(real.map((r) => [r.name, r]));
     const { single } = this;
     if (o.revision !== null) {

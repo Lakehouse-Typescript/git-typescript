@@ -26,6 +26,9 @@ export interface SendPackOptions {
   atomic?: boolean;
   signed?: SignPolicy;
   pushOptions?: readonly BStr[];
+  /** What helper programs are told of the user's wishes. */
+  force?: boolean;
+  forceIfIncludes?: boolean;
   /** Find out what the server has on top of its refs. */
   negotiate?: (tips: Oid[]) => Promise<readonly Oid[]>;
   /** The server starts to tell what became of the push. */

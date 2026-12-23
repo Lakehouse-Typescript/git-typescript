@@ -54,7 +54,7 @@ export const ALL_TAGS: Refspec = { raw: "refs/tags/*:refs/tags/*", force: false,
 
 /** Work out what to fetch: what the command line names, or else what is set up for the remote. */
 export function mapRefs(repo: Repository, remote: Remote, theirs: readonly RemoteRef[], named: readonly Refspec[], o: MapOptions): RefMap {
-  const listed = theirs.filter((r) => r.name !== "HEAD" || !isNullOid(r.oid));
+  const listed = theirs.filter((r) => r.name !== "HEAD" || r.pending || !isNullOid(r.oid));
   const byName = new Map(listed.map((r) => [r.name, r]));
   const setUp = [...remote.fetchSpecs, ...(o.pruneTags ? [ALL_TAGS] : [])];
   const own = o.prefetch ? prefetched(setUp) : setUp;

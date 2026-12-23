@@ -276,7 +276,7 @@ async function negotiateOnly(repo: Repository, remote: Remote | null, pack: Fetc
   const t = openTransport({ ctx, config, repo }, remote, remote.urls[0]!, { who: "fetch", ...o });
   t.wish?.({ tips: pack.tips ?? null });
   const common = await using(t, () => t.negotiate(pack.tips ?? [], pack.include));
-  if (common === null) return 1;
+  if (common === null) return 255;
   for (const oid of common) ctx.out(`${oid}\n`);
   return 0;
 }

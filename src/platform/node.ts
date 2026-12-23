@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as zlib from "node:zlib";
 import * as crypto from "node:crypto";
 import * as cp from "node:child_process";
+import * as net from "node:net";
 import * as tty from "node:tty";
 import type { Readable, Writable } from "node:stream";
 import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.js";
@@ -17,6 +18,7 @@ import type {
   ByteSource,
   ChildProcess,
   DirEntry,
+  Duplex,
   FileSystem,
   HashName,
   OpenFlags,
@@ -274,6 +276,27 @@ export function sinkOf(stream: Writable): ByteSink {
   };
 }
 
+function fileDuplex(fd: number): Duplex {
+  const buffer = Buffer.allocUnsafe(65536);
+  return {
+    source: {
+      read: () => {
+        const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+        return Promise.resolve(n > 0 ? new Uint8Array(buffer.subarray(0, n)) : null);
+      },
+      close() {},
+    },
+    sink: {
+      write: (data) => {
+        for (let at = 0; at < data.length; ) at += fs.writeSync(fd, data, at, data.length - at);
+        return Promise.resolve();
+      },
+      end: () => Promise.resolve(),
+    },
+    close() {},
+  };
+}
+
 export const nodeProcesses: Processes = {
   openPipe(argv0, opts): SyncPipe {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
@@ -348,6 +371,12 @@ export const nodeProcesses: Processes = {
       ...(err ? { error: err } : {}),
     };
   },
+  attach(fd, how) {
+    if (fd < 0) throw Object.assign(new Error("bad file descriptor"), { code: "EBADF" });
+    if (fs.fstatSync(fd).isFile()) return fileDuplex(fd);
+    const s = new net.Socket({ fd, readable: how !== "w", writable: how !== "r", allowHalfOpen: true });
+    return { source: sourceOf(s), sink: sinkOf(s), close: () => void s.destroy() };
+  },
   spawn(argv0, opts): ChildProcess {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
@@ -378,6 +407,7 @@ export const nodeProcesses: Processes = {
       stdin: child.stdin && !(opts.stdin instanceof Uint8Array) ? sinkOf(child.stdin) : null,
       stdout: child.stdout ? sourceOf(child.stdout) : null,
       stderr: child.stderr ? sourceOf(child.stderr) : null,
+      extra: (opts.extra ?? []).map((_, i) => (child.stdio[i + 3] ? sourceOf(child.stdio[i + 3] as Readable) : null)),
       wait: () => done,
       kill: (signal) => void child.kill((signal ?? "SIGTERM") as NodeJS.Signals),
     };

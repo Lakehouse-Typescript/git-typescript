@@ -14,6 +14,7 @@ import type { PushUpdate } from "./push-match.js";
 import type { SendPackOptions } from "./send-pack.js";
 import type { RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
+import { HelperTransport } from "./helper.js";
 import { helperPrefix, isLocalPath, isUrl } from "./url.js";
 
 export interface TransportOptions {
@@ -25,6 +26,8 @@ export interface TransportOptions {
   verbose?: number;
   quiet?: boolean;
   progress?: boolean;
+  /** Whether pushes may leave out what the server has. */
+  thin?: boolean;
   /** Asked for by the user, in place of those configured for the remote. */
   serverOptions?: readonly BStr[] | undefined;
 }
@@ -36,9 +39,13 @@ export interface Transport {
   readonly algo: HashAlgo | null;
   /** Told first what fetches are going to ask for, to complain about what is not possible here. */
   wish?(o: Partial<FetchPackOptions>): void;
+  /** Get ready for a push before it is clear what to push, for those that do so. */
+  prepare?(): Promise<void>;
   listRefs(o?: ListOptions): Promise<RemoteRef[]>;
   /** The refs as the receiving end sees them. */
   listForPush(): Promise<RemoteRef[]>;
+  /** Tags of what is fetched are of interest too. */
+  followTags?(): Promise<void>;
   fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult>;
   /** Only find out which commits below `tips` the other end has too. Null after a warning when it cannot tell. */
   negotiate(tips: readonly Oid[], include?: readonly Oid[]): Promise<Oid[] | null>;
@@ -67,15 +74,21 @@ export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>)
 
 /** Choose the way to reach an address. */
 export function openTransport(by: Party, remote: Remote | null, url: BStr, o: TransportOptions): Transport {
-  const helper = remote?.vcs ?? helperPrefix(url)?.name ?? null;
-  if (helper === null && isLocalPath(url)) {
+  const prefix = helperPrefix(url);
+  if (prefix || remote?.vcs) {
+    const { name, address } = prefix ?? { name: remote!.vcs!, address: url };
+    // Web servers need no program, unless the address makes no sense.
+    if (/^https?$/.test(name) && /^https?:\/\//.test(address)) return new HttpTransport(by, address, o, remote);
+    return new HelperTransport(by, name, address, url, o, remote);
+  }
+  if (isLocalPath(url)) {
     const path = resolve(by.repo?.top ?? by.ctx.cwd, url);
     if (isBundle(by.ctx, path)) return new BundleTransport(by, url, path, o);
   }
   const scheme = isUrl(url) ? url.slice(0, url.indexOf(":")) : null;
-  if (helper === null && (isLocalPath(url) || scheme === null || NATIVE.has(scheme))) return new NativeTransport(by, url, o, remote);
-  if (helper === null && (scheme === "http" || scheme === "https")) return new HttpTransport(by, url, o, remote);
-  throw fatal(`unable to find remote helper for '${helper ?? scheme}'`, "UNSUPPORTED");
+  if (isLocalPath(url) || scheme === null || NATIVE.has(scheme)) return new NativeTransport(by, url, o, remote);
+  if (scheme === "http" || scheme === "https") return new HttpTransport(by, url, o, remote);
+  return new HelperTransport(by, scheme, url, url, o, remote);
 }
 
 const NATIVE = new Set(["file", "git", "ssh", "git+ssh", "ssh+git"]);

@@ -146,6 +146,8 @@ export interface ChildProcess {
   readonly stdin: ByteSink | null;
   readonly stdout: ByteSource | null;
   readonly stderr: ByteSource | null;
+  /** What it writes to the pipes among `extra`. */
+  readonly extra: readonly (ByteSource | null)[];
   wait(): Promise<{ status: number; signal: string | null }>;
   kill(signal?: string): void;
 }
@@ -188,6 +190,8 @@ export interface Processes {
   openPipe(argv: readonly BStr[], opts: SpawnOptions): SyncPipe;
   runSync(argv: readonly BStr[], opts: SpawnOptions): SpawnResult;
   spawn(argv: readonly BStr[], opts: SpawnOptions): ChildProcess;
+  /** Talk over a descriptor that whoever started us left open. */
+  attach(fd: number, how: "r" | "w" | "rw"): Duplex;
 }
 
 export interface HttpRequest {

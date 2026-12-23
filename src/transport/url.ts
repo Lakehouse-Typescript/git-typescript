@@ -34,7 +34,7 @@ export function isUrl(s: BStr): boolean {
 
 /** "helper::address"; null for everything else. */
 export function helperPrefix(url: BStr): { name: BStr; address: BStr } | null {
-  const m = /^([A-Za-z0-9][A-Za-z0-9]*)::([^]*)$/.exec(url);
+  const m = /^([A-Za-z0-9.+-]*)::([^]*)$/.exec(url);
   return m ? { name: m[1]!, address: m[2]! } : null;
 }
 

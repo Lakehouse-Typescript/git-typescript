@@ -62,6 +62,7 @@ export function checkPush(repo: Repository, updates: readonly PushUpdate[], o: C
       continue;
     }
     const objection = fastForward(repo, u, deletes);
+    if (lease !== undefined) u.lease = u.old;
     if (objection === null) continue;
     if (lease !== undefined || u.force) u.forced = true;
     else u.status = objection;

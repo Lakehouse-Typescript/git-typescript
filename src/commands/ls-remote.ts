@@ -57,7 +57,7 @@ export async function lsRemote(c: Invocation): Promise<number> {
   if (name === null && !o.quiet) ctx.err(`From ${url}\n`);
   if (o.format && algo) ctx.out(`object-format: ${algo.name}\n`);
 
-  let lines = refs.filter((r) => !isNullOid(r.oid)).flatMap((r): RemoteRef[] => (r.peeled ? [r, { name: `${r.name}^{}`, oid: r.peeled }] : [r]));
+  let lines = refs.filter((r) => r.pending || !isNullOid(r.oid)).flatMap((r): RemoteRef[] => (r.peeled ? [r, { name: `${r.name}^{}`, oid: r.peeled }] : [r]));
   if (o.refs) lines = lines.filter((r) => r.name.startsWith("refs/") && !r.name.endsWith("^{}"));
   if (prefixes.length) lines = lines.filter((r) => prefixes.some((p) => r.name.startsWith(p)));
   if (patterns.length) lines = lines.filter((r) => patterns.some((p) => wildmatch(`*/${p}`, `/${r.name}`)));

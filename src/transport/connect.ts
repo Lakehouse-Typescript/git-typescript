@@ -1,7 +1,7 @@
 import { childEnv } from "../cli/main.js";
 import type { Config } from "../config/config.js";
 import type { Context, EnvChange } from "../context.js";
-import type { ByteSink, ByteSource, ChildProcess } from "../platform/types.js";
+import type { ByteSink, ByteSource, ChildProcess, StdioSpec } from "../platform/types.js";
 import { LOCAL_ENV } from "../submodule/repo.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
@@ -56,7 +56,7 @@ export async function connect(ctx: Context, url: BStr, o: ConnectOptions): Promi
     return sshLink(ctx, host, port, `${program} ${shQuote(a.path)}`, o);
   }
   const version: EnvChange = o.version > 0 ? { GIT_PROTOCOL: `version=${o.version}` } : {};
-  return start(ctx, [`${program} ${shQuote(a.path)}`], o, { shell: true, cls: "transport/file", env: { ...FOREIGN, ...version } });
+  return startProgram(ctx, [`${program} ${shQuote(a.path)}`], { cwd: o.cwd, shell: true, cls: "transport/file", env: { ...FOREIGN, ...version } });
 }
 
 /** What describes our repository means nothing at the other end. */
@@ -71,6 +71,9 @@ interface StartOptions {
   shell: boolean;
   cls: string;
   env: EnvChange;
+  cwd?: BStr | undefined;
+  /** Descriptors of ours that the program knows by number. */
+  share?: readonly number[];
 }
 
 function changed(ctx: Context, env: EnvChange): Record<string, BStr> {
@@ -82,13 +85,14 @@ function changed(ctx: Context, env: EnvChange): Record<string, BStr> {
   return out;
 }
 
-async function start(ctx: Context, argv: BStr[], o: ConnectOptions, s: StartOptions): Promise<Link> {
+/** Start a program to talk to. */
+export async function startProgram(ctx: Context, argv: BStr[], s: StartOptions): Promise<Link> {
   const { processes } = ctx.platform;
   if (!processes) throw fatal(`cannot run ${argv[0]}: this platform has no processes`, "UNSUPPORTED");
   ctx.stdout.flush();
   ctx.stderr.flush();
   const t = ctx.traceChild(argv, { shell: s.shell, cls: s.cls, env: s.env });
-  const child = processes.spawn(argv, { cwd: o.cwd ?? ctx.cwd, env: changed(ctx, s.env), shell: s.shell, stdin: "pipe", stdout: "pipe", stderr: ctx.stderr.fd === null ? "pipe" : { fd: ctx.stderr.fd } });
+  const child = processes.spawn(argv, { cwd: s.cwd ?? ctx.cwd, env: changed(ctx, s.env), shell: s.shell, stdin: "pipe", stdout: "pipe", stderr: ctx.stderr.fd === null ? "pipe" : { fd: ctx.stderr.fd }, ...(s.share ? { extra: atTheirPlaces(s.share) } : {}) });
   if (child.pid === -1) {
     const why = await child.wait().then(() => null, (e: unknown) => e);
     throw new StartError(argv[0]!, strerror(why));
@@ -106,6 +110,12 @@ async function start(ctx: Context, argv: BStr[], o: ConnectOptions, s: StartOpti
       return status;
     },
   };
+}
+
+function atTheirPlaces(fds: readonly number[]): StdioSpec[] {
+  const out: StdioSpec[] = [];
+  for (let fd = 3; fd <= Math.max(...fds); fd++) out.push(fds.includes(fd) ? { fd } : "ignore");
+  return out;
 }
 
 class StartError extends Error {
@@ -151,7 +161,7 @@ async function sshLink(ctx: Context, host: BStr, port: BStr | null, remote: BStr
     variant = r.status === 0 ? "ssh" : "simple";
   }
   const call = sshCall(variant, program, host, port, o);
-  return start(ctx, [...call.argv, remote], o, { shell, cls: "transport/ssh", env: { ...FOREIGN, ...call.env } }).catch(complain);
+  return startProgram(ctx, [...call.argv, remote], { cwd: o.cwd, shell, cls: "transport/ssh", env: { ...FOREIGN, ...call.env } }).catch(complain);
 }
 
 function sshVariant(ctx: Context, config: Config, program: BStr): SshVariant {
@@ -199,7 +209,7 @@ async function daemonLink(ctx: Context, a: Address, program: BStr, o: ConnectOpt
   if (proxy !== null) {
     refuseDash(host, "hostname");
     if (port !== null) refuseDash(port, "port");
-    link = await start(ctx, [proxy, host, port ?? DAEMON_PORT], o, { shell: false, cls: "?", env: {} }).catch((e: unknown) => {
+    link = await startProgram(ctx, [proxy, host, port ?? DAEMON_PORT], { cwd: o.cwd, shell: false, cls: "?", env: {} }).catch((e: unknown) => {
       if (!(e instanceof StartError)) throw e;
       ctx.error(e.message);
       throw fatal(`cannot start proxy ${proxy}`);

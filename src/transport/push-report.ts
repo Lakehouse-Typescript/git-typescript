@@ -47,7 +47,7 @@ export class PushTable {
     const { updates, verbose, porcelain } = this.o;
     if (verbose || porcelain) for (const u of updates) if (u.status === "up-to-date") this.one(u);
     for (const u of updates) if (u.status === "ok") this.one(u);
-    for (const u of updates) if (u.status !== "ok" && u.status !== "up-to-date" && u.status !== "none") this.one(u);
+    for (const u of updates) if (u.status !== "ok" && u.status !== "up-to-date" && u.status !== "none" && u.status !== "unheard") this.one(u);
   }
 
   private one(u: PushUpdate): void {
@@ -71,7 +71,8 @@ export class PushTable {
       case "atomic": reject("[rejected]", "atomic push failed"); break;
       case "refused": reject("[remote rejected]", u.message); break;
       case "waiting": reject("[remote failure]", "remote failed to report status"); break;
-      case "none": break;
+      case "none":
+      case "unheard": break;
     }
   }
 

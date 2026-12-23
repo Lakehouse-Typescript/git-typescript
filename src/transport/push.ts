@@ -52,6 +52,8 @@ export async function push(repo: Repository, remote: Remote, url: BStr, specs: r
     family: o.family,
     verbose: Math.max(0, verbosity),
     quiet: verbosity < 0,
+    progress: verbosity >= 0 && !!o.progress,
+    thin: o.thin ?? true,
   });
   const { ok, updates, unheard } = await ctx.trace.regionAsync("push", "transport_push", () => using(t, () => attempt(repo, t, remote, url, specs, o)));
   if (ok || unheard) return ok;
@@ -64,6 +66,7 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
   const { ctx } = repo;
   const { trace } = ctx;
   const verbosity = o.verbosity ?? 0;
+  await t.prepare?.();
   const sources = findSources(repo, specs);
   if (!sources) return { ok: false, updates: [] };
   const theirs = await trace.regionAsync("transport_push", "get_refs_list", () => t.listForPush());
@@ -89,16 +92,19 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
       atomic: !!o.atomic,
       signed: o.signed ?? "no",
       pushOptions: o.pushOptions ?? [],
+      force: !!o.force,
+      forceIfIncludes: !!o.forceIfIncludes,
       ...(repo.config.bool("push.negotiate") ? { negotiate: (tips) => negotiateFirst(repo, remote, url, tips) } : {}),
     }),
   );
-  ok &&= !!sent && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
+  const settled = (u: PushUpdate): boolean => u.status === "up-to-date" || u.status === "unheard";
+  ok &&= !!sent && updates.every((u) => u.status === "ok" || settled(u));
   if (verbosity >= 0 || !ok) new PushTable(repo, url, { verbose: verbosity > 0, porcelain: !!o.porcelain, updates }).print();
   if (o.setUpstream) setUpstreams(repo, remote, updates, !!o.dryRun, verbosity < 0);
   const known = remotesOf(repo).trackedBy(remote, url);
   if (!o.dryRun) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, known, u, verbosity > 0);
   if (o.porcelain) ctx.out("Done\n");
-  else if (verbosity >= 0 && (sent === null || (ok && updates.every((u) => u.status === "up-to-date")))) ctx.err("Everything up-to-date\n");
+  else if (verbosity >= 0 && (sent === null || (ok && updates.every(settled)))) ctx.err("Everything up-to-date\n");
   return { ok, updates, unheard: sent === null };
 }
 

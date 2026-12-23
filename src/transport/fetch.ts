@@ -131,6 +131,7 @@ class Fetch {
       theirs = await trace.regionAsync("fetch", "remote_refs", () => t.listRefs({ prefixes }));
     }
     const map = mapRefs(repo, remote, theirs, this.specs, { tags: o.tags, refmap: o.refmap, prefetch: o.prefetch, pruneTags: o.pruneTags });
+    if (map.followTags) await t.followTags?.();
     if (!o.updateHeadOk) this.refuseCurrent(map.targets);
     let ok = true;
     if (o.prune) {

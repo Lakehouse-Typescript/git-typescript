@@ -21,6 +21,8 @@ export type PushStatus =
   | "no-delete"
   | "atomic"
   | "waiting"
+  /** The helper program did not say what became of it. */
+  | "unheard"
   | "refused"
   | "shallow";
 
@@ -43,6 +45,8 @@ export interface PushUpdate {
   /** Name of the ref here, or what the user typed; null for a deletion. */
   from: BStr | null;
   force: boolean;
+  /** What the server's ref must still be. */
+  lease?: Oid;
   /** The rules had to be bent. */
   forced: boolean;
   status: PushStatus;

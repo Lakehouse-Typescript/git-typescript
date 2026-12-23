@@ -135,6 +135,12 @@ export class Input {
     this.at += out.length;
     return out;
   }
+  /** What was read from the source already without being asked for. */
+  ahead(): Uint8Array {
+    const out = this.buf.subarray(this.at);
+    this.at = this.buf.length;
+    return out;
+  }
   /** Whatever is available, at least one byte unless at the end. */
   readSome(): Uint8Array {
     this.fill(1);

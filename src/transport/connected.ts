@@ -1,6 +1,5 @@
 import type { Context } from "../context.js";
 import type { Oid } from "../objects/hash.js";
-import { isNullOid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import type { Output } from "../util/io.js";
@@ -25,7 +24,7 @@ export interface ConnectedOptions {
 
 /** Whether everything that these objects need is here. */
 export async function checkConnected(repo: Repository, oids: Iterable<Oid>, o: ConnectedOptions = {}): Promise<boolean> {
-  const list = [...oids].filter((x) => !isNullOid(x));
+  const list = [...oids];
   if (!list.length) return true;
   const { ctx } = repo;
   const args = ["rev-list", "--objects", "--stdin"];
