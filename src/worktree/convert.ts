@@ -113,18 +113,23 @@ export function decodeText(b: Uint8Array, encoding: string): string | null {
     if (/^(ISO-?8859-?1|ISO_8859-1|LATIN-?1|L1)$/.test(e)) return bin(b);
     if (/^(US-)?ASCII$/.test(e)) return b.every((x) => x < 128) ? bin(b) : null;
     if (/^EUC-?JP$/.test(e)) label = "euc-jp";
-    if (/^(SHIFT[-_]?JIS|SJIS|CP932)$/.test(e)) label = "shift_jis";
+    const jis = /^(SHIFT[-_]?JIS|SJIS)$/.test(e);
+    if (jis || e === "CP932") label = "shift_jis";
     if (/^ISO-?2022-?JP$/.test(e)) label = "iso-2022-jp";
     if (/^ISO-?8859-?(\d+)$/.test(e)) label = "iso-8859-" + /(\d+)$/.exec(e)![1];
     if (/^CP(125\d)$/.test(e)) label = "windows-" + e.slice(2);
     label = label.toLowerCase();
     // With ignoreBOM Node drops a leading 0xff of windows-1252 text.
     const text = new TextDecoder(label, { fatal: true, ignoreBOM: label.startsWith("utf") }).decode(data);
-    return /^(shift_jis|ibm866|cp866)$/.test(label) && movesControls(label) ? text.replace(/[\x1a\x1c\x7f]/g, (c) => (c === "\x1c" ? "\x1a" : c === "\x7f" ? "\x1c" : "\x7f")) : text;
+    const plain = /^(shift_jis|ibm866|cp866)$/.test(label) && movesControls(label) ? text.replace(/[\x1a\x1c\x7f]/g, (c) => (c === "\x1c" ? "\x1a" : c === "\x7f" ? "\x1c" : "\x7f")) : text;
+    return jis ? plain.replace(/[\\~～∥－￠￡￢]/g, (c) => STRICT_JIS[c]!) : plain;
   } catch {
     return null;
   }
 }
+
+/** Decoders know what Windows made of Shift-JIS; under its own name it has a yen sign where ASCII has the backslash. */
+const STRICT_JIS: Record<string, string> = { "\\": "¥", "~": "‾", "～": "〜", "∥": "‖", "－": "−", "￠": "¢", "￡": "£", "￢": "¬" };
 
 /** Some decoders know the control characters of old PCs, which trade places with three of the usual ones. */
 const movesControls = (label: string): boolean => new TextDecoder(label).decode(Uint8Array.of(0x1a)) === "\x1c";
@@ -189,7 +194,8 @@ export function encodeText(s: string, encoding: string): Uint8Array | null {
         table.set(one, [a]);
         continue;
       }
-      if (a < 0x80) continue;
+      // CP932 has the characters of these two rows again at 0xfa.
+      if (a < 0x80 || (e === "CP932" && (a === 0xed || a === 0xee))) continue;
       for (let b = 0x40; b < 256; b++) {
         const two = decodeText(Uint8Array.of(a, b), e);
         if (two !== null && [...two].length === 1 && !table.has(two)) table.set(two, [a, b]);
