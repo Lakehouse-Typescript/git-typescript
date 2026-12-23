@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { conflictStyle } from "../merge/options.js";
 import { Rerere, rerereEnabled, rerereGc, runRerere } from "../merge/rerere.js";
 import { fatal } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
@@ -12,6 +13,7 @@ export function rerere(c: Invocation): number {
     .bool("rerere-autoupdate", "register clean resolutions in index", (v) => (autoupdate = v))
     .bool("skip-locked", "skip gc while another process holds the lock", (v) => (skipLocked = v), { hidden: true });
   const [verb, ...rest] = p.parse(c.args);
+  conflictStyle(repo.config);
   if (skipLocked && verb !== "gc") throw fatal("the option '--skip-locked' requires 'gc'");
   switch (verb) {
     case undefined:

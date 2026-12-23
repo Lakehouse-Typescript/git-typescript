@@ -1,5 +1,5 @@
 import { reflogAction } from "../commit/create.js";
-import { createAutostash, hasLocalChanges } from "../merge/autostash.js";
+import { createAutostash, reportLocalChanges } from "../merge/autostash.js";
 import { printStat } from "../merge/stat.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -133,8 +133,8 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   if (r.verify && repo.hasHook("pre-rebase")) {
     const status = repo.hook("pre-rebase", [r.upstream ?? upstreamName ?? "--root", ...(r.branch === null ? [] : [r.branch])]);
     if (status !== null && status !== 0) {
-      await giveUp(1);
-      throw fatal("The pre-rebase hook refused to rebase.");
+      ctx.error("The pre-rebase hook refused to rebase.");
+      return giveUp(1);
     }
   }
 
@@ -149,7 +149,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
 function findBranch(repo: Repository, name: BStr | null): { head: Oid; branch: BStr | null } {
   if (name === null) {
     const head = repo.head();
-    if (head === null) throw fatal("No such ref: HEAD");
+    if (head === null) throw fatal("Could not resolve HEAD to a commit");
     return { head, branch: repo.headRef() };
   }
   const full = `refs/heads/${name === "-" ? (revisions(repo).expandBranch("@{-1}") ?? "@{-1}") : name}`;
@@ -183,10 +183,7 @@ function findOnto(repo: Repository, r: RebaseRequest, upstream: Oid | null, upst
 function refuseLocalChanges(repo: Repository, what: string): void {
   const site = new Site(repo);
   site.refresh();
-  const { staged, unstaged } = hasLocalChanges(repo, site.ix, site.wt);
-  if (!staged && !unstaged) return;
-  if (unstaged) repo.ctx.error(`${what}: You have unstaged changes.`);
-  if (staged) repo.ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : `${what}: Your index contains uncommitted changes.`);
+  if (!reportLocalChanges(repo, site.ix, site.wt, what)) return;
   repo.ctx.error("Please commit or stash them.");
   throw new ExitError(1);
 }
@@ -207,7 +204,7 @@ function isUpToDate(repo: Repository, p: RebasePoints): boolean {
 function showUpstreamChanges(repo: Repository, p: RebasePoints, verbose: boolean): void {
   const base = mergeBases(repo, p.onto, p.head)[0] ?? null;
   if (verbose) repo.ctx.out(base === null ? `Changes to ${p.onto}:\n` : `Changes from ${base} to ${p.onto}:\n`);
-  printStat(repo, base ?? repo.algo.emptyTree, p.onto);
+  printStat(repo, base ?? repo.algo.emptyTree, p.onto, { plain: true });
 }
 
 /** Go to the branch that was named, when nothing else is to do. */

@@ -16,13 +16,18 @@ export interface DirectCommit extends NewCommit {
   cleanup: Cleanup;
   /** What the reflog calls it. */
   action: BStr;
+  /** The commit that is copied, for hooks that want to know. */
+  picked?: Oid | null;
+  hooks?: boolean;
 }
 
 /** Make a commit nobody wants to edit and move HEAD to it. Null when a hook refused. */
 export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   const { ctx } = repo;
   let { message } = c;
-  if (repo.hasHook("prepare-commit-msg")) {
+  const mark = c.picked && (repo.hasHook("prepare-commit-msg") || repo.hasHook("post-commit"));
+  if (mark) repo.refs.update("CHERRY_PICK_HEAD", c.picked!, undefined, { noDeref: true, skipLog: true });
+  if (c.hooks !== false && repo.hasHook("prepare-commit-msg")) {
     const file = repo.gitPath("COMMIT_EDITMSG");
     writeText(ctx.fs, file, message);
     if (!commitHook(repo, "prepare-commit-msg", [repo.shownGitPath("COMMIT_EDITMSG"), "message"], { noEditor: true })) {
@@ -34,7 +39,8 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   message = cleanupMessage(message, c.cleanup, commentPrefix(repo));
   const oid = createCommit(repo, { ...c, message });
   advanceHead(repo, oid, c.old, `${c.action}: ${firstLine(message)}`);
-  commitHook(repo, "post-commit", [], { noEditor: true });
+  if (c.hooks !== false) commitHook(repo, "post-commit", [], { noEditor: true });
+  if (mark && repo.refs.readRaw("CHERRY_PICK_HEAD")) repo.refs.delete("CHERRY_PICK_HEAD", undefined, { noDeref: true, skipLog: true });
   return oid;
 }
 

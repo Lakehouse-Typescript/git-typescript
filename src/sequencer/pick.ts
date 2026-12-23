@@ -107,12 +107,16 @@ export class Picker {
       return null;
     }
     const made = commitDirectly(repo, {
-      tree: now, parents: head === null ? [] : [head], message: text, author: repo.commit(oid).author, old: head, cleanup: tidying(o), action: this.action,
+      tree: now, parents: head === null ? [] : [head], message: text, author: repo.commit(oid).author, old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
       ...(o.sign === null ? {} : { sign: o.sign }),
     });
-    if (made === null) return 1;
+    if (made === null) {
+      writeMergeMessage(repo, text);
+      if (kind === "pick") this.remember(kind, oid);
+      return 1;
+    }
     clearPicked(repo);
-    printCommitSummary(repo, made, { showDate: true, amended: true });
+    printCommitSummary(repo, made, { showDate: true, amended: true, plain: true });
     return null;
   }
 

@@ -1,5 +1,4 @@
 import type { Index, IndexEntry } from "../index/index.js";
-import type { Oid } from "../objects/hash.js";
 import { S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
@@ -317,7 +316,7 @@ export class Rerere {
 
   /** Changes made since the conflict was recorded, for one path. */
   diff(path: BStr): BStr {
-    const { ctx, config } = this.repo;
+    const { ctx } = this.repo;
     const s = this.slots.get(path)!;
     const read = (f: BStr, shown: BStr): BStr => {
       try {

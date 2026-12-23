@@ -101,7 +101,7 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   }
   const made = r.commit({
     tree: site.ix.writeTree(), parents: [head, other], message, author: r.author(author), old: head,
-    cleanup: "verbatim", action: r.reflog("merge"),
+    cleanup: "verbatim", action: r.reflog("merge"), hooks: false,
   });
   if (made === null) return unmerged(r, t);
   for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE"]) removeFile(ctx.fs, repo.gitPath(f));
@@ -134,7 +134,7 @@ function unmerged(r: Rebase, t: TodoItem): StepResult {
 
 async function reword(r: Rebase, t: TodoItem): Promise<StepResult> {
   if (t.flag !== "-C") {
-    const status = await r.nested("merge", { edit: true, amend: true }, r.repo.commit(r.head()).author);
+    const status = await r.nested("merge", { edit: true, amend: true, verify: true }, r.repo.commit(r.head()).author);
     if (status !== 0) return unmerged(r, t);
   }
   if (t.oid !== null) r.record(t.oid);

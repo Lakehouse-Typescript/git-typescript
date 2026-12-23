@@ -1,6 +1,6 @@
 import { runGit } from "../cli/nested.js";
 import { reflogAction } from "../commit/create.js";
-import { hasLocalChanges } from "../merge/autostash.js";
+import { hasLocalChanges, resetHard } from "../merge/autostash.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -17,6 +17,8 @@ import { TodoEditor } from "./todo-edit.js";
 /** Going on with a rebase that stopped, or giving it up. */
 
 export type RebaseAction = "continue" | "skip" | "abort" | "quit" | "edit-todo" | "show-current-patch";
+
+const LEFTOVERS = ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "AUTO_MERGE"];
 
 export async function resumeRebase(repo: Repository, action: RebaseAction): Promise<number> {
   const { ctx } = repo;
@@ -37,15 +39,16 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
     clearRebase(repo, state, false);
     return 0;
   }
+  if (action === "continue") refuseUnresolved(repo);
+  else clearRerere(repo);
+  if (action === "skip") {
+    resetHard(repo);
+    for (const f of LEFTOVERS) removeFile(ctx.fs, repo.gitPath(f));
+  }
   const { before, branch } = basics(repo, state);
   if (action === "abort") return abort(repo, state, before, branch);
-  if (action === "continue") refuseUnresolved(repo);
-  if (!merges) {
-    if (action === "skip") dropConflicts(repo);
-    return resumePatches(repo, state, action === "skip" ? "--skip" : "--resolved");
-  }
-  const r = new Rebase(repo, state, state.loadOptions());
-  return action === "skip" ? r.skip() : r.proceed(false);
+  if (!merges) return resumePatches(repo, state, action === "skip" ? "--skip" : "--resolved");
+  return new Rebase(repo, state, state.loadOptions()).proceed(action === "skip");
 }
 
 /** Files every rebase has. Ends the command when one is missing. */
@@ -73,15 +76,7 @@ function refuseUnresolved(repo: Repository): void {
   throw new ExitError(1);
 }
 
-function dropConflicts(repo: Repository): void {
-  clearRerere(repo);
-  const site = new Site(repo);
-  const head = repo.head();
-  if (head !== null) site.reset(repo.node(head).tree);
-}
-
 async function abort(repo: Repository, state: RebaseState, before: Oid, branch: BStr): Promise<number> {
-  clearRerere(repo);
   const site = new Site(repo);
   if (!site.reset(repo.node(before).tree)) throw fatal(`could not move back to ${before}`);
   const action = `${reflogAction(repo, "rebase")} (abort): returning to ${branch.startsWith("refs/") ? branch : before}`;
@@ -89,7 +84,7 @@ async function abort(repo: Repository, state: RebaseState, before: Oid, branch: 
     if (repo.refs.oid(branch) !== before) repo.refs.update(branch, before, undefined, { message: action });
     repo.refs.setSymref("HEAD", branch, { message: action });
   } else repo.refs.update("HEAD", before, undefined, { noDeref: true, message: action });
-  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE", "MERGE_LABELS"]) removeFile(repo.ctx.fs, repo.gitPath(f));
+  for (const f of LEFTOVERS) removeFile(repo.ctx.fs, repo.gitPath(f));
   await restoreAutostash(repo, state);
   clearRebase(repo, state);
   return 0;

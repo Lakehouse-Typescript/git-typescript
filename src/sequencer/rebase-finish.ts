@@ -1,4 +1,3 @@
-import { runGit } from "../cli/nested.js";
 import { postRewrite } from "../commit/create.js";
 import { autoMaintenance } from "../commit/maintenance.js";
 import { applyAutostash } from "../merge/autostash.js";
@@ -7,7 +6,6 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import { removeFile } from "../util/fsutil.js";
 import type { RebaseState } from "./rebase-state.js";
 import type { Rebase } from "./rebase.js";
 import { readRefs } from "./todo-edit.js";
@@ -22,7 +20,7 @@ export async function finishRebase(r: Rebase): Promise<number> {
   const before = state.line("orig-head");
   const branch = state.line("head-name") ?? "";
   moveBranch(repo, state, r.reflog("finish"));
-  if (o.verbose && before !== null) printStat(repo, before, now, { summary: false });
+  if (o.verbose && before !== null) printStat(repo, before, now, { plain: true, brief: true });
   r.flushRewritten();
   const pairs = (state.read("rewritten-list") ?? "").split("\n").filter((l) => l !== "");
   postRewrite(repo, "rebase", pairs.map((l) => l.split(" ") as [Oid, Oid]));

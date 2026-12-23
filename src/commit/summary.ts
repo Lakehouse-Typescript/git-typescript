@@ -40,8 +40,8 @@ After doing this, you may fix the identity used for this commit with:
     git commit --amend --reset-author
 `;
 
-/** The lines after a successful commit: "[branch id] subject", who and when if worth telling, and the size of the change. */
-export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: boolean; amended?: boolean } = {}): void {
+/** The lines after a successful commit: "[branch id] subject", who and when if worth telling, and the size of the change. `plain` leaves settings for diffs out. */
+export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: boolean; amended?: boolean; plain?: boolean } = {}): void {
   const { ctx, config } = repo;
   const c = repo.commit(oid);
   const ref = repo.headRef();
@@ -62,7 +62,8 @@ export function printCommitSummary(repo: Repository, oid: Oid, o: { showDate?: b
   ctx.out(out);
   if (c.parents.length > 1) return;
   const d = new DiffOptions(repo);
-  d.loadUiConfig(config);
+  if (!o.plain) d.loadUiConfig(config);
+  d.detectRename = "rename";
   d.recursive = true;
   d.ignoreSubmodules = config.get("diff.ignoresubmodules") === "all" ? "all" : null;
   d.addFormat("shortstat");

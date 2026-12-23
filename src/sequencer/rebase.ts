@@ -8,13 +8,12 @@ import { diffcore } from "../diff/diffcore.js";
 import { showDiff } from "../diff/output.js";
 import { splitIdent, type Ident } from "../ident.js";
 import { stagedPaths } from "../merge/apply.js";
-import { hasLocalChanges, resetHard } from "../merge/autostash.js";
-import { clearRerere, runRerere } from "../merge/rerere.js";
+import { reportLocalChanges } from "../merge/autostash.js";
+import { runRerere } from "../merge/rerere.js";
 import { conflictNote, writeMergeMessage } from "../merge/state.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
-import { formatCommit } from "../revision/pretty.js";
 import { adviceOn } from "../util/advice.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
@@ -29,7 +28,7 @@ import type { RebaseOptions, RebaseState } from "./rebase-state.js";
 import { labelOf, namedCommit, revertMessage, withTrailers, type NamedCommit } from "./message.js";
 import { Site, usesTrees } from "./site.js";
 import { SquashChain } from "./squash.js";
-import { explainFix, readRefs, TODO, TodoEditor, writeRefs } from "./todo-edit.js";
+import { readRefs, TODO, TodoEditor, writeRefs } from "./todo-edit.js";
 import { formatItem, formatTodo, meldsNext, type TodoItem } from "./todo.js";
 
 export const RESOLVE = `Resolve all conflicts manually, mark them as resolved with
@@ -202,7 +201,10 @@ export class Rebase {
       repo.refs.update("HEAD", oid, head, { message: `${this.action}: fast-forward` });
       return this.afterPick(t, c, true);
     }
-    if (melds) chain.add(t, c.message, head, (m) => this.complete(m));
+    if (melds) {
+      chain.add(t, c.message, head, (m) => this.complete(m));
+      if (chain.single === null && !meldsNext(this.list)) writeText(ctx.fs, repo.gitPath("SQUASH_MSG"), chain.text);
+    }
     const base = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
     const text = melds ? chain.text : this.complete(t.kind === "revert" ? revertMessage(repo, c, null, false) : c.message);
     const own = labelOf(c);
@@ -228,7 +230,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, false);
     }
     if (melds) return this.meld(t, head, now, unchanged && (base === tree || o.keepRedundant));
-    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
+    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
     if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
   }
@@ -296,7 +298,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, true);
     }
     if (t.kind === "reword") {
-      const status = await this.nested("reword", { edit: true, amend: true }, this.repo.commit(this.head()).author);
+      const status = await this.nested("reword", { edit: true, amend: true, verify: true }, this.repo.commit(this.head()).author);
       if (status !== 0) {
         this.repo.ctx.err(`Could not amend commit after successfully picking ${c.short}... ${c.subject}\n`);
         return this.stopWith(t, c, 1, true);
@@ -324,10 +326,10 @@ export class Rebase {
       writeMergeMessage(repo, emptied ? chain.text : own.message);
       if (emptied) this.state.write("message", chain.text);
       repo.refs.update("REBASE_HEAD", own.oid, undefined, { noDeref: true, skipLog: true });
-      let { file } = chain;
-      if (!more && single === null) writeText(repo.ctx.fs, (file = repo.gitPath("SQUASH_MSG")), chain.text);
+      const file = !more && single === null ? repo.gitPath("SQUASH_MSG") : chain.file;
       const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, author);
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
+      repo.refs.delete("REBASE_HEAD", undefined, { noDeref: true, skipLog: true });
     }
     if (!more) chain.forget();
     this.record(t.oid!);
@@ -355,6 +357,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
 
   private async empty(t: TodoItem, c: NamedCommit, text: BStr): Promise<StepResult> {
     this.leaveMessage(t, c, text);
+    this.repo.refs.update("REBASE_HEAD", c.oid, undefined, { noDeref: true, skipLog: true });
     await this.nested(t.kind, { edit: false, allowEmpty: false, hushed: true });
     return this.stopWith(t, c, 1, false);
   }
@@ -423,7 +426,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     site.forget();
     this.reread();
     site.refresh();
-    const dirty = this.reportDirty("cannot rebase");
+    const dirty = reportLocalChanges(repo, site.ix, site.wt, "cannot rebase");
     if (status !== 0) {
       ctx.warning(`execution failed: ${t.arg}\n${dirty ? "and made changes to the index and/or the working tree.\n" : ""}You can fix the problem, and then run\n\n  git rebase --continue\n\n`);
       return { stop: 1, again: o.reschedule };
@@ -438,15 +441,6 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const text = this.state.read(TODO);
     if (text === this.written) return;
     if (this.load() === null) throw new ExitError(1);
-  }
-
-  /** Say what keeps a rebase from going on, if anything. */
-  private reportDirty(what: string): boolean {
-    const { repo, site } = this;
-    const { staged, unstaged } = hasLocalChanges(repo, site.ix, site.wt);
-    if (unstaged) repo.ctx.error(`${what}: You have unstaged changes.`);
-    if (staged) repo.ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : `${what}: Your index contains uncommitted changes.`);
-    return staged || unstaged;
   }
 
   private label(name: BStr): void {
@@ -576,14 +570,6 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG"]) removeFile(ctx.fs, repo.gitPath(f));
     if (melding) chain.forget();
     return null;
-  }
-
-  async skip(): Promise<number> {
-    const { repo } = this;
-    clearRerere(repo);
-    resetHard(repo);
-    for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "AUTO_MERGE"]) removeFile(repo.ctx.fs, repo.gitPath(f));
-    return this.proceed(true);
   }
 
   /** Run another command of ours in the work tree. */

@@ -76,7 +76,7 @@ function trivialTree(repo: Repository, rev: BStr): Oid {
 }
 
 function realMerge(c: Invocation, a: Args, one: BStr, two: BStr): boolean {
-  const { ctx, repo } = c;
+  const { repo } = c;
   const rev = revisions(repo);
   const o = mergeOptions(repo, { ours: one, theirs: two });
   strategyOptions(o, a.strategy);

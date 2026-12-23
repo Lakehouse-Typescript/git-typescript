@@ -5,6 +5,7 @@ import { clearOperationState } from "../commit/create.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
 import { parseBool } from "../config/config.js";
+import { checkDiffConfig } from "../diff/config.js";
 import { refuseUnfinished, refuseUnmerged } from "../commit/unfinished.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { fetchedSources, mergeSource, notMergeable, upstreamNames, type MergeSource } from "../merge/heads.js";
@@ -14,7 +15,7 @@ import { clearRerere } from "../merge/rerere.js";
 import type { Repository } from "../repository.js";
 import { DEFAULT_LOG_ENTRIES, logEntries } from "../revision/merge-message.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { ExitError, fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
 import { splitCommand } from "../util/quote.js";
 
@@ -105,6 +106,7 @@ export async function merge(c: Invocation): Promise<number> {
   const x: Extra = { cleanup: null, edit: null, commit: null, abort: false, quit: false, resume: false };
   const p = declare(c, r, x);
   if (!isUsageRequest(c.args)) {
+    checkDiffConfig(config, true);
     configure(repo, r);
     warnAutoComment(repo);
     x.cleanup = config.get("commit.cleanup");

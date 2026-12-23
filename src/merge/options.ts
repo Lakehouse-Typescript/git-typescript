@@ -1,4 +1,4 @@
-import { badVariable, missingValue, type Config } from "../config/config.js";
+import { badVariable, missingValue, parseBool, type Config } from "../config/config.js";
 import { algorithmName, parseScore } from "../diff/options.js";
 import type { Repository } from "../repository.js";
 import { fatal } from "../util/errors.js";
@@ -25,7 +25,7 @@ export function mergeOptions(repo: Repository, labels: TreeMergeOptions["labels"
     break;
   }
   const dirs = config.entry("merge.directoryrenames");
-  if (dirs) o.directoryRenames = dirs.value?.toLowerCase() === "conflict" ? "conflict" : config.bool("merge.directoryrenames", true) ? "apply" : "none";
+  if (dirs) o.directoryRenames = ({ true: "apply", false: "none", null: "conflict" } as const)[`${dirs.value === null ? true : parseBool(dirs.value)}`];
   o.renormalize = config.bool("merge.renormalize", false);
   return o;
 }

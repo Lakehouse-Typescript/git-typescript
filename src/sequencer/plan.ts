@@ -9,7 +9,6 @@ import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { branchesInUse } from "../worktree/linked.js";
-import { namedCommit } from "./message.js";
 import { appliesCommit, item, type TodoItem } from "./todo.js";
 
 /** Working out what a rebase has to do. */

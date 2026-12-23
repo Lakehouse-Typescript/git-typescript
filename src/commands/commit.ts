@@ -12,6 +12,7 @@ import { fatal, type GitError } from "../util/errors.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { StatusSettings } from "../worktree/status-settings.js";
+import { checkDiffConfig } from "../diff/config.js";
 import { commitReason } from "../worktree/status.js";
 
 const USAGE = [
@@ -89,6 +90,7 @@ export async function commit(c: Invocation): Promise<number> {
   s.verbose = -1;
   if (!isUsageRequest(c.args)) {
     warnAutoComment(repo);
+    checkDiffConfig(config, true);
     s.load();
     config.bool("commit.gpgsign");
     verbose = config.boolOrInt("commit.verbose");

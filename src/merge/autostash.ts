@@ -26,6 +26,21 @@ export function hasLocalChanges(repo: Repository, ix: Index, wt: WorkTree): { un
   };
 }
 
+function listUnmerged(repo: Repository, ix: Index): void {
+  const paths = new Set(ix.entries.filter((e) => e.stage > 0).map((e) => e.path));
+  for (const p of paths) repo.ctx.out(`${p}: needs merge\n`);
+  if (paths.size) repo.ctx.stdout.flush();
+}
+
+/** Say which local changes keep us from doing `what`, if there are any. */
+export function reportLocalChanges(repo: Repository, ix: Index, wt: WorkTree, what: string): boolean {
+  const { staged, unstaged } = hasLocalChanges(repo, ix, wt);
+  listUnmerged(repo, ix);
+  if (unstaged) repo.ctx.error(`${what}: You have unstaged changes.`);
+  if (staged) repo.ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : `${what}: Your index contains uncommitted changes.`);
+  return staged || unstaged;
+}
+
 /** Put local changes into a stash commit and clean up. Null when there are none. */
 export async function createAutostash(repo: Repository): Promise<Oid | null> {
   const { ctx } = repo;
@@ -33,6 +48,7 @@ export async function createAutostash(repo: Repository): Promise<Oid | null> {
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);
   wt.refresh(ix);
+  listUnmerged(repo, ix);
   const { staged, unstaged } = hasLocalChanges(repo, ix, wt);
   if (ix.changed || ix.cacheChanged) ix.writeTo(lock);
   else lock.rollback();
