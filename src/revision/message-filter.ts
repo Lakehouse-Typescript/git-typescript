@@ -46,8 +46,7 @@ export class MessageFilter {
     if (this.compiled || !this.active) return;
     this.repo.keepCommits();
     const type = this.type ?? configuredType(this.repo);
-    if (type === "perl") throw fatal("cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE", "UNSUPPORTED");
-    const o = { extended: type === "extended", fixed: type === "fixed", ignoreCase: this.ignoreCase, utf8: usesUtf8(this.repo.ctx.env) };
+    const o = { extended: type === "extended", fixed: type === "fixed", perl: type === "perl", ignoreCase: this.ignoreCase, utf8: usesUtf8(this.repo.ctx.env) };
     const all = (l: BStr[]): RegExp[] => l.map((p) => posixRegExp(p, o));
     const t = this.texts;
     this.compiled = { author: all(t.author), committer: all(t.committer), message: all(t.message), reflog: all(t.reflog) };
