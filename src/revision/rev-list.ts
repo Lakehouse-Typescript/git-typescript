@@ -595,6 +595,14 @@ export class RevisionQuery {
     this.given = true;
   }
 
+  /** Take the only revision there is as the start of a range that ends at HEAD. */
+  rangeFromOnly(): void {
+    const [it] = this.items;
+    this.items.length = this.include.length = this.exclude.length = 0;
+    this.add({ ...it!, exclude: true });
+    this.addFallback("HEAD");
+  }
+
   /** --merge: both sides of an operation in progress, and the paths in conflict. */
   private addMergeHeads(): void {
     const { repo } = this;

@@ -22,6 +22,8 @@ export interface ShowContext extends DiffContext {
   out: Output;
   /** What patches show instead of the pairs given; see `withRemarks`. */
   patches?: DiffPair[] | undefined;
+  /** Stands between other formats and the patch. */
+  patchLead?: BStr;
 }
 
 const NOWHERE: Output = { write: () => undefined, flush: () => undefined, isTTY: false, fd: null };
@@ -81,7 +83,7 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
     });
   }
   if (opts.has("patch")) {
-    if (separate) out.write(opts.nul ? "\0" : `${lead}\n`);
+    if (separate) out.write((opts.nul ? "\0" : `${lead}\n`) + (cx.patchLead ?? ""));
     const painter = new Painter(out, opts, colors, { defer: opts.colorMoved !== "no" && color });
     patches.forEach((p, i) => {
       if (showPatch(p, opts, cx, { painter, counter: i + 1, total: patches.length })) found.changes = true;

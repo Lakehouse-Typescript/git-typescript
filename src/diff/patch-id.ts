@@ -1,6 +1,15 @@
 import type { HashAlgo, Oid } from "../objects/hash.js";
+import { modeStr } from "../objects/tree.js";
 import type { Context } from "../context.js";
-import { fromHex, toHex, unbin, type BStr } from "../util/bytes.js";
+import type { Repository } from "../repository.js";
+import { bin, fromHex, toHex, unbin, type BStr } from "../util/bytes.js";
+import { diffTrees } from "./compare.js";
+import { sideBytes } from "./content.js";
+import { diffcore, type DiffContext } from "./diffcore.js";
+import { DriverSet } from "./driver.js";
+import { DiffOptions } from "./options.js";
+import { compareText, hunksOf } from "./text.js";
+import type { DiffPair, DiffSide } from "./types.js";
 
 /** Names for changes that stay the same when lines move. */
 
@@ -34,6 +43,9 @@ class Digest {
   }
   finish(): Oid {
     this.flush();
+    return this.total();
+  }
+  total(): Oid {
     return toHex(Uint8Array.from(this.sum));
   }
 }
@@ -118,4 +130,46 @@ export function* patchIds(ctx: Context, algo: HashAlgo, lines: Iterable<BStr>, k
   }
   const last = end(algo.nullOid);
   if (last) yield last;
+}
+
+/** The stable id of what a commit changes. Unlike the text of a patch it does not tell how similar renamed files are. */
+export function commitPatchId(repo: Repository, oid: Oid): Oid {
+  const opts = new DiffOptions(repo);
+  opts.loadUiConfig(repo.config);
+  Object.assign(opts, new DiffOptions(repo), { detectRename: opts.detectRename, recursive: true });
+  const { tree, parents } = repo.node(oid);
+  const cx: DiffContext = { wt: null };
+  const digest = new Digest(repo.ctx, repo.algo);
+  for (const p of diffcore(diffTrees(repo, parents.length ? repo.node(parents[0]!).tree : null, tree, opts), opts, cx)) {
+    digest.add(pairText(repo, p, opts, cx));
+    digest.flush();
+  }
+  return digest.total();
+}
+
+function pairText(repo: Repository, { one, two }: DiffPair, opts: DiffOptions, cx: DiffContext): BStr {
+  const drivers = DriverSet.of(repo, cx);
+  const from = squeezed(one.path);
+  const to = squeezed(two.path);
+  let text = `diff--gita/${from}b/${to}`;
+  if (!one.mode) text += `newfilemode${modeStr(two.mode)}`;
+  else if (!two.mode) text += `deletedfilemode${modeStr(one.mode)}`;
+  else if (one.mode !== two.mode) text += `oldmode${modeStr(one.mode)}newmode${modeStr(two.mode)}`;
+  if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) return text + one.oid + two.oid;
+  text += `---${one.mode ? `a/${from}` : "/dev/null"}+++${two.mode ? `b/${to}` : "/dev/null"}`;
+  const read = (f: DiffSide): BStr => (f.mode ? bin(sideBytes(f, repo, cx)) : "");
+  const t = compareText(read(one), read(two), opts, null);
+  const add = (sign: string, lines: readonly BStr[], from: number, to: number): void => {
+    for (let i = from; i < to; i++) text += sign + squeezed(lines[i]!);
+  };
+  for (const h of hunksOf(t, opts, null)) {
+    let at = h.a0;
+    for (const c of h.changes) {
+      add("", t.a, at, c.a);
+      add("-", t.a, c.a, (at = c.a + c.aLen));
+      add("+", t.b, c.b, c.b + c.bLen);
+    }
+    add("", t.a, at, h.a1);
+  }
+  return text;
 }

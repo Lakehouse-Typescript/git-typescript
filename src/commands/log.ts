@@ -1,10 +1,7 @@
 import type { Invocation } from "../cli/command.js";
-import { stub } from "../cli/stub.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { LogCommand } from "../revision/log-command.js";
-
-export const formatPatch = stub("formatPatch");
 
 export function log(c: Invocation): number {
   const l = new LogCommand(c, { merges: "off", always: true, follow: true });

@@ -43,8 +43,10 @@ export interface EmailOptions {
   headers?: BStr;
   /** Keep the line breaks of the subject. */
   preserveSubject?: boolean;
-  /** The patch contains bytes that need an 8 bit transfer. */
-  eightBit?: boolean;
+  /** Replaces the MIME headers of a mail that has its patch in another part; up to the text of the message. */
+  parts?: BStr;
+  /** Adds to the message. */
+  sign?: (message: BStr) => BStr;
 }
 
 export interface PrettyOptions {
@@ -897,7 +899,8 @@ export class PrettyPrinter {
     const e = this.o.email ?? {};
     const encode = e.encodeHeaders ?? true;
     const charset = this.encoding;
-    const { subject, rest } = emailSubject(v.message, e.preserveSubject ?? false);
+    const message = e.sign ? e.sign(v.message) : v.message;
+    const { subject, rest } = emailSubject(message, e.preserveSubject ?? false);
     let out = "";
     let inBody = "";
     if (v.author) {
@@ -905,14 +908,16 @@ export class PrettyPrinter {
       let from = who;
       if (e.from && (e.forceInBodyFrom || e.from.name !== who.name || e.from.email !== who.email)) {
         from = e.from;
-        inBody = mailbox("From", who.name, who.email, charset, false) + "\n\n";
+        inBody = `From: ${who.name} <${who.email}>\n\n`;
       } else if (e.from) from = e.from;
       out += mailbox("From", from.name, from.email, charset, encode) + "\n";
       out += `Date: ${formatDate(v.author.date ?? { time: 0, tz: 0 }, { type: "rfc", local: false }, this.repo.ctx.clock)}\n`;
     }
     out += subjectHeader(e.subjectPrefix ?? "[PATCH] ", subject, charset, encode) + "\n";
-    if (e.mime || e.eightBit || nonAscii(v.message) || nonAscii(inBody)) out += mimeHeaders(charset);
-    out += (e.headers ?? "") + "\n" + inBody;
+    if (e.parts !== undefined) out += (e.headers ?? "") + e.parts;
+    else out += (e.mime || nonAscii(message) || nonAscii(inBody) ? mimeHeaders(charset) : "") + (e.headers ?? "");
+    out += "\n" + inBody;
+    if (!rest.length) return out.replace(/\n+$/, "\n\n");
     const quote = this.format.kind === "mboxrd";
     const tabs = this.o.expandTabs ?? 0;
     for (const l of rest) out += (quote && /^>*From /.test(l) ? ">" : "") + this.line(l, tabs) + "\n";
@@ -921,7 +926,7 @@ export class PrettyPrinter {
 }
 
 /** Lines of a message without blank ones at either end. */
-function messageLines(message: BStr, firstParagraph: boolean): BStr[] {
+export function messageLines(message: BStr, firstParagraph: boolean): BStr[] {
   const lines = message.split("\n").map(trimEndBytes);
   let a = 0;
   let b = lines.length;
@@ -934,7 +939,7 @@ function messageLines(message: BStr, firstParagraph: boolean): BStr[] {
   return lines.slice(a, b);
 }
 
-function emailSubject(message: BStr, keepLines: boolean): { subject: BStr; rest: BStr[] } {
+export function emailSubject(message: BStr, keepLines: boolean): { subject: BStr; rest: BStr[] } {
   const lines = messageLines(message, false);
   let n = lines.indexOf("");
   if (n < 0) n = lines.length;

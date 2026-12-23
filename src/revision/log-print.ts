@@ -22,6 +22,14 @@ import type { WalkedCommit } from "./rev-list.js";
 
 /** Prints commits the way log, show and their relatives do: name, message, notes and changes. */
 
+/** What a series of mails adds to its commits. */
+export interface MailFrame {
+  /** Name in the first line instead of the commit's. */
+  id: Oid | null;
+  /** Header lines before the author. */
+  lead: BStr;
+}
+
 export interface LogSetup {
   out: Output;
   options: LogOptions;
@@ -38,6 +46,7 @@ export interface LogSetup {
   children: boolean;
   notes: DisplayNotes | null;
   email?: EmailOptions;
+  mail?: MailFrame;
   highlight: MatchHighlighter | null;
   diff: LogDiff | null;
   /** Ends records instead of a newline. */
@@ -72,6 +81,8 @@ export class LogPrinter {
   private shown = false;
   /** The last message ended in the middle of a line. */
   private openLine = false;
+  /** Notes in a mail have the line that ends the message before them. */
+  private dashed = false;
 
   constructor(
     readonly repo: Repository,
@@ -95,6 +106,13 @@ export class LogPrinter {
     this.text = new GraphText(this.graph, s.linePrefix, (t) => s.out.write(t));
     this.eol = s.nul ? "\0" : "\n";
     this.terminated = format.terminator ?? false;
+  }
+
+  /** Go on somewhere else, as if nothing had been printed yet. */
+  redirect(out: Output): void {
+    this.s.out = out;
+    if (this.s.diff) this.s.diff.context.out = out;
+    this.shown = this.openLine = false;
   }
 
   /** `next` tells the graph about the commit after this one. Returns whether anything was printed. */
@@ -175,7 +193,7 @@ export class LogPrinter {
     const { s } = this;
     const { kind } = s.format;
     if (kind === "user" || kind === "reference") return "";
-    if (kind === "email" || kind === "mboxrd") return `From ${c.oid} Mon Sep 17 00:00:00 2001\n`;
+    if (kind === "email" || kind === "mboxrd") return `From ${s.mail?.id ?? c.oid} Mon Sep 17 00:00:00 2001\n${s.mail?.lead ?? ""}`;
     const mark = this.graph || c.mark === "" ? "" : c.mark + " ";
     let t = (kind === "oneline" ? "" : "commit ") + mark + this.short(c.oid);
     if (s.parents) for (const p of s.diff ? parentsOf(c) : c.shown) t += " " + this.short(p);
@@ -225,7 +243,7 @@ export class LogPrinter {
     if (!diffFollows || bare || (oneline && !this.combined(c)) || !this.printsChanges()) return;
     const d = s.diff!.options;
     if (this.combined(c)) text.separate(this.eol);
-    else text.separate(d.has("patch") && d.has("stat") ? "---\n" : "\n");
+    else text.separate(d.has("patch") && d.has("stat") && !this.dashed ? "---\n" : "\n");
   }
   private printsChanges(): boolean {
     const d = this.s.diff!.options;
@@ -244,11 +262,13 @@ export class LogPrinter {
       ...(s.notes ? { notes: () => this.pretty.notes(s.notes!, c.oid, true) } : {}),
     };
     let body = this.pretty.print(c.oid, x);
+    this.dashed = false;
     if (!s.notes || user) return body;
     const notes = this.pretty.notes(s.notes, c.oid, false);
     if (notes === "") return body;
     const { kind } = s.format;
-    if (kind === "email" || kind === "mboxrd") body += "---\n";
+    this.dashed = kind === "email" || kind === "mboxrd";
+    if (this.dashed) body += "---\n";
     return body + (kind === "oneline" ? "\n" : "") + notes;
   }
 }
