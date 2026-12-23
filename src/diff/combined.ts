@@ -100,7 +100,8 @@ function rawCombined(f: CombinedFile, opts: DiffOptions, cx: CombineContext): BS
   const end = opts.nul ? "\0" : "\n";
   const high = quotesHigh(opts.repo);
   const name = (p: BStr): BStr => (opts.nul ? shownPath(p, opts) : quotePath(shownPath(p, opts), high));
-  let s = opts.linePrefix;
+  // Bare names go without the prefix.
+  let s = opts.has("raw") ? opts.linePrefix : "";
   if (opts.has("raw")) {
     const id = (o: Oid): BStr => (opts.abbrev === null ? o : abbreviate(o, opts, opts.abbrev));
     const sides = [...f.parents.map((p) => p.one), f.two];
@@ -154,7 +155,8 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     if (modesDiffer) {
       if (two.mode === 0) s += meta(`deleted file mode ${sides.map((x) => modeStr(x.mode)).join(",")}`);
       else if (sides.every((x) => x.mode === 0)) s += meta(`new file mode ${modeStr(two.mode)}`);
-      else s += meta(`mode ${sides.map((x) => modeStr(x.mode)).join(",")}..${modeStr(two.mode)}`);
+      // This line has neither the prefix nor the color.
+      else s += `mode ${sides.map((x) => modeStr(x.mode)).join(",")}..${modeStr(two.mode)}${colors.reset}\n`;
     }
     if (!withNames) return s;
     if (cx.allPaths) for (const x of parents) s += meta(`--- ${x.one.mode === 0 ? "/dev/null" : prefixed(opts.srcPrefix, shownPath(x.one.path, opts), high)}`);
