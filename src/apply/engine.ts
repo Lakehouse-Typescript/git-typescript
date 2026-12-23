@@ -696,7 +696,7 @@ export class Applier {
 
   /** The blob an index line names, when it is here. */
   blob(id: BStr): Oid | null {
-    if (id === "" || isNullOid(id)) return null;
+    if (id === "") return null;
     return revisions(this.repo!).find(id, { want: "blob", quiet: true })?.oid ?? null;
   }
 }

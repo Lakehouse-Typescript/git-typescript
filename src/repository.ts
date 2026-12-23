@@ -517,6 +517,10 @@ export class Repository {
 
   /** Parent overrides from info/grafts and the shallow file. */
   get grafts(): Map<Oid, Oid[]> {
+    return this.readGrafts();
+  }
+  /** Whoever looks at a commit hears about old graft files this way. */
+  private readGrafts(): Map<Oid, Oid[]> {
     if (!this.graftMap) {
       this.graftMap = new Map();
       const { ctx } = this;
@@ -601,6 +605,7 @@ export class Repository {
     return parseCommit(this.commitBytes(oid), oid);
   }
   commitBytes(oid: Oid): Uint8Array {
+    this.readGrafts();
     const o = this.odb.tryRead(oid);
     // Walks go on without the object where the commit-graph has the links.
     if (!o && this.nodes.has(oid)) throw fatal(`cannot read commit object ${oid}`, "OBJECT_NOT_FOUND");
@@ -637,6 +642,7 @@ export class Repository {
     for (;;) {
       const o = this.odb.tryInfo(cur);
       if (!o) return want === "commit" && this.storedNode(cur) ? cur : null;
+      if (o.type === "commit") this.readGrafts();
       if (o.type === want) return cur;
       if (o.type === "tag") cur = parseTag(this.odb.read(cur, "tag").data, cur).object;
       else if (o.type === "commit" && want === "tree") return this.commit(cur).tree;

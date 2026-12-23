@@ -171,8 +171,8 @@ function connect(repo: Repository, record: BStr, path: BStr, w: NewWorktree): Re
   copySettings(repo, record);
   const made = Repository.discover(ctx.derive({ cwd: path, env: submoduleEnv(ctx.env, null) }));
   if (!inFiles) made.refs.backend.init();
-  if (w.commit !== null) made.refs.update("HEAD", w.commit, undefined, { noDeref: true, message: "" });
-  if (w.branch !== null) made.refs.transaction().symref("HEAD", `refs/heads/${w.branch}`, undefined, { skipLog: true }).commit();
+  if (w.branch !== null) made.refs.setSymref("HEAD", `refs/heads/${w.branch}`, { message: "" });
+  else if (w.commit !== null) made.refs.update("HEAD", w.commit, undefined, { noDeref: true, message: "" });
   return made;
 }
 
