@@ -353,8 +353,8 @@ export class Rebase {
       writeMergeMessage(repo, chain.text);
       this.state.write("message", chain.text);
       this.setCurrent(t.oid);
-      const file = !more && single === null ? repo.gitPath("SQUASH_MSG") : chain.file;
-      const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, this.authorDate(t.oid!));
+      const edit = !more && single === null;
+      const status = await this.nested(t.kind, { edit, hushed: !edit, amend: true, allowEmpty, file: edit ? repo.gitPath("SQUASH_MSG") : chain.file }, this.authorDate(t.oid!));
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
       this.setCurrent(null);
     }
