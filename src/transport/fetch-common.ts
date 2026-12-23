@@ -75,8 +75,8 @@ export interface FetchPackResult {
   packs: FetchedPack[];
   /** Everything that the objects need came with them. */
   connected: boolean;
-  /** The server left something out, which has been reported. */
-  failed?: true;
+  /** The server left something out, which has been reported, or its program failed in the end. */
+  failed?: "objects" | "status";
 }
 
 export function isDeepening(o: Pick<FetchPackOptions, "depth" | "since" | "not">): boolean {

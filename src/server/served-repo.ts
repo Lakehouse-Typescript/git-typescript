@@ -8,12 +8,13 @@ import { fatal } from "../util/errors.js";
 /**
  * Open the repository a client names. Unless `strict`, the ".git" inside a work
  * tree and a missing ".git" at the end are found too. Commands run for the
- * client see it as their current directory.
+ * client see it as their current directory. With `anyOwner` it may belong to
+ * somebody else, for services that run nothing that the repository configures.
  */
-export function openServed(ctx: Context, dir: BStr, strict: boolean): Repository {
-  const found = locate(ctx, dir, strict);
+export function openServed(ctx: Context, dir: BStr, o: { strict?: boolean; anyOwner?: boolean } = {}): Repository {
+  const found = locate(ctx, dir, o.strict ?? false);
   if (found === null) throw notServed(dir);
-  checkOwner(ctx, found.gitDir, null, found.gitFile);
+  if (!o.anyOwner) checkOwner(ctx, found.gitDir, null, found.gitFile);
   const env = { ...ctx.env, GIT_DIR: "." };
   const inner = ctx.derive({ cwd: found.gitDir, env });
   const layout = openLayout(inner, found.gitDir, null);

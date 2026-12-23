@@ -59,11 +59,11 @@ export function followHead(repo: Repository, remote: Remote, theirs: readonly Re
   );
 }
 
-/** The branch that a server's HEAD stands for, as far as that can be told. */
-export function headTarget(theirs: readonly RemoteRef[]): BStr | null {
+/** The branch that a server's HEAD stands for, as far as that can be told; of several the `usual` one. */
+export function headTarget(theirs: readonly RemoteRef[], usual: BStr | null = null): BStr | null {
   const head = theirs.find((r) => r.name === "HEAD");
   if (!head || isNullOid(head.oid)) return null;
   if (head.target !== undefined) return head.target.startsWith("refs/heads/") ? head.target.slice(11) : null;
   const same = theirs.filter((r) => r.name.startsWith("refs/heads/") && r.oid === head.oid).map((r) => r.name.slice(11));
-  return same.length === 1 ? same[0]! : (["main", "master"].find((n) => same.includes(n)) ?? same[0] ?? null);
+  return same.length === 1 ? same[0]! : ([usual, "main", "master"].find((n) => n !== null && same.includes(n)) ?? same[0] ?? null);
 }

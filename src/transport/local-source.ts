@@ -71,7 +71,7 @@ export function copyObjects(ctx: Context, from: BStr, to: BStr, link: boolean, b
     for (const e of fs.readdir(from + below)) {
       const name = `${below}/${e.name}`;
       const st = fs.lstat(from + name);
-      if (!st || (below === "" && e.name.startsWith("."))) continue;
+      if (!st) continue;
       if (isLnk(st.mode)) throw fatal(`symlink '${name.slice(1)}' exists, refusing to clone with --local`, "INVALID_ARGUMENT");
       if (isDir(st.mode)) {
         if (!exists(fs, to + name)) fs.mkdir(to + name);

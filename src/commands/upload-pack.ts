@@ -20,7 +20,7 @@ export async function uploadPack(c: Invocation): Promise<void> {
     .int("timeout", "n", "interrupt transfer after <n> seconds of inactivity", () => {});
   const args = o.parse(c.args);
   if (args.length !== 1) throw o.usageError();
-  const repo = openServed(ctx, args[0]!, strict);
+  const repo = openServed(ctx, args[0]!, { strict, anyOwner: true });
   if (ctx.env["GIT_NO_LAZY_FETCH"] === undefined && !pathTrusted(ctx, "uploadpack.lazyfetchtrusted", repo.gitDir)) {
     repo.ctx.env["GIT_NO_LAZY_FETCH"] = "1";
     // Tell the client why objects are missing.

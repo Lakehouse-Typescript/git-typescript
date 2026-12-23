@@ -66,7 +66,7 @@ function advertised(view: RefView): Advertised[] {
   const out: Advertised[] = [];
   const head = view.head();
   if (head.oid && !view.hidden("HEAD", view.base + "HEAD")) out.push({ name: "HEAD", oid: head.oid, peeled: null });
-  for (const r of view.list()) out.push({ name: r.name, oid: r.oid!, peeled: r.peeled === undefined ? repo.peelTag(r.oid!) : r.peeled });
+  for (const r of view.list()) out.push({ name: r.name, oid: r.oid, peeled: r.peeled === undefined ? repo.peelTag(r.oid) : r.peeled });
   return out;
 }
 

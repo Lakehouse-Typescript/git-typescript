@@ -15,6 +15,7 @@ import { PacketTrace, PacketWriter } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
 import { sendPack, type SendPackOptions } from "./send-pack.js";
+import type { Remote } from "./remote.js";
 import type { Transport, TransportOptions } from "./transport.js";
 import { parseAddress, splitHostPort } from "./url.js";
 
@@ -48,6 +49,7 @@ export class NativeTransport implements Transport {
     protected readonly by: Party,
     readonly url: BStr,
     protected readonly o: TransportOptions,
+    private readonly remote: Remote | null = null,
   ) {}
 
   /** Get hold of a server program. */
@@ -70,7 +72,7 @@ export class NativeTransport implements Transport {
 
   async listRefs(o: ListOptions = {}): Promise<RemoteRef[]> {
     const { channel, greeting } = await this.use("git-upload-pack");
-    return (this.refs = await listRemoteRefs(this.by, channel, greeting, { serverOptions: this.o.serverOptions, ...o }));
+    return (this.refs = await listRemoteRefs(this.by, channel, greeting, { serverOptions: this.serverOptions(greeting), ...o }));
   }
 
   async listForPush(): Promise<RemoteRef[]> {
@@ -82,10 +84,17 @@ export class NativeTransport implements Transport {
     const { channel, greeting } = session;
     const refs = greeting.version < 2 ? greeting.refs : (this.refs ?? []);
     session.open = false;
+    this.session = null;
+    let status = 0;
     try {
-      return await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.o.serverOptions ?? [], url: this.url, ...o });
-    } finally {
-      await this.close();
+      const got = await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.serverOptions(greeting), url: this.url, ...o });
+      await channel.finish();
+      status = await channel.close();
+      return status === 0 || got.failed ? got : { ...got, failed: "status" };
+    } catch (e) {
+      await channel.finish();
+      await channel.close();
+      throw e;
     }
   }
 
@@ -102,7 +111,7 @@ export class NativeTransport implements Transport {
       return null;
     }
     session.open = false;
-    return findCommon(new FetchSession(this.repo, channel, greeting, [], { who: this.o.who, serverOptions: this.o.serverOptions ?? [], tips, include }), tips);
+    return findCommon(new FetchSession(this.repo, channel, greeting, [], { who: this.o.who, serverOptions: this.serverOptions(greeting), tips, include }), tips);
   }
 
   async objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]> {
@@ -126,6 +135,11 @@ export class NativeTransport implements Transport {
 
   get canDelete(): boolean {
     return this.session?.greeting.caps.has("delete-refs") ?? true;
+  }
+
+  /** Options from the configuration are only a wish, those that the user gives have to arrive. */
+  private serverOptions(greeting: Greeting): readonly BStr[] {
+    return this.o.serverOptions ?? (greeting.version < 2 ? [] : (this.remote?.serverOptions ?? []));
   }
 
   protected get repo(): Repository {

@@ -67,7 +67,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
     }
   }
   const f = rev.find(name, { want: "committish", ...o });
-  if (!f) return null;
+  if (!f) return o.ignoreMissing ? [] : null;
   if (f.path === undefined && !repo.odb.tryInfo(f.oid)) {
     if (o.ignoreMissing) return [];
     if (o.promised?.(f.oid)) return null;
@@ -107,7 +107,7 @@ function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; 
 
 function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | undefined, exclude: boolean, o: RangeOptions): RevisionItem[] | null {
   const f = revisions(repo).find(base, { ...o, want: "committish", quiet: true });
-  if (!f) return null;
+  if (!f) return o.ignoreMissing ? [] : null;
   if (!repo.odb.has(f.oid)) {
     if (o.ignoreMissing) return [];
     if (o.promised?.(f.oid)) return op === "@" ? [] : null;

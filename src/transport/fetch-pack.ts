@@ -46,7 +46,7 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
     if (!s.connected) {
       repo.ctx.error("remote did not send all necessary objects");
       s.shallow.abort();
-      return { refs: chosen, packs: s.packs, connected: false, failed: true };
+      return { refs: chosen, packs: s.packs, connected: false, failed: "objects" };
     }
   }
   settleShallow(s, task.sought);

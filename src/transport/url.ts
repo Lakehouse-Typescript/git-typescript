@@ -100,7 +100,7 @@ export function parseAddress(src: BStr): Address {
 export function splitHostPort(s: BStr, ssh: boolean): { host: BStr; port: BStr | null } {
   let user = "";
   let h = s;
-  const at = s.lastIndexOf("@");
+  const at = s.startsWith("[") ? -1 : s.lastIndexOf("@");
   if (ssh && at >= 0) {
     user = s.slice(0, at + 1);
     h = s.slice(at + 1);

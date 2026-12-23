@@ -176,7 +176,7 @@ async function listRefs(r: Request): Promise<void> {
   for (const ref of view.list(all ? "refs/" : commonPrefix(prefixes))) {
     if (!wanted(ref.name)) continue;
     const target = symrefs && ref.symref !== undefined ? ` symref-target:${ref.symref}` : "";
-    const peeled = peel ? (ref.peeled === undefined ? repo.peelTag(ref.oid!) : ref.peeled) : null;
+    const peeled = peel ? (ref.peeled === undefined ? repo.peelTag(ref.oid) : ref.peeled) : null;
     w.line(`${ref.oid} ${ref.name}${target}${peeled ? ` peeled:${peeled}` : ""}\n`);
     if (w.size > 65536) r.wire.write(w.take());
   }

@@ -104,11 +104,18 @@ class Fetch {
       progress: o.progress,
       serverOptions: o.serverOptions,
     });
+    const { filter } = this;
+    t.wish?.({ ...o.pack, ...o.history, filter, promisor: filter !== undefined });
     try {
       return { status: await using(t, () => this.exchange(t)), news: this.updates.news };
     } finally {
       for (const path of this.locks) removeFile(ctx.fs, path);
     }
+  }
+
+  private get filter(): BStr | undefined {
+    const { o } = this;
+    return o.pack.filter ?? (o.noFilter ? undefined : remoteFilter(this.repo, this.remote.name));
   }
 
   private async exchange(t: Transport): Promise<number> {
@@ -179,7 +186,7 @@ class Fetch {
       const stale = targets.filter((x) => x.dst === null || repo.refs.oid(x.dst) !== x.oid);
       const asked = stale.length ? stale : targets;
       const wanted = asked.map((x) => sought(x.name, x.oid, x.exact));
-      const filter = o.pack.filter ?? (o.noFilter ? undefined : remoteFilter(repo, this.remote.name));
+      const { filter } = this;
       const { connected, packs, failed } = await trace.regionAsync("fetch", "fetch_refs", () =>
         t.fetch(wanted, {
           who: "fetch",

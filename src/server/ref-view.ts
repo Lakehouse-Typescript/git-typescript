@@ -61,14 +61,15 @@ export class RefView {
     return { oid: refs.resolve(this.base + "HEAD")?.oid ?? null, target: target === null ? null : (this.strip(target) ?? target) };
   }
 
-  /** Visible refs by their name inside the namespace, HEAD first. */
-  list(prefix: BStr = "refs/"): RefRecord[] {
-    const out: RefRecord[] = [];
-    for (const r of this.repo.refs.list(this.base + prefix)) {
+  /** Visible refs by their name inside the namespace. Refs with contents that make no sense stand there with the null id. */
+  list(prefix: BStr = "refs/"): (RefRecord & { oid: Oid })[] {
+    const out: (RefRecord & { oid: Oid })[] = [];
+    for (const r of this.repo.refs.list(this.base + prefix, { broken: true })) {
+      if (r.broken && r.symref !== undefined) continue;
       const name = r.name.slice(this.base.length);
       if (this.rules.length && this.hidden(name, r.name)) continue;
       const symref = r.symref === undefined ? {} : { symref: this.strip(r.symref) ?? r.symref };
-      out.push({ ...r, name, ...symref });
+      out.push({ ...r, name, ...symref, ...(r.broken || r.oid === null ? { oid: this.repo.algo.nullOid, peeled: null } : { oid: r.oid }) });
     }
     return out;
   }

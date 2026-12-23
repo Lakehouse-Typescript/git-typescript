@@ -1,10 +1,11 @@
+import { Bundle } from "../bundle/header.js";
 import { splitAssignment } from "../cli/main.js";
 import { defaultTemplateDir } from "../cli/install.js";
 import { canonicalKey } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { RefFormat, StorageUri } from "../format.js";
 import { defaultBranch, finishRepository, initRepository } from "../init.js";
-import { SHA1, type Oid } from "../objects/hash.js";
+import { isNullOid, SHA1, type Oid } from "../objects/hash.js";
 import { follow } from "../refs/tracking.js";
 import { Repository } from "../repository.js";
 import { filterText, type FilterSpec } from "../revision/filter.js";
@@ -210,6 +211,7 @@ class Clone {
         file.set("submodule.alternatelocation", "superproject");
         file.set("submodule.alternateerrorstrategy", o.references.every((r) => r.optional) ? "info" : "die");
       }
+      if (repo.config.bool("submodule.stickyrecursiveclone", false)) file.set("submodule.recurse", "true");
     }
     file.edit(`remote.${this.origin}.url`, this.url, { all: true });
     repo.reloadConfig();
@@ -235,7 +237,7 @@ class Clone {
       verbose: Math.max(0, o.verbosity),
       quiet: this.quiet,
       progress: o.progress,
-      serverOptions: o.serverOptions.length ? o.serverOptions : remote.serverOptions,
+      serverOptions: o.serverOptions.length ? o.serverOptions : undefined,
     });
     return using(t, async () => {
       const theirs = await t.listRefs({ prefixes: this.prefixes() });
@@ -262,15 +264,22 @@ class Clone {
   /** Whether the source's own files can be used. */
   private checkSource(): void {
     const { ctx, o, found, repo } = this;
-    if (found && !found.bundle && o.local !== false) {
+    if (found?.bundle) {
+      const b = Bundle.open(ctx, found.path);
+      b.close();
+      if (b.header.filter) throw fatal("cannot clone from filtered bundle", "UNSUPPORTED");
+    } else if (found && o.local !== false) {
       checkOwner(ctx, found.path, null, null);
       const near = openLocal(ctx, found.path);
       if (near.shallow.size) {
         near.close();
         if (this.rejectsShallow) throw fatal("source repository is shallow, reject to clone.", "REMOTE_ERROR");
         if (o.local) ctx.warning("source repository is shallow, ignoring --local");
-      } else if (near.layout.objectPayload !== null || repo.layout.objectPayload !== null) near.close();
-      else this.near = near;
+      } else if (near.layout.objectPayload !== null || repo.layout.objectPayload !== null) {
+        near.close();
+        if (o.local) throw fatal("cannot perform local clone with non-default object storage format", "UNSUPPORTED");
+        ctx.warning("falling back to non-local clone because of non-default object storage format");
+      } else this.near = near;
     }
     if (this.near) {
       const { depth, since, not } = o.history;
@@ -321,7 +330,7 @@ class Clone {
 
   private select(theirs: readonly RemoteRef[]): Selection {
     const { o } = this;
-    const real = theirs.filter((r) => r.oid && !/^0+$/.test(r.oid));
+    const real = theirs.filter((r) => r.name !== "HEAD" || !isNullOid(r.oid));
     const byName = new Map(real.map((r) => [r.name, r]));
     const { single } = this;
     if (o.revision !== null) {
@@ -330,7 +339,7 @@ class Clone {
       if (!r) throw fatal(`Remote revision ${revision} not found in upstream ${this.origin}`, "REF_NOT_FOUND");
       return { wanted: [{ name: r.name, oid: r.oid, dst: null }], head: r, theirs: null };
     }
-    const short = headTarget(theirs);
+    const short = headTarget(theirs, this.usualBranch.slice(11));
     const branch = short === null ? null : (byName.get(`refs/heads/${short}`) ?? null);
     let head: Selection["head"] = branch ?? byName.get("HEAD") ?? null;
     // A server that says nothing about its HEAD may still have the branch that everybody has.
@@ -391,6 +400,7 @@ class Clone {
       ...o.history,
     });
     try {
+      if (got.failed === "status") throw fatal("remote transport reported error", "REMOTE_ERROR");
       if (got.failed) throw fatal("remote did not send all necessary objects", "PROTOCOL_ERROR");
       repo.odb.refresh();
       repo.resetGrafts();
@@ -422,6 +432,7 @@ class Clone {
     for (const w of s.wanted) {
       if (w.dst === null || taken.has(w.dst)) continue;
       taken.add(w.dst);
+      if (isNullOid(w.oid)) throw fatal(`'${w.dst}' has neither a valid OID nor a target`, "REF_INVALID");
       t.update(w.dst, w.oid, undefined, { message, skipLog: true });
     }
     if (s.wanted.length) t.commit({ initial: true });

@@ -52,7 +52,7 @@ export async function lsRemote(c: Invocation): Promise<number> {
   }
   const order = sort.length ? (repo ? byAtoms(repo, sort) : byName(sort)) : null;
   const prefixes = [...(o.tags ? ["refs/tags/"] : []), ...(o.branches ? ["refs/heads/"] : [])];
-  const t = openTransport({ ctx, config, repo }, remote, url, { who: "ls-remote", uploadPack: o.uploadPack ?? remote.uploadPack ?? undefined, serverOptions: o.server.length ? o.server : remote.serverOptions });
+  const t = openTransport({ ctx, config, repo }, remote, url, { who: "ls-remote", uploadPack: o.uploadPack ?? remote.uploadPack ?? undefined, serverOptions: o.server.length ? o.server : undefined });
   const { refs, algo } = await using(t, async () => ({ refs: await t.listRefs({ prefixes }), algo: t.algo }));
   if (name === null && !o.quiet) ctx.err(`From ${url}\n`);
   if (o.format && algo) ctx.out(`object-format: ${algo.name}\n`);

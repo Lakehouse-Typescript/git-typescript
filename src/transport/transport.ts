@@ -1,6 +1,9 @@
+import { isBundle } from "../bundle/header.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { resolve } from "../util/paths.js";
+import { BundleTransport } from "./bundle.js";
 import type { Party } from "./capability.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { ListOptions } from "./ls-refs.js";
@@ -21,6 +24,7 @@ export interface TransportOptions {
   verbose?: number;
   quiet?: boolean;
   progress?: boolean;
+  /** Asked for by the user, in place of those configured for the remote. */
   serverOptions?: readonly BStr[] | undefined;
 }
 
@@ -29,6 +33,8 @@ export interface Transport {
   readonly url: BStr;
   /** How the other end names objects; known once its refs are listed. */
   readonly algo: HashAlgo | null;
+  /** Told first what fetches are going to ask for, to complain about what is not possible here. */
+  wish?(o: Partial<FetchPackOptions>): void;
   listRefs(o?: ListOptions): Promise<RemoteRef[]>;
   /** The refs as the receiving end sees them. */
   listForPush(): Promise<RemoteRef[]>;
@@ -61,8 +67,12 @@ export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>)
 /** Choose the way to reach an address. */
 export function openTransport(by: Party, remote: Remote | null, url: BStr, o: TransportOptions): Transport {
   const helper = remote?.vcs ?? helperPrefix(url)?.name ?? null;
+  if (helper === null && isLocalPath(url)) {
+    const path = resolve(by.repo?.top ?? by.ctx.cwd, url);
+    if (isBundle(by.ctx, path)) return new BundleTransport(by, url, path, o);
+  }
   const scheme = isUrl(url) ? url.slice(0, url.indexOf(":")) : null;
-  if (helper === null && (isLocalPath(url) || scheme === null || NATIVE.has(scheme))) return new NativeTransport(by, url, o);
+  if (helper === null && (isLocalPath(url) || scheme === null || NATIVE.has(scheme))) return new NativeTransport(by, url, o, remote);
   throw fatal(`unable to find remote helper for '${helper ?? scheme}'`, "UNSUPPORTED");
 }
 

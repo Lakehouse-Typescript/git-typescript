@@ -32,7 +32,7 @@ export class PacketTrace {
   show(data: Uint8Array | BStr, out: boolean): void {
     if (!this.on && !this.packs) return;
     const head = typeof data === "string" ? data.slice(0, 5) : bin(data, 0, Math.min(5, data.length));
-    if (this.packs && (this.inPack || head.startsWith("PACK") || head.startsWith("\x01PACK"))) {
+    if (this.packs && ((this.inPack && head[0] === "\x01") || head.startsWith("PACK") || head.startsWith("\x01PACK"))) {
       this.inPack = true;
       const s = typeof data === "string" ? data : bin(data);
       this.ctx.trace.raw("PACKFILE", s[0] === "\x01" ? s.slice(1) : s);

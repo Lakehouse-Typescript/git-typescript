@@ -191,7 +191,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
         setUpstream: o.setUpstream,
         showForced: o.showForced,
         uploadPack: o.uploadPack ?? undefined,
-        serverOptions: o.serverOptions ?? remote.serverOptions,
+        serverOptions: o.serverOptions ?? undefined,
         family: o.family,
         pack,
         history: { depth, deepenRelative: o.deepen !== null && o.deepen > 0, since: o.since ?? undefined, not: o.not },
@@ -274,6 +274,7 @@ async function negotiateOnly(repo: Repository, remote: Remote | null, pack: Fetc
   if (!remote) throw fatal("must supply remote when using --negotiate-only", "INVALID_ARGUMENT");
   const { ctx, config } = repo;
   const t = openTransport({ ctx, config, repo }, remote, remote.urls[0]!, { who: "fetch", ...o });
+  t.wish?.({ tips: pack.tips ?? null });
   const common = await using(t, () => t.negotiate(pack.tips ?? [], pack.include));
   if (common === null) return 1;
   for (const oid of common) ctx.out(`${oid}\n`);

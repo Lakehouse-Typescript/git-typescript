@@ -68,7 +68,7 @@ class Band implements Output {
 
 /** The program that does the work for another repository. */
 export async function writeForClient(ctx: Context, dir: BStr): Promise<void> {
-  const repo = openServed(ctx, dir, false);
+  const repo = openServed(ctx, dir);
   const reader = new PacketReader(inputSource(ctx.stdin), new PacketTrace(ctx, "git"));
   const args: BStr[] = [];
   for (;;) {

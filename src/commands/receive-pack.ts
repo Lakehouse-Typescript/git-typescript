@@ -19,6 +19,6 @@ export async function receivePack(c: Invocation): Promise<void> {
   if (args.length > 1) throw options.usageFatal("too many arguments");
   if (!args.length) throw options.usageFatal("you must specify a directory");
   const version = requestedVersion(ctx);
-  const repo = openServed(ctx, args[0]!, false);
+  const repo = openServed(ctx, args[0]!);
   await serve(repo, stdioWire(ctx), { ...o, version: version === 1 ? 1 : 0 });
 }
