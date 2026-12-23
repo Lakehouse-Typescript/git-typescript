@@ -1,3 +1,4 @@
+import { badVariable, missingValue } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { NotesSelection } from "../notes.js";
 import type { BStr } from "../util/bytes.js";
@@ -74,7 +75,7 @@ export class LogOptions {
     if (given === null && this.plain(a)) return i;
     switch (name) {
       case "--pretty":
-        this.setFormat(given ?? "");
+        this.setFormat(given ?? "medium");
         return i;
       case "--format":
         if (given === null) return -1;
@@ -206,14 +207,18 @@ const MERGE_NAMES: Record<string, MergeDiff> = {
   c: "combined", combined: "combined", cc: "dense", "dense-combined": "dense", r: "remerge", remerge: "remerge",
 };
 
+/** Refuse a setting that means nothing. */
+export function checkMergeSetting(repo: Repository): void {
+  const e = repo.config.entry("log.diffmerges");
+  if (e?.value === null) throw missingValue(e);
+  if (e && e.value !== "on" && e.value !== "m" && !Object.hasOwn(MERGE_NAMES, e.value)) throw badVariable(e);
+}
+
 /** The value of --diff-merges; "on" and "m" mean what log.diffMerges says. */
 export function mergeDiffFor(repo: Repository, v: BStr, option: string): MergeDiff {
   if (v === "on" || v === "m") {
     const c = repo.config.get("log.diffmerges");
-    if (c === null) return "separate";
-    const d = c === "on" || c === "m" ? "separate" : MERGE_NAMES[c];
-    if (d === undefined) throw fatal(`invalid value for 'log.diffMerges': '${c}'`);
-    return d;
+    return c === null || c === "on" || c === "m" ? "separate" : MERGE_NAMES[c]!;
   }
   const d = Object.hasOwn(MERGE_NAMES, v) ? MERGE_NAMES[v] : undefined;
   if (d === undefined) throw fatal(`invalid value for '${option}': '${v}'`, "INVALID_ARGUMENT");

@@ -1,7 +1,9 @@
 import type { Context } from "../context.js";
 import { toHex, unbin, type BStr } from "./bytes.js";
-import { fatal, isErrno, strerror } from "./errors.js";
+import { fatal, isErrno, strerror, type GitError } from "./errors.js";
 import { removeFile } from "./fsutil.js";
+
+const cannotCreate = (path: BStr, why: BStr): GitError => fatal(`Unable to create temporary file '${path}': ${why}`);
 
 /** A private file for another program to read; removed by `remove`, or at the latest when the command ends. */
 export class TempFile {
@@ -13,15 +15,15 @@ export class TempFile {
     this.forget = ctx.onExit(() => this.remove());
   }
 
-  /** `prefix` starts the file name; `dir` defaults to the system's place for temporary files. */
-  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = ctx.env["TMPDIR"] || "/tmp"): TempFile {
+  /** `prefix` starts the file name; `dir` defaults to the system's place for temporary files. `fail` makes the error. */
+  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = ctx.env["TMPDIR"] || "/tmp", fail = cannotCreate): TempFile {
     for (;;) {
       const path = `${dir}/${prefix}${toHex(ctx.platform.randomBytes(4))}`;
       try {
         ctx.fs.writeFile(path, typeof data === "string" ? unbin(data) : data, { flag: "wx", mode: 0o600 });
         return new TempFile(ctx, path);
       } catch (e) {
-        if (!isErrno(e, "EEXIST")) throw fatal(`Unable to create temporary file '${path}': ${strerror(e)}`);
+        if (!isErrno(e, "EEXIST")) throw fail(path, strerror(e));
       }
     }
   }

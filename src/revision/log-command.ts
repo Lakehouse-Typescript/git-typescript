@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { badVariable, parseBool } from "../config/config.js";
+import { badVariable, missingValue, parseBool } from "../config/config.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff } from "../diff/run.js";
@@ -13,7 +13,7 @@ import { fatal } from "../util/errors.js";
 import { Decorations, decorationFilter } from "./decorations.js";
 import { FileFollower } from "./follow.js";
 import type { MergeDiff } from "./log-options.js";
-import { parseDate } from "./log-options.js";
+import { checkMergeSetting, parseDate } from "./log-options.js";
 import { LogPrinter, withUpcoming, type LogDiff, type LogSetup } from "./log-print.js";
 import { parsePretty } from "./pretty.js";
 import { RevisionQuery, type RevisionOptions, type WalkedCommit } from "./rev-list.js";
@@ -73,11 +73,18 @@ export class LogCommand {
       diff,
       noWalk: d.noWalk ?? false,
       objects: d.objects ?? false,
+      own: (o) => {
+        if (o === "--exclude-promisor-objects") throw fatal(`unrecognized argument: ${o}`, "INVALID_ARGUMENT");
+        return false;
+      },
       ...(d.unknown ? { unknown: d.unknown } : {}),
     });
     this.applyConfig();
-    this.query.parse(rest);
     const { log } = this.query;
+    this.query.parse(rest);
+    // Settings do not touch the raw format when it was asked for.
+    const raw = log.formatGiven && log.format?.kind === "raw";
+    if (!log.abbrevCommitGiven && !raw && config.bool("log.abbrevcommit", false)) log.abbrevCommit = true;
     this.notes = this.wantsNotes() ? log.notes.open(repo) : null;
     const { notes } = this;
     if (notes) this.query.filter.notes = (oid) => notes.format(oid, true);
@@ -119,12 +126,14 @@ export class LogCommand {
 
   private applyConfig(): void {
     const { config } = this.repo;
+    checkMergeSetting(this.repo);
     const { log } = this.query;
     log.showSignature = config.bool("log.showsignature", false);
-    log.abbrevCommit = config.bool("log.abbrevcommit", false);
     log.encodeEmailHeaders = config.bool("format.encodeemailheaders", true);
-    const format = config.get("format.pretty");
-    if (format !== null) log.format = parsePretty(this.repo, format);
+    const format = config.entry("format.pretty");
+    if (!format) return;
+    if (format.value === null) throw missingValue(format);
+    log.format = parsePretty(this.repo, format.value);
   }
 
   private wantsNotes(): boolean {
@@ -194,9 +203,9 @@ export class LogCommand {
   private decorateStyle(user: boolean, formatGiven: boolean): Decorate {
     let how = this.decorate;
     if (how === null) {
-      const v = this.repo.config.get("log.decorate");
-      how = v === null ? "auto" : (decorateStyle(v) ?? "auto");
-      if (formatGiven && user) how = "no";
+      const e = this.repo.config.entry("log.decorate");
+      how = !e ? "auto" : e.value === null ? "short" : (decorateStyle(e.value) ?? "auto");
+      if (formatGiven && (user || this.query.log.format?.kind === "raw")) how = "no";
     }
     if (how === "auto") how = this.repo.ctx.stdout.isTTY ? "short" : "no";
     return how;

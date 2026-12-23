@@ -311,13 +311,13 @@ export class Revisions {
 
   /** Default number of digits for this repository, from core.abbrev and its size. */
   get defaultAbbrev(): number {
-    const v = this.repo.config.get("core.abbrev");
+    const e = this.repo.config.entry("core.abbrev");
     const hexsz = this.repo.algo.hexsz;
-    if (v !== null && v.toLowerCase() !== "auto") {
-      if (/^(false|no|off)$/i.test(v)) return hexsz;
+    if (e && e.value?.toLowerCase() !== "auto") {
+      if (/^(false|no|off)$/i.test(e.value ?? "")) return hexsz;
       const n = this.repo.config.int("core.abbrev", DEFAULT_ABBREV);
-      if (n < MIN_ABBREV || n > hexsz) throw fatal(`abbrev length out of range: ${n}`, "CONFIG_INVALID");
-      return n;
+      if (n < MIN_ABBREV) throw badVariable(e, `abbrev length out of range: ${n}`);
+      return Math.min(n, hexsz);
     }
     let count = 0;
     for (const p of this.repo.odb.packs()) count += p.count;
@@ -433,7 +433,8 @@ export class Revisions {
 
   /** Why an argument that is neither revision nor file was refused. */
   unknown(arg: BStr): GitError {
-    const why = this.diagnose(arg);
+    // Other things after a colon are for pathspecs.
+    const why = /^:(?![A-Za-z0-9])/.test(arg) ? null : this.diagnose(arg);
     if (why) return why;
     return fatal(
       `ambiguous argument '${arg}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`,
@@ -469,7 +470,7 @@ export class Revisions {
       const full = repo.prefix + typed;
       const at2 = repo.prefix === "" ? null : has(full);
       if (at2 !== null) return missing(`path '${full}' is in the index, but not '${typed}'\nhint: Did you mean ':${at2}:${full}' aka ':${at2}:./${typed}'?`);
-      if (onDisk(repo.prefix + typed)) return missing(`path '${typed}' exists on disk, but not in the index`);
+      if (onDisk(typed)) return missing(`path '${typed}' exists on disk, but not in the index`);
       return missing(`path '${typed}' does not exist (neither on disk nor in the index)`);
     }
     const colon = spec.startsWith(":") ? -1 : topColon(spec);
@@ -480,7 +481,7 @@ export class Revisions {
     const tree = left === null ? null : repo.peelTo(left, "tree");
     if (tree === null) return missing(`invalid object name '${name}'.`);
     const path = this.relativePath(typed) ?? typed;
-    if (onDisk(repo.prefix + typed)) return missing(`path '${typed}' exists on disk, but not in '${name}'`);
+    if (onDisk(typed)) return missing(`path '${typed}' exists on disk, but not in '${name}'`);
     const full = repo.prefix + typed;
     if (repo.prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${typed}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${typed}'?`);
     return missing(`path '${path}' does not exist in '${name}'`);

@@ -10,6 +10,7 @@ import { listWorktrees } from "../worktree/linked.js";
 import { refuseBoth, requirePath } from "./arguments.js";
 import { bisectTerms } from "./bisect-terms.js";
 import { defaultDecorations, type Decorations } from "./decorations.js";
+import { combineFilters, parseFilter, type FilterSpec } from "./filter.js";
 import { followable } from "./follow.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
@@ -91,6 +92,9 @@ export class RevisionQuery {
   edgeHint = false;
   verifyObjects = false;
   unpacked = false;
+  /** List what a commit brings right after it. */
+  inCommitOrder = false;
+  objectFilter: FilterSpec | null = null;
   excludePromisor = false;
   ignoreMissing = false;
   bisect = false;
@@ -172,7 +176,7 @@ export class RevisionQuery {
       if (dashDash || a.startsWith("^")) throw fatal(`bad revision '${a}'`, "REVISION_NOT_FOUND");
       const rest = head.slice(i);
       rest.forEach((p, k) => {
-        if (p !== "" || k) requirePath(repo, p, k === 0);
+        requirePath(repo, p, k === 0);
       });
       paths.unshift(...rest);
       break;
@@ -409,6 +413,7 @@ export class RevisionQuery {
       "--committer": (v) => filter.add("committer", v),
       "--grep": (v) => filter.add("message", v),
       "--grep-reflog": (v) => filter.add("reflog", v),
+      "--filter": (v) => (this.objectFilter = combineFilters(this.repo.ctx, this.objectFilter, parseFilter(v))),
     };
     const set = Object.hasOwn(take, name) ? take[name] : undefined;
     if (!set) return -1;
@@ -473,6 +478,8 @@ export class RevisionQuery {
       case "--objects-edge-aggressive": this.objects = this.edgeHint = true; break;
       case "--verify-objects": this.objects = this.verifyObjects = true; break;
       case "--unpacked": this.unpacked = true; break;
+      case "--in-commit-order": this.inCommitOrder = true; break;
+      case "--no-filter": this.objectFilter = null; break;
       case "--exclude-promisor-objects": this.excludePromisor = true; break;
       case "--all-match": filter.allMatch = true; break;
       case "--invert-grep": filter.invert = true; break;
@@ -527,6 +534,7 @@ export class RevisionQuery {
     if (s.skip < 0) s.skip = 0;
     this.refuseConflicts();
     if (this.children) s.ancestry = true;
+    if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");
     filter.prepare();
     if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.checkReflogs();

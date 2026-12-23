@@ -10,8 +10,12 @@ export function graphColors(repo: Repository): string[] {
   const out: string[] = [];
   for (const name of set === null ? DEFAULT_COLORS : set.split(",")) {
     const c = parseColor(name.trim());
-    if (c === null) repo.ctx.warning(`ignored invalid color '${name}' in log.graphColors`);
-    else out.push(c);
+    if (c !== null) {
+      out.push(c);
+      continue;
+    }
+    repo.ctx.error(`invalid color value: ${name}`);
+    repo.ctx.warning(`ignored invalid color '${name}' in log.graphColors`);
   }
   return out;
 }

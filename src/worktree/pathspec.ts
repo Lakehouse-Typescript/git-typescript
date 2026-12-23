@@ -160,7 +160,7 @@ export class Pathspec {
       items.push({ original, match, exclude, icase, literal, glob, plain, prefixLen, attrs, dirOnly: match.endsWith("/"), lead: plain ? match : match.slice(0, match.search(/[*?[\\]/)) });
     }
     if (items.length && items.every((i) => i.exclude)) {
-      items.push({ original: "", match: repo.workTree !== null && !opts.preferFull ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: "" });
+      items.push({ original: "", match: repo.workTree !== null && opts.preferCwd ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: "" });
     }
     return new Pathspec(items, attributes);
   }

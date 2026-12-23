@@ -2,6 +2,7 @@ import { badVariable, expandUser } from "../config/config.js";
 import { splitIdent } from "../ident.js";
 import { parseHeaders } from "../objects/commit.js";
 import type { HashAlgo } from "../objects/hash.js";
+import type { Context } from "../context.js";
 import type { SpawnOptions, SpawnResult } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, EMPTY, unbin, type BStr } from "../util/bytes.js";
@@ -262,6 +263,11 @@ export function signingKeyId(repo: Repository): BStr {
 
 // ---- checking
 
+class NoSignatureFile extends GitError {}
+
+const signatureFile = (ctx: Context, signature: BStr): TempFile =>
+  TempFile.create(ctx, ".git_vtag_tmp", signature, undefined, (_, why) => new NoSignatureFile("FATAL", `could not create temporary file: ${why}`));
+
 const blank = (): SignatureCheck => ({ result: "N", signer: "", key: "", fingerprint: "", primaryKey: "", trust: "undefined", valid: false, output: "", raw: "" });
 
 export function checkSignature(repo: Repository, payload: BStr, signature: BStr): SignatureCheck {
@@ -269,7 +275,13 @@ export function checkSignature(repo: Repository, payload: BStr, signature: BStr)
   const format = signatureFormat(signature);
   const c = blank();
   if (format === null) throw fatal("bad/incompatible signature");
-  const accepted = format === "ssh" ? checkSsh(repo, s, c, payload, signature) : checkGpg(repo, s, format, c, payload, signature);
+  let accepted = false;
+  try {
+    accepted = format === "ssh" ? checkSsh(repo, s, c, payload, signature) : checkGpg(repo, s, format, c, payload, signature);
+  } catch (e) {
+    if (!(e instanceof NoSignatureFile)) throw e;
+    repo.ctx.error(e.message);
+  }
   c.valid = accepted && (c.result === "G" || c.result === "U") && meetsTrust(c, s.minTrust ?? "undefined");
   return c;
 }
@@ -349,7 +361,7 @@ function readStatus(c: SignatureCheck, text: BStr): void {
 }
 
 function checkGpg(repo: Repository, s: Settings, format: "openpgp" | "x509", c: SignatureCheck, payload: BStr, signature: BStr): boolean {
-  using file = TempFile.create(repo.ctx, ".git_vtag_tmp", signature);
+  using file = signatureFile(repo.ctx, signature);
   const extra = format === "openpgp" ? ["--keyid-format=long"] : [];
   const r = collect(repo, [s.program[format], ...extra, "--status-fd=1", "--verify", file.path, "-"], payload);
   c.raw = bin(r.stdout);
@@ -378,7 +390,7 @@ function checkSsh(repo: Repository, s: Settings, c: SignatureCheck, payload: BSt
   const program = s.program.ssh;
   const when = payloadTime(repo, payload);
   const time = when === null ? [] : [`-Overify-time=${when}`];
-  using file = TempFile.create(ctx, ".git_vtag_tmp", signature);
+  using file = signatureFile(ctx, signature);
   const find = collect(repo, [program, "-Y", "find-principals", "-f", allowed, "-s", file.path, ...time]);
   const found = bin(find.stdout);
   const notes = bin(find.stderr);

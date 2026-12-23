@@ -104,7 +104,7 @@ export function parsePretty(repo: Repository, spec: BStr): PrettyFormat {
 }
 
 function tryParsePretty(repo: Repository, spec: BStr): PrettyFormat | null {
-  if (spec === "") return BUILTIN["medium"]!;
+  if (spec === "") return { kind: "user", text: "", terminator: true };
   const first = userFormat(spec);
   if (first) return first;
   if (spec.includes("%")) return { kind: "user", text: spec, terminator: true };

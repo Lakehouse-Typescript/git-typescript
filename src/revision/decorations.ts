@@ -47,7 +47,11 @@ export function decorationFilter(repo: Repository, o: { include?: readonly BStr[
   const { config } = repo;
   let include = o.include ?? [];
   const exclude = o.exclude ?? [];
-  const softExclude = config.list("log.excludedecoration");
+  const softExclude: BStr[] = [];
+  for (const e of config.all("log.excludedecoration")) {
+    if (e.value === null) repo.ctx.error("missing value for 'log.excludeDecoration'");
+    else softExclude.push(e.value);
+  }
   const all = o.all || config.get("log.initialdecorationset") === "all";
   if (!all && !include.length && !exclude.length && !softExclude.length) include = [...DEFAULT_REFS, repo.replaceBase];
   return { include, exclude, softExclude };
