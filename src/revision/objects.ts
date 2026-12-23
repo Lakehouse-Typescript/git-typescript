@@ -321,6 +321,7 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
   const named = new Set<Oid>();
   for (const x of o.include) {
     const from: NamedObject = typeof x === "string" ? { oid: x } : x;
+    if (o.want && !o.want(from.oid)) continue;
     const end = unwrapTags(repo, from.oid);
     end.tags.forEach((t, i) => walk.add({ oid: t.oid, name: i === 0 && from.name ? from.name : t.tag }, "tag"));
     if (end.type === "commit") {

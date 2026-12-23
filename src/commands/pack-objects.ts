@@ -420,7 +420,7 @@ class PackCommand {
 
     const packed = (oid: Oid): boolean => repo.odb.findPacked(oid) !== null;
     // What may be missing is not worth fetching either.
-    if (s.missing !== "error" || s.bestEffortPromisor || s.excludePromisor) repo.odb.options.fetchMissing = undefined;
+    if (s.missing !== "error" || s.bestEffortPromisor) repo.odb.options.fetchMissing = undefined;
     const promised = this.promisorRule();
     const commits: Oid[] = [];
     const list = listObjects(repo, {
@@ -552,6 +552,7 @@ class PackCommand {
     const { odb } = repo;
     const keep = s.unpackCutoff > 0 ? recentObjects(repo, objectTimes(repo), s.unpackCutoff) : null;
     const elsewhere = (oid: Oid): boolean => !odb.looseCopies(oid).next().done || [...odb.packedCopies(oid)].some(({ pack }) => !pack.local || this.chooser.keeps(pack));
+    let loosened = 0;
     for (const p of this.replacedPacks()) {
       const own = p.has("mtimes") ? packTimes(repo, p) : null;
       const { index } = p;
@@ -560,8 +561,10 @@ class PackCommand {
         const at = plan.byOid.get(oid);
         if ((at && !at.outside) || (keep && !keep.has(oid)) || elsewhere(oid)) continue;
         odb.loosen(oid, own ? own[i]! : Math.floor(p.mtime));
+        loosened++;
       }
     }
+    repo.ctx.trace.data("pack-objects", "loosen_unused_packed_objects/loosened", loosened);
   }
 
   // ---- output
