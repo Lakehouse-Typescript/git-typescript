@@ -95,6 +95,8 @@ export interface Zlib {
   /** At least the first `count` bytes (fewer only when the stream is shorter), from a possibly cut-off input. */
   inflatePrefix(input: Uint8Array, count: number): Uint8Array;
   deflate(data: Uint8Array, level?: number): Uint8Array;
+  /** A piece of a deflate stream (RFC 1951) that begins and ends at a byte, for joining. */
+  deflatePart(data: Uint8Array, level: number, last: boolean): Uint8Array;
   gzip(data: Uint8Array, level?: number): Uint8Array;
   gunzip(data: Uint8Array): Uint8Array;
   /** `seed` is the checksum of what came before. */

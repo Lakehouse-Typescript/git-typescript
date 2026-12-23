@@ -150,7 +150,8 @@ const LEVELS: [chain: number, nice: number, lazy: boolean][] = [
   [4096, 258, true],
 ];
 
-export function deflateBare(data: Uint8Array, level = -1): Uint8Array {
+/** Without `last` the end leaves room for more blocks. */
+export function deflateBare(data: Uint8Array, level = -1, last = true): Uint8Array {
   const w = new BitWriter(Math.max(64, data.length >> 1));
   const n = data.length;
   if (level < 0) level = 6;
@@ -159,7 +160,7 @@ export function deflateBare(data: Uint8Array, level = -1): Uint8Array {
     let at = 0;
     do {
       const len = Math.min(65535, n - at);
-      w.bits(at + len >= n ? 1 : 0, 1);
+      w.bits(last && at + len >= n ? 1 : 0, 1);
       w.bits(0, 2);
       w.align();
       w.bits(len, 16);
@@ -368,16 +369,24 @@ export function deflateBare(data: Uint8Array, level = -1): Uint8Array {
     }
     if (ns >= LITS && i < n) flush(i, false);
   }
-  flush(n, true);
+  flush(n, last);
+  if (!last) {
+    // An empty stored block ends at a byte.
+    w.bits(0, 3);
+    w.align();
+    w.bytes(new Uint8Array([0, 0, 255, 255]));
+  }
   w.align();
   return w.buf.subarray(0, w.pos);
 }
 
+/** The first two bytes of a zlib stream. */
+export const zlibHeader = (level: number): Uint8Array => new Uint8Array([0x78, level === 0 || level === 1 ? 0x01 : level > 6 ? 0xda : level > 1 && level < 6 ? 0x5e : 0x9c]);
+
 export function deflateZlib(data: Uint8Array, level = -1): Uint8Array {
   const body = deflateBare(data, level);
   const out = new Uint8Array(body.length + 6);
-  out[0] = 0x78;
-  out[1] = level === 0 || level === 1 ? 0x01 : level > 6 ? 0xda : level > 1 && level < 6 ? 0x5e : 0x9c;
+  out.set(zlibHeader(level));
   out.set(body, 2);
   const a = adler32(data);
   out.set([a >>> 24, (a >>> 16) & 255, (a >>> 8) & 255, a & 255], body.length + 2);

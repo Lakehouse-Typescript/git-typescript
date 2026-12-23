@@ -50,6 +50,15 @@ export class PackFile {
     this.fill += b.length;
   }
 
+  /** Forget everything after the first `size` bytes. */
+  rewind(size: number): void {
+    if (size < this.flushed) {
+      this.repo.ctx.fs.ftruncate(this.fd, size);
+      this.flushed = size;
+      this.fill = 0;
+    } else this.fill = size - this.flushed;
+  }
+
   private flush(): void {
     if (this.fill === 0) return;
     this.repo.ctx.fs.write(this.fd, this.buf, 0, this.fill, this.flushed);

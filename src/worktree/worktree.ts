@@ -3,7 +3,9 @@ import type { StatData } from "../index/entry.js";
 import { fillStat, makeEntry, sizeForIndex, type Index, type IndexEntry } from "../index/index.js";
 import { isDir, S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
+import { pourObject } from "../objects/pour.js";
 import { MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE } from "../objects/tree.js";
+import { openSource } from "../packs/big-files.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
@@ -43,6 +45,8 @@ export interface Refreshed {
   /** Those of `modified` that are another kind of file now. */
   typed: BStr[];
 }
+
+const permissions = (mode: number): number => (mode & 0o100 ? 0o777 : 0o666);
 
 /** The files side of a repository: comparing, hashing and writing them. */
 export class WorkTree {
@@ -353,6 +357,11 @@ export class WorkTree {
   }
 
   hashFile(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; write?: boolean; check?: boolean } = {}): Oid {
+    const { bigFiles } = this.repo;
+    if (bigFiles.isBig(st.size) && (st.mode & S_IFMT) === S_IFREG && this.converter().isIdentity(path)) {
+      using file = openSource(this.repo.ctx.fs, this.abs(path));
+      return opts.write ? bigFiles.store(file) : bigFiles.hash(file);
+    }
     const data = this.readBlob(path, st, opts);
     const { odb } = this.repo;
     return opts.write ? odb.transaction(() => odb.write("blob", data)) : odb.hash("blob", data);
@@ -456,7 +465,7 @@ export class WorkTree {
     try {
       if (type === S_IFGITLINK) {
         mkdirs(fs, abs);
-      } else {
+      } else if (opts.content !== undefined || !this.pourFile(abs, e)) {
         const blob = opts.content === undefined ? this.repo.odb.tryRead(e.oid) : null;
         const data = opts.content ?? (blob?.type === "blob" ? blob.data : null);
         if (data === null) {
@@ -512,9 +521,23 @@ export class WorkTree {
     return true;
   }
 
+  /** Write a file too big for memory; false when it is not, or has to be converted. */
+  private pourFile(abs: BStr, e: IndexEntry): boolean {
+    const { ctx, odb, bigFiles } = this.repo;
+    const at = odb.findPacked(e.oid);
+    if (!at || !bigFiles.isBig(at.pack.entry(at.offset).size) || (e.mode & S_IFMT) !== S_IFREG || !this.writeConverter().isIdentity(e.path)) return false;
+    const fd = ctx.fs.open(abs, "wx", permissions(e.mode));
+    try {
+      pourObject(odb, e.oid, (data) => ctx.fs.write(fd, data));
+    } finally {
+      ctx.fs.close(fd);
+    }
+    return true;
+  }
+
   /** Write a new file; fails when there is something at the path. */
   createFile(abs: BStr, mode: number, data: Uint8Array): void {
-    this.repo.ctx.fs.writeFile(abs, data, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
+    this.repo.ctx.fs.writeFile(abs, data, { flag: "wx", mode: permissions(mode) });
   }
 
   /** Delete a tracked file, or a submodule when there is nothing in it, and the directories it leaves empty. */

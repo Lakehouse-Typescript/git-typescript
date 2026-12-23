@@ -10,6 +10,7 @@ import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { alternateEntries } from "./objects/alternates.js";
 import { ObjectDatabase, type OdbOptions } from "./objects/odb.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
+import { BigFiles } from "./packs/big-files.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
 import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
 import { openReftable } from "./refs/reftable.js";
@@ -265,6 +266,7 @@ export class Repository {
   // ---- objects
 
   private db: ObjectDatabase | null = null;
+  private big: BigFiles | null = null;
   get objectDir(): BStr {
     const o = this.ctx.env["GIT_OBJECT_DIRECTORY"];
     return o ? this.ctx.abs(o) : resolve(this.commonDir, this.layout.objectPayload ?? "objects");
@@ -290,6 +292,9 @@ export class Repository {
       this.db = db;
     }
     return this.db;
+  }
+  get bigFiles(): BigFiles {
+    return (this.big ??= new BigFiles(this));
   }
   /** Where commands run once the repository is found: the top of the work tree, or a bare repository itself. */
   get top(): BStr {

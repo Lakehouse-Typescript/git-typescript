@@ -78,11 +78,47 @@ export function retry<T>(call: () => T): T {
   }
 }
 
+/** Node takes no more than 2 GiB in one call. */
+const MOST = 1 << 30;
+
+function readHuge(path: string | Buffer): Uint8Array {
+  const fd = fs.openSync(path, "r");
+  try {
+    const out = new Uint8Array(fs.fstatSync(fd).size);
+    let at = 0;
+    while (at < out.length) {
+      const n = fs.readSync(fd, out, at, Math.min(MOST, out.length - at), at);
+      if (n === 0) break;
+      at += n;
+    }
+    return out.subarray(0, at);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export const nodeFs: FileSystem = {
   stat: (p) => statOrNull(() => fs.statSync(native(p), BIG)),
   lstat: (p) => statOrNull(() => fs.lstatSync(native(p), BIG)),
-  readFile: (p) => fs.readFileSync(native(p)),
-  writeFile: (p, data, opts) => fs.writeFileSync(native(p), data, { flag: opts?.flag ?? "w", mode: opts?.mode ?? 0o666 }),
+  readFile(p) {
+    try {
+      return fs.readFileSync(native(p));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ERR_FS_FILE_TOO_LARGE") throw e;
+      return readHuge(native(p));
+    }
+  },
+  writeFile(p, data, opts) {
+    const flag = opts?.flag ?? "w";
+    const mode = opts?.mode ?? 0o666;
+    if (data.length <= MOST) return fs.writeFileSync(native(p), data, { flag, mode });
+    const fd = fs.openSync(native(p), flag, mode);
+    try {
+      nodeFs.write(fd, data);
+    } finally {
+      fs.closeSync(fd);
+    }
+  },
   readdir(p): DirEntry[] {
     const list = fs.readdirSync(native(p) as string, { withFileTypes: true, encoding: "latin1" as BufferEncoding });
     const out: DirEntry[] = new Array(list.length);
@@ -119,7 +155,7 @@ export const nodeFs: FileSystem = {
   write(fd, buf, offset = 0, length = buf.length - offset, position = null) {
     let done = 0;
     while (done < length) {
-      done += retry(() => fs.writeSync(fd, buf, offset + done, length - done, position === null ? null : position + done));
+      done += retry(() => fs.writeSync(fd, buf, offset + done, Math.min(MOST, length - done), position === null ? null : position + done));
     }
     return done;
   },
@@ -167,6 +203,7 @@ const nodeZlib: Zlib = {
   },
   inflatePrefix: (input, count) => inflateRaw(input, undefined, count).data,
   deflate: (data, level) => zlib.deflateSync(data, { level: level ?? -1 }),
+  deflatePart: (data, level, last) => zlib.deflateRawSync(data, { level, finishFlush: last ? zlib.constants.Z_FINISH : zlib.constants.Z_SYNC_FLUSH }),
   gzip: (data, level) => zlib.gzipSync(data, { level: level ?? 6 }),
   gunzip: (data) => zlib.gunzipSync(data),
   crc32: (data, seed) => zlib.crc32(data, seed),
@@ -439,21 +476,26 @@ function closeNow(stream: object): void {
   s._handle = null;
 }
 
+function feed(h: crypto.Hash, data: Uint8Array): void {
+  if (data.length <= MOST) h.update(data);
+  else for (let at = 0; at < data.length; at += MOST) h.update(data.subarray(at, at + MOST));
+}
+
 export const nodePlatform: Platform = {
   name: "node",
   fs: nodeFs,
   zlib: nodeZlib,
   hash(algo: HashName, ...parts) {
-    if (parts.length === 1 && oneShot) return oneShot(algo, parts[0]!, "hex");
+    if (parts.length === 1 && oneShot && parts[0]!.length <= MOST) return oneShot(algo, parts[0]!, "hex");
     const h = crypto.createHash(algo);
-    for (const p of parts) h.update(p);
+    for (const p of parts) feed(h, p);
     return h.digest("hex");
   },
   createHash(algo) {
     const h = crypto.createHash(algo);
     return {
       update(d) {
-        h.update(d);
+        feed(h, d);
         return this;
       },
       digest: () => h.digest("hex"),

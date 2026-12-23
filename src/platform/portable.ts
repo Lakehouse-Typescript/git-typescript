@@ -3,7 +3,7 @@ import { pureHash, pureHasher, pureHmac } from "./hash/sha.js";
 import { MemoryFileSystem } from "./memory-fs.js";
 import { offsetFor } from "./timezone.js";
 import type { FileSystem, HashName, Network, Platform, Zlib } from "./types.js";
-import { deflateZlib, gunzip, gzip } from "./zlib/deflate.js";
+import { deflateBare, deflateZlib, gunzip, gzip } from "./zlib/deflate.js";
 import { crc32, inflateRaw } from "./zlib/inflate.js";
 
 /** A platform that needs nothing but the language itself: browsers, workers, edge runtimes, tests. */
@@ -12,6 +12,7 @@ export const portableZlib: Zlib = {
   inflate: (input, size) => inflateRaw(input, size),
   inflatePrefix: (input, count) => inflateRaw(input, undefined, count).data,
   deflate: deflateZlib,
+  deflatePart: deflateBare,
   gzip,
   gunzip,
   crc32,

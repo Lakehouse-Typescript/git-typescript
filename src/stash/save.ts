@@ -227,6 +227,7 @@ export class Saver {
   private withFiles(ix: Index, wt: WorkTree, paths: readonly BStr[]): Index {
     const gone: BStr[] = [];
     const found = [];
+    using big = this.repo.bigFiles.begin();
     for (const p of paths) {
       if (wt.beyondLink(p)) {
         this.repo.ctx.error(`'${p}' is beyond a symbolic link`);
@@ -238,6 +239,7 @@ export class Saver {
       if (st && !wt.isRealDir(p)) found.push(wt.entryFor(ix, p, st, { write: true, quiet: true }));
       else if (!st) gone.push(p);
     }
+    big.finish();
     ix.removeMany(gone);
     ix.addMany(found);
     return ix;

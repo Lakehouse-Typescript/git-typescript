@@ -2,6 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { isObjectType, SHA1, type ObjectType, type Oid } from "../objects/hash.js";
 import { refuseMalformed } from "../objects/store.js";
+import { bytesSource, openSource, type Source } from "../packs/big-files.js";
 import type { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
 import { unbin, type BStr } from "../util/bytes.js";
@@ -59,8 +60,15 @@ export function hashObject(c: Invocation): void {
       throw fatal(`could not open '${shown}' for reading: ${strerror(e)}`, "NOT_FOUND");
     }
   };
+  const addFile = (abs: BStr, shown: BStr, as: BStr): void => {
+    const size = ctx.fs.stat(abs)?.size ?? 0;
+    if (repo?.bigFiles.isBig(size) && maker.keeps(filters ? as : null)) {
+      using file = openSource(ctx.fs, abs);
+      ctx.out(maker.large(repo, file) + "\n");
+    } else add(read(abs, shown), as);
+  };
   if (stdins) add(ctx.stdin.readAll(), path === null ? null : placed(ctx.abs(path)));
-  for (const f of files) add(read(ctx.abs(f), f), placed(ctx.abs(path ?? f)));
+  for (const f of files) addFile(ctx.abs(f), f, placed(ctx.abs(path ?? f)));
   if (!fromList) return;
   for (const line of ctx.stdin.records()) {
     let f = line.replace(/\r$/, "");
@@ -71,7 +79,7 @@ export function hashObject(c: Invocation): void {
     }
     // These paths start at the top of the work tree.
     const abs = resolve(repo?.prefix ? top : ctx.cwd, f);
-    add(read(abs, f), placed(abs));
+    addFile(abs, f, placed(abs));
     ctx.stdout.flush();
   }
 }
@@ -98,9 +106,18 @@ class ObjectMaker {
     const { type, write, literally } = this.o;
     if (!isObjectType(type)) throw fatal(`invalid object type "${type}"`, "INVALID_ARGUMENT");
     if (type === "blob") {
+      if (this.repo?.bigFiles.isBig(data.length) && this.keeps(path)) return this.large(this.repo, bytesSource(data));
       if (path !== null) data = this.converter.toGit(path, data, { check: write, indexHasCrlf: () => this.hasCrlf(path) });
     } else if (!literally) refuseMalformed(this.host.ctx, this.repo?.algo ?? SHA1, type, data);
     return this.repo && write ? this.repo.odb.write(type, data) : this.host.odb.hash(type as ObjectType, data);
+  }
+
+  /** Whether nothing happens to the content of a file at `path`. */
+  keeps(path: BStr | null): boolean {
+    return this.o.type === "blob" && (path === null || this.converter.isIdentity(path));
+  }
+  large(repo: Repository, from: Source): Oid {
+    return this.o.write ? repo.bigFiles.store(from) : repo.bigFiles.hash(from);
   }
 
   /** Whether the version in the index has CRLF line ends already. */
