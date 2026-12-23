@@ -498,7 +498,7 @@ export class RevisionQuery {
     if (this.merge) this.addMergeHeads();
     if (!this.given && this.fallback !== null) this.addFallback(this.fallback);
     if (this.pathArgs.length) this.paths = Pathspec.parse(repo, this.pathArgs, {}, null);
-    if (this.parents || this.children || log.graph) s.ancestry = true;
+    if (this.parents || log.graph) s.ancestry = true;
     if (this.simplifyByDecoration) {
       s.simplifyMerges = s.ancestry = true;
       s.simplifyHistory = false;
@@ -506,11 +506,12 @@ export class RevisionQuery {
     if (s.ancestryPath) s.simplifyHistory = false;
     if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
     s.prune = !this.paths.empty || this.simplifyByDecoration;
-    if (this.exclude.length || s.sort !== "none" || s.simplifyMerges || s.ancestryPath || s.maximalOnly) s.limited = true;
+    if (this.exclude.length || s.sort !== "none" || s.simplifyMerges || s.ancestryPath) s.limited = true;
     if (s.leftOnly || s.rightOnly || this.cherryMark || this.cherryPick || this.children) s.limited = true;
     if (s.maxCount < 0) s.maxCount = -1;
     if (s.skip < 0) s.skip = 0;
     this.refuseConflicts();
+    if (this.children) s.ancestry = true;
     filter.prepare();
     if (this.walkReflogs) this.checkReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
@@ -523,7 +524,7 @@ export class RevisionQuery {
       if (s.maxCount >= 0) throw together("--max-count", "--max-count-oldest");
       if (s.skip > 0) throw together("--skip", "--max-count-oldest");
     }
-    if ((this.parents || log.graph) && this.children) throw together(log.graph && !this.parents ? "--graph" : "--parents", "--children");
+    if ((s.ancestry || log.graph) && this.children) throw together("--parents", "--children");
     if (log.graph) {
       if (s.reverse) throw together("--graph", "--reverse");
       if (this.noWalk) throw together("--no-walk", "--graph");
@@ -592,12 +593,15 @@ export class RevisionQuery {
 
   private hooks(): WalkHooks {
     const { repo, filter } = this;
-    const cmp = this.settings.prune && !this.simplifyByDecoration ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
+    const cmp = this.settings.prune ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
     const names = this.simplifyByDecoration ? defaultDecorations(repo) : null;
     const packed = this.unpacked ? (oid: Oid): boolean => repo.odb.packs().some((p) => p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {
       compare: (c, p) => {
-        if (names) return p === null || names.get(c.oid).length ? "different" : "same";
+        if (names && p !== null) {
+          if (names.get(c.oid).length) return "different";
+          if (this.paths.empty) return "same";
+        }
         return cmp!.compare(p === null ? repo.algo.emptyTree : p.tree, c.tree);
       },
       accept: (c, step) => filter.matches(c.oid, step?.entry.message ?? null) && !packed?.(c.oid),

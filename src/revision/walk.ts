@@ -18,6 +18,8 @@ const LEFT = 8;
 const SAME = 16;
 /** A merge that took its content from a parent other than the first. */
 const PULLED = 32;
+/** Different from the first parent but not from another one. */
+const SIDE = 8192;
 /** The other side has an equivalent change. */
 const TWIN = 64;
 const SHOWN = 128;
@@ -26,6 +28,10 @@ const CHILD_SHOWN = 256;
 const DROPPED = 512;
 /** Was put in the queue at some point. */
 const SEEN = 1024;
+/** Parent of a commit that is not excluded. */
+const REACHED = 2048;
+/** Leads to what --ancestry-path names. */
+const UP = 4096;
 
 export type SortOrder = "none" | "topo" | "date" | "author-date";
 
@@ -90,6 +96,8 @@ export class Entry {
   /** Per parent, whether nothing changed; filled for merges only. */
   same: boolean[] | null = null;
   source: BStr | null = null;
+  /** Known only as a parent; the walk had no reason to read it. */
+  unread = false;
   constructor(readonly node: CommitNode) {
     this.parents = node.parents;
   }
@@ -147,6 +155,7 @@ export class HistoryWalk {
 
   private enqueue(e: Entry): void {
     e.flags |= SEEN;
+    e.unread = false;
     this.queue.push(e.node);
     this.waiting.add(e.node.oid);
     if (!e.hidden) this.open++;
@@ -204,8 +213,9 @@ export class HistoryWalk {
     const { parents } = e;
     for (let i = 0; i < parents.length && (i === 0 || !this.s.firstParent); i++) {
       const p = this.entry(parents[i]!);
-      p.flags |= e.flags & LEFT;
+      p.flags |= e.flags & (LEFT | UP);
       p.source ??= e.source;
+      p.flags |= REACHED;
       if (!p.has(SEEN)) this.enqueue(p);
     }
   }
@@ -220,15 +230,17 @@ export class HistoryWalk {
     if (!s.dense && parents.length === 1) return;
     const same: boolean[] = parents.map(() => false);
     for (let i = 0; i < parents.length; i++) {
-      // Later parents only lead away from the first-parent chain.
       if (i > 0 && s.firstParent) break;
       const p = this.entry(parents[i]!);
       const how = hooks.compare(e.node, p.node);
       if (how === "same") {
         same[i] = true;
-        if (i > 0 && s.showPulls) e.flags |= PULLED;
         // An excluded side that brought everything must not hide the other sides.
-        if (!s.simplifyHistory || !this.relevant(p.node.oid)) continue;
+        if (!s.simplifyHistory || !this.relevant(p.node.oid)) {
+          if (i > 0 && !same[0]) e.flags |= SIDE;
+          continue;
+        }
+        if (i > 0) e.flags |= PULLED;
         e.parents = [p.node.oid];
         e.flags |= SAME;
         return;
@@ -236,23 +248,18 @@ export class HistoryWalk {
       if (how === "added" && s.removeEmpty && hooks.compare(p.node, null) === "same") this.entry(p.node.oid).parents = [];
     }
     if (parents.length > 1) e.same = same;
-    if (this.sameOverall(e, same)) e.flags |= SAME;
+    if (!this.sameOverall(e, same)) return;
+    e.flags |= SAME;
+    if (parents.length > 1 && !same[0]) e.flags |= SIDE;
   }
 
-  /** A merge changed nothing when it equals all parents that matter. */
+  /** A merge changed nothing when it equals all parents that matter; excluded ones do if there are no others. */
   private sameOverall(e: Entry, same: readonly boolean[]): boolean {
-    const n = this.s.firstParent ? Math.min(1, e.parents.length) : e.parents.length;
-    let relevant = 0;
-    let changedRelevant = false;
-    let changedOther = false;
-    for (let i = 0; i < n; i++) {
-      const matters = this.relevant(e.parents[i]!);
-      if (matters) relevant++;
-      if (same[i]) continue;
-      if (matters) changedRelevant = true;
-      else changedOther = true;
-    }
-    return relevant ? !changedRelevant : !changedOther;
+    const matters = e.parents.map((p) => this.relevant(p));
+    const any = matters.includes(true);
+    const n = this.s.firstParent ? 1 : matters.length;
+    for (let i = 0; i < n; i++) if (!same[i] && matters[i] === any) return false;
+    return true;
   }
 
   start(list: readonly Start[]): void {
@@ -289,6 +296,7 @@ export class HistoryWalk {
   /** All commits of the range, once it is certain that nothing excluded is among them. */
   private limit(): Entry[] {
     const { s } = this;
+    for (const x of s.ancestryPath ?? []) this.entry(x).flags |= UP;
     let list: Entry[] = [];
     let last = Infinity;
     let patience = PATIENCE;
@@ -310,29 +318,31 @@ export class HistoryWalk {
     }
     list = list.filter((e) => !e.hidden);
     // What was excluded later may decide whether a merge changed something.
-    if (s.prune) for (const e of list) if (e.same && e.parents.length > 1) this.refreshSame(e, e.same);
-    list = this.sides(list);
-    if (s.ancestryPath) list = this.onPath(list);
-    if (s.maximalOnly) list = this.maximal(list);
-    return list;
+    if (s.prune && !s.firstParent) this.refreshMerges(list);
+    list = this.withoutTwins(list);
+    if (s.ancestryPath) {
+      list = this.onPath(list);
+      if (s.prune && !s.firstParent) this.refreshMerges(list);
+    }
+    return s.leftOnly || s.rightOnly ? list.filter((e) => e.left === s.leftOnly) : list;
+  }
+  private refreshMerges(list: readonly Entry[]): void {
+    for (const e of list) if (!e.has(SAME) && e.same && e.parents.length > 1) this.refreshSame(e, e.same);
   }
   private refreshSame(e: Entry, same: readonly boolean[]): void {
     if (this.sameOverall(e, same)) e.flags |= SAME;
     else e.flags &= ~SAME;
   }
 
-  /** --cherry-pick and the like, --left-only, --right-only. */
-  private sides(list: Entry[]): Entry[] {
-    const { s, hooks } = this;
-    if (hooks.twins) {
-      const single = list.filter((e) => e.node.parents.length <= 1);
-      const left = single.filter((e) => e.left).map((e) => e.node);
-      const right = single.filter((e) => !e.left).map((e) => e.node);
-      if (left.length && right.length) for (const oid of hooks.twins(left, right)) this.entry(oid).flags |= TWIN;
-    }
-    if (s.dropTwins) list = list.filter((e) => !e.twin);
-    if (!s.leftOnly && !s.rightOnly) return list;
-    return list.filter((e) => e.left === s.leftOnly);
+  /** --cherry-pick and --cherry-mark. */
+  private withoutTwins(list: Entry[]): Entry[] {
+    const { twins } = this.hooks;
+    if (!twins) return list;
+    const single = list.filter((e) => e.node.parents.length <= 1);
+    const left = single.filter((e) => e.left).map((e) => e.node);
+    const right = single.filter((e) => !e.left).map((e) => e.node);
+    if (left.length && right.length) for (const oid of twins(left, right)) this.entry(oid).flags |= TWIN;
+    return this.s.dropTwins ? list.filter((e) => !e.twin) : list;
   }
 
   /** Commits that are ancestors or descendants of the given ones; the rest counts as excluded. */
@@ -350,27 +360,11 @@ export class HistoryWalk {
         more = true;
       }
     }
-    const up = new Set<Oid>(given);
-    const todo = [...given];
-    while (todo.length) {
-      const e = this.entries.get(todo.pop()!);
-      for (const p of e?.parents ?? []) {
-        if (up.has(p)) continue;
-        up.add(p);
-        todo.push(p);
-      }
-    }
     return list.filter((e) => {
-      if (down.has(e.node.oid) || up.has(e.node.oid)) return true;
+      if (down.has(e.node.oid) || e.has(UP)) return true;
       e.flags |= HIDDEN;
       return false;
     });
-  }
-
-  private maximal(list: Entry[]): Entry[] {
-    const reached = new Set<Oid>();
-    for (const e of list) for (const p of e.node.parents) reached.add(p);
-    return list.filter((e) => !reached.has(e.node.oid));
   }
 
   // ---- ordering
@@ -407,7 +401,7 @@ export class HistoryWalk {
     // Commits the walk never came to count as very old.
     const date = (n: CommitNode): number => {
       const e = this.entries.get(n.oid)!;
-      return !e.has(SEEN) ? 0 : sort === "author-date" ? this.authorDate(e) : n.date;
+      return e.unread ? 0 : sort === "author-date" ? this.authorDate(e) : n.date;
     };
     const q = new CommitQueue((x, y) => date(y) - date(x));
     for (const t of tips) q.push(t.node);
@@ -425,11 +419,11 @@ export class HistoryWalk {
     const target = (oid: Oid): Oid => by.get(oid) ?? oid;
     for (const e of order) {
       const { oid } = e.node;
-      const old = s.firstParent ? e.parents.slice(0, 1) : e.parents;
+      const old = e.parents;
       let parents: Oid[] = [];
       let same: boolean[] = [];
       old.forEach((p, i) => {
-        const t = target(p);
+        const t = i > 0 && s.firstParent ? p : target(p);
         const was = e.same ? e.same[i]! : e.has(SAME);
         const at = parents.indexOf(t);
         if (at < 0) {
@@ -446,17 +440,17 @@ export class HistoryWalk {
         }
         same = same.filter((_, i) => !drop.has(parents[i]!));
         parents = parents.filter((p) => !drop.has(p));
-        const changed = parents.length !== old.length;
-        if (changed || e.same) {
-          e.parents = parents;
-          e.same = parents.length > 1 ? same : null;
-          this.refreshSame(e, same);
-        }
       }
       e.parents = parents;
-      const relevant = parents.filter((p) => this.relevant(p));
-      const stays = !parents.length || relevant.length > 1 || !e.has(SAME) || (s.showPulls && e.has(PULLED)) || relevant.length === 0;
-      by.set(oid, stays || !inList.has(oid) ? oid : target(relevant[0]!));
+      e.same = same;
+      if (parents.length !== old.length && !s.firstParent) {
+        if (parents.length) {
+          if (!e.has(SAME)) this.refreshSame(e, same);
+        } else if (this.hooks.compare(e.node, null) === "same") e.flags |= SAME;
+        else e.flags &= ~SAME;
+      }
+      const only = this.onlyRelevant(e);
+      by.set(oid, !inList.has(oid) || only === null || !e.has(SAME) || (s.showPulls && e.has(SIDE)) ? oid : target(only));
     }
     return list.filter((e) => target(e.node.oid) === e.node.oid);
   }
@@ -494,37 +488,35 @@ export class HistoryWalk {
   /** The nearest listed ancestor in place of each parent. */
   private rewriteParents(e: Entry): void {
     const out: Oid[] = [];
-    const n = this.s.firstParent ? Math.min(1, e.parents.length) : e.parents.length;
-    for (let i = 0; i < n; i++) {
-      const t = this.rewritten(e.parents[i]!);
+    for (let i = 0; i < e.parents.length; i++) {
+      const t = this.rewritten(e.parents[i]!, !this.s.limited && (i === 0 || !this.s.firstParent));
       if (t !== null && !out.includes(t)) out.push(t);
     }
     e.parents = out;
   }
-  private rewritten(oid: Oid): Oid | null {
+  /** `ahead`: the walk may not have come here yet. */
+  private rewritten(oid: Oid, ahead: boolean): Oid | null {
     for (;;) {
-      const p = this.entry(oid);
-      if (!this.s.limited) this.expandEarly(p);
-      if (p.hidden || !p.has(SAME)) return oid;
+      const p = ahead ? this.entry(oid) : this.entries.get(oid);
+      if (!p) return oid;
+      if (ahead) this.expand(p);
+      if (p.hidden || !p.has(SAME) || (this.s.showPulls && !this.s.simplifyMerges && p.has(PULLED | SIDE))) return oid;
       if (!p.parents.length) return null;
       const next = this.onlyRelevant(p);
       if (next === null) return oid;
       oid = next;
     }
   }
-  private expandEarly(p: Entry): void {
-    this.expand(p);
-  }
   private onlyRelevant(e: Entry): Oid | null {
-    const n = this.s.firstParent ? 1 : e.parents.length;
-    if (n === 1 || e.parents.length === 1) return e.parents[0]!;
+    if (!e.parents.length) return null;
+    if (this.s.firstParent || e.parents.length === 1) return e.parents[0]!;
     const l = e.parents.filter((p) => this.relevant(p));
     return l.length === 1 ? l[0]! : null;
   }
 
   private wanted(e: Entry, reflog: ReflogStep | null = null): boolean {
     const { s } = this;
-    if (e.has(HIDDEN | SHOWN | DROPPED)) return false;
+    if (e.has(HIDDEN | SHOWN | DROPPED) || (s.maximalOnly && e.has(REACHED))) return false;
     const date = reflog ? reflog.entry.time : e.node.date;
     if (s.until !== null && date > s.until) return false;
     if (s.sinceAsFilter !== null && date < s.sinceAsFilter) return false;
@@ -534,6 +526,7 @@ export class HistoryWalk {
     if (s.prune && s.dense && e.has(SAME)) {
       if (s.showPulls && e.has(PULLED)) return true;
       if (!s.ancestry) return false;
+      if (s.showPulls && e.has(SIDE)) return true;
       // Merges tie the picture together as long as two lines of it are listed.
       return e.parents.filter((p) => this.relevant(p)).length > 1;
     }
@@ -560,13 +553,14 @@ export class HistoryWalk {
       if (this.children) this.collectChildren(list);
       source = list;
     } else source = this.stream();
-    yield* this.output(source, s.ancestry && s.prune && s.dense && !s.simplifyMerges);
+    yield* this.output(source, s.ancestry && s.prune && s.dense);
   }
 
   /** Just the commits given, without what they lead to. */
   *only(sorted: boolean): Generator<Step> {
     let list = [...this.starts];
     if (sorted) list = list.sort((a, b) => b.node.date - a.node.date);
+    if (this.s.prune && !this.s.limited) for (const e of list) this.simplify(e);
     const steps = this.output(list, false);
     yield* this.s.reverse ? [...steps].reverse() : steps;
   }
@@ -616,15 +610,19 @@ export class HistoryWalk {
     if (!s.boundary) return;
     const edge = border.filter((e) => !e.has(SHOWN)).reverse();
     // Commits the walk never came to are listed without parents.
-    for (const e of edge) if (!e.has(SEEN)) e.parents = [];
-    for (const e of this.sorted(edge)) yield { entry: e, boundary: true };
+    for (const e of edge) if (e.unread) e.parents = [];
+    const sorted = this.sorted(edge);
+    if (this.children) this.collectChildren(sorted);
+    for (const e of sorted) yield { entry: e, boundary: true };
   }
 
   private show(e: Entry, border: Entry[]): Step {
     e.flags |= SHOWN;
     if (this.s.boundary) {
       for (const oid of e.parents) {
+        const known = this.repo.knownNode(oid) !== null;
         const p = this.entry(oid);
+        if (!known) p.unread = true;
         if (p.has(CHILD_SHOWN | SHOWN)) continue;
         p.flags |= CHILD_SHOWN;
         border.push(p);
