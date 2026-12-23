@@ -129,14 +129,15 @@ class MidxWriter {
     if (o.bitmap && o.incremental && old && !sourceBelow(repo, old)) return { status: -1, checksum: null };
     const below = o.bitmap && base ? sourceBelow(repo, base) : null;
     if (o.incremental) mkdirs(ctx.fs, `${dir}/${MIDX_DIR}`, (d) => repo.adjustShared(d, true));
-    const lock = LockFile.take(ctx, `${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`, { shown: repo.odb.shown(`${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`) });
+    // Whoever asks to leave the chain alone takes care of its lock.
+    const lock = o.keepChain ? null : LockFile.take(ctx, `${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`, { shown: repo.odb.shown(`${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`) });
     try {
       const picked = this.select(members, preferred, base);
       if (picked.count === 0) return none;
       const data = this.encode(picked, version, base);
       const checksum = toHex(data, data.length - repo.algo.rawsz);
       if (o.bitmap && !this.addBitmaps(picked, checksum, below)) return { status: -1, checksum: null };
-      if (o.incremental) this.addLayer(lock, data, checksum, base);
+      if (o.incremental || !lock) this.addLayer(lock, data, checksum, base);
       else {
         lock.write(data);
         if (repo.fsyncs("pack-metadata")) lock.sync();
@@ -149,7 +150,7 @@ class MidxWriter {
       }
       return { status: 0, checksum };
     } finally {
-      lock.rollback();
+      lock?.rollback();
       for (const m of members) m.index?.close();
     }
   }
@@ -364,7 +365,7 @@ class MidxWriter {
 
   // ---- chains
 
-  private addLayer(lock: LockFile, data: Uint8Array, checksum: Oid, base: MultiPackIndex | null): void {
+  private addLayer(lock: LockFile | null, data: Uint8Array, checksum: Oid, base: MultiPackIndex | null): void {
     const { repo, dir, old, o } = this;
     const { fs } = repo.ctx;
     const place = { ctx: repo.ctx, repo };
@@ -374,7 +375,7 @@ class MidxWriter {
     fs.close(fd);
     repo.adjustShared(tmp, false);
     fs.rename(tmp, `${dir}/${layerFile(checksum)}`);
-    if (o.keepChain) return;
+    if (!lock) return;
     if (old && old.path === `${dir}/${MIDX_FILE}`) this.relink(old.checksum);
     const above = o.compact ? this.layersAbove(o.compact.to) : [];
     const chain = [...(base?.layers() ?? []).map((l) => l.checksum), checksum, ...above];
