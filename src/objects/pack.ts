@@ -192,28 +192,27 @@ export interface PackedInfo {
   deltaBase: Oid;
 }
 
-/** Recently used delta bases, bounded by bytes. */
+/** Recently used delta bases, bounded by bytes. When the newer half is full, the older one is dropped. */
 export class BaseCache {
-  private readonly map = new Map<string, { type: ObjectType; data: Uint8Array }>();
+  private newer = new Map<string, { type: ObjectType; data: Uint8Array }>();
+  private older = this.newer;
   private bytes = 0;
   constructor(private readonly limit = 96 << 20) {}
   get(k: string): { type: ObjectType; data: Uint8Array } | undefined {
-    const v = this.map.get(k);
-    if (v) {
-      this.map.delete(k);
-      this.map.set(k, v);
-    }
-    return v;
+    const v = this.newer.get(k);
+    if (v) return v;
+    const o = this.older.get(k);
+    if (o) this.put(k, o);
+    return o;
   }
   put(k: string, v: { type: ObjectType; data: Uint8Array }): void {
-    if (this.map.has(k) || v.data.length > this.limit / 4) return;
-    this.map.set(k, v);
+    if (this.newer.has(k) || v.data.length > this.limit / 4) return;
+    this.newer.set(k, v);
     this.bytes += v.data.length + 200;
-    for (const [old, o] of this.map) {
-      if (this.bytes <= this.limit) break;
-      this.map.delete(old);
-      this.bytes -= o.data.length + 200;
-    }
+    if (this.bytes <= this.limit / 2) return;
+    this.older = this.newer;
+    this.newer = new Map();
+    this.bytes = 0;
   }
 }
 
