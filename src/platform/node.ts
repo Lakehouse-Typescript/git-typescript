@@ -276,7 +276,7 @@ export const nodeProcesses: Processes = {
         }
         return out.subarray(0, got);
       },
-      end: () => void child.stdin!.destroy(),
+      end: () => closeNow(child.stdin!),
       kill: (signal) => void child.kill((signal ?? "SIGTERM") as NodeJS.Signals),
       wait() {
         child.ref();
@@ -360,6 +360,13 @@ function passwd(match: (f: string[]) => boolean): { name: BStr; gecos: BStr; hom
 }
 
 const oneShot = (crypto as { hash?: (a: string, d: Uint8Array, e: "hex") => string }).hash;
+
+/** What destroy() does, except that it does not set up process.stderr on the way, which keeps a terminal open. */
+function closeNow(stream: object): void {
+  const s = stream as { _handle: { close(): void } | null };
+  s._handle?.close();
+  s._handle = null;
+}
 
 export const nodePlatform: Platform = {
   name: "node",
@@ -454,7 +461,12 @@ export const nodePlatform: Platform = {
     }
   },
   columns() {
-    if (process.stdout.isTTY) return process.stdout.columns ?? null;
+    if (tty.isatty(1)) {
+      const out = new tty.WriteStream(1);
+      const n = out.columns;
+      closeNow(out);
+      return n || null;
+    }
     return null;
   },
 };
