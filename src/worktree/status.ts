@@ -49,9 +49,11 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const spec = o.pathspec && !o.pathspec.empty ? o.pathspec : null;
   for (const [path, stages] of all) if (!spec || spec.matches(path)) unmerged.set(path, stages);
   const finish = (pairs: DiffPair[], opts: DiffOptions): DiffPair[] => {
-    const list = pairs.filter((p) => p.status !== "U" && !p.unmodified && !all.has(p.two.path));
+    const wanted = (p: DiffPair): boolean => p.status !== "U" && !p.unmodified && !all.has(p.two.path);
+    const list = pairs.filter(wanted);
     if (opts.detectRename === "none" || !list.some((p) => p.one.mode === 0) || !(opts.detectRename === "copy" || list.some((p) => p.two.mode === 0))) return list;
-    return diffcore(list, opts, { wt });
+    // What is unmerged can still be the source of a copy.
+    return diffcore(pairs.filter((p) => !p.unmodified), opts, { wt }).filter(wanted);
   };
   const against = o.against === undefined ? repo.head() : o.against;
   if (against !== null && !repo.odb.has(against)) throw fatal("bad object HEAD", "OBJECT_NOT_FOUND");
