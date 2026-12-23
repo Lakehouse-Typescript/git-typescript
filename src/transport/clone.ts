@@ -554,6 +554,7 @@ class Clone {
     if (o.jobs !== null) args.push(`--jobs=${o.jobs}`);
     if (o.progress) args.push("--progress");
     if (this.quiet) args.push("--quiet");
+    if (o.refs) args.push(`--ref-storage-format=${o.refs.name}`);
     if (o.remoteSubmodules) args.push("--remote", "--no-fetch");
     if (o.filter && (o.filterSubmodules ?? repo.config.bool("clone.filtersubmodules", false))) args.push(`--filter=${filterText(o.filter)}`);
     const single = o.singleBranch ?? (isDeepening(o.history) ? true : null);
