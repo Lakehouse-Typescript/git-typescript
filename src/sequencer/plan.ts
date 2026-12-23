@@ -132,7 +132,7 @@ function addUpdateRefs(repo: Repository, list: readonly TodoItem[], head: Oid, p
 const MARKER = /^(fixup|squash|amend)!\s+/;
 
 /** Move commits that are meant for an earlier one behind it, after the last one that was meant for it too. */
-function moveFixups(repo: Repository, list: readonly TodoItem[], titles: ReadonlyMap<Oid, BStr>): TodoItem[] {
+export function moveFixups(repo: Repository, list: readonly TodoItem[], titles: ReadonlyMap<Oid, BStr>): TodoItem[] {
   const heads: { at: number; oid: Oid; title: BStr }[] = [];
   const first = new Map<BStr, number>();
   /** What comes behind a commit now, and the last one that was put there for its sake. */

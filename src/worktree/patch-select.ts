@@ -76,6 +76,8 @@ export interface PatchTask {
   only?: Set<BStr>;
   /** Another index to compare with and to change. */
   indexFile?: BStr;
+  /** Has nothing to do with the repository's own index. Hunks cannot be edited, and the question leaves out most keys. */
+  apart?: boolean;
 }
 
 /** The task of `restore -p` and `checkout -p`; `tree` is null for the index. */
@@ -123,7 +125,7 @@ class PatchSession {
 
   constructor(
     private readonly repo: Repository,
-    private readonly task: PatchTask,
+    readonly task: PatchTask,
     readonly o: PatchOptions,
     private readonly keys: KeyReader,
   ) {
@@ -155,6 +157,7 @@ class PatchSession {
     d.recursive = true;
     d.ignoreSubmodules = "dirty";
     d.reverse = task.toTree ?? false;
+    if (task.apart) [d.srcPrefix, d.dstPrefix] = [d.dstPrefix, d.srcPrefix];
     d.addFormat("patch");
     return d;
   }
@@ -368,7 +371,7 @@ aborted and the hunk is left unchanged.
     if (patch === null) return;
     if (change === "both") this.applyBoth(patch);
     else if (!this.runApply(patch, change === "index")) ctx.error("'git apply' failed");
-    refreshIndex(this.repo);
+    if (!this.task.apart) refreshIndex(this.repo);
   }
 
   private applyBoth(patch: BStr): void {
@@ -430,14 +433,15 @@ class FileSession {
       last = h;
       const others = hunks.length > 1;
       const undecided = this.next(1, true) !== null;
-      const editable = h.place !== null;
+      const editable = h.place !== null && !s.task.apart;
       const printable = h.lines.length > 0;
       const keys = [
         ...(undecided ? ["k"] : []), ...(others ? ["K"] : []), ...(undecided ? ["j"] : []), ...(others ? ["J", "g", "/"] : []),
         ...(canSplit(h) ? ["s"] : []), ...(editable ? ["e"] : []), ...(this.auto || this.fileCount === 1 ? [] : [">", "<"]), ...(printable ? ["p", "P"] : []), "?",
       ];
       const was = h.use === null ? "" : ` (was: ${h.use ? "y" : "n"})`;
-      const answer = s.key(`(${this.at + 1}/${hunks.length}) ${s.question(h, f)}${was} [${["y,n,q,a,d", ...keys].join(",")}]? `);
+      const choice = s.task.apart ? ` [y,n,q,a,d${was},?]? ` : `${was} [${["y,n,q,a,d", ...keys].join(",")}]? `;
+      const answer = s.key(`(${this.at + 1}/${hunks.length}) ${s.question(h, f)}${choice}`);
       if (answer === null) return "quit";
       if (answer === "") continue;
       const k = answer[0]!;
