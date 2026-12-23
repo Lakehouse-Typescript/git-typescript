@@ -206,7 +206,7 @@ export class Context implements ConfigEnvironment {
       t.exit(0, -1);
       return { status: -1, signal: null, error: (e as { code?: string }).code ?? "ENOENT" };
     } finally {
-      undo();
+      await undo();
     }
   }
   /** Say what ended a program, unless it was the user. */

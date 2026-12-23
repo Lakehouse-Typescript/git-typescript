@@ -574,7 +574,9 @@ export const nodePlatform: Platform = {
     });
     const all = [...ending, ...["SIGINT", "SIGQUIT"].map((s) => [s, () => {}] as const)];
     for (const [s, h] of all) process.on(s, h);
-    return () => {
+    return async () => {
+      // The end of a child can be heard before a signal that came first.
+      await new Promise((resolve) => setImmediate(resolve));
       for (const [s, h] of all) process.off(s, h);
     };
   },

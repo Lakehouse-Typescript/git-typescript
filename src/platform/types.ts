@@ -356,7 +356,7 @@ export interface Platform {
    * keys that stop a program to the one we wait for. Returns how to undo it.
    * Only works while nothing synchronous runs.
    */
-  onDeath?(f: () => void): () => void;
+  onDeath?(f: () => void): () => Promise<void>;
   /** End as a signal ends a program. */
   dieOf?(signal: string): void;
   /** `lost` is called when events may have been missed. */
