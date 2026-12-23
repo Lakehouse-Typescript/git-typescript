@@ -29,6 +29,7 @@ export class PathPrinter {
   /** A path in the git directory, moved to where the environment and the settings say. */
   gitPath(p: BStr): BStr {
     const { repo } = this;
+    if (/^info\/+grafts$/.test(p)) p = "info/grafts";
     const shown = this.moved(p) ?? this.inside(isShared(p) ? this.shownCommonDir() : repo.layout.shownGitDir, p);
     // Relative names in these settings count from the top of the work tree.
     const base = repo.workTree !== null && repo.prefix !== "" ? repo.workTree : repo.ctx.cwd;

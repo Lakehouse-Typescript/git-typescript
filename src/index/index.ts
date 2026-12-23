@@ -560,18 +560,38 @@ export class Index {
 
   // ---- trees
 
+  /** Say why no trees can be made of this index. */
+  private refuse(reasons: readonly string[]): void {
+    if (!reasons.length) return;
+    for (const s of reasons.slice(0, 10)) this.repo.ctx.err(s + "\n");
+    if (reasons.length > 10) this.repo.ctx.err("...\n");
+    throw new GitError("INDEX_CONFLICT", "error building trees");
+  }
+  /** Files with the name of a directory, which only broken programs write. */
+  private doubles(): string[] {
+    const { entries } = this;
+    const out: string[] = [];
+    let last: BStr = "";
+    entries.forEach((e, i) => {
+      const slash = e.path.lastIndexOf("/");
+      if (slash < 0) return;
+      const dir = e.path.slice(0, slash);
+      if (dir === last) return;
+      last = dir;
+      for (let s = slash; s > 0; s = e.path.lastIndexOf("/", s - 1)) {
+        const file = this.find(e.path.slice(0, s));
+        if (file >= 0 && file < i) out.push(`You have both ${e.path.slice(0, s)} and ${e.path}`);
+      }
+    });
+    return out;
+  }
+
   /** Store the trees this index describes. Throws when entries are unmerged or objects are missing. */
   writeTree(opts: { missingOk?: boolean; prefix?: BStr; dryRun?: boolean } = {}): Oid {
     const { repo } = this;
-    const un = this.entries.filter((e) => e.stage !== 0);
-    if (un.length) {
-      const seen: string[] = [];
-      for (const e of un) seen.push(`${e.path}: unmerged (${e.oid})`);
-      for (const s of seen.slice(0, 10)) repo.ctx.err(s + "\n");
-      if (seen.length > 10) repo.ctx.err("...\n");
-      throw new GitError("INDEX_CONFLICT", "error building trees");
-    }
     const { entries } = this;
+    this.refuse(entries.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})`));
+    this.refuse(this.doubles());
     const build = (from: number, prefix: BStr, node: CacheTree): number => {
       if (node.count >= 0 && node.oid && (opts.dryRun || repo.odb.has(node.oid, true))) return from + node.count;
       const list: TreeEntry[] = [];
@@ -716,6 +736,7 @@ export class Index {
   private fill(lock: LockFile): void {
     this.beforeWrite?.(this);
     lock.write(this.encode());
+    this.repo.adjustShared(lock.lockPath, false);
     if (this.repo.fsyncs("index")) lock.sync();
   }
 
@@ -723,7 +744,6 @@ export class Index {
   writeTo(lock: LockFile, path = this.path): void {
     this.fill(lock);
     lock.commit(path);
-    this.repo.adjustShared(path, false);
     const st = this.repo.ctx.fs.stat(path);
     if (st) this.remember(st);
     this.changed = false;

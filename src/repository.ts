@@ -657,16 +657,16 @@ export class Repository {
   }
 }
 
-const SHARED_TOP = new Set(["branches", "common", "config", "description", "gc.pid", "hooks", "info", "lost-found", "logs", "modules", "objects", "packed-refs", "refs", "remotes", "rr-cache", "shallow", "svn", "worktrees"]);
+const SHARED_DIRS = new Set(["branches", "common", "hooks", "info", "logs", "lost-found", "objects", "refs", "remotes", "rr-cache", "svn", "worktrees"]);
+const SHARED_FILES = new Set(["config", "gc.pid", "packed-refs", "shallow"]);
 
 /** Whether linked worktrees use the main repository's copy of a git-directory path. */
-export function isShared(p: BStr): boolean {
-  const top = p.split("/", 1)[0]!;
-  if (top === "info") return !/^info\/sparse-checkout(\/|$|\.lock$)/.test(p);
-  if (top === "logs") return p !== "logs/HEAD" && p !== "logs/HEAD.lock" && !/^logs\/refs\/(bisect|rewritten|worktree)(\/|$)/.test(p);
-  if (top === "refs") return !/^refs\/(bisect|rewritten|worktree)(\/|$)/.test(p);
-  if (top === "common") return true;
-  return SHARED_TOP.has(top) || SHARED_TOP.has(p.replace(/\.lock$/, ""));
+export function isShared(path: BStr): boolean {
+  const p = path.replace(/\/{2,}/g, "/");
+  const file = p.replace(/\.lock$/, "");
+  if (SHARED_FILES.has(file)) return true;
+  if (!SHARED_DIRS.has(file.split("/", 1)[0]!)) return false;
+  return !/^(info\/sparse-checkout|logs\/HEAD|(logs\/)?refs\/(bisect|rewritten|worktree))(\/|$)/.test(file) || /\.lock\//.test(p);
 }
 
 /** Give a new file or directory the permissions of a shared repository; `shared` as from parseSharedMode. */
