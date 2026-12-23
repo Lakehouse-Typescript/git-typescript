@@ -1,8 +1,11 @@
 import { diffcore } from "../diff/diffcore.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
-import { DiffOptions } from "../diff/options.js";
+import { DiffOptions, type SubmoduleIgnore } from "../diff/options.js";
 import { showDiff } from "../diff/output.js";
+import { DIRTY_COMMITS, DIRTY_UNTRACKED, type DiffPair } from "../diff/types.js";
 import type { Index } from "../index/index.js";
+import { MODE_GITLINK } from "../objects/tree.js";
+import { S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { Pathspec } from "./pathspec.js";
 import type { StatusLook } from "./status-look.js";
@@ -22,7 +25,6 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
     d.pathspec = pathspec && !pathspec.empty ? pathspec : null;
     d.formats.add("patch");
     if (o.color) d.color = o.color;
-    if (look.ignoreSubmodules) d.ignoreSubmodules = look.ignoreSubmodules;
     if (both) {
       d.srcPrefix = `${src}/`;
       d.dstPrefix = `${dst}/`;
@@ -44,5 +46,15 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
   title(DIVIDER);
   title("Changes not staged for commit:");
   const files = options("i", "w");
-  showDiff(diffcore(diffFiles(repo, ix, wt, files), files, { wt }), files, { wt, out });
+  const pairs = diffFiles(repo, ix, wt, files).filter((p) => noteworthy(p, look.ignoreSubmodules));
+  showDiff(diffcore(pairs, files, { wt }), files, { wt, out });
+}
+
+/** Leave out submodules that the option for them ignores. With new commits, their other changes are not told. */
+function noteworthy(p: DiffPair, ignored: SubmoduleIgnore | null): boolean {
+  if ((p.two.mode & S_IFMT) !== MODE_GITLINK || !p.two.dirty) return true;
+  if (p.two.dirty & DIRTY_COMMITS) p.two.dirty = DIRTY_COMMITS;
+  else if (ignored === "dirty") return false;
+  else if (ignored === "untracked") p.two.dirty &= ~DIRTY_UNTRACKED;
+  return p.two.dirty !== 0 && ignored !== "all";
 }
