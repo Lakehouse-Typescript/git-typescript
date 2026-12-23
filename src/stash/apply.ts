@@ -119,7 +119,7 @@ function settleIndex(repo: Repository, ix: Index, before: Index, staged: Oid | n
   // Entries from the merge know the files best.
   ix.replaceAll(before.rows.map((e) => {
     const m = merged.get(e.path);
-    return m && m.mode === e.mode && m.oid === e.oid ? m : { ...e, skipWorktree: m?.skipWorktree ?? false };
+    return m && m.mode === e.mode && m.oid === e.oid ? m : { ...e, upToDate: false, fsmonitorValid: false, skipWorktree: m?.skipWorktree ?? false };
   }));
   for (const e of fresh) {
     if (ix.add(e, { replace: false })) continue;
