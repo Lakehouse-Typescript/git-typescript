@@ -4,7 +4,7 @@ import type { Repository } from "../repository.js";
 import { runGit } from "../cli/nested.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { MergeFailure } from "../merge/driver.js";
-import { mergeOptions, mergeVerbosity, strategyOption } from "../merge/options.js";
+import { mergeOptions, strategyOption } from "../merge/options.js";
 import { mergeTrees, type TreeMergeResult } from "../merge/ort.js";
 import type { BStr } from "../util/bytes.js";
 import { writeText } from "../util/fsutil.js";
@@ -111,7 +111,6 @@ export class Site {
     const { repo } = this;
     const o = mergeOptions(repo, c.labels);
     for (const s of style.strategyOptions) strategyOption(o, s);
-    const talk = mergeVerbosity(repo) > 0;
     let r: TreeMergeResult | null = null;
     try {
       r = mergeTrees(repo, c.base, head, c.theirs, o);
@@ -124,7 +123,7 @@ export class Site {
     const result = r;
     if (!this.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, head, result, "merge")))) return "refused";
     repo.refs.setNote("AUTO_MERGE", tree);
-    if (talk && !(clean && style.quiet)) {
+    if (!(clean && style.quiet)) {
       printMergeMessages(repo, r);
       repo.ctx.stdout.flush();
     }
