@@ -109,6 +109,13 @@ export class Index {
   resolveUndo: Map<BStr, ResolveUndo> | null = null;
   /** Extensions carried through untouched, by signature. */
   readonly extra = new Map<string, Uint8Array>();
+  /** The shared index file this one builds on, by its checksum. */
+  get sharedBase(): Oid | null {
+    const { rawsz, nullOid } = this.repo.algo;
+    const link = this.extra.get("link");
+    const oid = link && link.length >= rawsz ? toHex(link, 0, rawsz) : nullOid;
+    return oid === nullOid ? null : oid;
+  }
   /** Something changed since it was read. */
   changed = false;
   /** Trailing checksum of the file we read. */

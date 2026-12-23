@@ -34,6 +34,8 @@ export interface FindOptions {
   quiet?: boolean;
   /** Full ids are what they are, also when a ref has such a name. */
   idsOnly?: boolean;
+  /** Even a quiet search reports an object of another type than asked for. */
+  mistyped?: boolean;
   /** Index for `:path`; read from disk when missing. */
   index?: Index;
 }
@@ -81,10 +83,10 @@ export class Revisions {
       return rest === "" ? b : (this.expandBranch(b + rest, o) ?? b + rest);
     }
     if (name === "@") return any ? "HEAD" : null;
-    m = /^(.*?)@\{(u|upstream|push)\}/i.exec(name);
+    m = /^(.*?)@\{(u|upstream|p|push)\}/i.exec(name);
     if (m && !m[1]!.includes(":")) {
-      const base = m[1] === "" || m[1] === "@" ? null : o.remote ? m[1]! : (this.expandBranch(m[1]!) ?? m[1]!);
-      const full = m[2]!.toLowerCase() === "push" ? this.push(base) : this.upstream(base);
+      const base = m[1] === "" || m[1] === "@" || m[1] === "HEAD" ? null : o.remote ? m[1]! : (this.expandBranch(m[1]!) ?? m[1]!);
+      const full = /^p/i.test(m[2]!) ? this.push(base) : this.upstream(base);
       const rest = name.slice(m[0].length);
       if (any) return full + rest;
       const kind = o.local ? "refs/heads/" : "refs/remotes/";
@@ -290,7 +292,8 @@ export class Revisions {
     const rows = list.map((oid) => ({ oid, type: repo.odb.typeOf(oid) }));
     rows.sort((a, b) => (rank[a.type ?? ""] ?? -1) - (rank[b.type ?? ""] ?? -1) || (a.oid < b.oid ? -1 : 1));
     let s = "The candidates are:\n";
-    for (const { oid, type } of rows) {
+    for (const { oid, type: seen } of rows) {
+      const type = seen ?? repo.odb.typeOf(oid);
       let line = `  ${this.abbrev(oid)} `;
       if (type === null) line += "[bad object]";
       else if (type === "commit") {
@@ -408,8 +411,8 @@ export class Revisions {
   private relativePath(path: BStr): BStr | null {
     if (!/^\.\.?\//.test(path)) return null;
     const top = this.repo.workTree;
-    if (top === null) throw fatal("relative path syntax can't be used outside working tree", "INVALID_ARGUMENT");
-    const abs = normalizeAbs(join(join(top, this.repo.prefix), path));
+    if (top === null || this.repo.layout.prefix === null) throw fatal("relative path syntax can't be used outside working tree", "INVALID_ARGUMENT");
+    const abs = normalizeAbs(join(top, this.repo.prefix + path));
     if (abs !== top && !abs.startsWith(top === "/" ? "/" : top + "/")) throw fatal(`'${path}' is outside repository at '${top}'`, "INVALID_ARGUMENT");
     return relative(top, abs).replace(/^\.\/?/, "") + (path.endsWith("/") && abs !== top ? "/" : "");
   }
@@ -556,9 +559,9 @@ export class Revisions {
             return kind === "/" ? c : this.searchMessage(kind.slice(1), [c]);
           }
           const r = repo.peelTo(base, kind as ObjectType);
-          if (r === null && !o.quiet && repo.odb.typeOf(base) !== null) {
-            const type = repo.odb.typeOf(repo.peelTag(base) ?? base);
-            repo.ctx.error(`${spec}: expected ${kind} type, but the object dereferences to ${type === "commit" ? "tree" : type} type`);
+          if (r === null && (!o.quiet || o.mistyped) && repo.odb.typeOf(base) !== null) {
+            const end = repo.odb.typeOf(repo.peelTag(base) ?? base);
+            repo.ctx.error(`${spec}: expected ${kind} type, but the object dereferences to ${end === "commit" ? "tree" : end} type`);
           }
           return r !== null && kind === "tree" && !repo.odb.has(r) ? null : r;
         }
@@ -568,7 +571,7 @@ export class Revisions {
     if (basic !== null) return basic;
     m = /^(.+)-\d+-g([0-9a-fA-F]+)$/.exec(spec);
     if (m && isValidRefName(m[1]!, { onelevel: true })) {
-      const r = this.short(m[2]!, { ...o, want: "committish" });
+      const r = this.short(m[2]!, { ...o, want: "commit" });
       if (r !== null) return r;
     }
     return this.short(spec, o);
@@ -601,7 +604,7 @@ export class Revisions {
       const at = spec.lastIndexOf("@{");
       if (at >= 0) {
         const inner = spec.slice(at + 2, -1);
-        const isShorthand = /^(u|upstream|push)$/i.test(inner) || (at === 0 && /^-\d+$/.test(inner));
+        const isShorthand = /^(u|upstream|p|push)$/i.test(inner) || (at === 0 && /^-\d+$/.test(inner));
         if (!isShorthand) {
           if (/^-\d+$/.test(inner)) return null;
           return this.fromReflog(spec.slice(0, at), inner, o);
@@ -658,15 +661,15 @@ export class Revisions {
     const shown = name === "" ? shortRef(ref) : name;
     if (nth !== null) {
       if (nth === 0 && !log.length) return tip;
-      if (!log.length) throw fatal(`log for ${ref} is empty`, "REF_NOT_FOUND");
+      if (!log.length) throw fatal(`log for ${ref} is empty`, "NOT_FOUND");
       const e = log[log.length - 1 - nth];
       if (e) {
         return e.new;
       }
       if (nth === log.length && !/^0+$/.test(log[0]!.old)) return log[0]!.old;
-      throw fatal(`log for '${shown}' only has ${log.length} entries`, "REF_NOT_FOUND");
+      throw fatal(`log for '${shown}' only has ${log.length} entries`, "NOT_FOUND");
     }
-    if (!log.length) throw fatal(`log for ${ref} is empty`, "REF_NOT_FOUND");
+    if (!log.length) throw fatal(`log for ${ref} is empty`, "NOT_FOUND");
     for (let i = log.length - 1; i >= 0; i--) {
       const e: ReflogEntry = log[i]!;
       if (e.time <= when) return e.new;
@@ -684,7 +687,8 @@ export class Revisions {
     };
     for (const r of this.repo.refs.list("refs/")) add(r.oid);
     add(this.repo.head());
-    return out;
+    // Of commits with the same date the one added last comes first.
+    return out.reverse();
   }
 
   /** Newest commit whose message matches; "!-" negates and "!!" stands for "!". */
@@ -705,7 +709,7 @@ export class Revisions {
       return null;
     }
     const seen = new Set<Oid>();
-    let queue = tips.map((t) => this.repo.node(t)).sort(newestFirst);
+    const queue = tips.map((t) => this.repo.node(t)).sort(newestFirst);
     for (const q of queue) seen.add(q.oid);
     while (queue.length) {
       const c = queue.shift()!;
@@ -716,7 +720,7 @@ export class Revisions {
         const n = this.repo.node(x);
         let i = 0;
         while (i < queue.length && queue[i]!.date >= n.date) i++;
-        queue = [...queue.slice(0, i), n, ...queue.slice(i)];
+        queue.splice(i, 0, n);
       }
     }
     return null;

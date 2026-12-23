@@ -42,7 +42,7 @@ export class ReflogWalk {
     let name = arg;
     let inner: BStr | null = null;
     const m = /^([^]*)@\{([^{}]*)\}$/.exec(arg);
-    if (m && !/^(u|upstream|push|-\d+)$/i.test(m[2]!)) {
+    if (m && !/^(u|upstream|p|push|-\d+)$/i.test(m[2]!)) {
       name = m[1]!;
       inner = m[2]!;
     }

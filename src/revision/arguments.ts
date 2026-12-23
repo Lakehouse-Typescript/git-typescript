@@ -9,9 +9,11 @@ import { revisions } from "./parse.js";
 const HINT = "Use '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'";
 
 const isThere = (repo: Repository, path: BStr): boolean => {
-  const { ctx, workTree, prefix } = repo;
+  const { ctx, workTree, prefix, layout } = repo;
+  // Outside of the work tree names count from the current directory.
+  const base = workTree === null || layout.prefix === null ? ctx.cwd : join(workTree, prefix);
   try {
-    return path + prefix !== "" && ctx.fs.lstat(join(workTree === null ? ctx.cwd : join(workTree, prefix), path)) !== null;
+    return path + prefix !== "" && ctx.fs.lstat(join(base, path)) !== null;
   } catch {
     return false;
   }
@@ -28,7 +30,7 @@ export function looksLikePath(repo: Repository, arg: BStr): boolean {
   if (arg === ":/" || arg.startsWith(":(")) return true;
   if (/^:[!^]$/.test(arg)) return true;
   if (/^:[!^]/.test(arg)) arg = arg.slice(2);
-  return /[*?[]/.test(arg) || namesFile(repo, arg);
+  return /^(?:[^\\]|\\[^])*?[*?[]/.test(arg) || namesFile(repo, arg);
 }
 
 /** Complain when a revision could also be a file. */

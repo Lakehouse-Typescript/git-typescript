@@ -77,6 +77,13 @@ function real(ctx: Context, p: BStr): BStr {
   }
 }
 
+/** Only the last part of the path to a work tree may be missing. */
+function requireParents(ctx: Context, dir: BStr): void {
+  if (isDirectory(ctx.fs, dir)) return;
+  while (dir !== "/" && !isDirectory(ctx.fs, dirname(dir))) dir = dirname(dir);
+  throw fatal(`Invalid path '${dir}': No such file or directory`, "NOT_FOUND");
+}
+
 function shownIn(ctx: Context, p: BStr): BStr {
   const base = ctx.cwd === "/" ? "/" : ctx.cwd + "/";
   return p.startsWith(base) ? p.slice(base.length) : p;
@@ -104,27 +111,34 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   applyStorageEnv(ctx, f);
   const envTree = ctx.env["GIT_WORK_TREE"];
   let workTree: BStr | null;
+  let configured = true;
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
   if (envTree !== undefined) {
-    workTree = real(ctx, ctx.abs(envTree));
+    workTree = ctx.abs(envTree);
+    requireParents(ctx, envTree.endsWith("/") ? workTree : dirname(workTree));
+    workTree = real(ctx, workTree);
   } else if (f.workTree !== null && gitDirIsMain(gitDir, commonDir, f)) {
     if (f.bare) ctx.warning("core.bare and core.worktree do not make sense");
     workTree = real(ctx, normalizeAbs(isAbs(f.workTree) ? f.workTree : `${gitDir}/${f.workTree}`));
   } else if (how.explicit) {
-    workTree = f.bare || implicit ? null : ctx.cwd;
+    workTree = (f.bare && gitDir === commonDir) || implicit ? null : ctx.cwd;
   } else if (how.found === null) {
     workTree = null;
   } else {
+    configured = false;
     // A linked worktree has files even when the main repository is bare.
     workTree = f.bare && gitDir === commonDir ? null : how.found;
   }
   if (f.bare && f.workTree !== null && envTree === undefined) workTree = null;
+  const prefix = workTree === null ? null : prefixFor(workTree, ctx.cwd);
+  // With a work tree of its own the name has to fit from where the user is.
+  if (configured && workTree !== null && (prefix || (how.found !== null && how.found !== ctx.cwd))) shown = isAbs(shown) ? shown : real(ctx, gitDir);
   return {
     gitDir,
     commonDir,
     workTree,
     shownGitDir: shown,
-    prefix: workTree === null ? null : prefixFor(workTree, ctx.cwd),
+    prefix,
     algo: f.algo,
     refFormat: f.refs.name,
     refPayload: f.refs.payload,
@@ -286,10 +300,7 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
     if (!isGitDir(ctx, dir)) {
       throw fatal(`not a git repository: '${envDir}'`, "NOT_A_REPOSITORY");
     }
-    const l = build(ctx, dir, shown, { explicit: true, found: null, ignoreFormat: opts.ignoreFormat });
-    // Commands move to the top of the work tree, so a relative name no longer fits.
-    if (l.workTree !== null && l.prefix !== null && l.prefix !== "" && !isAbs(l.shownGitDir)) l.shownGitDir = real(ctx, dir);
-    return l;
+    return build(ctx, dir, shown, { explicit: true, found: null, ignoreFormat: opts.ignoreFormat });
   }
 
   const ceilings = ceilingDirs(ctx);

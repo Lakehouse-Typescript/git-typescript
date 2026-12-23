@@ -53,6 +53,8 @@ export interface ParseFlags {
   subOptional?: boolean;
   /** No built-in -h. */
   noHelp?: boolean;
+  /** Prints the usage text somewhere else than on standard output. */
+  help?: (usage: string) => void;
   /** Accept abbreviations but report unknown names instead of failing. */
   probe?: boolean;
 }
@@ -311,11 +313,14 @@ export class Options {
   private take(args: readonly BStr[], f: ParseFlags): BStr[] {
     const rest: BStr[] = [];
     const hasSubs = this.opts.some((o) => o.kind === "sub");
+    const help = (all = false): ExitError => {
+      const text = this.usage(all);
+      if (f.help) f.help(text);
+      else this.ctx.out(text);
+      return new ExitError(0);
+    };
     if (args.length === 1 && !f.noHelp) {
-      if (isUsageRequest(args)) {
-        this.ctx.out(this.usage());
-        throw new ExitError(0);
-      }
+      if (isUsageRequest(args)) throw help();
       if (args[0] === "--git-completion-helper" || args[0] === "--git-completion-helper-all") {
         this.ctx.out(this.completion(args[0].endsWith("all")));
         throw new ExitError(0);
@@ -343,10 +348,7 @@ export class Options {
         rest.push(a);
         continue;
       }
-      if (!f.noHelp && a === "-h" && !this.opts.some((o) => o.short === "h")) {
-        this.ctx.out(this.usage());
-        throw new ExitError(0);
-      }
+      if (!f.noHelp && a === "-h" && !this.opts.some((o) => o.short === "h")) throw help();
       if (a === "--") {
         this.sawDashDash = true;
         if (f.keepDashDash) rest.push(a);
@@ -358,10 +360,7 @@ export class Options {
         i++;
         break;
       }
-      if (!f.noHelp && a === "--help-all") {
-        this.ctx.out(this.usage(true));
-        throw new ExitError(0);
-      }
+      if (!f.noHelp && a === "--help-all") throw help(true);
       if (a[1] !== "-") {
         const n = this.shorts(a, args, i, f);
         if (n === -2) break;
