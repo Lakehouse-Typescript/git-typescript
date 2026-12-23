@@ -8,6 +8,7 @@ import { mergeOptions, mergeVerbosity, strategyOption } from "../merge/options.j
 import { mergeTrees, type TreeMergeResult } from "../merge/ort.js";
 import type { BStr } from "../util/bytes.js";
 import { writeText } from "../util/fsutil.js";
+import type { SmudgeMeta } from "../worktree/convert.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 
@@ -79,11 +80,11 @@ export class Site {
   }
 
   /** Move from one tree to another, keeping local changes that are not in the way of `command`. */
-  move(from: Oid, to: Oid, command: string): boolean {
+  move(from: Oid, to: Oid, command: string, origin?: SmudgeMeta): boolean {
     const { repo } = this;
     return this.edit((ix, wt) => {
       wt.refresh(ix);
-      const u = unpackTrees(repo, ix, wt, { trees: [from, to], merge: true, update: true, command });
+      const u = unpackTrees(repo, ix, wt, { trees: [from, to], merge: true, update: true, command, ...(origin ? { origin } : {}) });
       if (!u.ok) reportFailures(repo, u.failures, command);
       else ix.clearUndo();
       return u.ok;
@@ -147,7 +148,7 @@ export class Site {
 export function moveHead(repo: Repository, to: Oid, branch: BStr | null, message: BStr): boolean {
   const from = repo.head();
   const site = new Site(repo);
-  if (!site.move(from === null ? repo.algo.emptyTree : repo.node(from).tree, repo.node(to).tree, "checkout")) return false;
+  if (!site.move(from === null ? repo.algo.emptyTree : repo.node(from).tree, repo.node(to).tree, "checkout", { ...(branch === null ? {} : { ref: branch }), treeish: to })) return false;
   if (branch !== null) repo.refs.setSymref("HEAD", branch, { message });
   else repo.refs.update("HEAD", to, undefined, { noDeref: true, message });
   repo.hook("post-checkout", [from ?? repo.algo.nullOid, to, "1"]);

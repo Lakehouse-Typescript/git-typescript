@@ -24,8 +24,11 @@ async function untilConnected(ctx: Context, connect: (service: BStr) => Promise<
 function twoWords(c: Invocation, name: string): [BStr, BStr] {
   if (c.args.length === 2) return [c.args[0]!, c.args[1]!];
   const text = `usage: git ${name} <remote> <url>\n`;
-  if (isUsageRequest(c.args)) c.ctx.out(text);
-  else c.ctx.err(text);
+  if (isUsageRequest(c.args)) {
+    c.ctx.out(text);
+    throw new ExitError(0);
+  }
+  c.ctx.err(text);
   throw new ExitError(USAGE);
 }
 
