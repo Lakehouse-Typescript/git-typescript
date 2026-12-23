@@ -15,7 +15,7 @@ export function commentFor(repo: Repository, text: BStr): BStr {
 /** Pick a comment character that starts no line of the message, for core.commentChar=auto. */
 function chooseComment(message: BStr): BStr {
   // Comments at the very end do not count.
-  const text = message.slice(0, bodyEnd(message, message.length, "#"));
+  const text = message.slice(0, bodyEnd(message, message.length, "#") || undefined);
   const free = new Set("#;@!$%^&|:");
   if (!text.includes("\n#") && text[0] !== "#") return "#";
   for (const l of text.split("\n")) free.delete(l.trimStart()[0] ?? "");

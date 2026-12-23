@@ -12,8 +12,9 @@ export function signOff(message: BStr, who: Pick<Ident, "name" | "email">, confi
   const line = `Signed-off-by: ${who.name} <${who.email}>`;
   const { start, end, lines } = parseTrailers(message, config, false);
   if (end === 0) return `\n\n${line}\n${message === "\n" ? "" : message}`;
-  const signed = lines.map((l) => l.raw.replace(/\n$/, "") === line);
-  if (o.once ? signed.includes(true) : signed[signed.length - 1]) return message;
-  const body = message.slice(0, end);
-  return `${body}${body.endsWith("\n") ? "" : "\n"}${start === end ? "\n" : ""}${line}\n${message.slice(end)}`;
+  const body = message[end - 1] === "\n" ? message.slice(0, end) : `${message.slice(0, end)}\n`;
+  const rest = message.slice(end);
+  const signed = lines.map((l) => (l.raw + "\n").startsWith(line + "\n"));
+  if (body === line + "\n" || (o.once ? signed.includes(true) : signed[signed.length - 1])) return body + rest;
+  return `${body}${start === end ? "\n" : ""}${line}\n${rest}`;
 }

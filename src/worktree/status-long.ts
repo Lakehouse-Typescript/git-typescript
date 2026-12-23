@@ -4,7 +4,7 @@ import type { Repository } from "../repository.js";
 import { detachedAt } from "../revision/detached.js";
 import type { BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
-import { formatColumns, terminalColumns } from "../util/column.js";
+import { formatColumns } from "../util/column.js";
 import { quotePath } from "../util/quote.js";
 import type { StatusLook } from "./status-look.js";
 import { shortBranch } from "./status-short.js";
@@ -206,9 +206,9 @@ export class LongStatus {
     this.line(title);
     this.hint(`use "git ${how} <file>..." to include in what will be committed`);
     if (look.column?.enabled) {
-      const indent = colors.header + this.lead("\t") + colors.untracked;
+      const indent = `${colors.header}${look.prefix === null ? "" : "#"}\t${colors.untracked}`;
       const nl = (colors.untracked === "" && colors.header === "" ? "" : RESET) + "\n";
-      look.out.write(formatColumns(repo.ctx, paths.map((p) => this.show(p)), look.column, { indent, nl, padding: 1, width: terminalColumns(repo.ctx) - 8 - 1 }));
+      look.out.write(formatColumns(repo.ctx, paths.map((p) => this.show(p)), look.column, { indent, nl, padding: 1 }));
     } else for (const p of paths) this.item(colors.untracked, this.show(p));
     look.out.write(this.lead("") + "\n");
   }
