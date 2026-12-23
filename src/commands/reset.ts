@@ -10,7 +10,7 @@ import { fatal } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
 import { originOf } from "../worktree/origin.js";
 import { PathspecFile } from "../worktree/arguments.js";
-import { PatchOptions } from "../worktree/patch-select.js";
+import { PatchOptions, selectPatches } from "../worktree/patch-select.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { moveHead, resetEntries, resetFiles, type ResetMode } from "../worktree/reset.js";
 import { reportRefresh } from "../worktree/stage.js";
@@ -56,7 +56,9 @@ export async function reset(c: Invocation): Promise<number> {
   hunks.check(patch);
   if (patch) {
     if (how !== null) throw fatal("options '--patch' and '--{hard,mixed,soft}' cannot be used together");
-    throw fatal("not implemented");
+    const isHead = rev === "HEAD" || rev === "@";
+    await selectPatches(repo, { verb: isHead ? "Unstage" : "Apply", where: isHead ? "" : "index", tree: target.tree, cached: true, toTree: !isHead, change: "index" }, paths, hunks);
+    return 0;
   }
   if (some) {
     if (how === "mixed") ctx.warning("--mixed with paths is deprecated; use 'git reset -- <paths>' instead.");

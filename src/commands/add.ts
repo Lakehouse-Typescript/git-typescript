@@ -9,13 +9,13 @@ import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { Ignore } from "../worktree/ignore.js";
-import { PatchOptions } from "../worktree/patch-select.js";
+import { PatchOptions, selectPatches } from "../worktree/patch-select.js";
 import { Pathspec, type PathspecItem } from "../worktree/pathspec.js";
 import { ignoredByName, refuseDetours, reportRefresh, reportSparse, Stager } from "../worktree/stage.js";
 import { listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
 
-export function add(c: Invocation): number {
+export async function add(c: Invocation): Promise<number> {
   const { ctx } = c;
   const o = {
     dryRun: false, verbose: false, interactive: false, patch: false, edit: false, force: false,
@@ -59,7 +59,9 @@ export function add(c: Invocation): number {
   if (interactive) {
     if (o.dryRun) throw fatal("options '--dry-run' and '--interactive/--patch' cannot be used together");
     if (from.file !== null) throw fatal("options '--pathspec-from-file' and '--interactive/--patch' cannot be used together");
-    throw fatal("not implemented");
+    if (o.patch) await selectPatches(repo, { verb: "Stage", where: "", change: "index" }, given, picks);
+    else throw fatal("not implemented");
+    return 0;
   }
   if (o.edit) {
     if (from.file !== null) throw fatal("options '--pathspec-from-file' and '--edit' cannot be used together");

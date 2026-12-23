@@ -1,15 +1,19 @@
+import { applyArguments } from "../apply/arguments.js";
+import { Applier } from "../apply/engine.js";
 import { createCommit } from "../commit/create.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
-import { applyChange, treeChanges } from "../diff/tree-patch.js";
+import { treePatch } from "../diff/tree-patch.js";
 import { Index, makeEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
+import { TempFile } from "../util/tempfile.js";
 import { originOf } from "../worktree/origin.js";
 import { Cleaner, findCleanable } from "../worktree/clean.js";
+import { selectPatches, type PatchOptions } from "../worktree/patch-select.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { moveHead, resetEntries, resetFiles } from "../worktree/reset.js";
 import { restorePaths } from "../worktree/restore.js";
@@ -32,8 +36,8 @@ export interface SaveRequest {
   /** Leave in place what is staged. */
   keepIndex?: boolean;
   quiet?: boolean;
-  /** Pick the changes: gets the tree of the index, returns the tree of the files to save, or null for nothing. */
-  choose?: (index: Oid) => Promise<Oid | null>;
+  /** Let the user pick the changes. */
+  choose?: PatchOptions;
 }
 
 interface Saved {
@@ -104,9 +108,8 @@ export class Saver {
 
     let tree: Oid;
     if (o.choose) {
-      const chosen = await o.choose(indexTree);
-      if (chosen === null) throw this.refuse("No changes selected");
-      tree = chosen;
+      tree = await this.chosenTree(o.choose);
+      if (tree === this.headTree) throw this.refuse("No changes selected");
     } else if (o.staged) {
       if (ix.writeTree() === this.headTree) throw this.refuse("No staged changes");
       tree = indexTree;
@@ -134,7 +137,7 @@ export class Saver {
       if (this.spec) this.restoreSome();
       else if (!this.restoreAll()) return this.status;
     }
-    if (o.keepIndex) restorePaths(repo, o.paths?.length ? o.paths : [":/"], { tree: s.indexTree, staged: true, worktree: true, overlay: false });
+    if (o.keepIndex && !o.choose) restorePaths(repo, o.paths?.length ? o.paths : [":/"], { tree: s.indexTree, staged: true, worktree: true, overlay: false });
     return 0;
   }
 
@@ -194,6 +197,15 @@ export class Saver {
     }
     const changed = diffTreeIndex(this.repo, this.headTree, ix, wt, this.options()).map((p) => (p.two.mode ? p.two.path : p.one.path));
     return this.withFiles(ix.clone(), wt, changed).writeTree();
+  }
+
+  /** HEAD with the changes in the files that the user picks. */
+  private async chosenTree(picks: PatchOptions): Promise<Oid> {
+    const { repo, headTree, o } = this;
+    using file = TempFile.create(repo.ctx, "stash-index-", "", repo.gitDir);
+    Index.fromTree(repo, headTree, file.path).write();
+    await selectPatches(repo, { verb: "Stash", where: "", tree: headTree, change: "index", indexFile: file.path }, o.paths ?? [], picks);
+    return repo.readIndex(file.path).writeTree();
   }
 
   private withFiles(ix: Index, wt: WorkTree, paths: readonly BStr[]): Index {
@@ -258,12 +270,16 @@ export class Saver {
 
   /** Undo in the files what was saved, and in the index too as far as it was selected. */
   private takeBack(s: Saved): boolean {
-    const { repo, spec, headTree } = this;
+    const { repo, o, spec, headTree } = this;
+    const { options } = applyArguments(repo.ctx, repo.config, ["-R"]);
+    options.prefix = "";
+    const patch = treePatch(repo, headTree, s.tree, { context: 1, binary: !o.choose });
+    if (new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) !== 0) {
+      repo.ctx.err("Cannot remove worktree changes\n");
+      return false;
+    }
+    if (o.choose && o.keepIndex) return true;
     return this.withIndex((ix) => {
-      if (!undoInFiles(repo, ix, headTree, s.tree)) {
-        repo.ctx.err("Cannot remove worktree changes\n");
-        return false;
-      }
       resetEntries(repo, ix, headTree, spec ? { spec } : {});
       if (!spec) moveHead(repo, this.head, "HEAD");
       new WorkTree(repo, () => ix).refresh(ix);
@@ -286,39 +302,4 @@ function identity(repo: Repository): { author?: BStr; committer?: BStr } {
     }
   };
   return { ...(known("author") ? {} : { author: `${who} ${stamp}` }), ...(known("committer") ? {} : { committer: `${who} ${stamp}` }) };
-}
-
-/** Take the change between two trees out of the files. False, with nothing changed, when they have moved on. */
-export function undoInFiles(repo: Repository, ix: Index, from: Oid, to: Oid): boolean {
-  const { ctx } = repo;
-  const wt = new WorkTree(repo, () => ix);
-  const read = (mode: number, oid: Oid): BStr => (mode ? bin(repo.odb.read(oid).data) : "");
-  const todo: (() => void)[] = [];
-  let good = true;
-  for (const { one, two } of treeChanges(repo, from, to)) {
-    const path = two.mode ? two.path : one.path;
-    const st = wt.lstat(path);
-    const put = (text: BStr): void => void todo.push(() => wt.checkout(makeEntry(path, one.mode, one.oid), { force: true, content: unbin(text) }));
-    if (!two.mode) {
-      if (st) {
-        ctx.error(`${path}: already exists in working directory`);
-        good = false;
-      } else put(read(one.mode, one.oid));
-      continue;
-    }
-    if (!st) {
-      ctx.error(`${path}: No such file or directory`);
-      good = false;
-      continue;
-    }
-    const r = applyChange(bin(wt.readBlob(path, st)), read(one.mode, one.oid), read(two.mode, two.oid), true);
-    if (typeof r === "number") {
-      ctx.error(`patch failed: ${path}:${r}`);
-      ctx.error(`${path}: patch does not apply`);
-      good = false;
-    } else if (one.mode) put(r);
-    else todo.push(() => wt.remove(path));
-  }
-  if (good) for (const f of todo) f();
-  return good;
 }

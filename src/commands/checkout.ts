@@ -13,7 +13,7 @@ import { PathspecFile } from "../worktree/arguments.js";
 import { commitOf, guessRemoteBranch, localNameFor, lookUp, notABranch, type Named } from "../worktree/destination.js";
 import { refuseIfUsed } from "../worktree/linked.js";
 import { Pathspec } from "../worktree/pathspec.js";
-import { PatchOptions } from "../worktree/patch-select.js";
+import { PatchOptions, restoringTask, selectPatches } from "../worktree/patch-select.js";
 import { restorePaths, type RestoreOptions } from "../worktree/restore.js";
 import { repoState } from "../worktree/status.js";
 import { switchTo, type Destination } from "../worktree/switch.js";
@@ -280,10 +280,14 @@ function refusePathOptions(r: Request, paths: readonly BStr[], at: Named | null)
   }
 }
 
-function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: readonly BStr[], report: boolean): number {
+async function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: readonly BStr[], report: boolean): Promise<number> {
   const tree = at === null ? null : repo.peelTo(at.commit ?? at.oid, "tree");
   if (at !== null && tree === null) throw fatal(`unable to read tree (${at.oid})`);
-  if (r.patch) throw fatal("not implemented");
+  if (r.patch) {
+    const isHead = at !== null && (at.name === "HEAD" || at.name === "@");
+    await selectPatches(repo, restoringTask(tree, isHead, r.staged ?? at !== null, r.worktree ?? r.staged === null), paths, r.hunks);
+    return 0;
+  }
   const o: RestoreOptions = {
     tree,
     staged: r.staged ?? true,

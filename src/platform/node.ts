@@ -525,6 +525,23 @@ export const nodePlatform: Platform = {
       fs.closeSync(fd);
     }
   },
+  readKey() {
+    const stty = (...how: string[]): string => cp.spawnSync("stty", how, { stdio: [0, "pipe", "ignore"], encoding: "latin1" }).stdout.trim();
+    const before = stty("-g");
+    const one = Buffer.alloc(1);
+    const read = (): string => (fs.readSync(0, one, 0, 1, null) === 1 ? String.fromCharCode(one[0]!) : "");
+    try {
+      stty("-icanon", "-echo", "min", "1", "time", "0");
+      let key = read();
+      if (key === "\x1b") {
+        stty("min", "0", "time", "1");
+        for (let more = read(); more !== ""; more = read()) key += more;
+      }
+      return key === "" || key === "\x04" ? null : key;
+    } finally {
+      stty(before);
+    }
+  },
   columns() {
     if (tty.isatty(1)) {
       const out = new tty.WriteStream(1);

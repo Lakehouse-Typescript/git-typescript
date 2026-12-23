@@ -152,7 +152,7 @@ export class PatchReader {
       if (rule && (line[0] === (rules.reverse ? "-" : "+") || (rules.context && (line[0] ?? " ") === " "))) this.checkLine(line, rule);
       text.next();
     }
-    if (text.startsWith("\\") && text.current().length >= 11) {
+    if (h.lines.length && text.startsWith("\\") && text.current().length >= 11) {
       this.withoutNewline(h);
       text.next();
     }

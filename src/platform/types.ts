@@ -299,5 +299,7 @@ export interface Platform {
   isatty(fd: number): boolean;
   /** Put a question to the person at the terminal and return the line typed. Throws a system error without one. */
   askTerminal?(prompt: BStr, echo: boolean): BStr;
+  /** Wait for a key at the terminal on standard input; null at its end. Special keys give several characters. */
+  readKey?(): BStr | null;
   columns(): number | null;
 }

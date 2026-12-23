@@ -15,8 +15,6 @@ export interface TextHunk {
   trail: number;
 }
 
-export const reversed = (h: TextHunk): TextHunk => ({ ...h, start: h.newStart, newStart: h.start, before: h.after, after: h.before });
-
 function fits(lines: readonly BStr[], at: number, want: readonly BStr[]): boolean {
   for (let i = 0; i < want.length; i++) if (lines[at + i] !== want[i]) return false;
   return true;

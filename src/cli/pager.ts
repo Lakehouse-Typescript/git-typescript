@@ -112,6 +112,17 @@ function startPager(ctx: Context, cmd: BStr): Running {
   };
 }
 
+/** Show a text through the pager when there is a terminal, and go on once the user has left it. */
+export async function showInPager(ctx: Context, config: Config, text: BStr): Promise<void> {
+  const cmd = choosePager(ctx, config);
+  const pager = cmd === null ? null : startPager(ctx, cmd);
+  try {
+    ctx.stdout.write(text);
+  } finally {
+    await pager?.finish();
+  }
+}
+
 /** Whether, and through which program, the output of a command line is paged. */
 export class Paging {
   private program: BStr | null = null;
