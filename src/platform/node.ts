@@ -152,6 +152,7 @@ const nodeZlib: Zlib = {
   deflate: (data, level) => zlib.deflateSync(data, { level: level ?? -1 }),
   gzip: (data, level) => zlib.gzipSync(data, { level: level ?? 6 }),
   gunzip: (data) => zlib.gunzipSync(data),
+  crc32: (data, seed) => zlib.crc32(data, seed),
 };
 
 function envFor(env: Record<string, BStr> | undefined): NodeJS.ProcessEnv {

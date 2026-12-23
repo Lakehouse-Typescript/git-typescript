@@ -38,7 +38,7 @@ export interface DirEntry {
   kind: EntryKind;
 }
 
-export type OpenFlags = "r" | "r+" | "w" | "wx" | "a" | "a+";
+export type OpenFlags = "r" | "r+" | "w" | "wx" | "wx+" | "a" | "a+";
 
 /** Synchronous, POSIX-like. Paths are byte strings. Errors carry a `code` such as "ENOENT". */
 export interface FileSystem {
@@ -83,6 +83,8 @@ export interface Zlib {
   deflate(data: Uint8Array, level?: number): Uint8Array;
   gzip(data: Uint8Array, level?: number): Uint8Array;
   gunzip(data: Uint8Array): Uint8Array;
+  /** `seed` is the checksum of what came before. */
+  crc32(data: Uint8Array, seed?: number): number;
 }
 
 export interface Hasher {

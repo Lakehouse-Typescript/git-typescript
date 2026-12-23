@@ -110,6 +110,14 @@ export class PackIndex {
     return u64(this.file.slice(at, 8), 0);
   }
 
+  /** Offsets kept in the 64-bit table. */
+  *wideOffsets(): Generator<number> {
+    if (this.version === 1) return;
+    for (let i = 0; i < this.count; i++) {
+      if (u32(this.file.slice(this.offBase + i * 4, 4), 0) >= 0x80000000) yield this.offsetAt(i);
+    }
+  }
+
   crcAt(i: number): number | null {
     return this.version === 1 ? null : u32(this.file.slice(this.crcBase + i * 4, 4), 0);
   }

@@ -336,7 +336,7 @@ export class MemoryFileSystem implements FileSystem {
   private openNode(path: BStr, flags: OpenFlags, mode: number): Node {
     let n = this.find(path, "open", true);
     if (n) {
-      if (flags === "wx") throw new FsError("EEXIST", "open", path);
+      if (flags === "wx" || flags === "wx+") throw new FsError("EEXIST", "open", path);
       if (n.children && flags !== "r") throw new FsError("EISDIR", "open", path);
       if (flags === "w") this.setData(n, EMPTY);
       return n;

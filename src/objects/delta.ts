@@ -2,6 +2,10 @@ import { alloc } from "../util/bytes.js";
 
 /** Copy/insert deltas as stored in packs (see gitformat-pack, "Deltified representation"). */
 
+/** `message` is empty when there is nothing to add to "failed to apply delta". */
+export class DeltaError extends Error {}
+const WILD = "delta replay has gone wild";
+
 export function deltaSizes(delta: Uint8Array): { source: number; target: number; at: number } {
   let at = 0;
   const varint = (): number => {
@@ -9,7 +13,7 @@ export function deltaSizes(delta: Uint8Array): { source: number; target: number;
     let mul = 1;
     let b: number;
     do {
-      if (at >= delta.length) throw new Error("truncated delta header");
+      if (at >= delta.length) throw new DeltaError("");
       b = delta[at++]!;
       v += (b & 0x7f) * mul;
       mul *= 128;
@@ -23,7 +27,7 @@ export function deltaSizes(delta: Uint8Array): { source: number; target: number;
 
 export function applyDelta(base: Uint8Array, delta: Uint8Array): Uint8Array {
   const h = deltaSizes(delta);
-  if (h.source !== base.length) throw new Error("delta base size mismatch");
+  if (h.source !== base.length) throw new DeltaError("");
   const out = alloc(h.target);
   let at = h.at;
   let op = 0;
@@ -41,21 +45,21 @@ export function applyDelta(base: Uint8Array, delta: Uint8Array): Uint8Array {
       if (c & 0x20) len |= delta[at++]! << 8;
       if (c & 0x40) len |= delta[at++]! << 16;
       if (len === 0) len = 0x10000;
-      if (off + len > base.length || op + len > h.target) throw new Error("delta copy out of range");
+      if (off + len > base.length || op + len > h.target) throw new DeltaError(WILD);
       if (len < 24) for (let i = 0; i < len; i++) out[op + i] = base[off + i]!;
       else out.set(base.subarray(off, off + len), op);
       op += len;
     } else if (c > 0) {
-      if (at + c > end || op + c > h.target) throw new Error("delta insert out of range");
+      if (at + c > end || op + c > h.target) throw new DeltaError(WILD);
       if (c < 24) for (let i = 0; i < c; i++) out[op + i] = delta[at + i]!;
       else out.set(delta.subarray(at, at + c), op);
       at += c;
       op += c;
     } else {
-      throw new Error("unexpected delta opcode 0");
+      throw new DeltaError("unexpected delta opcode 0");
     }
   }
-  if (op !== h.target) throw new Error("delta result size mismatch");
+  if (op !== h.target) throw new DeltaError(WILD);
   return out;
 }
 

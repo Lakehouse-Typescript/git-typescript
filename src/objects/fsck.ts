@@ -2,9 +2,11 @@ import { ConfigSyntaxError, parseConfig, type RawEntry } from "../config/config.
 import { isValidRefName } from "../refs/names.js";
 import { checkSubmoduleUrl, looksLikeOption } from "../submodule/url.js";
 import { validSubmoduleName } from "../submodule/modules.js";
-import { bin, type BStr } from "../util/bytes.js";
+import { bin, trimBytes, type BStr } from "../util/bytes.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { fatal } from "../util/errors.js";
+import { readText } from "../util/fsutil.js";
+import type { FileSystem } from "../platform/types.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 import { isObjectType, isOid } from "./hash.js";
 
@@ -68,7 +70,7 @@ export class FsckOptions {
     this.levels.set(id, value);
   }
 
-  /** "id=severity" pairs separated by commas, spaces or "|"; `skiplist=<file>` is handed to `loadSkip`. */
+  /** "id=severity" pairs separated by commas, spaces or "|"; the file of `skiplist=<file>` is handed to `loadSkip`. */
   setMany(list: BStr, loadSkip: (path: BStr) => void): void {
     for (const item of list.split(/[ ,|]+/)) {
       if (item === "") continue;
@@ -79,15 +81,16 @@ export class FsckOptions {
         loadSkip(item.slice(eq + 1));
         continue;
       }
-      if (eq < 0) throw fatal(`Missing '=': '${item}'`);
+      if (eq < 0) throw fatal(`Missing '=': '${name}'`);
       this.set(name, item.slice(eq + 1));
     }
   }
 
-  loadSkipList(text: BStr, algo: HashAlgo, shown: BStr): void {
-    void shown;
+  loadSkipFile(fs: FileSystem, path: BStr, shown: BStr, algo: HashAlgo): void {
+    const text = readText(fs, path);
+    if (text === null) throw fatal(`could not open object name list: ${shown}`);
     for (const raw of text.split("\n")) {
-      const line = raw.replace(/#.*/s, "").trim();
+      const line = trimBytes(raw.replace(/#.*/s, ""));
       if (line === "") continue;
       if (!isOid(line, algo)) throw fatal(`invalid object name: ${line}`);
       this.skip.add(line);
@@ -442,6 +445,15 @@ export class Fsck {
     run(this.modules, this.modulesDone, "gitmodulesMissing", "gitmodulesBlob", ".gitmodules", (d, o) => this.checkModules(d, o));
     run(this.attributes, this.attributesDone, "gitattributesMissing", "gitattributesBlob", ".gitattributes", (d, o) => this.checkAttributes(d, o));
     return bad;
+  }
+
+  /** Whether `finish` has anything left to read. */
+  hasQueued(): boolean {
+    return this.pendingModules().length > 0 || [...this.attributes].some((o) => !this.attributesDone.has(o));
+  }
+  /** Leave these to somebody else. */
+  forget(oids: readonly Oid[]): void {
+    for (const o of oids) this.modules.delete(o);
   }
 
   /** .gitmodules blobs seen in trees that were not checked yet. */

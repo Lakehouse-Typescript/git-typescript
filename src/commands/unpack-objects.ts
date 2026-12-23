@@ -1,3 +1,50 @@
-import { stub } from "../cli/stub.js";
+import type { Invocation } from "../cli/command.js";
+import { FsckOptions } from "../objects/fsck.js";
+import { PackUnpacker, type UnpackOptions } from "../packs/unpack.js";
+import { Progress } from "../util/progress.js";
 
-export const unpackObjects = stub("unpackObjects");
+const USAGE = "usage: git unpack-objects [-n] [-q] [-r] [--strict]\n";
+
+export function unpackObjects(c: Invocation): number {
+  const { ctx, repo } = c;
+  let quiet = !ctx.stderr.isTTY;
+  const o: UnpackOptions = {};
+  for (const a of c.args) {
+    if (a === "-n") o.dryRun = true;
+    else if (a === "-q") quiet = true;
+    else if (a === "-r") o.recover = true;
+    else if (a === "--strict" || a.startsWith("--strict=")) {
+      o.fsck = new FsckOptions();
+      o.fsck.strict = true;
+      o.links = true;
+      const { fsck } = o;
+      if (a.length > 9) fsck.setMany(a.slice(9), (path) => fsck.loadSkipFile(ctx.fs, ctx.abs(path), path, repo.algo));
+    } else if (a.startsWith("--max-input-size=")) o.maxSize = parseInt(a.slice(17), 10) || 0;
+    else {
+      (a === "-h" ? ctx.stdout : ctx.stderr).write(USAGE);
+      return 129;
+    }
+  }
+  let bar: Progress | null = null;
+  if (!quiet) {
+    o.onProgress = (_, done, total, bytes) => {
+      bar ??= new Progress(ctx, "Unpacking objects", total);
+      bar.update(done, bytes);
+    };
+  }
+  const x = new PackUnpacker(repo, o);
+  while (!x.stream.done) {
+    const b = ctx.stdin.readSome();
+    if (b.length === 0) break;
+    x.push(b);
+  }
+  x.finish();
+  (bar as Progress | null)?.stop();
+  ctx.stdout.write(x.stream.rest);
+  for (;;) {
+    const b = ctx.stdin.readSome();
+    if (b.length === 0) break;
+    ctx.stdout.write(b);
+  }
+  return x.failed ? 1 : 0;
+}

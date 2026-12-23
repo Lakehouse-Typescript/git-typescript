@@ -4,7 +4,7 @@ import { MemoryFileSystem } from "./memory-fs.js";
 import { offsetFor } from "./timezone.js";
 import type { FileSystem, HashName, Network, Platform, Zlib } from "./types.js";
 import { deflateZlib, gunzip, gzip } from "./zlib/deflate.js";
-import { inflateRaw } from "./zlib/inflate.js";
+import { crc32, inflateRaw } from "./zlib/inflate.js";
 
 /** A platform that needs nothing but the language itself: browsers, workers, edge runtimes, tests. */
 
@@ -14,6 +14,7 @@ export const portableZlib: Zlib = {
   deflate: deflateZlib,
   gzip,
   gunzip,
+  crc32,
 };
 
 export interface PortableOptions {
