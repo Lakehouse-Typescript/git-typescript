@@ -214,7 +214,7 @@ function drop(c: Invocation, args: BStr[]): number {
 // ---- looking
 
 function list(c: Invocation, args: BStr[]): number {
-  const rest = new Options(c.ctx, [LIST]).parse(args, { keepUnknown: true, keepDashDash: true });
+  const rest = new Options(c.ctx, [LIST]).parse(args, { keepUnknown: true });
   const { repo } = c;
   if (repo.refs.oid(STASH) === null) return 0;
   return log(new Invocation(c.ctx, "log", ["--format=%gd: %gs", "-g", "--first-parent", ...rest, STASH, "--"], repo, () => c.page()));
@@ -282,7 +282,7 @@ function exportTo(c: Invocation, args: BStr[]): number {
   const words = new Options(ctx, [EXPORT])
     .flag("print", "print the object ID instead of writing it to a ref", () => (print = true), { noNeg: true })
     .str("to-ref", "ref", "save the data to the given ref", (v) => (ref = v))
-    .parse(args);
+    .parse(args, { keepDashDash: true });
   const { repo } = c;
   if (print === (ref !== null)) {
     ctx.error("exactly one of --print and --to-ref is required");
@@ -304,7 +304,7 @@ function exportTo(c: Invocation, args: BStr[]): number {
 
 function importFrom(c: Invocation, args: BStr[]): number {
   const p = new Options(c.ctx, [IMPORT]);
-  const words = p.parse(args);
+  const words = p.parse(args, { keepDashDash: true });
   if (words.length !== 1) throw p.usageFatal("a revision is required");
   importStashes(c.repo, words[0]!);
   return 0;
