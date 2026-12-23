@@ -10,6 +10,7 @@ import { DATE_NORMAL, formatDate, formatTz } from "../util/date.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
 import { MemoryOutput } from "../util/io.js";
+import { PatchOptions } from "../worktree/patch-select.js";
 import { LongStatus } from "../worktree/status-long.js";
 import type { StatusLook } from "../worktree/status-look.js";
 import { statusPatches } from "../worktree/status-patch.js";
@@ -62,8 +63,7 @@ export class CommitRequest {
   include = false;
   interactive = false;
   patch = false;
-  context: number | null = null;
-  interHunk: number | null = null;
+  readonly hunks = new PatchOptions();
   only = false;
   verify = true;
   dryRun = false;

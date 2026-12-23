@@ -32,10 +32,12 @@ export class PatchOptions {
   declareAdvance(o: Options): Options {
     return o.bool("auto-advance", "auto advance to the next file when selecting hunks interactively", (v) => (this.autoAdvance = v));
   }
+  /** -1 stands for the usual number. */
   declareContext(o: Options): Options {
+    const given = (v: number | null): number | null => (v === -1 ? null : v);
     return o
-      .int("U,unified", "n", "generate diffs with <n> lines context", (v) => (this.context = v), { noNeg: true })
-      .int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (this.interHunk = v), { noNeg: true });
+      .int("U,unified", "n", "generate diffs with <n> lines context", (v) => (this.context = given(v)), { noNeg: true })
+      .int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (this.interHunk = given(v)), { noNeg: true });
   }
   /** Lines around and between changes, if the options or the configuration say so. */
   lines({ config }: Repository): { context: number | null; interHunk: number | null } {
@@ -46,12 +48,12 @@ export class PatchOptions {
     };
     const context = setting("diff.context");
     const interHunk = setting("diff.interHunkContext");
-    if (this.context !== null && this.context < 0) throw fatal("'--unified' cannot be negative");
-    if (this.interHunk !== null && this.interHunk < 0) throw fatal("'--inter-hunk-context' cannot be negative");
     return { context: this.context ?? context, interHunk: this.interHunk ?? interHunk };
   }
   /** Refuse them when nothing is selected by hunks. */
   check(patch: boolean, name = "--patch"): void {
+    if (this.context !== null && this.context < 0) throw fatal("'--unified' cannot be negative");
+    if (this.interHunk !== null && this.interHunk < 0) throw fatal("'--inter-hunk-context' cannot be negative");
     if (patch) return;
     if (this.context !== null) throw fatal(`the option '--unified' requires '${name}'`);
     if (this.interHunk !== null) throw fatal(`the option '--inter-hunk-context' requires '${name}'`);

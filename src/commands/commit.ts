@@ -51,8 +51,7 @@ function declare(p: Options, r: CommitRequest, s: StatusSettings): void {
   p.bool("i,include", "add specified files to index for commit", (v) => (r.include = v));
   p.bool("interactive", "interactively add files", (v) => (r.interactive = v));
   p.bool("p,patch", "interactively add changes", (v) => (r.patch = v));
-  p.int("U,unified", "n", "generate diffs with <n> lines context", (v) => (r.context = v), { noNeg: true });
-  p.int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (r.interHunk = v), { noNeg: true });
+  r.hunks.declareContext(p);
   p.bool("o,only", "commit only specified files", (v) => (r.only = v));
   p.bool("n,no-verify", "bypass pre-commit and commit-msg hooks", (v) => (r.verify = !v));
   p.bool("dry-run", "show what would be committed", (v) => (r.dryRun = v));
@@ -144,10 +143,7 @@ export async function commit(c: Invocation): Promise<number> {
     if (paths.length) throw fatal(`reword option of '--fixup' and path '${paths[0]}' cannot be used together`);
     r.only = true;
   }
-  if (!r.interactive) {
-    if (r.context !== null) throw fatal("the option '--unified' requires '--interactive/--patch'");
-    if (r.interHunk !== null) throw fatal("the option '--inter-hunk-context' requires '--interactive/--patch'");
-  }
+  r.hunks.check(r.interactive, "--interactive/--patch");
   exclusive([r.include, "-i/--include"], [r.only, "-o/--only"], [r.all, "-a/--all"], [r.interactive, "--interactive/-p/--patch"]);
   const cleanup = cleanupMode(r.cleanup ?? config.get("commit.cleanup"), editor);
   if (r.pathspecFile.file !== null) {
@@ -169,8 +165,8 @@ export async function commit(c: Invocation): Promise<number> {
     dryRun: r.dryRun,
     interactive: [
       r.patch ? "--patch" : "--interactive",
-      ...(r.context !== null ? [`--unified=${r.context}`] : []),
-      ...(r.interHunk !== null ? [`--inter-hunk-context=${r.interHunk}`] : []),
+      ...(r.hunks.context !== null ? [`--unified=${r.hunks.context}`] : []),
+      ...(r.hunks.interHunk !== null ? [`--inter-hunk-context=${r.hunks.interHunk}`] : []),
       "--", ...paths,
     ],
   });
