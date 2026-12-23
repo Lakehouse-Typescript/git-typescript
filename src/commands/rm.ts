@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import type { Index, IndexEntry } from "../index/index.js";
+import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { MODE_TREE } from "../objects/tree.js";
 import { isDir, isGitlink, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
@@ -45,7 +45,7 @@ export async function rm(c: Invocation): Promise<number> {
   const deep = new Set<number>();
   const list: IndexEntry[] = [];
   const outside: IndexEntry[] = [];
-  for (const e of o.sparse ? ix.filesFor(spec) : ix.rowsFor(spec)) {
+  for (const e of ix.rowsFor(spec)) {
     if (stager.outside(e.path, e)) outside.push(e);
     else {
       const here = new Set<number>();
@@ -101,6 +101,7 @@ function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly I
   let done = false;
   let modules = false;
   for (const e of list) {
+    if (isFolded(e)) continue;
     if (isGitlink(e.mode)) {
       const st = wt.lstat(e.path);
       if (st && !isDir(st.mode)) throw fatal(`could not remove '${e.path}'`);

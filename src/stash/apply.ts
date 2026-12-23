@@ -47,9 +47,10 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
     const staged = o.index ? stagedTree(repo, ix, s, current) : null;
     const before = ix.clone();
     let outcome = mergeIn(repo, ix, wt, s, current, o);
-    if (outcome !== "refused") writeHidden(ix, wt, before);
-    if (outcome === "applied") settleIndex(repo, ix, before, staged);
-    else if (o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
+    if (outcome === "applied") {
+      writeHidden(ix, wt, before, staged);
+      settleIndex(repo, ix, before, staged);
+    } else if (o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
     if (outcome !== "refused") {
       wt.refresh(ix);
       ix.workTreeUpdated = true;
@@ -90,9 +91,11 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
   return "conflicts";
 }
 
-/** Changes to files that a sparse checkout leaves out would go unnoticed, so check these out. */
-function writeHidden(ix: Index, wt: WorkTree, before: Index): void {
-  const hidden = (): IndexEntry[] => ix.rows.filter((e) => e.skipWorktree && before.peek(e.path)?.oid !== e.oid);
+/** Changes to files that a sparse checkout leaves out would go unnoticed, so check these out unless they get staged. */
+function writeHidden(ix: Index, wt: WorkTree, before: Index, staged: Oid | null): void {
+  const { repo } = wt;
+  const noticed = (e: IndexEntry): boolean => before.peek(e.path)?.oid === e.oid || (staged !== null && repo.treeEntry(staged, e.path)?.oid === e.oid);
+  const hidden = (): IndexEntry[] => ix.rows.filter((e) => e.skipWorktree && !noticed(e));
   if (hidden().some(isFolded)) ix.unfold();
   for (const e of hidden()) {
     e.skipWorktree = false;

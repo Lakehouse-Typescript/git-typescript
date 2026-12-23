@@ -80,13 +80,15 @@ class Restorer {
     const fromTree = new Map<BStr, IndexEntry>();
     if (o.ignoreSparse) ix.unfold();
     if (o.tree !== null) {
-      const settled = o.staged ? resetFolded(repo, ix, o.tree, this.spec, o.overlay) : new Set(ix.rows.filter(isFolded).map((e) => e.path.slice(0, -1)));
+      const settled = resetFolded(repo, ix, o.tree, this.spec, { keep: true });
       listTree(repo, o.tree, (path, mode, oid) => {
         const old = ix.get(path);
-        if (old?.skipWorktree && !o.ignoreSparse && !o.staged) return;
         if (!this.spec.selects({ path, mode })) return;
-        this.spec.selects({ path, mode }, used);
         const same = old !== null && !old.intentToAdd && old.oid === oid && old.mode === mode;
+        if (same && old.skipWorktree && !o.ignoreSparse) return;
+        this.spec.selects({ path, mode }, used);
+        // A file that a sparse checkout leaves out comes back when it changes.
+        if (old?.skipWorktree && !o.staged) old.skipWorktree = false;
         if (same && o.staged) fromTree.set(path, old);
         else {
           const e = makeEntry(path, mode, oid);
@@ -99,10 +101,7 @@ class Restorer {
     const unmerged = new Set<BStr>();
     const gone: IndexEntry[] = [];
     for (const e of ix.rows) {
-      if (e.skipWorktree && !o.ignoreSparse) {
-        if (o.tree !== null && o.staged && isFolded(e)) this.spec.selects(e, used);
-        continue;
-      }
+      if (e.skipWorktree && !o.ignoreSparse) continue;
       if (o.tree === null) {
         if (!this.spec.selects(e, used)) continue;
         if (e.stage === 0) this.writes.push(e);

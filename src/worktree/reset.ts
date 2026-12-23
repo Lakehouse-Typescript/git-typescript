@@ -4,6 +4,7 @@ import { listTree } from "../diff/compare.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
+import { MODE_TREE } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import type { SmudgeMeta } from "./convert.js";
@@ -24,28 +25,27 @@ export type ResetMode = "soft" | "mixed" | "hard" | "merge" | "keep";
 /**
  * Give the directories that a sparse index has in one row what they have in a
  * tree, as far as selected. Returns those whose files need no look after that.
- * With `keep`, files that the tree lacks have to stay.
+ * With `keep`, only the ones that differ get their files back.
  */
-export function resetFolded(repo: Repository, ix: Index, tree: Oid | null, spec: Pathspec | null, keep = false): Set<BStr> {
+export function resetFolded(repo: Repository, ix: Index, tree: Oid | null, spec: Pathspec | null, o: { keep?: boolean } = {}): Set<BStr> {
   const settled = new Set<BStr>();
   if (!ix.sparse) return settled;
-  const changes: [IndexEntry, Oid][] = [];
+  const open = new Set<BStr>();
   for (const e of ix.rowsFor(spec)) {
     if (!isFolded(e)) continue;
-    settled.add(e.path.slice(0, -1));
-    if (spec && !spec.selects(e)) continue;
-    const want = tree === null ? null : repo.treeEntry(tree, e.path);
-    if (want === null || (keep && want.oid !== e.oid)) {
-      ix.unfold();
-      return new Set();
+    const dir = e.path.slice(0, -1);
+    const want = tree === null ? null : repo.treeEntry(tree, dir);
+    if ((spec && !spec.selects(e)) || want?.oid === e.oid) settled.add(dir);
+    else if (o.keep || want?.mode !== MODE_TREE) open.add(dir);
+    else {
+      settled.add(dir);
+      e.oid = want.oid;
+      ix.touch(e.path);
     }
-    if (want.oid !== e.oid) changes.push([e, want.oid]);
   }
-  for (const [e, oid] of changes) {
-    e.oid = oid;
-    ix.touch(e.path);
-  }
-  return settled;
+  if (!open.size) return settled;
+  ix.unfoldOnly(open);
+  return resetFolded(repo, ix, tree, spec, o);
 }
 
 /** Make index entries what a tree has, without looking at files. With `noteMissing`, paths the tree lacks stay as files to be added. */

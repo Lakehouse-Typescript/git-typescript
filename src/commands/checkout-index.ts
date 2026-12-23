@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import type { IndexEntry } from "../index/index.js";
+import { isFolded, type IndexEntry } from "../index/index.js";
 import { modeType } from "../objects/tree.js";
 import { S_IFLNK, S_IFMT } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -92,19 +92,20 @@ export function checkoutIndex(c: Invocation): number {
   const one = (path: BStr): void => {
     const stages = ix.stages(path);
     const merged = ix.get(path);
-    if (!skipped && (merged ?? stages.find((x) => x))?.skipWorktree) {
+    const folded = merged !== null && isFolded(merged);
+    if (!folded && !skipped && (merged ?? stages.find((x) => x))?.skipWorktree) {
       if (!quiet) ctx.err(`git checkout-index: ${path} has skip-worktree enabled; use '--ignore-skip-worktree-bits' to checkout\n`);
       errors = true;
       return;
     }
     if (stage === -1) {
       if (stages.some((x) => x)) return several(path, stages);
-      if (merged) return;
+      if (merged && !folded) return;
     }
     const e = stage > 0 ? stages[stage - 1] : merged;
-    if (stage >= 0 && e) return write(e);
+    if (stage >= 0 && e && !folded) return write(e);
     if (!quiet) {
-      const why = !ix.has(path) ? "is not in the cache" : stage ? `does not exist at stage ${stage}` : "is unmerged";
+      const why = folded ? "is a sparse directory" : !ix.has(path) ? "is not in the cache" : stage ? `does not exist at stage ${stage}` : "is unmerged";
       ctx.err(`git checkout-index: ${path} ${why}\n`);
     }
     errors = true;

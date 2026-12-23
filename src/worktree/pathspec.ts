@@ -190,13 +190,16 @@ export class Pathspec {
 
   /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
   matches(path: BStr, isDir = false, used?: Set<number>): boolean {
+    return this.pick((it) => this.itemMatches(it, path, isDir), used);
+  }
+  private pick(fits: (it: PathspecItem) => boolean, used?: Set<number>): boolean {
     if (this.items.length === 0) return true;
     let yes = false;
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i]!;
       if (it.exclude) continue;
       if (yes && !used) break;
-      if (this.itemMatches(it, path, isDir)) {
+      if (fits(it)) {
         yes = true;
         used?.add(i);
       }
@@ -204,7 +207,7 @@ export class Pathspec {
     if (!yes) return false;
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i]!;
-      if (it.exclude && this.itemMatches(it, path, isDir)) {
+      if (it.exclude && fits(it)) {
         used?.add(i);
         return false;
       }
@@ -214,8 +217,8 @@ export class Pathspec {
 
   /** `matches` for an entry of the index; submodules count as directories, and so does what stands for a whole one. */
   selects(e: { path: BStr; mode: number }, used?: Set<number>): boolean {
-    if (e.path.endsWith("/")) return this.matches(e.path.slice(0, -1), true, used);
-    return this.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK, used);
+    if (!e.path.endsWith("/")) return this.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK, used);
+    return this.pick((it) => this.takesAll(it, e.path.slice(0, -1)) && this.attrsMatch(it, e.path.slice(0, -1)), used);
   }
 
   /** Whether an exclusion covers a path. */

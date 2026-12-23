@@ -276,7 +276,7 @@ export class Index {
     const at = this.search(path, stage);
     if (at >= 0 || !this.sparse) return at;
     const above = this.list[~at - 1];
-    if (!above || !isFolded(above) || !path.startsWith(above.path)) return at;
+    if (!above || !isFolded(above) || path === above.path || !path.startsWith(above.path)) return at;
     this.unfold();
     return this.search(path, stage);
   }
@@ -585,9 +585,16 @@ export class Index {
 
   /** Put files back only for directories that are wanted now, at least in part. */
   unfoldWanted(patterns: SparsePatterns): void {
+    this.unfoldBut((dir) => patterns.dir(dir) === "none");
+  }
+  /** Put the files right below certain directories back. */
+  unfoldOnly(dirs: ReadonlySet<BStr>): void {
+    this.unfoldBut((dir) => !dirs.has(dir));
+  }
+  private unfoldBut(keep: (dir: BStr) => boolean): void {
     if (!this.sparse) return;
     const known = this.hasUntracked ? this.untracked : null;
-    this.list = unfold(this.list, this.cacheTree, (oid) => this.repo.tree(oid), (dir) => patterns.dir(dir) === "none");
+    this.list = unfold(this.list, this.cacheTree, (oid) => this.repo.tree(oid), keep);
     if (known) this.untracked = known;
   }
   /** Directories that a sparse index has in one row, or would have. */
@@ -692,7 +699,7 @@ export class Index {
         let sub = node.children.get(name);
         if (!sub) node.children.set(name, (sub = new CacheTree()));
         live.add(name);
-        if (isFolded(e)) {
+        if (slash === e.path.length - 1) {
           sub.children.clear();
           sub.oid = e.oid;
           sub.count = 1;
