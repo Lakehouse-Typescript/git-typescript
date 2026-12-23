@@ -664,21 +664,32 @@ export class Revisions {
     if (nth !== null) {
       if (nth === 0 && !log.length) return tip;
       if (!log.length) throw fatal(`log for ${ref} is empty`, "NOT_FOUND");
-      const e = log[log.length - 1 - nth];
-      if (e) {
-        return e.new;
-      }
+      if (nth < log.length) return this.loggedAt(ref, tip, log, log.length - 1 - nth);
       if (nth === log.length && !/^0+$/.test(log[0]!.old)) return log[0]!.old;
       throw fatal(`log for '${shown}' only has ${log.length} entries`, "NOT_FOUND");
     }
     if (!log.length) throw fatal(`log for ${ref} is empty`, "NOT_FOUND");
     for (let i = log.length - 1; i >= 0; i--) {
-      const e: ReflogEntry = log[i]!;
-      if (e.time <= when) return e.new;
+      const e = log[i]!;
+      if (e.time === when && i === log.length - 1) return e.new;
+      if (e.time <= when) return this.loggedAt(ref, tip, log, i);
     }
     const first = log[0]!;
     if (!o.quiet) repo.ctx.warning(`log for '${shown}' only goes back to ${formatDate({ time: first.time, tz: first.tz }, { type: "rfc", local: false }, repo.ctx.clock)}`);
     return /^0+$/.test(first.old) ? first.new : first.old;
+  }
+
+  /** Where a ref was after entry `i`, with a word about entries that are missing after it. */
+  private loggedAt(ref: string, tip: Oid | null, log: ReflogEntry[], i: number): Oid {
+    const e = log[i]!;
+    const next = log[i + 1];
+    const after = next?.old ?? tip ?? e.new;
+    if (after !== e.new) {
+      const { ctx } = this.repo;
+      const date = formatDate({ time: e.time, tz: e.tz }, { type: "rfc", local: false }, ctx.clock);
+      ctx.warning(`log for ref ${ref} ${next ? "has gap after" : "unexpectedly ended on"} ${date}`);
+    }
+    return next ? e.new : after;
   }
 
   private allTips(): Oid[] {
