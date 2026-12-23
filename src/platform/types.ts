@@ -71,6 +71,8 @@ export interface FileSystem {
   fsync(fd: number): void;
   /** The path is on a network file system. */
   isRemote?(path: BStr): boolean;
+  /** Bytes that are left on the file system of the path. */
+  freeSpace?(path: BStr): number;
 }
 
 /** Reports what happens in directories, one watch per directory. */

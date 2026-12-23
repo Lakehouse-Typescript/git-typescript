@@ -1,7 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
 import { EditorError, runEditor } from "../commit/editor.js";
-import { canonicalKey, Config, parseBool, type ConfigEntry, type ConfigScope, type IncludeContext } from "../config/config.js";
+import { canonicalKey, Config, keyProblem, parseBool, type ConfigEntry, type ConfigScope, type IncludeContext } from "../config/config.js";
 import { commentText, ConfigFile, type EditOptions } from "../config/edit.js";
 import { normalizeUrl, urlSettings } from "../config/urlmatch.js";
 import { showValue, storeValue, valueType, type ValueType } from "../config/values.js";
@@ -292,19 +292,11 @@ function compile(call: Call, pattern: BStr, what: string): RegExp {
 
 /** Check a variable name and lower-case what ignores case; `status` is for a name without its parts. */
 function keyOf(call: Call, key: BStr, status: number): BStr {
-  const { ctx } = call.c;
-  const last = key.lastIndexOf(".");
-  const parts = last <= 0 ? "a section" : last === key.length - 1 ? "variable name" : null;
-  if (parts) {
-    ctx.error(`key does not contain ${parts}: ${key}`);
-    throw new ExitError(status);
-  }
   const k = canonicalKey(key);
-  if (k === null) {
-    ctx.error(`invalid key${/^[A-Za-z0-9.-]*\.[^]*\n[^]*\./.test(key) ? " (newline)" : ""}: ${key}`);
-    throw new ExitError(INVALID_KEY);
-  }
-  return k;
+  if (k !== null) return k;
+  call.c.ctx.error(keyProblem(key));
+  const last = key.lastIndexOf(".");
+  throw new ExitError(last <= 0 || last === key.length - 1 ? status : INVALID_KEY);
 }
 
 function lookup(call: Call, q: Lookup): number {

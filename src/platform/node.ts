@@ -123,6 +123,10 @@ export const nodeFs: FileSystem = {
   ftruncate: (fd, size) => fs.ftruncateSync(fd, size),
   fstat: (fd) => convert(fs.fstatSync(fd, { bigint: true })),
   fsync: (fd) => fs.fsyncSync(fd),
+  freeSpace(p) {
+    const s = fs.statfsSync(native(p));
+    return s.bavail * s.bsize;
+  },
   isRemote: (p) => process.platform === "linux" && REMOTE.has(fs.statfsSync(native(p)).type),
 };
 

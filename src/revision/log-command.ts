@@ -178,7 +178,7 @@ export class LogCommand {
       date: log.date ?? (format.kind === "reference" ? undefined : this.configuredDate()),
       color,
       mailmap: this.mailmap,
-      decorations: this.decorations(user, log.formatGiven),
+      decorations: this.decorations(),
       decorate: this.decorateStyle(user, log.formatGiven) !== "no",
       source: this.source,
       parents: query.parents,
@@ -198,18 +198,18 @@ export class LogCommand {
   }
 
   private decorateStyle(user: boolean, formatGiven: boolean): Decorate {
-    let how = this.decorate;
-    if (how === null) {
-      const e = this.repo.config.entry("log.decorate");
-      how = !e ? "auto" : e.value === null ? "short" : (decorateStyle(e.value) ?? "auto");
-      if (formatGiven && (user || this.query.log.format?.kind === "raw")) how = "no";
-    }
+    let how = this.decorate ?? this.configuredStyle();
+    if (this.decorate === null && formatGiven && (user || this.query.log.format?.kind === "raw")) how = "no";
     if (how === "auto") how = this.repo.ctx.stdout.isTTY ? "short" : "no";
     return how;
   }
-  private decorations(user: boolean, formatGiven: boolean): Decorations {
+  private configuredStyle(): Decorate {
+    const e = this.repo.config.entry("log.decorate");
+    return !e ? "auto" : e.value === null ? "short" : (decorateStyle(e.value) ?? "auto");
+  }
+  private decorations(): Decorations {
     const filter = decorationFilter(this.repo, { include: this.include, exclude: this.exclude, all: this.allRefs });
-    return new Decorations(this.repo, filter, this.decorateStyle(user, formatGiven) === "full");
+    return new Decorations(this.repo, filter, (this.decorate ?? this.configuredStyle()) === "full");
   }
 
   printer(): LogPrinter {

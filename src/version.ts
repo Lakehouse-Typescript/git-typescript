@@ -1,3 +1,5 @@
+import type { Context } from "./context.js";
+
 /** Release of this package. */
 export const PACKAGE_VERSION = "0.1.0";
 /** Git release whose behaviour and formats this one follows. */
@@ -5,3 +7,15 @@ export const GIT_VERSION = "2.98.0";
 export const VERSION_LINE = `git version ${GIT_VERSION} (git-ts ${PACKAGE_VERSION})`;
 /** Sent to servers and to clients. */
 export const DEFAULT_AGENT = `git/${GIT_VERSION}-git-ts`;
+
+/** The version and what it was built for, one fact per line. */
+export function versionText(ctx: Context, build: boolean): string {
+  if (!build) return VERSION_LINE + "\n";
+  const { machine, runtime } = ctx.platform.facts();
+  const library = runtime.some(([name]) => name === "OpenSSL") ? "OPENSSL" : "BLK";
+  const facts = [
+    ["cpu", machine], ["sizeof-long", "8"], ["sizeof-size_t", "8"], ["shell-path", "/bin/sh"], ...runtime,
+    ["SHA-1", `SHA1_${library}`], ["SHA-256", `SHA256_${library}`], ["default-ref-storage-format", "files"], ["default-hash", "sha1"],
+  ];
+  return [VERSION_LINE, ...facts.map(([name, value]) => `${name}: ${value}`)].join("\n") + "\n";
+}

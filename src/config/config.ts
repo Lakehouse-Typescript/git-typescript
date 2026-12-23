@@ -169,6 +169,14 @@ export function canonicalKey(key: BStr): BStr | null {
   return section.toLowerCase() + key.slice(first, last + 1) + name.toLowerCase();
 }
 
+/** What is wrong with a name that `canonicalKey` refuses. */
+export function keyProblem(key: BStr): BStr {
+  const last = key.lastIndexOf(".");
+  if (last <= 0) return `key does not contain a section: ${key}`;
+  if (last === key.length - 1) return `key does not contain variable name: ${key}`;
+  return `invalid key${/^[A-Za-z0-9.-]*\.[^]*\n[^]*\./.test(key) ? " (newline)" : ""}: ${key}`;
+}
+
 // ---- values
 
 export function parseBool(v: BStr | null): boolean | null {
@@ -480,11 +488,7 @@ export class Config {
   loadCommandLine(vars: Record<string, BStr>, env: ConfigEnvironment | null = null, inc: IncludeContext | null = null): void {
     const add = (key0: BStr, value: BStr | null): void => {
       const key = canonicalKey(key0);
-      if (key === null) {
-        const last = key0.lastIndexOf(".");
-        const detail = last <= 0 ? `key does not contain a section: ${key0}` : last === key0.length - 1 ? `key does not contain variable name: ${key0}` : `invalid key: ${key0}`;
-        throw envError(detail);
-      }
+      if (key === null) throw envError(keyProblem(key0));
       this.add({ key, value, scope: "command", origin: "command line", file: "", line: -1 });
       if (env && inc) this.maybeInclude({ key, value, line: -1 }, { scope: "command", path: "", shown: "" }, "command line", env, inc, 0);
     };
