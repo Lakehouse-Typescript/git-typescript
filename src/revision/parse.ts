@@ -13,7 +13,7 @@ import { approxidate, DATE_NORMAL, formatDate, parseDate } from "../util/date.js
 import { fatal, GitError } from "../util/errors.js";
 import { join, normalizeAbs, relative } from "../util/paths.js";
 import { posixRegExp } from "../util/regex.js";
-import { newestFirst } from "./graph.js";
+import { mergeBases, newestFirst } from "./graph.js";
 
 /** Names for objects: refs, reflog entries, ids, and the operators that walk from one to another. */
 
@@ -70,23 +70,23 @@ export class Revisions {
    * ref it stands for. Local branches come back short, others in full.
    */
   expandBranch(name: BStr, o: { local?: boolean; remote?: boolean } = {}): BStr | null {
+    const any = !o.local && !o.remote;
     let m = /^@\{-(\d+)\}/.exec(name);
-    if (m && Number(m[1]) > 0) {
+    if (m && Number(m[1]) > 0 && !o.remote) {
       const b = this.previousBranch(Number(m[1]));
       if (b === null) return null;
       const rest = name.slice(m[0].length);
       return rest === "" ? b : (this.expandBranch(b + rest, o) ?? b + rest);
     }
-    if (name === "@") return "HEAD";
+    if (name === "@") return any ? "HEAD" : null;
     m = /^(.*?)@\{(u|upstream|push)\}/i.exec(name);
     if (m && !m[1]!.includes(":")) {
-      const base = m[1] === "" || m[1] === "@" ? null : (this.expandBranch(m[1]!) ?? m[1]!);
+      const base = m[1] === "" || m[1] === "@" ? null : o.remote ? m[1]! : (this.expandBranch(m[1]!) ?? m[1]!);
       const full = m[2]!.toLowerCase() === "push" ? this.push(base) : this.upstream(base);
-      return full + name.slice(m[0].length);
-    }
-    if (name.startsWith("@") && name.length > 1 && !name.startsWith("@{")) {
-      const at = this.expandBranch("@");
-      void at;
+      const rest = name.slice(m[0].length);
+      if (any) return full + rest;
+      const kind = o.local ? "refs/heads/" : "refs/remotes/";
+      return full.startsWith(kind) ? full.slice(kind.length) + rest : null;
     }
     return null;
   }
@@ -157,7 +157,7 @@ export class Revisions {
     const remote = this.pushRemote(b) ?? "origin";
     const full = "refs/heads/" + b;
     const track = (r: BStr): BStr => {
-      const t = this.tracking(remote, r);
+      const t = remote === "." ? null : this.tracking(remote, r);
       if (t === null) throw fatal(`push destination '${r}' on remote '${remote}' has no local tracking branch`, "REF_NOT_FOUND");
       return t;
     };
@@ -413,6 +413,15 @@ export class Revisions {
   tryCommit(spec: BStr, o: FindOptions = {}): Oid | null {
     const f = this.find(spec, { want: "committish", ...o });
     return f ? this.repo.peelTo(f.oid, "commit") : null;
+  }
+  /** Like find(), but "A...B" stands for the merge base of the two; a side left out is HEAD. For checkout, branch and rebase --onto. */
+  findOrBase(spec: BStr): Oid | null {
+    const dots = spec.indexOf("...");
+    if (dots < 0) return this.find(spec)?.oid ?? null;
+    const [a, b] = [spec.slice(0, dots), spec.slice(dots + 3)].map((s) => this.tryCommit(s || "HEAD"));
+    if (!a || !b) return null;
+    const bases = mergeBases(this.repo, a, b);
+    return bases.length === 1 ? bases[0]! : null;
   }
   tree(spec: BStr, o: FindOptions = {}): Oid {
     const f = this.find(spec, { want: "treeish", ...o });

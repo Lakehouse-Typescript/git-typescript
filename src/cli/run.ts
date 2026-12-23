@@ -31,6 +31,7 @@ export function reportFailure(ctx: Context, e: unknown): number {
     }
     if (e.detail !== null) ctx.error(e.detail);
     ctx.report("fatal: ", e.message);
+    if (e.advice !== null) ctx.hint(e.advice);
     return e.exitCode;
   }
   const detail = e instanceof Error ? (ctx.env["GIT_TS_DEBUG"] ? (e.stack ?? e.message) : e.message) : String(e);

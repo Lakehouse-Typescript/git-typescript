@@ -71,10 +71,10 @@ function describe(repo: Repository, id: BStr | null, path: BStr, expire: number)
   if (id === null && repo.config.bool("core.bare", false) && !(w.current && repo.workTree !== null)) w.bare = true;
   const refs = w.current ? repo.refs : repo.openRefs(gitDir);
   try {
-    const target = refs.symref("HEAD");
-    if (target !== null) w.branch = target;
-    else w.detached = true;
-    w.head = refs.oid("HEAD");
+    const at = refs.resolve("HEAD");
+    if (at?.chain.length) w.branch = at.name;
+    else w.detached = at !== null;
+    w.head = at?.oid ?? null;
   } catch {
     // A damaged HEAD is shown as missing.
   }
@@ -101,25 +101,35 @@ export function listWorktrees(repo: Repository, o: { expire?: number } = {}): Li
   return [describe(repo, null, mainPath(repo), expire), ...linked];
 }
 
+/** Full name of the branch that a file of a stopped rebase or bisect names. */
+function fullName(name: BStr | null): BStr | null {
+  return name === null || name === "" || name === "detached HEAD" ? null : name.startsWith("refs/") ? name : `refs/heads/${name}`;
+}
+const rebased = (repo: Repository, w: LinkedWorktree): (BStr | null)[] => ["rebase-merge", "rebase-apply"].map((d) => fullName(line(repo, `${w.gitDir}/${d}/head-name`)));
+/** Where a bisection under way began, when that was a branch. */
+function bisected(repo: Repository, w: LinkedWorktree): BStr | null {
+  if (!exists(repo.ctx.fs, `${w.gitDir}/BISECT_LOG`)) return null;
+  const start = line(repo, `${w.gitDir}/BISECT_START`);
+  return start !== null && start.length === repo.algo.hexsz && /^[0-9a-f]+$/.test(start) ? null : fullName(start);
+}
+/** What a work tree is in the middle of with a branch. */
+export function busyWith(repo: Repository, w: LinkedWorktree, ref: BStr): "rebase" | "bisect" | null {
+  return rebased(repo, w).includes(ref) ? "rebase" : bisected(repo, w) === ref ? "bisect" : null;
+}
+
 /** Branches that some work tree has checked out, or will return to after a rebase or bisect. */
 export function branchesInUse(repo: Repository, o: { ignoreCurrent?: boolean } = {}): Map<BStr, LinkedWorktree> {
   const out = new Map<BStr, LinkedWorktree>();
   const claim = (ref: BStr | null, w: LinkedWorktree): void => {
     if (ref !== null && ref !== "" && !out.has(ref)) out.set(ref, w);
   };
-  const full = (name: BStr | null): BStr | null => (name === null || name === "detached HEAD" ? null : name.startsWith("refs/") ? name : `refs/heads/${name}`);
   for (const w of listWorktrees(repo)) {
     if (w.current && o.ignoreCurrent) continue;
     if (!w.bare) claim(w.branch, w);
-    const at = (f: BStr): BStr => `${w.gitDir}/${f}`;
-    claim(full(line(repo, at("rebase-merge/head-name"))), w);
-    claim(full(line(repo, at("rebase-apply/head-name"))), w);
-    if (exists(repo.ctx.fs, at("BISECT_LOG"))) {
-      const start = line(repo, at("BISECT_START"));
-      if (start !== null && !(start.length === repo.algo.hexsz && /^[0-9a-f]+$/.test(start))) claim(full(start), w);
-    }
+    for (const ref of rebased(repo, w)) claim(ref, w);
+    claim(bisected(repo, w), w);
     // Triples of ref, old id and new id for `rebase --update-refs`.
-    const updates = readText(repo.ctx.fs, at("rebase-merge/update-refs"))?.split("\n") ?? [];
+    const updates = readText(repo.ctx.fs, `${w.gitDir}/rebase-merge/update-refs`)?.split("\n") ?? [];
     for (let i = 0; i + 2 < updates.length; i += 3) claim(updates[i]!, w);
   }
   return out;

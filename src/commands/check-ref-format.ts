@@ -1,7 +1,6 @@
 import type { Invocation } from "../cli/command.js";
+import { branchName } from "../refs/branch.js";
 import { isValidRefName } from "../refs/names.js";
-import { revisions } from "../revision/parse.js";
-import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 
 const USAGE = `usage: git check-ref-format [--normalize] [<options>] <refname>
@@ -19,7 +18,9 @@ export function checkRefFormat(c: Invocation): number {
     return 0;
   }
   if (args.length === 2 && args[0] === "--branch") {
-    ctx.out(branchName(c, args[1]!) + "\n");
+    const name = branchName(c.maybeRepo, args[1]!);
+    if (name === null) throw fatal(`'${args[1]!}' is not a valid branch name`, "REF_INVALID");
+    ctx.out(name + "\n");
     return 0;
   }
   let normalize = false;
@@ -40,11 +41,4 @@ export function checkRefFormat(c: Invocation): number {
   if (!isValidRefName(name, { onelevel, pattern })) return 1;
   if (normalize) ctx.out(name + "\n");
   return 0;
-}
-
-/** Expand @{-1} and the like and make sure that a branch may have the name. */
-function branchName(c: Invocation, text: BStr): BStr {
-  const name = c.maybeRepo ? (revisions(c.maybeRepo).expandBranch(text, { local: true }) ?? text) : text;
-  if (name.startsWith("-") || name === "HEAD" || !isValidRefName(`refs/heads/${name}`)) throw fatal(`'${text}' is not a valid branch name`, "REF_INVALID");
-  return name;
 }

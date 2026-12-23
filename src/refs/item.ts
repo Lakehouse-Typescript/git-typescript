@@ -151,7 +151,7 @@ export class ObjectView {
 /** The commit an object leads to; says what it is when there is none. */
 export function commitBehind(repo: Repository, oid: Oid): Oid | null {
   const c = repo.peelTo(oid, "commit");
-  if (c === null) repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(repo.peelTag(oid) ?? oid)}, not a commit`);
+  if (c === null && repo.odb.has(oid)) repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(repo.peelTag(oid) ?? oid)}, not a commit`);
   return c;
 }
 

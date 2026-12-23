@@ -18,9 +18,13 @@ export function adviceColor(ctx: Context, config: Config): BStr {
   return config.color("color.advice.hint", YELLOW);
 }
 
-/** Print a hint, with a note on how to turn it off unless the user already chose to keep it. */
-export function advise(ctx: Context, config: Config | null, key: string, msg: BStr): void {
-  if (!adviceOn(ctx, config, key)) return;
+/** A hint with a note on how to turn it off, unless the user already chose to keep it. Null when it is turned off. */
+export function adviceText(ctx: Context, config: Config | null, key: string, msg: BStr): BStr | null {
+  if (!adviceOn(ctx, config, key)) return null;
   const explicit = config?.has(`advice.${key.toLowerCase()}`) ?? false;
-  ctx.hint(explicit ? msg : `${msg}\nDisable this message with "git config set --global advice.${key} false"`);
+  return explicit ? msg : `${msg}\nDisable this message with "git config set --global advice.${key} false"`;
+}
+export function advise(ctx: Context, config: Config | null, key: string, msg: BStr): void {
+  const text = adviceText(ctx, config, key, msg);
+  if (text !== null) ctx.hint(text);
 }

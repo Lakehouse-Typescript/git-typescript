@@ -258,10 +258,12 @@ const LONGEST_LINE = 512 * 1024;
 
 /**
  * Rename "[a "b"]" headers, or remove whole sections when `to` is null. Works line by line,
- * so broken files can be mended. Null result: nothing matched.
+ * so broken files can be mended. With `copy`, the sections stay and each is followed by one of
+ * the new name. Null result: nothing matched.
  */
-export function renameSection(src: BStr, from: BStr, to: BStr | null, shown = ""): BStr | null {
+export function renameSection(src: BStr, from: BStr, to: BStr | null, shown = "", copy = false): BStr | null {
   let out = "";
+  let twin = "";
   let found = false;
   let cutting = false;
   let no = 0;
@@ -271,8 +273,11 @@ export function renameSection(src: BStr, from: BStr, to: BStr | null, shown = ""
     const at = line.search(/[^ \t\n\v\f\r]/);
     if (line[at] !== "[") {
       if (!cutting) out += line;
+      if (twin !== "") twin += line;
       continue;
     }
+    if (twin !== "") out += (out.endsWith("\n") ? "" : "\n") + twin;
+    twin = "";
     const h = headerAt(line, at);
     if (h?.name !== from) {
       cutting = false;
@@ -283,11 +288,16 @@ export function renameSection(src: BStr, from: BStr, to: BStr | null, shown = ""
     cutting = to === null;
     if (to === null) continue;
     const d = to.indexOf(".");
-    out += sectionHeader(d < 0 ? to : to.slice(0, d), d < 0 ? null : to.slice(d + 1));
+    let header = sectionHeader(d < 0 ? to : to.slice(0, d), d < 0 ? null : to.slice(d + 1));
     // Settings may follow the header on its own line.
     const rest = line.slice(h.end).replace(/^[ \t\n\v\f\r]+/, "");
-    if (rest !== "") out += "\t" + rest;
+    if (rest !== "") header += "\t" + rest;
+    if (copy) {
+      twin = header;
+      out += line;
+    } else out += header;
   }
+  if (twin !== "") out += (out.endsWith("\n") ? "" : "\n") + twin;
   return found ? out : null;
 }
 
@@ -387,9 +397,9 @@ export class ConfigFile {
   unset(key: BStr): void {
     this.edit(key, null, { all: true });
   }
-  renameSection(from: BStr, to: BStr | null): boolean {
+  renameSection(from: BStr, to: BStr | null, o: { copy?: boolean } = {}): boolean {
     return this.change((t) => {
-      const text = renameSection(t ?? "", from, to, this.shown);
+      const text = renameSection(t ?? "", from, to, this.shown, o.copy);
       return { text: text ?? (t === null ? "" : null), result: text !== null };
     });
   }

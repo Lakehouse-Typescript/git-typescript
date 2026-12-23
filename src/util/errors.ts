@@ -35,14 +35,17 @@ export class GitError extends Error {
   readonly exitCode: number;
   /** What went wrong underneath, shown as "error: ..." before the message. */
   readonly detail: string | null;
+  /** What the user may do about it, shown as "hint: ..." after the message. */
+  readonly advice: string | null;
   constructor(
     readonly code: GitErrorCode,
     message: string,
-    options: { exitCode?: number; cause?: unknown; detail?: string } = {},
+    options: { exitCode?: number; cause?: unknown; detail?: string; advice?: string | null } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.exitCode = options.exitCode ?? 128;
     this.detail = options.detail ?? null;
+    this.advice = options.advice ?? null;
   }
 }
 

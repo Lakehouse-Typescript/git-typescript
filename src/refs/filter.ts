@@ -92,7 +92,7 @@ export function listRefs(repo: Repository, f: RefFilter): RefItem[] {
 }
 
 /** Whether the ref, or any tag on the way to its object, points at one of the objects. */
-function pointsAt(x: RefItem, points: Set<Oid>): boolean {
+export function pointsAt(x: RefItem, points: Set<Oid>): boolean {
   if (points.has(x.oid)) return true;
   let v = x.object;
   while (v.type === "tag") {

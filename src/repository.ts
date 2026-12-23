@@ -554,7 +554,8 @@ export class Repository {
   }
   /** Full ref name of the current branch, or null when detached. */
   headRef(): BStr | null {
-    return this.refs.resolve("HEAD")?.chain.length ? this.refs.resolve("HEAD")!.name : null;
+    const at = this.refs.resolve("HEAD");
+    return at?.chain.length ? at.name : null;
   }
 
   // ---- index and hooks
