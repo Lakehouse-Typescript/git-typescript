@@ -367,7 +367,7 @@ const showsProgress = ({ ctx }: Repository, r: Request): boolean => r.progress ?
 
 /** Without a start point, whether index and files are not even looked at. */
 function keepsFiles(repo: Repository, r: Request): boolean {
-  if (r.command === "switch") return r.orphan === null;
+  if (r.command === "switch") return r.orphan === null || repo.head() === null;
   return r.bare || (r.newName !== null && repo.head() === null);
 }
 

@@ -180,7 +180,7 @@ class Switch {
     let moved = o.headOnly ? "done" : moveFiles(repo, old, to.commit, o);
     if (moved === "changes") moved = await this.moveAround();
     if (moved === "refused") return 1;
-    if (!o.quiet && this.oldRef === null && old !== null && to.commit !== null && old !== to.commit) this.leave(old, to.commit);
+    if (!o.quiet && this.oldRef === null && old !== null && old !== to.commit) this.leave(old, to.commit);
     const labels = this.stashed === "kept" ? readText(repo.ctx.fs, repo.gitPath("MERGE_LABELS")) : null;
     this.moveHead();
     if (labels !== null) writeText(repo.ctx.fs, repo.gitPath("MERGE_LABELS"), labels);
@@ -282,13 +282,13 @@ class Switch {
   }
 
   /** Before a detached HEAD moves: say which commits no ref will lead to, or where it was. */
-  private leave(old: Oid, next: Oid): void {
+  private leave(old: Oid, next: Oid | null): void {
     const { repo } = this;
     const { ctx } = repo;
     const keep = repo.refs.list().flatMap((r) => (r.oid && repo.peelTo(r.oid, "commit")) || []);
     const lost: Oid[] = [];
     let count = 0;
-    for (const c of walkCommits(repo, { include: [old], exclude: [...keep, next] })) if (++count <= 4) lost.push(c.oid);
+    for (const c of walkCommits(repo, { include: [old], exclude: next === null ? keep : [...keep, next] })) if (++count <= 4) lost.push(c.oid);
     if (count === 0) {
       ctx.err(`Previous HEAD position was ${this.place(old)}\n`);
       return;
