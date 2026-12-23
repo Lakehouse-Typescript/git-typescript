@@ -54,6 +54,8 @@ export interface PrettyOptions {
   color?: boolean;
   /** Output encoding; default i18n.logOutputEncoding. "" converts nothing. */
   encoding?: BStr;
+  /** How many more times %(describe) is filled in; it takes long. */
+  describes?: { left: number };
   /** Columns between tab stops; 0 keeps tabs. The default depends on the format. */
   expandTabs?: number;
   /** Canonical names in the built-in formats. */
@@ -581,6 +583,7 @@ class Template {
           else if ((k === "match" || k === "exclude") && v !== null && v !== "") o[k].push(v);
           else return null;
         }
+        if (p.o.describes && p.o.describes.left-- <= 0) return null;
         let d: Describer | null = null;
         return { used, get: (v) => (d ??= new Describer(p.repo, o)).tryDescribe(v.oid) ?? "" };
       }
