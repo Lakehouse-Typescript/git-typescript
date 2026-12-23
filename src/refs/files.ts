@@ -8,7 +8,7 @@ import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, re
 import { LockFile, lockMessage } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import type { PackRefsOptions, Prepared, RawRef, RefBackend, RefChange, RefRecord, ReflogEntry } from "./backend.js";
+import { RefError, type PackRefsOptions, type PrepareOptions, type Prepared, type RawRef, type RefBackend, type RefChange, type RefRecord, type RefRejection, type ReflogEntry } from "./backend.js";
 import { isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
 export interface FilesBackendOptions {
@@ -36,7 +36,8 @@ interface PackedRefs {
   stamp: string;
 }
 
-const conflict = (msg: string): GitError => new GitError("REF_CONFLICT", msg);
+const conflict = (msg: string, reason: RefRejection = "refname conflict"): RefError => new RefError(msg, reason);
+type Fail = (why: string, reason?: RefRejection) => RefError;
 
 export function parseReflogLine(line: BStr, hexsz: number): ReflogEntry | null {
   const tab = line.indexOf("\t");
@@ -263,7 +264,7 @@ export class FilesBackend implements RefBackend {
   // ---- writing
 
   /** Another ref in the way: "a" blocks "a/b" and the other way round. */
-  private checkRoom(name: BStr, going: Set<BStr>, coming: Set<BStr>): void {
+  private checkRoom(name: BStr, going: Set<BStr>, coming: Set<BStr>, below: Map<BStr, BStr>): void {
     const parts = name.split("/");
     for (let i = 1; i < parts.length; i++) {
       const up = parts.slice(0, i).join("/");
@@ -279,13 +280,14 @@ export class FilesBackend implements RefBackend {
       if (there) throw conflict(`'${up}' exists; cannot create '${name}'`);
     }
     if (!name.startsWith("refs/")) return;
-    for (const c of coming) if (c.startsWith(name + "/")) throw conflict(`cannot process '${c}' and '${name}' at the same time`);
+    const child = below.get(name);
+    if (child !== undefined && coming.has(child)) throw conflict(`cannot process '${child}' and '${name}' at the same time`);
     for (const r of this.list(name + "/")) {
       if (!going.has(r.name)) throw conflict(`'${r.name}' exists; cannot create '${name}'`);
     }
   }
 
-  prepare(changes: RefChange[], opts: { initial?: boolean } = {}): Prepared {
+  prepare(changes: RefChange[], opts: PrepareOptions = {}): Prepared {
     const locks = new Map<BStr, LockFile>();
     let packedLock: LockFile | null = null;
     let packedNext: PackedRefs["list"] | null = null;
@@ -295,38 +297,29 @@ export class FilesBackend implements RefBackend {
     };
     const going = new Set(changes.filter((c) => c.value === null).map((c) => c.name));
     const coming = new Set(changes.filter((c) => c.value).map((c) => c.name));
+    const below = new Map<BStr, BStr>();
+    for (const n of coming) {
+      for (let at = n.lastIndexOf("/"); at > 0; at = n.lastIndexOf("/", at - 1)) {
+        const dir = n.slice(0, at);
+        if (below.has(dir)) break;
+        below.set(dir, n);
+      }
+    }
+    const rejected = new Set<RefChange>();
     try {
       for (const c of changes) {
-        const shown = c.via ?? c.name;
-        const fail = (why: string): GitError => conflict(`cannot lock ref '${shown}': ${why}`);
-        const path = this.path(c.name);
-        let cur: RawRef | null;
+        if (c.of && rejected.has(c.of)) continue;
         try {
-          cur = this.read(c.name);
+          this.lockChange(c, locks, going, coming, below);
         } catch (e) {
-          if (!(e instanceof GitError)) throw e;
-          if (c.expect !== undefined || c.value === null) {
-            if (c.expect !== undefined) throw fail(`unable to resolve reference '${c.name}': reference broken`);
-          }
-          cur = null;
+          if (!opts.reject || !(e instanceof RefError)) throw e;
+          rejected.add(c);
+          coming.delete(c.name);
+          going.delete(c.name);
+          opts.reject(c, e);
         }
-        const missing = cur === null;
-        if (c.value && missing) {
-          try {
-            this.checkRoom(c.name, going, coming);
-          } catch (e) {
-            throw e instanceof GitError ? fail(e.message) : e;
-          }
-        }
-        if (c.expect !== undefined && !c.logOnly) this.verify(c, cur, fail);
-        if (c.logOnly && c.value === undefined) {
-          // The log of HEAD is protected by the lock on HEAD.
-        }
-        if (missing && c.value === null && c.expect === undefined) {
-          // Deleting something that is not there: only the lock matters.
-        }
-        locks.set(c.name, this.lockRef(path, c, fail));
       }
+      if (rejected.size) changes = changes.filter((c) => !rejected.has(c) && !(c.of && rejected.has(c.of)));
       const drop = changes.filter((c) => c.value === null && !c.logOnly && this.loadPacked().map.has(locateRef(c.name).name));
       const intoPacked = opts.initial ? changes.filter((c) => c.value?.oid && c.name.startsWith("refs/")) : [];
       if (drop.length || intoPacked.length) {
@@ -390,22 +383,43 @@ export class FilesBackend implements RefBackend {
     };
   }
 
-  private verify(c: RefChange, cur: RawRef | null, fail: (why: string) => GitError): void {
-    const want = c.expect!;
-    if (want === null) {
-      if (cur) throw fail("reference already exists");
-      return;
+  /** Take the lock on one ref and make sure that the change fits what is there. */
+  private lockChange(c: RefChange, locks: Map<BStr, LockFile>, going: Set<BStr>, coming: Set<BStr>, below: Map<BStr, BStr>): void {
+    const fail: Fail = (why, reason) => conflict(`cannot lock ref '${c.via ?? c.name}': ${why}`, reason);
+    let cur: RawRef | null = null;
+    try {
+      cur = this.read(c.name);
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      if (c.expect !== undefined) throw fail(`unable to resolve reference '${c.name}': reference broken`, "reference does not exist");
     }
-    if (cur === null) throw fail(`unable to resolve reference '${c.name}'`);
-    if (want.symref !== undefined) {
-      if (cur.symref === undefined) throw fail(`expected symref with target '${want.symref}': but is a regular ref`);
-      if (cur.symref !== want.symref) throw fail(`is at ${cur.symref} but expected ${want.symref}`);
-      return;
+    if (c.value && cur === null) {
+      try {
+        this.checkRoom(c.name, going, coming, below);
+      } catch (e) {
+        throw e instanceof RefError ? fail(e.message, e.reason) : e;
+      }
     }
-    if (cur.oid !== want.oid) throw fail(`is at ${cur.oid ?? cur.symref} but expected ${want.oid}`);
+    if (c.expect !== undefined && !c.logOnly) this.verify(c, cur, fail);
+    locks.set(c.name, this.lockRef(this.path(c.name), c, fail));
   }
 
-  private lockRef(path: BStr, c: RefChange, fail: (why: string) => GitError): LockFile {
+  private verify(c: RefChange, cur: RawRef | null, fail: Fail): void {
+    const want = c.expect!;
+    if (want === null) {
+      if (cur) throw fail("reference already exists", "reference already exists");
+      return;
+    }
+    if (cur === null) throw fail(`unable to resolve reference '${c.name}'`, "reference does not exist");
+    if (want.symref !== undefined) {
+      if (cur.symref === undefined) throw fail(`expected symref with target '${want.symref}': but is a regular ref`, "expected symref but found regular ref");
+      if (cur.symref !== want.symref) throw fail(`is at ${cur.symref} but expected ${want.symref}`, "incorrect old value provided");
+      return;
+    }
+    if (cur.oid !== want.oid) throw fail(`is at ${cur.oid ?? cur.symref} but expected ${want.oid}`, "incorrect old value provided");
+  }
+
+  private lockRef(path: BStr, c: RefChange, fail: Fail): LockFile {
     const { ctx } = this.o;
     const dir = dirname(path);
     for (let attempt = 0; ; attempt++) {

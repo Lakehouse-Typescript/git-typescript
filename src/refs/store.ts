@@ -2,7 +2,7 @@ import type { HashAlgo, Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import type { PackRefsOptions, RawRef, RefBackend, RefChange, RefRecord, ReflogEntry } from "./backend.js";
+import { RefError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type RefRecord, type ReflogEntry } from "./backend.js";
 import { isPseudoSyntax, isSafeRefName, isValidRefName } from "./names.js";
 
 export interface ResolvedRef {
@@ -16,6 +16,8 @@ export interface ResolvedRef {
 
 export interface RefStoreOptions {
   algo: HashAlgo;
+  /** What is wrong with storing this object in this ref, or null. */
+  unfit?: (name: BStr, oid: Oid) => BStr | null;
   /** Who and when for reflog entries. */
   identity: () => { who: BStr; time: number; tz: number };
   /** Runs the reference-transaction hook; returns false to refuse. */
@@ -29,6 +31,13 @@ export interface UpdateOptions {
   createReflog?: boolean;
   /** Do not write a reflog entry. */
   skipLog?: boolean;
+  /** The new object is known to be there and to be of the right kind. */
+  trusted?: boolean;
+}
+
+export interface TransactionOptions {
+  /** Go on without the refs that cannot be changed and list them in `rejected`. */
+  batch?: boolean;
 }
 
 interface Update extends UpdateOptions {
@@ -109,8 +118,8 @@ export class RefStore {
     return out;
   }
 
-  transaction(): RefTransaction {
-    return new RefTransaction(this, this.o);
+  transaction(opts: TransactionOptions = {}): RefTransaction {
+    return new RefTransaction(this, this.o, opts.batch ?? false);
   }
 
   /** Set one ref. `old` undefined skips the check, null demands that it is new. */
@@ -145,10 +154,22 @@ export class RefTransaction {
   private readonly updates: Update[] = [];
   private state: "open" | "prepared" | "closed" = "open";
   private prepared: ReturnType<RefBackend["prepare"]> | null = null;
+  private readonly failed: (RefError | undefined)[] = [];
   constructor(
     private readonly refs: RefStore,
     private readonly o: RefStoreOptions,
+    private readonly batch: boolean,
   ) {}
+
+  /** Refs left out of a batch, by the names given, in that order. Complete after prepare(). */
+  get rejected(): Map<BStr, RefError> {
+    const out = new Map<BStr, RefError>();
+    this.updates.forEach((u, i) => {
+      const e = this.failed[i];
+      if (e) out.set(u.name, e);
+    });
+    return out;
+  }
 
   get size(): number {
     return this.updates.length;
@@ -205,19 +226,25 @@ export class RefTransaction {
     return this.updates.map((u) => `${show(u.old)} ${show(u.new)} ${u.name}\n`).join("");
   }
 
-  private expand(): RefChange[] {
-    const seen = new Set<BStr>();
-    const out: RefChange[] = [];
+  /** The stored refs to change, each with the number of the update it comes from. */
+  private expand(): Map<RefChange, number> {
+    const seen = new Map<BStr, RefChange>();
+    const out = new Map<RefChange, number>();
     const id = this.updates.some((u) => u.new) ? this.o.identity() : { who: "", time: 0, tz: 0 };
     const zero = this.o.algo.nullOid;
-    const add = (c: RefChange): void => {
-      if (seen.has(c.name)) throw new GitError("REF_CONFLICT", `multiple updates for ref '${c.name}' not allowed`);
-      seen.add(c.name);
-      out.push(c);
-    };
+    const given = new Set<BStr>();
+    for (const u of this.updates) {
+      if (given.has(u.name)) throw new GitError("REF_CONFLICT", `multiple updates for ref '${u.name}' not allowed`);
+      given.add(u.name);
+    }
     const head = this.refs.symref("HEAD");
     const logOnly: RefChange[] = [];
-    for (const u of this.updates) {
+    for (const [i, u] of this.updates.entries()) {
+      const wrong = u.new?.oid && !u.trusted ? this.o.unfit?.(u.name, u.new.oid) : null;
+      if (wrong) {
+        this.fail(i, new RefError(wrong, "invalid new value provided"));
+        continue;
+      }
       let target = u.name;
       const chain: BStr[] = [];
       if (!u.noDeref) {
@@ -250,21 +277,33 @@ export class RefTransaction {
       if (u.new?.oid && change.log && cur === u.new.oid && this.refs.readRaw(target)?.oid === u.new.oid && u.message === undefined) {
         delete change.log;
       }
-      add(change);
+      const twice = seen.get(target) ?? (target !== u.name && given.has(target));
+      if (twice) {
+        const via = change.via ?? (twice === true ? undefined : twice.via);
+        this.fail(i, new RefError(`multiple updates for '${target}' (including one via symref '${via}') are not allowed`, "refname conflict"));
+        continue;
+      }
+      seen.set(target, change);
+      out.set(change, i);
       if (entry && change.value) {
-        for (const via of chain) logOnly.push({ name: via, logOnly: true, log: { ...entry, old: cur ?? zero } });
-        if (chain.length === 0 && head === target && target !== "HEAD") logOnly.push({ name: "HEAD", logOnly: true, log: entry });
+        for (const via of chain) logOnly.push({ name: via, logOnly: true, of: change, log: { ...entry, old: cur ?? zero } });
+        if (chain.length === 0 && head === target && target !== "HEAD") logOnly.push({ name: "HEAD", logOnly: true, of: change, log: entry });
       } else if (u.new === null && !u.skipLog && head === target && this.refs.hasReflog("HEAD") && cur) {
         const who = this.o.identity();
-        logOnly.push({ name: "HEAD", logOnly: true, log: { old: cur, new: zero, ...who, message: u.message ?? "" } });
+        logOnly.push({ name: "HEAD", logOnly: true, of: change, log: { old: cur, new: zero, ...who, message: u.message ?? "" } });
       }
     }
     for (const l of logOnly) {
       if (seen.has(l.name)) continue;
-      seen.add(l.name);
-      out.push(l);
+      seen.set(l.name, l);
+      out.set(l, out.get(l.of!)!);
     }
     return out;
+  }
+
+  private fail(update: number, why: RefError): void {
+    if (!this.batch) throw why;
+    this.failed[update] ??= why;
   }
 
   private current(name: BStr): Oid | null {
@@ -284,7 +323,8 @@ export class RefTransaction {
       throw refuse("preparing");
     }
     try {
-      this.prepared = this.refs.backend.prepare(this.expand(), opts);
+      const changes = this.expand();
+      this.prepared = this.refs.backend.prepare([...changes.keys()], this.batch ? { ...opts, reject: (c, why) => this.fail(changes.get(c)!, why) } : opts);
     } catch (e) {
       this.abort();
       throw e;

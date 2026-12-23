@@ -307,6 +307,12 @@ export class Repository {
     const backend: RefBackend = this.layout.refFormat === "reftable" ? openReftable(common, this) : new FilesBackend({ ...common, fsync: this.db !== null && this.fsyncs("reference") });
     return new RefStore(backend, {
       algo: this.algo,
+      unfit: (name, oid) => {
+        const type = this.odb.typeOf(oid);
+        if (type === null) return `trying to write ref '${name}' with nonexistent object ${oid}`;
+        if (type !== "commit" && (name === "HEAD" || name.startsWith("refs/heads/"))) return `trying to write non-commit object ${oid} to branch '${name}'`;
+        return null;
+      },
       identity: () => {
         const i = this.reflogIdent();
         return { who: `${i.name} <${i.email}>`, time: i.date.time, tz: i.date.tz };

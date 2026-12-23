@@ -1,5 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
+import { GitError } from "../util/errors.js";
 
 export type RawRef = { oid: Oid; symref?: undefined } | { symref: BStr; oid?: undefined };
 
@@ -23,6 +24,24 @@ export interface ReflogEntry {
   message: BStr;
 }
 
+/** Why a ref could not be changed, in the words used for reports. */
+export type RefRejection =
+  | "refname conflict"
+  | "reference already exists"
+  | "reference does not exist"
+  | "incorrect old value provided"
+  | "invalid new value provided"
+  | "expected symref but found regular ref";
+
+export class RefError extends GitError {
+  constructor(
+    message: BStr,
+    readonly reason: RefRejection,
+  ) {
+    super("REF_CONFLICT", message);
+  }
+}
+
 /** One change to one stored ref, with symbolic refs already followed. */
 export interface RefChange {
   name: BStr;
@@ -38,8 +57,16 @@ export interface RefChange {
   forceLog?: boolean;
   /** Only the log changes, as for HEAD when its branch moves. */
   logOnly?: boolean;
+  /** The change this log entry belongs to. */
+  of?: RefChange;
   /** Remove just the entry in the main storage, keeping the reflog. */
   keepLog?: boolean;
+}
+
+export interface PrepareOptions {
+  initial?: boolean;
+  /** Leave out changes that cannot be made and tell why, instead of giving up. */
+  reject?: (change: RefChange, why: RefError) => void;
 }
 
 export interface Prepared {
@@ -64,7 +91,7 @@ export interface RefBackend {
   /** HEAD and other refs outside refs/, in byte order. */
   listRoot(): RefRecord[];
   /** Lock everything and check expectations; throws REF_CONFLICT or LOCKED. */
-  prepare(changes: RefChange[], opts?: { initial?: boolean }): Prepared;
+  prepare(changes: RefChange[], opts?: PrepareOptions): Prepared;
   hasReflog(name: BStr): boolean;
   readReflog(name: BStr): ReflogEntry[];
   /** Replace the whole log (used by expiry). null removes it. */
