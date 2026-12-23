@@ -49,6 +49,8 @@ interface Step {
   chain: Step[];
   /** Object the ref had. */
   had: Oid | null;
+  /** It was symbolic and gets an object of its own. */
+  replacesSymref?: boolean;
   sideLog: boolean;
 }
 
@@ -208,6 +210,7 @@ export class RefTransaction {
   private check(s: Step, raw: RawRef, prefix: BStr): void {
     const want = s.old;
     if (raw.oid !== undefined) s.had = raw.oid;
+    s.replacesSymref = raw.symref !== undefined;
     if (want === undefined) {
       if (raw.symref !== undefined) s.had = this.refs.oid(s.name);
       return;
@@ -256,7 +259,7 @@ export class RefTransaction {
       if (next === null) continue;
       const log = { old: s.had ?? zero, new: next, ...(id ??= this.o.identity()), message: u.message ?? "" };
       // Writing the value that is there already shows up only where symbolic refs lead to it.
-      if (u.new.oid === undefined || s.had !== next) c.log = log;
+      if (u.new.oid === undefined || s.had !== next || s.replacesSymref) c.log = log;
       for (const via of s.chain) out.push({ name: via.name, log });
       if (s.sideLog) out.push({ name: "HEAD", log });
     }
