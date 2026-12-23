@@ -16,12 +16,14 @@ export interface ChoiceRules {
 
 /** Whether objects that could go into a pack should, going by where they are already. */
 export class Chooser {
-  private readonly any: boolean;
+  /** Whether anything at all can be left out. */
+  readonly any: boolean;
   constructor(
     readonly repo: Repository,
     readonly rules: ChoiceRules,
   ) {
-    this.any = !!(rules.local || rules.incremental || rules.honorKeep || rules.keep?.size);
+    const { odb } = repo;
+    this.any = !!rules.incremental || (!!rules.local && odb.directories().length > 1) || ((!!rules.honorKeep || !!rules.keep?.size) && odb.packs().some((p) => this.keeps(p)));
   }
 
   /** Whether the rules put this pack out of bounds. */

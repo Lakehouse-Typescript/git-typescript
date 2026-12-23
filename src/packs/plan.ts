@@ -62,6 +62,8 @@ export interface PlanOptions {
   /** Compare the versions of each file with each other before looking further. */
   byPath?: boolean;
   onPathProgress?: (done: number, total: number) => void;
+  /** What else the receiver will be able to use as the base of a delta that we have already. */
+  given?: (oid: Oid) => PackItem | null;
   /** Items with a higher value make better bases. */
   rank?: (item: PackItem) => number;
   onExamine?: (done: number, total: number) => void;
@@ -160,9 +162,9 @@ export class PackPlan {
         }
         if (reuseDelta && reuseObject && !it.outside) {
           let base = e.baseOffset === undefined ? this.byOid.get(e.baseOid!) : at.get(pack)!.get(e.baseOffset);
-          if (!base && e.baseOffset !== undefined) {
-            const i = pack.orderOf(e.baseOffset);
-            if (i >= 0) base = this.byOid.get(pack.index.oidAt(pack.order().positions[i]!));
+          if (!base) {
+            const oid = e.baseOid ?? pack.oidAt(e.baseOffset!);
+            if (oid !== null) base = this.byOid.get(oid) ?? this.o.given?.(oid) ?? undefined;
           }
           if (base && base !== it && (this.o.allowBase?.(it, base) ?? true)) {
             it.base = base;

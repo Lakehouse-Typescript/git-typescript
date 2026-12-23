@@ -103,7 +103,7 @@ export function preferredTips(repo: Repository): Set<Oid> {
     const dir = prefix.endsWith("/") ? prefix : prefix + "/";
     for (const r of repo.refs.list()) {
       if (!r.oid) continue;
-      if (r.name === prefix || r.name.startsWith(dir)) {
+      if (r.name.startsWith(dir)) {
         const commit = repo.peelTo(r.oid, "commit");
         if (commit) out.add(commit);
       }

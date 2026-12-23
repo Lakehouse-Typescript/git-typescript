@@ -3,7 +3,8 @@ import { Options } from "../cli/options.js";
 import { buildBitmaps } from "../bitmap/build.js";
 import { openBitmaps } from "../bitmap/open.js";
 import { NotClosed } from "../bitmap/reach.js";
-import { ListSource } from "../bitmap/source.js";
+import { ListSource, type PackSpan } from "../bitmap/source.js";
+import { BitmapWalk, canFilter } from "../bitmap/walk.js";
 import { isOid, type Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { combineFilters, parseFilter, type FilterSpec } from "../revision/filter.js";
@@ -18,10 +19,11 @@ import { Islands } from "../packs/islands.js";
 import { nameHash, pathHash } from "../packs/name-hash.js";
 import { writePackFiles } from "../packs/output.js";
 import { Outsiders } from "../packs/outsiders.js";
-import { PackPlan, type PackItem } from "../packs/plan.js";
+import { PackItem, PackPlan } from "../packs/plan.js";
 import { indexRoots, reflogRoots, refRoots } from "../packs/roots.js";
 import { promisedObjects } from "../objects/promised.js";
 import { objectTimes, packTimes, recentObjects } from "../packs/stray.js";
+import { VerbatimCopy } from "../packs/verbatim.js";
 import { PackOutput, PackWriter, writingOrder } from "../packs/write.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, clockFor } from "../util/date.js";
@@ -148,6 +150,8 @@ function readConfig(repo: Repository): Settings {
 
 export function packObjects(c: Invocation): number {
   const { ctx, repo } = c;
+  // A pack holds what is stored, not what stands in for it.
+  repo.odb.replacements = null;
   const s = readConfig(repo);
   const clock = clockFor(ctx.platform, ctx.env);
   const o = new Options(ctx, USAGE);
@@ -278,6 +282,7 @@ class PackCommand {
   private readonly chooser: Chooser;
   private readonly islands: Islands | null;
   private known: Outsiders | null = null;
+  private verbatim: VerbatimCopy | null = null;
   private counting: Progress | null = null;
   private counted = 0;
   private bar: Progress | null = null;
@@ -304,6 +309,7 @@ class PackCommand {
       hash: s.hashVersion === 2 ? pathHash : nameHash,
       ...(islands ? { allowBase: (it, b) => islands.allows(it.oid, b.oid), rank: (it) => islands.weight(it.oid) } : {}),
       byPath: s.pathWalk && s.revs,
+      given: (oid) => this.given?.(oid) ?? null,
       noDelta: (path) => attributes.get(path, "delta") === false,
       onExamine: (done, total) => this.step("Counting objects", done, total),
       onProgress: (done, total) => this.step("Compressing objects", done, total),
@@ -325,8 +331,9 @@ class PackCommand {
     return this.s.threads > 0 ? this.s.threads : this.repo.ctx.platform.cpus();
   }
 
-  private count(): void {
-    if (this.s.progress) (this.counting ??= new Progress(this.repo.ctx, "Enumerating objects", 0)).update(++this.counted);
+  private count(n = 1): void {
+    this.counted += n;
+    if (this.s.progress) (this.counting ??= new Progress(this.repo.ctx, "Enumerating objects", 0)).update(this.counted);
   }
 
   private add(oid: Oid, type: Parameters<PackPlan["add"]>[1], path: BStr): void {
@@ -356,7 +363,7 @@ class PackCommand {
     if (s.includeTag) this.addTags();
     this.counting?.stop();
     ctx.trace.leave("pack-objects", "enumerate-objects");
-    if (s.nonEmpty && plan.items.length === 0) return 0;
+    if (s.nonEmpty && plan.items.length === 0 && !this.verbatim) return 0;
     if (plan.items.length > 0) {
       ctx.trace.enter("pack-objects", "prepare-pack");
       plan.examine();
@@ -365,10 +372,12 @@ class PackCommand {
     }
     this.bar?.stop();
     const w = this.write(mtimes);
-    const totals = { written: w.written, "written/delta": w.deltas, reused: w.reused, "reused/delta": w.reusedDeltas, "pack-reused": 0, "packs-reused": 0 };
+    const copied = this.verbatim?.count ?? 0;
+    const sources = this.verbatim?.packs ?? 0;
+    const totals = { written: w.written, "written/delta": w.deltas, reused: w.reused, "reused/delta": w.reusedDeltas, "pack-reused": copied, "packs-reused": sources };
     for (const [k, v] of Object.entries(totals)) ctx.trace.data("pack-objects", k, v);
     if (s.progress) {
-      ctx.err(`Total ${w.written} (delta ${w.deltas}), reused ${w.reused} (delta ${w.reusedDeltas}), pack-reused 0 (from 0)\n`);
+      ctx.err(`Total ${w.written} (delta ${w.deltas}), reused ${w.reused} (delta ${w.reusedDeltas}), pack-reused ${copied} (from ${sources})\n`);
     }
     return 0;
   }
@@ -432,6 +441,7 @@ class PackCommand {
     const packed = (oid: Oid): boolean => repo.odb.findPacked(oid) !== null;
     // What may be missing is not worth fetching either.
     if (s.missing !== "error" || s.bestEffortPromisor) repo.odb.options.fetchMissing = undefined;
+    if (this.fromBitmaps(include, exclude)) return;
     const promised = this.promisorRule();
     const commits: Oid[] = [];
     const list = listObjects(repo, {
@@ -456,6 +466,67 @@ class PackCommand {
     if (s.keepUnreachable) this.addUnreachable();
     if (s.packLoose || s.keepUnreachable) this.addLoose();
     if (s.unpackUnreachable) this.turnLoose();
+  }
+
+  /** Bases of stored deltas that the receiver has, or gets before the objects of the plan. */
+  private given: ((oid: Oid) => PackItem | null) | null = null;
+
+  /** Find the objects with the help of bitmaps, if possible. */
+  private fromBitmaps(include: readonly NamedObject[], exclude: readonly Oid[]): boolean {
+    const { repo, s, plan } = this;
+    const { config } = repo;
+    if (!(s.useBitmap ?? (s.stdout && config.bool("pack.usebitmaps", true))) || s.unpacked || repo.shallow.size > 0 || repo.grafts.size > 0) return false;
+    if (s.keepUnreachable || s.packLoose || s.unpackUnreachable) return false;
+    if (s.filter && !canFilter(s.filter)) return false;
+    const index = openBitmaps(repo);
+    const walk = index && BitmapWalk.run(repo, index, { include: include.map((i) => i.oid), exclude, filter: s.filter });
+    if (!walk) return false;
+    const { source } = index!;
+    if (this.chooser.any) {
+      for (const o of walk.objects()) {
+        if (this.chooser.wants(o.oid)) continue;
+        this.noBitmap("as some objects are not being packed");
+        walk.found.unset(o.bit);
+      }
+    }
+    const rest = walk.found.clone();
+    const packs = s.stdout && !s.incremental ? this.reusable(source.spans) : [];
+    if (packs.length) {
+      const copy = new VerbatimCopy(source, walk.found, packs);
+      if (copy.count > 0) {
+        this.verbatim = copy;
+        rest.andNot(copy.bits);
+        this.count(copy.count);
+      }
+    }
+    for (const o of walk.objects()) {
+      const it = rest.has(o.bit) ? plan.add(o.oid, o.type) : null;
+      if (!it) continue;
+      it.hash = o.hash;
+      this.count();
+    }
+    const sent = new Map<Oid, PackItem>();
+    this.given = (oid) => {
+      const copied = this.verbatim?.has(oid) ?? false;
+      const bit = copied || !s.thin || !walk.excluded ? -1 : walk.bitOf(oid);
+      if (!copied && (bit < 0 || !walk.excluded!.has(bit))) return null;
+      let it = sent.get(oid);
+      if (!it) sent.set(oid, (it = new PackItem(oid, !copied)));
+      return it;
+    };
+    this.sent = sent;
+    return true;
+  }
+  private sent: ReadonlyMap<Oid, PackItem> = new Map();
+
+  /** The packs that parts may be copied from as they are. */
+  private reusable(spans: readonly PackSpan[]): PackSpan[] {
+    const { config } = this.repo;
+    const { local } = this.s;
+    const kind = (config.has("pack.allowpackreuse") ? config.get("pack.allowpackreuse") ?? "true" : config.bool("feature.experimental", false) ? "multi" : "true").toLowerCase();
+    const multi = kind === "multi";
+    if (!multi && kind !== "single" && !config.bool("pack.allowpackreuse", true)) return [];
+    return (multi ? spans : spans.slice(0, 1)).filter(({ pack }) => !this.chooser.keeps(pack) && (!local || pack.local));
   }
 
   /** Whether objects are left to the promisor remote. */
@@ -587,18 +658,22 @@ class PackCommand {
     let order = writingOrder(plan.items);
     const { islands } = this;
     if (islands?.hasCore) order = [...order.filter((i) => islands.inCore(i.oid)), ...order.filter((i) => !islands.inCore(i.oid))];
-    const total = plan.items.length;
+    const copied = this.verbatim?.count ?? 0;
+    const total = plan.items.length + copied;
     const bar = s.progress > (s.stdout ? 1 : 0) && total > 0 ? new Progress(ctx, "Writing objects", total) : null;
     ctx.trace.enter("pack-objects", "write-pack-file");
     if (base === null) {
       const out = new PackOutput(repo, (b) => ctx.stdout.write(b));
       out.header(total);
+      this.verbatim?.write(out, { ofsDelta: s.ofsDelta, onProgress: (done) => bar?.update(done, out.size) });
+      for (const it of this.sent.values()) if (!it.outside) it.at = this.verbatim!.offsetOf(it.oid);
       for (const it of order) {
         for (const i of w.family(it)) {
           w.put(out, i);
-          bar?.update(w.written, out.size);
+          bar?.update(copied + w.written, out.size);
         }
       }
+      w.written += copied;
       out.finish();
       w.bytes = out.size;
     } else {

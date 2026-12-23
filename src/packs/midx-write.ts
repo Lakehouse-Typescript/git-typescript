@@ -218,6 +218,8 @@ class MidxWriter {
       add(e.name, false);
     }
     bar?.stop();
+    // An older index says nothing about other copies of what it had in a pack that is left out now.
+    if (wanted && [...known].some((name) => !wanted.has(name))) for (const m of out) m.known = false;
     out.sort((a, b) => (a.name < b.name ? -1 : 1));
     return out.filter((m) => {
       if (m.known) return true;
@@ -277,7 +279,7 @@ class MidxWriter {
     const numbers = new Map(members.map((m, i) => [m.name, i]));
     const sources: Source[] = [];
     const layers = o.compact ? o.compact.to.layers() : (old?.layers() ?? []);
-    const used = o.compact ? layers.slice(layers.indexOf(o.compact.from)) : o.incremental ? [] : layers;
+    const used = o.compact ? layers.slice(layers.indexOf(o.compact.from)) : o.incremental || !members.some((m) => m.known) ? [] : layers;
     for (const l of used) {
       const ids = l.packs.map((p) => numbers.get(p) ?? -1);
       sources.push({
