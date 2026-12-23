@@ -86,7 +86,7 @@ function merge(am: Am, base: string, theirs: string): boolean {
     const ix = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
     const ours = ix.writeTree();
-    const r = mergeTrees(repo, base, ours, theirs, mergeOptions(repo, labels));
+    const r = mergeTrees(repo, base, ours, theirs, { ...mergeOptions(repo, labels), directoryRenames: "none" });
     if (!applyTreeMerge(repo, ix, wt, ours, r, "merge")) return false;
     repo.refs.setNote("AUTO_MERGE", r.tree);
     if (!r.clean) writeText(ctx.fs, repo.gitPath("MERGE_LABELS"), `${labels.base}\n${labels.ours}\n${labels.theirs}\n`);
