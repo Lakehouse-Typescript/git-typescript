@@ -1,0 +1,116 @@
+import { DeltaIndex } from "../objects/delta.js";
+import type { ObjectDatabase } from "../objects/odb.js";
+import type { PackItem } from "./plan.js";
+
+export interface SearchOptions {
+  window: number;
+  depth: number;
+  windowMemory?: number;
+  allowBase?: (item: PackItem, base: PackItem) => boolean;
+  onProgress?: (done: number, total: number) => void;
+  onError?: (message: string) => void;
+}
+
+interface Candidate {
+  item: PackItem;
+  data: Uint8Array | null;
+  index: DeltaIndex | null;
+}
+
+/** Deltas are kept until they are written, as long as all of them together stay below this. */
+const KEEP_DELTAS = 256 << 20;
+
+/** A delta may take up to this part of the whole object. */
+const WORTH = 0.75;
+
+/** The contents of an object, from the copy that was picked if that one is sound. */
+export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
+  if (it.pack && !it.pack.bad.has(it.offset)) {
+    try {
+      return it.pack.read(it.offset).data;
+    } catch {
+      // The general reader reports the damage and looks for another copy.
+    }
+  }
+  const o = odb.tryRead(it.oid, false);
+  if (!o) throw new Error(`object ${it.oid} cannot be read`);
+  return o.data;
+}
+
+/**
+ * Sort by type, name and falling size, then compare each object with the few
+ * before it. Bases are mostly the bigger, newer version of the same file.
+ */
+export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], bases: readonly PackItem[], o: SearchOptions): void {
+  const rank = new Map<PackItem, number>();
+  const list: PackItem[] = [];
+  for (const it of [...bases, ...wanted]) {
+    rank.set(it, rank.size);
+    list.push(it);
+  }
+  list.sort(
+    (a, b) => b.type - a.type || b.hash - a.hash || Number(b.outside) - Number(a.outside) || b.size - a.size || rank.get(a)! - rank.get(b)!,
+  );
+  const win: Candidate[] = [];
+  const memory = o.windowMemory ?? 0;
+  let used = 0;
+  let kept = 0;
+  let done = 0;
+  const load = (c: Candidate): Uint8Array => {
+    if (!c.data) {
+      c.data = readItem(odb, c.item);
+      used += c.data.length;
+    }
+    return c.data;
+  };
+  // Long chains are slow to read and leave less room for those that follow.
+  const weight = (depth: number): number => 1 + 4 * (depth / o.depth) ** 2;
+  const evict = (): void => {
+    const c = win.shift()!;
+    if (c.data) used -= c.data.length;
+    if (c.index) used -= c.index.bytes;
+  };
+  for (const target of list) {
+    if (win.length > 0 && win[0]!.item.type !== target.type) while (win.length) evict();
+    const self: Candidate = { item: target, data: null, index: null };
+    if (!target.outside) {
+      o.onProgress?.(++done, wanted.length);
+      let best: Candidate | null = null;
+      let cost = target.size * WORTH - 20;
+      for (let i = win.length - 1; i >= 0; i--) {
+        const c = win[i]!;
+        const src = c.item;
+        const room = o.depth - src.depth - target.height;
+        if (room <= 0) continue;
+        const limit = Math.floor(cost / weight(src.depth + 1 + target.height));
+        if (limit <= 0 || target.size - src.size > limit || target.size < src.size / 32) continue;
+        if (o.allowBase && !o.allowBase(target, src)) continue;
+        if (!c.index) {
+          c.index = new DeltaIndex(load(c));
+          used += c.index.bytes;
+        }
+        const d = c.index.encode(load(self), limit);
+        if (!d) continue;
+        best = c;
+        cost = d.length * weight(src.depth + 1 + target.height) - 1;
+        target.base = src;
+        target.delta = d;
+        target.deltaSize = d.length;
+        target.depth = src.depth + 1;
+      }
+      if (best) {
+        kept += target.delta!.length;
+        if (kept > KEEP_DELTAS) {
+          kept -= target.delta!.length;
+          target.delta = null;
+        }
+        // What helped once is likely to help the next one too.
+        win.splice(win.indexOf(best), 1);
+        win.push(best);
+        if (target.depth + target.height >= o.depth) continue;
+      }
+    }
+    win.push(self);
+    while (win.length > o.window || (memory > 0 && used > memory && win.length > 1)) evict();
+  }
+}
