@@ -137,7 +137,7 @@ export class PacketReader {
       this.trace?.show(MARKERS[m], false);
       return m;
     }
-    if (n === 3 || n > 65520) throw new GitError("PROTOCOL_ERROR", `protocol error: bad line length ${n}`);
+    if (n === 3 || n >= 65524) throw new GitError("PROTOCOL_ERROR", `protocol error: bad line length ${n === 3 ? n : n - 4}`);
     if (!(await this.fill(n))) throw hungUp();
     const data = this.buf.subarray(this.at + 4, this.at + n);
     this.at += n;

@@ -1,3 +1,4 @@
+import * as dns from "node:dns/promises";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import type { BStr } from "../util/bytes.js";
@@ -9,7 +10,26 @@ function duplex(s: net.Socket): Duplex {
   return { source: sourceOf(s), sink: sinkOf(s), close: () => void s.destroy() };
 }
 
-const peerOf = (s: net.Socket): Connection["peer"] => (s.remoteAddress === undefined ? null : { address: s.remoteAddress, port: s.remotePort ?? 0 });
+const peerOf = (s: net.Socket): Connection["peer"] => (s.remoteAddress === undefined ? null : { address: s.remoteAddress.replace(/^::ffff:(?=\d+\.)/, ""), port: s.remotePort ?? 0 });
+
+async function canonicalName(host: string): Promise<string> {
+  const same = (name: string): boolean => name.toLowerCase() === host.toLowerCase();
+  try {
+    for (const line of fs.readFileSync("/etc/hosts", "latin1").split("\n")) {
+      const names = line.replace(/#.*/, "").trim().split(/\s+/).slice(1);
+      if (names.some(same)) return names[0]!;
+    }
+  } catch {
+    // Not every system has the file.
+  }
+  let name = host;
+  for (let i = 0; i < 8; i++) {
+    const next = await dns.resolveCname(name).catch(() => []);
+    if (!next[0]) break;
+    name = next[0];
+  }
+  return name;
+}
 
 function connect(open: () => net.Socket): Promise<Connection> {
   return new Promise((resolve, reject) => {
@@ -67,6 +87,14 @@ export const nodeNetwork: Network = {
       },
       close: () => void s.destroy(),
     };
+  },
+  async resolve(host) {
+    try {
+      const found = await dns.lookup(host, { all: true });
+      return { addresses: [...new Set(found.map((a) => a.address))], canonical: net.isIP(host) ? host : await canonicalName(host) };
+    } catch {
+      return null;
+    }
   },
   listen(where, onConnection) {
     return new Promise<Listener>((resolve, reject) => {

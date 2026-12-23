@@ -1,6 +1,6 @@
 import { moveRefs } from "../refs/move-tree.js";
 import type { Repository } from "../repository.js";
-import { innerGit } from "../transport/inner.js";
+import { runGit } from "../cli/nested.js";
 import { parseRefspecs, sourcesOf } from "../transport/refspec.js";
 import { isValidRemoteName, remotesOf, type Remote } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
@@ -57,7 +57,7 @@ async function fetchNew(repo: Repository, name: BStr): Promise<boolean> {
   const { ctx } = repo;
   ctx.out(`Updating ${name}\n`);
   ctx.stdout.flush();
-  const r = await innerGit(ctx, ["fetch", name], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+  const r = await runGit(ctx, ["fetch", name], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   if (r.status === 0) return true;
   ctx.error(`Could not fetch ${name}`);
   return false;

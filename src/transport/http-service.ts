@@ -8,6 +8,7 @@ import { transportAllowed } from "./allow.js";
 import type { Party } from "./capability.js";
 import type { Channel } from "./channel.js";
 import type { Service } from "./connect.js";
+import { Pipe } from "./pipe.js";
 import { drain, hungUp, PacketReader, sourceFrom, type PacketTrace } from "./pktline.js";
 import { readGreeting } from "./remote-refs.js";
 import { anonymizeUrl } from "./url.js";
@@ -173,11 +174,11 @@ export class HttpChannel implements Channel {
         size += data.length;
         if (size <= room) return;
         const p = (pipe = new Pipe(parts));
-        answer = this.stream(() => p).finally(() => p.drop());
+        answer = this.stream(() => p).finally(() => p.close());
         return Promise.resolve();
       },
       end: async () => {
-        pipe?.end();
+        await pipe?.end();
         const whole = new Uint8Array(pipe ? 0 : size);
         if (!pipe) parts.reduce((at, p) => (whole.set(p, at), at + p.length), 0);
         this.hear(await (answer ?? this.whole(whole)));
@@ -265,49 +266,6 @@ export class HttpChannel implements Channel {
   close(): Promise<number> {
     this.reader.close();
     return Promise.resolve(this.failed ? 1 : 0);
-  }
-}
-
-/** Hands on what is written once somebody reads it. */
-class Pipe implements ByteSource {
-  private ended = false;
-  private dropped = false;
-  private readonly waiting: (() => void)[] = [];
-  private wake: (() => void) | null = null;
-  constructor(private readonly parts: Uint8Array[]) {}
-
-  write(data: Uint8Array): Promise<void> {
-    if (this.dropped) return Promise.resolve();
-    this.parts.push(data.slice());
-    this.wake?.();
-    return new Promise((resolve) => this.waiting.push(resolve));
-  }
-  end(): void {
-    this.ended = true;
-    this.wake?.();
-  }
-  /** Nobody is going to read any more. */
-  drop(): void {
-    this.dropped = true;
-    this.release();
-  }
-  private release(): void {
-    for (const f of this.waiting.splice(0)) f();
-  }
-  async read(): Promise<Uint8Array | null> {
-    for (;;) {
-      const next = this.parts.shift();
-      if (next) {
-        if (!this.parts.length) this.release();
-        return next;
-      }
-      if (this.ended) return null;
-      await new Promise<void>((resolve) => (this.wake = resolve));
-      this.wake = null;
-    }
-  }
-  close(): void {
-    this.drop();
   }
 }
 

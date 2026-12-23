@@ -147,7 +147,7 @@ function readConfig(repo: Repository): Settings {
   };
 }
 
-export function packObjects(c: Invocation): number {
+export async function packObjects(c: Invocation): Promise<number> {
   const { ctx, repo } = c;
   // A pack holds what is stored, not what stands in for it.
   repo.odb.replacements = null;
@@ -317,11 +317,12 @@ class PackCommand {
   }
 
   private step(title: string, done: number, total: number): void {
-    if (!this.s.progress) return;
+    const { ctx } = this.repo;
+    if (!this.s.progress && !ctx.onProgress) return;
     if (this.bar?.title !== title) {
       this.bar?.stop();
       if (title === "Compressing objects" && this.threads() > 1 && this.s.progress > (this.s.stdout ? 1 : 0)) this.repo.ctx.err(`Delta compression using up to ${this.threads()} threads\n`);
-      this.bar = new Progress(this.repo.ctx, title, total);
+      this.bar = new Progress(ctx, title, total, 0, this.s.progress > 0);
     }
     this.bar.update(done);
     if (done === total) this.bar.stop();
@@ -332,7 +333,7 @@ class PackCommand {
 
   private count(n = 1): void {
     this.counted += n;
-    if (this.s.progress) (this.counting ??= new Progress(this.repo.ctx, "Enumerating objects", 0)).update(this.counted);
+    (this.counting ??= Progress.open(this.repo.ctx, this.s.progress > 0, "Enumerating objects", 0))?.update(this.counted);
   }
 
   private add(oid: Oid, type: Parameters<PackPlan["add"]>[1], path: BStr): void {
@@ -346,7 +347,7 @@ class PackCommand {
     this.s.writeBitmap = false;
   }
 
-  run(): number {
+  async run(): Promise<number> {
     const { repo, s, plan } = this;
     const { ctx } = repo;
     ctx.trace.enter("pack-objects", "enumerate-objects");
@@ -370,7 +371,7 @@ class PackCommand {
       ctx.trace.leave("pack-objects", "prepare-pack");
     }
     this.bar?.stop();
-    const w = this.write(mtimes);
+    const w = await this.write(mtimes);
     const copied = this.verbatim?.count ?? 0;
     const sources = this.verbatim?.packs ?? 0;
     const totals = { written: w.written, "written/delta": w.deltas, reused: w.reused, "reused/delta": w.reusedDeltas, "pack-reused": copied, "packs-reused": sources };
@@ -650,7 +651,7 @@ class PackCommand {
 
   // ---- output
 
-  private write(mtimes: Map<Oid, number> | null): PackWriter {
+  private async write(mtimes: Map<Oid, number> | null): Promise<PackWriter> {
     const { repo, s, plan, base } = this;
     const { ctx } = repo;
     const w = new PackWriter(repo, { ofsDelta: s.ofsDelta, level: s.level, reuseObject: s.reuseObject });
@@ -659,17 +660,22 @@ class PackCommand {
     if (islands?.hasCore) order = [...order.filter((i) => islands.inCore(i.oid)), ...order.filter((i) => !islands.inCore(i.oid))];
     const copied = this.verbatim?.count ?? 0;
     const total = plan.items.length + copied;
-    const bar = s.progress > (s.stdout ? 1 : 0) && total > 0 ? new Progress(ctx, "Writing objects", total) : null;
+    const bar = total > 0 ? Progress.open(ctx, s.progress > (s.stdout ? 1 : 0), "Writing objects", total) : null;
     ctx.trace.enter("pack-objects", "write-pack-file");
     if (base === null) {
-      const out = new PackOutput(repo, (b) => ctx.stdout.write(b));
+      const { stdout } = ctx;
+      const out = new PackOutput(repo, (b) => stdout.write(b));
       out.header(total);
-      this.verbatim?.write(out, { ofsDelta: s.ofsDelta, onProgress: (done) => bar?.update(done, out.size) });
+      for (const done of this.verbatim?.write(out, { ofsDelta: s.ofsDelta }) ?? []) {
+        bar?.update(done, out.size);
+        if (stdout.settle) await stdout.settle();
+      }
       for (const it of this.sent.values()) if (!it.outside) it.at = this.verbatim!.offsetOf(it.oid);
       for (const it of order) {
         for (const i of w.family(it)) {
           w.put(out, i);
           bar?.update(copied + w.written, out.size);
+          if (stdout.settle) await stdout.settle();
         }
       }
       w.written += copied;

@@ -54,7 +54,7 @@ export class Context implements ConfigEnvironment {
   readonly clock: Clock;
   readonly trace: Trace;
   readonly onCredential: CredentialCallback | null;
-  readonly onProgress: ProgressCallback | null;
+  onProgress: ProgressCallback | null;
   /** What made the last command fail, for callers that want more than its message. */
   lastError: Error | null = null;
   /** Work to do when the invocation ends, e.g. removing lock files. */
@@ -85,13 +85,14 @@ export class Context implements ConfigEnvironment {
   }
 
   /** The same invocation seen from another directory or with other variables; output, traces and clean-up are shared. */
-  derive(o: { cwd?: BStr; env?: Env; stdin?: Input; stdout?: Output; stderr?: Output }): Context {
+  derive(o: { cwd?: BStr; env?: Env; stdin?: Input; stdout?: Output; stderr?: Output; onProgress?: null }): Context {
     const c = Object.create(this) as Context;
     c.env = { ...(o.env ?? this.env) };
     if (o.cwd !== undefined) c.cwd = o.cwd;
     if (o.stdin) c.stdin = o.stdin;
     if (o.stdout) c.stdout = o.stdout;
     if (o.stderr) c.stderr = o.stderr;
+    if (o.onProgress === null) c.onProgress = null;
     return c;
   }
 

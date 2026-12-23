@@ -7,7 +7,7 @@ import type { Repository } from "../repository.js";
 import { alternateTips } from "../refs/alternates.js";
 import { Revisions } from "../revision/parse.js";
 import { checkConnected } from "../transport/connected.js";
-import { innerGit } from "../transport/inner.js";
+import { runGit } from "../cli/nested.js";
 import { addShallow, extendedShallow, newRoots } from "../transport/shallow.js";
 import { readFsckSettings, type FsckSettings } from "../transport/take-pack.js";
 import { drain, MAX_DATA, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
@@ -478,7 +478,7 @@ class Receiver {
     const changed = commands.filter((c) => c.problem === null && !c.nothing).map((c) => c.ref);
     if (changed.length) await this.hook("post-update", changed, {});
     if (config.bool("receive.autogc", true)) await autoMaintenance(repo, true, this.messages ? { stderr: this.messages } : {});
-    if (config.bool("receive.updateserverinfo", false)) await innerGit(ctx, ["update-server-info"], { stderr: this.messages ?? "inherit" });
+    if (config.bool("receive.updateserverinfo", false)) await runGit(ctx, ["update-server-info"], { stderr: this.messages ?? "inherit" });
   }
 }
 

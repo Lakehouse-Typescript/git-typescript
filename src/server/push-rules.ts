@@ -4,7 +4,7 @@ import { isNullOid, type Oid } from "../objects/hash.js";
 import { isValidRefName } from "../refs/names.js";
 import type { Repository } from "../repository.js";
 import { isAncestor } from "../revision/graph.js";
-import { innerGit } from "../transport/inner.js";
+import { runGit } from "../cli/nested.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
@@ -140,7 +140,7 @@ export class PushRules {
     const env = { ...place, GIT_INDEX_FILE: undefined };
     const hooked = runHook(repo, "push-to-checkout", [oid], { env: place });
     if (hooked !== null) return hooked === 0 ? null : "push-to-checkout hook declined";
-    const git = async (args: readonly BStr[]): Promise<boolean> => (await innerGit(ctx, args, { cwd: path, env })).status === 0;
+    const git = async (args: readonly BStr[]): Promise<boolean> => (await runGit(ctx, args, { cwd: path, env })).status === 0;
     if (!(await git(["update-index", "-q", "--ignore-submodules", "--refresh"]))) return "Up-to-date check failed";
     if (!(await git(["diff-files", "--quiet", "--ignore-submodules", "--"]))) return "Working directory has unstaged changes";
     const head = tree.head === null || isNullOid(tree.head) ? repo.algo.emptyTree : "HEAD";

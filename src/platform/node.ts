@@ -580,6 +580,20 @@ export const nodePlatform: Platform = {
       for (const [s, h] of all) process.off(s, h);
     };
   },
+  account(user, group) {
+    const lines = (file: string): string[][] => fs.readFileSync(file, "latin1").split("\n").map((l) => l.split(":"));
+    const u = lines("/etc/passwd").find((f) => f[0] === user);
+    if (!u) return "no user";
+    const gid = group === null ? u[3] : lines("/etc/group").find((f) => f[0] === group)?.[2];
+    if (gid === undefined) return "no group";
+    return {
+      become() {
+        (process as unknown as { initgroups(user: string, group: number): void }).initgroups(user, Number(gid));
+        process.setgid!(Number(gid));
+        process.setuid!(Number(u[2]));
+      },
+    };
+  },
   dieOf: (signal) => void process.kill(process.pid, signal),
   isatty: (fd) => tty.isatty(fd),
   askTerminal(prompt, echo) {

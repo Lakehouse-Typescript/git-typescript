@@ -1,4 +1,4 @@
-import { Context, type Env } from "../context.js";
+import { Context, type ContextInit, type Env } from "../context.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { Input, MemoryOutput, type Output } from "../util/io.js";
 import { main } from "./main.js";
@@ -14,6 +14,8 @@ export interface NestedOptions {
   cls?: string;
   /** What the traces say about the directory and changes to the environment. */
   shown?: { cwd?: BStr; env?: Record<string, BStr | undefined> };
+  /** Hears about progress instead of whoever listens to the caller. */
+  onProgress?: ContextInit["onProgress"];
 }
 export interface NestedResult {
   status: number;
@@ -46,7 +48,7 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
     stdout: pick(o.stdout, ctx.stdout, out),
     stderr: pick(o.stderr ?? "inherit", ctx.stderr, err),
     ...(ctx.onCredential ? { onCredential: ctx.onCredential } : {}),
-    ...(ctx.onProgress ? { onProgress: ctx.onProgress } : {}),
+    ...(o.onProgress || ctx.onProgress ? { onProgress: o.onProgress ?? ctx.onProgress! } : {}),
   });
   child.trace.ancestry = () => ["git", ...ctx.trace.ancestry()];
   const status = await main(child, ["git", ...args]);

@@ -6,7 +6,7 @@ import { pruneRemote } from "../remotes/prune.js";
 import { changeUrl, knownRemote, trackBranches } from "../remotes/settings.js";
 import { showRemote } from "../remotes/show.js";
 import type { Repository } from "../repository.js";
-import { innerGit } from "../transport/inner.js";
+import { runGit } from "../cli/nested.js";
 import { remotesOf } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
@@ -179,5 +179,5 @@ const update: Sub = async (c, args, verbose) => {
   if (names.at(-1) === "default" && !repo.config.has("remotes.default")) names.splice(-1, 1, "--all");
   const cmd = ["fetch", ...(pruning === null ? [] : [pruning ? "--prune" : "--no-prune"]), ...(verbose ? ["-v"] : []), "--multiple", ...names];
   ctx.stdout.flush();
-  return (await innerGit(ctx, cmd, { stdin: "inherit", stdout: "inherit", stderr: "inherit" })).status ? 1 : 0;
+  return (await runGit(ctx, cmd, { stdin: "inherit", stdout: "inherit", stderr: "inherit" })).status ? 1 : 0;
 };

@@ -67,14 +67,17 @@ export class VerbatimCopy {
   }
 
   /** Write them all. */
-  write(out: PackOutput, o: { ofsDelta?: boolean; onProgress?: (done: number) => void }): void {
+  *write(out: PackOutput, o: { ofsDelta?: boolean }): Generator<number> {
     let done = 0;
     for (const { pack, first, count } of this.spans) {
       // Entries that stay as they are and follow each other are copied together.
       let from = 0;
       let to = 0;
-      const flush = (): void => {
-        for (let at = from; at < to; at += CHUNK) out.write(pack.file.slice(at, Math.min(CHUNK, to - at)));
+      const flush = function* (): Generator<number> {
+        for (let at = from; at < to; at += CHUNK) {
+          out.write(pack.file.slice(at, Math.min(CHUNK, to - at)));
+          yield done;
+        }
         from = to = 0;
       };
       for (let bit = first; bit < first + count; bit++) {
@@ -87,20 +90,20 @@ export class VerbatimCopy {
         const e = pack.entry(offset);
         if (e.baseOffset === undefined || (o.ofsDelta && this.at.get(this.source.find(pack.oidAt(e.baseOffset)!))! - now === e.baseOffset - offset)) {
           if (to !== offset) {
-            flush();
+            yield* flush();
             from = offset;
           }
           to = end;
         } else {
-          flush();
+          yield* flush();
           const base = this.source.find(pack.oidAt(e.baseOffset)!);
           out.write(entryHeader(o.ofsDelta ? OBJ_OFS_DELTA : OBJ_REF_DELTA, e.size));
           out.write(o.ofsDelta ? offsetBytes(now - this.at.get(base)!) : fromHex(this.source.oid(base)));
           out.write(pack.file.slice(e.dataAt, end - e.dataAt));
         }
-        o.onProgress?.(++done);
+        if ((++done & 255) === 0) yield done;
       }
-      flush();
+      yield* flush();
     }
   }
 }

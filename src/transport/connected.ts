@@ -3,7 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import type { Output } from "../util/io.js";
-import { innerGit } from "./inner.js";
+import { runGit } from "../cli/nested.js";
 
 export interface ConnectedOptions {
   /** Refs that hideRefs hides from this side do not count as complete. */
@@ -40,7 +40,7 @@ export async function checkConnected(repo: Repository, oids: Iterable<Oid>, o: C
   args.push("--alternate-refs", "--quiet", `--connectivity-check=${o.fresh ? "full" : algorithm(ctx, repo)}`);
   if (o.progress) args.push("--progress=Checking connectivity");
   if (o.shallowFile !== undefined) args.unshift("--shallow-file", o.shallowFile);
-  const r = await innerGit(ctx, args, { stdin: list.map((x) => x + "\n").join(""), env: { GIT_DIR: repo.gitDir, ...o.env }, stdout: "ignore", stderr: o.quiet ? "ignore" : (o.stderr ?? "inherit") });
+  const r = await runGit(ctx, args, { stdin: list.map((x) => x + "\n").join(""), env: { GIT_DIR: repo.gitDir, ...o.env }, stdout: "ignore", stderr: o.quiet ? "ignore" : (o.stderr ?? "inherit") });
   return r.status === 0;
 }
 

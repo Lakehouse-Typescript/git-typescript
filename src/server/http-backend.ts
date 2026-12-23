@@ -16,6 +16,7 @@ import { requestedVersion } from "./protocol.js";
 import { receivePack } from "./receive-pack.js";
 import { RefView } from "./ref-view.js";
 import { openServed } from "./served-repo.js";
+import { wireOutput } from "./service.js";
 import { uploadPack } from "./upload-pack.js";
 import type { Wire } from "./wire.js";
 
@@ -327,8 +328,6 @@ function parameter(query: BStr, name: BStr): BStr | null {
   }
   return value;
 }
-
-const wireOutput = (w: Wire): Output => ({ isTTY: false, fd: null, write: (data) => w.write(typeof data === "string" ? unbin(data) : data.slice()), flush: () => void w.flush() });
 
 function given(data: Uint8Array): ByteSource {
   let rest: Uint8Array | null = data.length ? data : null;

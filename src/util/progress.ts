@@ -34,7 +34,7 @@ export class Progress {
     readonly visible = true,
   ) {
     this.start = this.lastDraw = ctx.platform.now();
-    ctx.trace.enter("progress", title);
+    if (visible) ctx.trace.enter("progress", title);
   }
 
   /** Null when there is nobody to tell. */
@@ -117,12 +117,13 @@ export class Progress {
   stop(message = "done"): void {
     if (this.ended) return;
     this.ended = true;
+    this.tell(true);
+    if (!this.visible) return;
     const { trace } = this.ctx;
     if (this.total > 0) trace.data("progress", "total_objects", this.total);
     if (this.bytes !== null) trace.data("progress", "total_bytes", this.bytes);
     trace.leave("progress", this.title);
-    this.tell(true);
-    if (!this.visible || !this.updated || this.waiting()) return;
+    if (!this.updated || this.waiting()) return;
     if (this.bytes !== null) this.rate = this.speed(0, this.start, this.ctx.platform.now());
     if (this.total > 0) this.percent = Math.floor((this.done * 100) / this.total);
     this.draw(`, ${message}.\n`);

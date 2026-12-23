@@ -181,7 +181,7 @@ export function findExternal(ctx: Context, name: BStr): BStr | null {
 /** Environment for programs that expect to find git's own tools. */
 export function childEnv(ctx: Context): Record<string, BStr> {
   const x = execPath(ctx);
-  if (!x) return ctx.env;
+  if (!x) return { ...ctx.env };
   const path = ctx.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin";
   return { ...ctx.env, PATH: path.split(":")[0] === x ? path : `${x}:${path}` };
 }

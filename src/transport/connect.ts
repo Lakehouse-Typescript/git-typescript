@@ -55,6 +55,10 @@ export async function connect(ctx: Context, url: BStr, o: ConnectOptions): Promi
     refuseDash(a.path, "pathname");
     return sshLink(ctx, host, port, `${program} ${shQuote(a.path)}`, o);
   }
+  if (!ctx.platform.processes && program === o.service) {
+    const { serveHere } = await import("../server/service.js");
+    return serveHere(o.cwd === undefined ? ctx : ctx.derive({ cwd: o.cwd }), o.service, a.path, o.version);
+  }
   const version: EnvChange = o.version > 0 ? { GIT_PROTOCOL: `version=${o.version}` } : {};
   return startProgram(ctx, [`${program} ${shQuote(a.path)}`], { cwd: o.cwd, shell: true, cls: "transport/file", env: { ...FOREIGN, ...version } });
 }

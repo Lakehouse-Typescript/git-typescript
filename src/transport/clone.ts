@@ -25,7 +25,7 @@ import { checkConnected } from "./connected.js";
 import { directoryName } from "./directory-name.js";
 import { isDeepening, type FetchPackOptions } from "./fetch-common.js";
 import { sought } from "./fetch-pack.js";
-import { innerGit } from "./inner.js";
+import { runGit } from "../cli/nested.js";
 import { copyObjects, findLocal, openLocal, under, type LocalSource } from "./local-source.js";
 import { makePartial } from "./partial.js";
 import { ALL_TAGS, LOOKUP, mapRefs } from "./ref-map.js";
@@ -524,7 +524,7 @@ class Clone {
     const { ctx, repo } = this;
     const file = `${repo.objectDir}/info/alternates`;
     if (!ctx.fs.stat(file)) return;
-    const r = await innerGit(ctx, ["repack", "-a", "-d"], { env: { GIT_DIR: repo.gitDir }, stdout: "ignore" });
+    const r = await runGit(ctx, ["repack", "-a", "-d"], { env: { GIT_DIR: repo.gitDir }, stdout: "ignore" });
     if (r.status !== 0) throw fatal("cannot repack to clean up", "FATAL");
     ctx.fs.unlink(file);
     repo.odb.refresh();
@@ -568,7 +568,7 @@ class Clone {
 
   private async sparse(): Promise<void> {
     const { ctx, repo } = this;
-    const r = await innerGit(ctx, ["-C", this.shownTree, "sparse-checkout", "set"], { stdout: "inherit" });
+    const r = await runGit(ctx, ["-C", this.shownTree, "sparse-checkout", "set"], { stdout: "inherit" });
     if (r.status !== 0) throw fatal("failed to initialize sparse-checkout", "FATAL");
     repo.layout.extensions.set("worktreeconfig", "true");
     repo.reloadConfig();
@@ -586,6 +586,6 @@ class Clone {
     if (o.filter && (o.filterSubmodules ?? repo.config.bool("clone.filtersubmodules", false))) args.push(`--filter=${filterText(o.filter)}`);
     const single = o.singleBranch ?? (isDeepening(o.history) ? true : null);
     if (single !== null) args.push(single ? "--single-branch" : "--no-single-branch");
-    return (await innerGit(ctx, args, { cwd: repo.workTree!, stdout: "inherit" })).status;
+    return (await runGit(ctx, args, { cwd: repo.workTree!, stdout: "inherit" })).status;
   }
 }

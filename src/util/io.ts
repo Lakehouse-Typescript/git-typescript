@@ -12,6 +12,8 @@ export class PipeClosed extends ExitError {
 export interface Output {
   write(data: BStr | Uint8Array): void;
   flush(): void;
+  /** Wait until the reader has taken what was written; missing when writing itself waits. */
+  settle?(): Promise<void>;
   readonly isTTY: boolean;
   /** Whether a pager stands between us and the terminal. */
   readonly paged?: boolean;
@@ -157,8 +159,8 @@ export class Input {
     }
     return parts.length ? concat(parts) : new Uint8Array(0);
   }
-  /** Next record, without its terminator unless `keepEnd`, or null at the end. */
-  readRecord(term: number, keepEnd = false): BStr | null {
+  /** Next record, without its terminator unless `keepEnd`, or null at the end. One of `limit` bytes or more may come in parts. */
+  readRecord(term: number, keepEnd = false, limit = Infinity): BStr | null {
     let from = this.at;
     for (;;) {
       const i = this.buf.indexOf(term, from);
@@ -168,7 +170,7 @@ export class Input {
         return s;
       }
       const seen = this.buf.length - this.at;
-      if (!this.fill(seen + 1)) {
+      if (seen >= limit || !this.fill(seen + 1)) {
         if (seen === 0) return null;
         const s = bin(this.buf, this.at, this.buf.length);
         this.at = this.buf.length;
@@ -177,8 +179,8 @@ export class Input {
       from = this.at + seen;
     }
   }
-  readLine(): BStr | null {
-    return this.readRecord(10);
+  readLine(limit = Infinity): BStr | null {
+    return this.readRecord(10, false, limit);
   }
   /** Records up to the end, split on NUL or newline. */
   *records(nul = false): Generator<BStr> {

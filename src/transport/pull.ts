@@ -13,7 +13,7 @@ import { ExitError, fatal } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
-import { innerGit } from "./inner.js";
+import { runGit } from "../cli/nested.js";
 import { parseRefspec, trackingRef } from "./refspec.js";
 import { remotesOf } from "./remote.js";
 
@@ -220,7 +220,7 @@ class Pull {
   private async git(args: BStr[], fromTop = false): Promise<number> {
     const { ctx, workTree } = this.repo;
     ctx.stdout.flush();
-    const r = await innerGit(ctx, args, { env: this.env, stdin: "inherit", stdout: "inherit", stderr: "inherit", ...(fromTop && workTree !== null ? { cwd: workTree } : {}) });
+    const r = await runGit(ctx, args, { env: this.env, stdin: "inherit", stdout: "inherit", stderr: "inherit", ...(fromTop && workTree !== null ? { cwd: workTree } : {}) });
     return r.status;
   }
 
