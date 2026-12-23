@@ -52,7 +52,7 @@ export function updateRef(c: Invocation): number {
   } else if (args.length < 2 || args.length > 3) throw p.usageError();
   const lookup = (text: BStr, what: string): BStr => {
     if (text.length === zero.length && isNullOid(text)) return zero;
-    const oid = revisions(repo).find(text)?.oid;
+    const oid = revisions(repo).find(text, { idsOnly: true })?.oid;
     if (oid === undefined) throw fatal(`${text}: not a valid ${what}`);
     return oid;
   };

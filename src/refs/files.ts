@@ -230,6 +230,9 @@ export class FilesBackend implements RefBackend {
     let changes: readonly RefChange[] = [];
     let dropped: (() => BStr) | null = null;
     let announced = false;
+    /** Whether the file of a ref has to change for this. */
+    const fresh = (c: RefChange): boolean =>
+      c.value !== undefined && !(c.value?.oid && (locks.get(c.name)!.value?.oid === c.value.oid || (o.initial && c.name.startsWith("refs/"))));
     const unlock = (name: BStr): void => {
       const h = locks.get(name);
       if (!h) return;
@@ -245,12 +248,15 @@ export class FilesBackend implements RefBackend {
       lock: (name, needed) => {
         const h = this.lockRef(name, needed, o.blocker);
         locks.set(name, h);
+        // Processes may only have so many files open.
+        if (locks.size > 16) h.lock.closeFile();
         if (o.logOnly) return null;
         return (h.value = this.readLocked(name, needed, o.blocker));
       },
       unlock,
       prepare: (list) => {
         changes = list;
+        for (const c of list) if (c.value && fresh(c)) this.fillLock(c.value, locks.get(c.name)!.lock);
         const shared = list.filter((c) => c.value === null && locateRef(c.name).kind === "shared");
         const drop = shared.filter((c) => this.packed.has(c.name));
         // Removing packed refs counts as a transaction of its own for the hook.
@@ -280,8 +286,8 @@ export class FilesBackend implements RefBackend {
           packing?.commit();
           if (dropped) this.o.hook?.("committed", dropped);
           for (const c of changes) {
+            if (!fresh(c) || c.value === undefined) continue;
             const h = locks.get(c.name)!;
-            if (c.value === undefined || (c.value?.oid && (h.value?.oid === c.value.oid || (o.initial && c.name.startsWith("refs/"))))) continue;
             if (c.value === null) {
               if (!c.keepLog) this.dropLog(c.name);
               this.removeLoose(this.path(c.name));
@@ -302,6 +308,13 @@ export class FilesBackend implements RefBackend {
     };
   }
 
+  /** Put the new value into the lock file, so that a full disk is noticed before any ref changes. */
+  private fillLock(value: RawRef, lock: LockFile): void {
+    lock.write(value.symref !== undefined ? `ref: ${value.symref}\n` : `${value.oid}\n`);
+    if (this.o.fsync) lock.sync();
+    lock.closeFile();
+  }
+
   private writeLoose(name: BStr, value: RawRef, lock: LockFile): void {
     const path = this.path(name);
     if (value.symref !== undefined && this.o.symlinks?.()) {
@@ -314,8 +327,6 @@ export class FilesBackend implements RefBackend {
         // fall back to a plain file
       }
     }
-    lock.write(value.symref !== undefined ? `ref: ${value.symref}\n` : `${value.oid}\n`);
-    if (this.o.fsync) lock.sync();
     try {
       lock.commit();
     } catch (e) {

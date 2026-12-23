@@ -120,8 +120,11 @@ export class Revisions {
     return t;
   }
   tryUpstream(short: BStr | null): BStr | null {
+    const b = this.branchOf(short);
+    // Most branches of a long list have none.
+    if (b === null || !remotesOf(this.repo).branch(b).merge.length) return null;
     try {
-      return this.upstream(short);
+      return this.upstream(b);
     } catch (e) {
       if (e instanceof GitError && e.code === "REF_NOT_FOUND") return null;
       throw e;

@@ -65,7 +65,9 @@ export class LockFile {
     }
   }
 
+  /** Goes on after closeFile(), too. */
   write(data: Uint8Array | BStr): void {
+    if (this.fd < 0) this.fd = this.ctx.fs.open(this.lockPath, "a");
     this.ctx.fs.write(this.fd, typeof data === "string" ? unbin(data) : data);
   }
   sync(): void {

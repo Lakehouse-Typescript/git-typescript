@@ -243,7 +243,7 @@ export class UpdateStream {
   private parseOid(text: BStr): BStr | null {
     if (text === "") return this.repo.algo.nullOid;
     if (text.length === this.repo.algo.hexsz && /^0+$/.test(text)) return text;
-    return revisions(this.repo).find(text)?.oid ?? null;
+    return revisions(this.repo).find(text, { idsOnly: true })?.oid ?? null;
   }
 
   private oid(which: "new" | "old", ref: BStr, o: { optional?: boolean; empty?: boolean }): BStr | undefined {

@@ -4,7 +4,7 @@ import { listTree } from "../diff/compare.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
-import { MODE_TREE } from "../objects/tree.js";
+import { MODE_FILE, MODE_TREE } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, GitError } from "../util/errors.js";
@@ -78,7 +78,7 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
     last.add(e.path);
     if (!o.noteMissing) drop.push(e.path);
     else {
-      const n = makeEntry(e.path, e.mode, repo.algo.emptyBlob);
+      const n = makeEntry(e.path, MODE_FILE, repo.algo.emptyBlob);
       n.intentToAdd = true;
       n.skipWorktree = e.skipWorktree;
       fresh.push(n);

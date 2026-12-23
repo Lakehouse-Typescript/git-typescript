@@ -208,11 +208,11 @@ export class RevisionQuery {
   }
 
   /** Add what one argument names. False when it is no revision. */
-  revision(arg: BStr): boolean {
+  revision(arg: BStr, idsOnly = false): boolean {
     if (arg === "") return false;
     const { lost, want } = this.o;
     const promised = (oid: Oid): boolean => this.excludePromisor && promisedObjects(this.repo).has(oid);
-    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, promised, ...(lost ? { lost } : {}), ...(want ? { want } : {}) });
+    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, idsOnly, promised, ...(lost ? { lost } : {}), ...(want ? { want } : {}) });
     this.missed = !list;
     if (!list && !this.ignoreMissing) return false;
     for (const it of list ?? []) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
@@ -254,7 +254,7 @@ export class RevisionQuery {
         if (this.pseudo([l], 0) < 0) throw fatal(`invalid option '${l}' in --stdin mode`, "INVALID_ARGUMENT");
         continue;
       }
-      if (!this.revision(l)) throw fatal(`bad revision '${l}'`, "REVISION_NOT_FOUND");
+      if (!this.revision(l, true)) throw fatal(`bad revision '${l}'`, "REVISION_NOT_FOUND");
     }
     this.not = outer;
   }
