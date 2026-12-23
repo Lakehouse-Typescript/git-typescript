@@ -10,6 +10,7 @@ import { isActiveSubmodule } from "../submodule/modules.js";
 import { bin, EMPTY, type BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { readOrNull } from "../util/fsutil.js";
+import { fieldFormat } from "../util/fields.js";
 import { quotePath } from "../util/quote.js";
 import { listTree } from "../diff/compare.js";
 import { Attributes, lazyIndex } from "../worktree/attributes.js";
@@ -22,6 +23,18 @@ import { WorkTree } from "../worktree/worktree.js";
 export function lsFiles(c: Invocation): number {
   const l = new Lister(c);
   return l.run();
+}
+
+interface Row {
+  e: IndexEntry;
+  path: BStr;
+}
+/** The index entries come from; submodules have their own. */
+interface Source {
+  repo: Repository;
+  ix: Index;
+  conv: Converter | null;
+  line: ((x: Row) => BStr) | null;
 }
 
 class Lister {
@@ -108,14 +121,7 @@ class Lister {
       .bool("recurse-submodules", "recurse through submodules", (v) => (this.recurse = v))
       .bool("error-unmatch", "report an error if any <file> matches no selected path", (v) => (this.errorUnmatch = v))
       .str("with-tree", "tree-ish", "pretend that paths removed since <tree-ish> are still present", (v) => (this.withTree = v))
-      .opt("abbrev", "n", "use <n> digits to display object names", (v, off, how) => {
-        if (off) this.abbrev = 0;
-        else if (v === null) this.abbrev = null;
-        else {
-          if (!/^\d+$/.test(v)) throw o.fail(`${how.described} expects a numerical value`);
-          this.abbrev = Number(v) === 0 ? 0 : Math.max(4, Number(v));
-        }
-      })
+      .abbrev((n) => (this.abbrev = n))
       .bool("debug", "show debugging data", (v) => (this.debug = v))
       .bool("deduplicate", "suppress duplicate entries", (v) => (this.dedup = v))
       .bool("sparse", "show sparse directories in the presence of a sparse index", (v) => (this.sparse = v))
@@ -193,9 +199,12 @@ class Lister {
     this.buffer = [];
   }
 
-  private name(path: BStr): BStr {
+  private shown(path: BStr): BStr {
     const p = this.fullName ? path : this.c.repo.relPath(path);
-    return this.nul ? p + "\0" : quotePath(p, this.quoteHigh) + "\n";
+    return this.nul ? p : quotePath(p, this.quoteHigh);
+  }
+  private name(path: BStr): BStr {
+    return this.shown(path) + (this.nul ? "\0" : "\n");
   }
 
   private oid(id: BStr): BStr {
@@ -228,6 +237,7 @@ class Lister {
     const needFiles = this.deleted || this.modified || this.eol || this.format !== null;
     const wt = needFiles && repo.workTree !== null ? new WorkTree(repo, () => ix) : null;
     const conv = this.eol || this.format?.includes("eol") ? new Converter(repo, new Attributes(repo, "checkin", () => ix)) : null;
+    const from: Source = { repo, ix, conv, line: null };
     let last: BStr | null = null;
     for (const e of ix.entries) {
       const path = above + e.path;
@@ -249,19 +259,19 @@ class Lister {
         if (this.errorUnmatch) this.spec.matches(path, isDir, this.used);
       };
       if (listed) {
-        this.entry(repo, ix, conv, e, path, e.stage !== 0 ? "M" : e.skipWorktree ? "S" : "H");
+        this.entry(from, e, path, e.stage !== 0 ? "M" : e.skipWorktree ? "S" : "H");
         hit();
         if (this.dedup) continue;
       }
       if (!(this.deleted || this.modified) || e.skipWorktree || wt!.isKnown(ix, e)) continue;
       const st = wt!.lstat(e.path);
       if (this.deleted && !st) {
-        this.entry(repo, ix, conv, e, path, "R");
+        this.entry(from, e, path, "R");
         hit();
         if (this.dedup) continue;
       }
       if (this.modified && (!st || this.changed(ix, wt!, e, st))) {
-        this.entry(repo, ix, conv, e, path, "C");
+        this.entry(from, e, path, "C");
         hit();
       }
     }
@@ -272,9 +282,11 @@ class Lister {
     return wt.isModified(ix, e, st);
   }
 
-  private entry(repo: Repository, ix: Index, conv: Converter | null, e: IndexEntry, path: BStr, tag: string): void {
+  private entry(from: Source, e: IndexEntry, path: BStr, tag: string): void {
+    const { repo, ix, conv } = from;
     if (this.format !== null) {
-      this.write(this.expand(this.format, repo, ix, conv, e, path) + (this.nul ? "\0" : "\n"));
+      from.line ??= fieldFormat(this.format, "ls-files", (name) => this.field(name, from));
+      this.write(from.line({ e, path }) + (this.nul ? "\0" : "\n"));
     } else {
       let s = "";
       if (this.tag) s = ((this.valid && e.assumeValid) || (this.fsmonitor && e.fsmonitorValid) ? tag.toLowerCase() : tag) + " ";
@@ -320,59 +332,20 @@ class Lister {
     }
   }
 
-  private expand(format: BStr, repo: Repository, ix: Index, conv: Converter | null, e: IndexEntry, path: BStr): BStr {
-    let out = "";
-    let at = 0;
-    for (;;) {
-      const i = format.indexOf("%", at);
-      if (i < 0) return out + format.slice(at);
-      out += format.slice(at, i);
-      const rest = format.slice(i + 1);
-      const hex = /^x([0-9a-fA-F]{2})/.exec(rest);
-      if (rest[0] === "%") {
-        out += "%";
-        at = i + 2;
-      } else if (hex) {
-        out += String.fromCharCode(parseInt(hex[1]!, 16));
-        at = i + 4;
-      } else {
-        if (rest[0] !== "(") throw fatal(`bad ls-files format: element '${rest}' does not start with '('`);
-        const end = rest.indexOf(")");
-        if (end < 0) throw fatal(`bad ls-files format: element '${rest}' does not end in ')'`);
-        out += this.field(rest.slice(1, end), repo, ix, conv, e, path);
-        at = i + end + 2;
-      }
-    }
-  }
-
-  private field(name: BStr, repo: Repository, ix: Index, conv: Converter | null, e: IndexEntry, path: BStr): BStr {
-    const type = modeType(e.mode);
+  private field(name: BStr, { repo, ix, conv }: Source): ((x: Row) => BStr) | null {
+    const size = ({ e }: Row): string => (modeType(e.mode) === "blob" ? String(repo.odb.info(e.oid)!.size) : "-");
     switch (name) {
-      case "objectmode":
-        return modeStr(e.mode);
-      case "objecttype":
-        return type;
-      case "objectname":
-        return this.oid(e.oid);
-      case "objectsize":
-      case "objectsize:padded": {
-        const n = type === "blob" ? String(repo.odb.info(e.oid)!.size) : "-";
-        return name === "objectsize" ? n : n.padStart(7);
-      }
-      case "stage":
-        return String(e.stage);
-      case "eolinfo:index":
-        return this.indexEol(repo, ix, e);
-      case "eolinfo:worktree":
-        return this.fileEol(repo, e.path);
-      case "eolattr":
-        return conv!.eolAttr(e.path);
-      case "path": {
-        const p = this.fullName ? path : this.c.repo.relPath(path);
-        return this.nul ? p : quotePath(p, this.quoteHigh);
-      }
-      default:
-        throw fatal(`bad ls-files format: %(${name})`);
+      case "objectmode": return (x) => modeStr(x.e.mode);
+      case "objecttype": return (x) => modeType(x.e.mode);
+      case "objectname": return (x) => this.oid(x.e.oid);
+      case "objectsize": return size;
+      case "objectsize:padded": return (x) => size(x).padStart(7);
+      case "stage": return (x) => String(x.e.stage);
+      case "eolinfo:index": return (x) => this.indexEol(repo, ix, x.e);
+      case "eolinfo:worktree": return (x) => this.fileEol(repo, x.e.path);
+      case "eolattr": return (x) => conv!.eolAttr(x.e.path);
+      case "path": return (x) => this.shown(x.path);
+      default: return null;
     }
   }
 }

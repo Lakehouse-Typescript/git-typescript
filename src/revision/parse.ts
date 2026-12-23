@@ -509,7 +509,12 @@ export class Revisions {
       if (!Number.isSafeInteger(n) || n > 0x7fffffff) return null;
       const base = this.single(spec.slice(0, m.index), { ...o, want: "committish" });
       const c = base === null ? null : repo.peelTo(base, "commit");
-      if (c === null) return null;
+      if (c === null) {
+        const last = base === null ? null : (repo.peelTag(base) ?? base);
+        const type = last === null ? null : repo.odb.typeOf(last);
+        if (type !== null && !o.quiet) repo.ctx.error(`object ${last} is a ${type}, not a commit`);
+        return null;
+      }
       if (op === "^") return n === 0 ? c : (this.readable(c)?.parents[n - 1] ?? null);
       let at: Oid = c;
       for (let i = 0; i < n; i++) {
@@ -537,7 +542,8 @@ export class Revisions {
           }
           const r = repo.peelTo(base, kind as ObjectType);
           if (r === null && !o.quiet && repo.odb.typeOf(base) !== null) {
-            repo.ctx.error(`${left}: expected ${kind} type, but the object dereferences to ${repo.odb.typeOf(repo.peelTag(base) ?? base)} type`);
+            const type = repo.odb.typeOf(repo.peelTag(base) ?? base);
+            repo.ctx.error(`${spec}: expected ${kind} type, but the object dereferences to ${type === "commit" ? "tree" : type} type`);
           }
           return r !== null && kind === "tree" && !repo.odb.has(r) ? null : r;
         }

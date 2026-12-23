@@ -133,10 +133,10 @@ export class Pathspec {
           }
         }
         if (literal && glob) throw fatal(`${original}: 'literal' and 'glob' are incompatible`);
-        const uses: Record<string, boolean> = { top, literal, glob, icase, exclude, attr: attrs.length > 0 };
-        const refused = Object.keys(uses).filter((m) => uses[m] && opts.reject?.includes(m));
-        if (refused.length) throw fatal(`${original}: pathspec magic not supported by this command: ${refused.map((m) => `'${m}'${m in MNEMONIC ? ` (mnemonic: '${MNEMONIC[m]}')` : ""}`).join(", ")}`);
       }
+      const uses: Record<string, boolean> = { top, literal, glob, icase, exclude, attr: attrs.length > 0 };
+      const refused = Object.keys(uses).filter((m) => uses[m] && opts.reject?.includes(m));
+      if (refused.length) throw fatal(`${original}: pathspec magic not supported by this command: ${refused.map((m) => `'${m}'${m in MNEMONIC ? ` (mnemonic: '${MNEMONIC[m]}')` : ""}`).join(", ")}`);
       if (globAll && !literal) glob = true;
       if (noglob && !glob) literal = true;
       const trailing = rest.endsWith("/") && rest !== "/";

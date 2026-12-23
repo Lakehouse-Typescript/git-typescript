@@ -63,15 +63,7 @@ export function branch(c: Invocation): number | void | Promise<number> {
   colorOption(p, r, "use colored output");
   p.flag("r,remotes", "act on remote-tracking branches", () => (r.scope = "remote"));
   containsOption(p, c, f, "print only branches that contain the commit", "print only branches that don't contain the commit", true);
-  p.opt("abbrev", "n", "use <n> digits to display object names", (v, off) => {
-    if (off) r.abbrev = 0;
-    else if (v === null) r.abbrev = null;
-    else {
-      if (!/^\s*[+-]?\d+/.test(v)) throw p.fail("option `abbrev' expects a numerical value");
-      const n = Number.parseInt(v, 10);
-      r.abbrev = n === 0 ? 0 : Math.max(4, n);
-    }
-  });
+  p.abbrev((n) => (r.abbrev = n));
   p.group("Specific git-branch actions:");
   p.flag("a,all", "list both remote-tracking and local branches", () => (r.scope = "all"));
   p.bool("d,delete", "delete fully merged branch", (v) => (remove = v));

@@ -141,6 +141,12 @@ export class Options {
       },
     });
   }
+  /** `--abbrev[=<n>]`: digits of object names, null for as many as it takes, 0 for all of them. */
+  abbrev(set: (n: number | null) => void): this {
+    return this.opt("abbrev", "n", "use <n> digits to display object names", (v, off, how) => {
+      set(off ? 0 : v === null ? null : this.digits(v, how));
+    });
+  }
   /** `-<n>`. */
   num(help: string, set: (n: number) => void): this {
     return this.add({ kind: "number", help, noNeg: true, apply: (v) => set(Number(v)) });
@@ -170,6 +176,14 @@ export class Options {
     const max = o.max ?? (unsigned ? Number.MAX_SAFE_INTEGER : 2 ** 31 - 1);
     if (n < min || n > max) throw this.fail(`value ${v} for ${how.described} not in range [${min},${max}]`);
     return n;
+  }
+
+  /** How many digits of an object name to show; 0 means all. */
+  digits(v: BStr, how: Spelled): number {
+    const m = /^[ \t\n\r\v\f]*([+-]?\d+)$/.exec(v);
+    if (!m) throw this.fail(`${how.described} expects a numerical value`);
+    const n = Number(m[1]);
+    return n === 0 ? 0 : Math.max(4, n);
   }
 
   // ---- failing

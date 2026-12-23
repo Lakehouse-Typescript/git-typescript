@@ -27,14 +27,9 @@ export function showRef(c: Invocation): number {
   let peel = false;
   let hashOnly = false;
   let quiet = false;
-  let digits: number | null = null;
+  let digits = 0 as number | null;
   let exclude: { prefix: BStr | null } | null = null;
   const p = new Options(ctx, USAGE);
-  const length = (v: BStr | null): void => {
-    if (v === null) return;
-    if (!/^\d+$/.test(v)) throw p.fail("option `hash' expects a numerical value");
-    digits = Number(v);
-  };
   p.bool("tags", "only show tags (can be combined with --branches)", (v) => (tags = v));
   p.bool("branches", "only show branches (can be combined with --tags)", (v) => (branches = v));
   p.bool("heads", "deprecated synonym for --branches", (v) => (branches = v), { hidden: true });
@@ -42,15 +37,11 @@ export function showRef(c: Invocation): number {
   p.bool("verify", "stricter reference checking, requires exact ref path", (v) => (verify = v));
   p.bool("head", "show the HEAD reference, even if it would be filtered out", (v) => (head = v));
   p.bool("d,dereference", "dereference tags into object IDs", (v) => (peel = v));
-  p.opt("s,hash", "n", "only show SHA1 hash using <n> digits", (v, off) => {
+  p.opt("s,hash", "n", "only show SHA1 hash using <n> digits", (v, off, how) => {
     hashOnly = !off;
-    length(v);
+    if (v !== null) digits = p.digits(v, how);
   });
-  p.opt("abbrev", "n", "use <n> digits to display object names", (v, off) => {
-    if (off) digits = null;
-    else if (v === null) digits = -1;
-    else length(v);
-  });
+  p.abbrev((n) => (digits = n));
   p.bool("q,quiet", "do not print results to stdout (useful with --verify)", (v) => (quiet = v));
   p.opt("exclude-existing", "pattern", "show refs from stdin that aren't in local repository", (v, off) => (exclude = off ? null : { prefix: v }), { noNeg: true });
   const args = p.parse(c.args);
@@ -66,8 +57,7 @@ export function showRef(c: Invocation): number {
   }
 
   const short = (oid: Oid): BStr => {
-    if (digits === null || digits === 0) return oid;
-    return revisions(repo).abbrev(oid, digits < 0 ? null : digits);
+    return digits === 0 ? oid : revisions(repo).abbrev(oid, digits);
   };
   const show = (name: BStr, oid: Oid): void => {
     if (!repo.odb.has(oid)) throw fatal(`git show-ref: bad ref ${name} (${oid})`, "REF_INVALID");
