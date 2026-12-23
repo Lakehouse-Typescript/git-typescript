@@ -69,7 +69,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
     if (repo?.workTree) ctx.trace.repo(repo.workTree);
-    const page = (): void => paging.apply(repo?.config ?? (paging.want ? userConfig(ctx).config : protectedConfig(ctx)));
+    const page = (): void => paging.apply(() => repo?.config ?? userConfig(ctx).config);
     const consult = (): void => {
       if (spec.setup !== "none") paging.consult(repo?.config ?? protectedConfig(ctx), name);
     };

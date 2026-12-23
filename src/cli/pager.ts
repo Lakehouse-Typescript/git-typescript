@@ -132,10 +132,10 @@ export class Paging {
     if (this.want && v !== null && parseBool(v) === null) this.program = v;
   }
   /** Start the pager, or keep programs we run from starting one. */
-  apply(config: Config): void {
+  apply(config: () => Config): void {
     if (this.want === false) this.ctx.env["GIT_PAGER"] = "cat";
     if (!this.want || this.running) return;
-    const cmd = choosePager(this.ctx, config, this.program);
+    const cmd = choosePager(this.ctx, config(), this.program);
     if (cmd !== null) this.running = startPager(this.ctx, cmd);
   }
   async end(): Promise<void> {

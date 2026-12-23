@@ -200,7 +200,7 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging):
     if (!DEPRECATED.includes(name) || !findAlias(userConfig(ctx).config, name)) {
       if (COMMANDS[name]) {
         if (done.length) {
-          paging.apply(userConfig(ctx).config);
+          paging.apply(() => userConfig(ctx).config);
           return runAliased(ctx, [name, ...args]);
         }
         ctx.trace.argv("", "built-in", ["git", name, ...args]);
@@ -208,7 +208,7 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging):
       }
       const { config } = userConfig(ctx);
       paging.consult(config, name);
-      paging.apply(config);
+      paging.apply(() => config);
       ctx.trace.command("_run_dashed_");
       ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
       const ext = findExternal(ctx, name);
@@ -294,7 +294,7 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
       const rest = args.slice(used);
       let name = rest.shift();
       if (name === undefined) {
-        paging.apply(userConfig(ctx).config);
+        paging.apply(() => userConfig(ctx).config);
         ctx.out(USAGE_TEXT + "\n" + commonHelp());
         status = 1;
       } else {
