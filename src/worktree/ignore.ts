@@ -33,10 +33,14 @@ function trimTrailing(s: BStr): BStr {
   return s.slice(0, end);
 }
 
-export function parseIgnoreLine(line: BStr, dir: BStr, source: BStr, no: number): IgnorePattern | null {
+/** A line of a file with patterns. */
+function parseIgnoreLine(line: BStr, dir: BStr, source: BStr, no: number): IgnorePattern | null {
   if (line.endsWith("\r")) line = line.slice(0, -1);
-  if (line === "" || line[0] === "#") return null;
-  const original = trimTrailing(line);
+  return line === "" || line[0] === "#" ? null : ignorePattern(trimTrailing(line), dir, source, no);
+}
+
+/** A pattern as it is, blanks at the end included. */
+export function ignorePattern(original: BStr, dir: BStr, source: BStr, no: number): IgnorePattern | null {
   let p = original;
   let negative = false;
   if (p[0] === "!") {

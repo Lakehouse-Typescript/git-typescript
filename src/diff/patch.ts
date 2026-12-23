@@ -113,7 +113,8 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const idB = sideId(two, repo, cx);
   const convA = opts.textconv ? drivers.converter(one) : null;
   const convB = opts.textconv ? drivers.converter(two) : null;
-  const binary = !opts.text && ((!convA && drivers.isBinary(one, repo, cx)) || (!convB && drivers.isBinary(two, repo, cx)));
+  const isBinary = (s: DiffSide): boolean => drivers.isBinary(s, repo, cx, opts.binary);
+  const binary = !opts.text && ((!convA && isBinary(one)) || (!convB && isBinary(two)));
 
   // ---- header
   const modes: BStr[] = [];
@@ -145,7 +146,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   }
   if (idA !== idB) {
     let len = opts.fullIndex ? idA.length : opts.abbrev;
-    if (opts.binary && ((one.mode !== 0 && drivers.isBinary(one, repo, cx)) || (two.mode !== 0 && drivers.isBinary(two, repo, cx)))) len = idA.length;
+    if (opts.binary && (isBinary(one) || isBinary(two))) len = idA.length;
     facts.push(`index ${abbreviate(idA, opts, len)}..${abbreviate(idB, opts, len)}${one.mode === two.mode ? ` ${modeStr(one.mode)}` : ""}`);
   }
   if (ext) return externalDiff(ext, facts, p, opts, cx, st);

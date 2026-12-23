@@ -15,7 +15,7 @@ import { quotePath } from "../util/quote.js";
 import { listTree } from "../diff/compare.js";
 import { Attributes } from "../worktree/attributes.js";
 import { Converter } from "../worktree/convert.js";
-import { Ignore, parseIgnore, parseIgnoreLine, type IgnorePattern } from "../worktree/ignore.js";
+import { Ignore, ignorePattern, parseIgnore, type IgnorePattern } from "../worktree/ignore.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { isOverFile, listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
@@ -100,7 +100,7 @@ class Lister {
       .bool("resolve-undo", "show resolve-undo information", (v) => (this.resolveUndo = v))
       .call("x,exclude", "pattern", "skip files matching pattern", (v) => {
         this.patterns = true;
-        const p = parseIgnoreLine(v, "", "--exclude option", this.extra.length + 1);
+        const p = ignorePattern(v, "", "--exclude option", this.extra.length + 1);
         if (p) this.extra.push(p);
       }, { noNeg: true })
       .call("X,exclude-from", "file", "read exclude patterns from <file>", (v) => {

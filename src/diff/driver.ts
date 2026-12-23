@@ -32,6 +32,9 @@ export interface DiffDriver {
   cacheTextconv: boolean;
 }
 
+/** About what fits into one string. */
+const LONGEST_TEXT = 500 * 1024 * 1024;
+
 const bare = (name: BStr): DiffDriver => ({
   name, binary: null, command: null, trustExitCode: false, algorithm: null, func: null, words: null, textconv: null, cacheTextconv: false,
 });
@@ -151,14 +154,16 @@ export class DriverSet {
     return d.textconv === null ? null : d;
   }
 
-  isBinary(s: DiffSide, repo: Repository | null, cx: DiffContext): boolean {
+  /** Big files count as binary, unless `anySize` asks first: a patch with binary data in it shows them as text if they are. */
+  isBinary(s: DiffSide, repo: Repository | null, cx: DiffContext, anySize = false): boolean {
     if (s.mode === 0) return false;
     if (s.binary !== undefined) return s.binary;
     const d = isLnk(s.mode) ? bare("") : this.forPath(s.path);
     if (d.binary !== null) return (s.binary = d.binary);
-    if (!s.data && (s.mode & S_IFMT) !== S_IFGITLINK && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > this.bigFile) return (s.binary = true);
+    const most = anySize ? Math.max(this.bigFile, LONGEST_TEXT) : this.bigFile;
+    if (!s.data && (s.mode & S_IFMT) !== S_IFGITLINK && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > most) return (s.binary = true);
     const b = sideBytes(s, repo, cx);
-    return (s.binary = b.length > this.bigFile || isBinary(b));
+    return (s.binary = b.length > most || isBinary(b));
   }
 
   /** Whitespace rule for a pair. Links never end in a newline, so that is no error there. */

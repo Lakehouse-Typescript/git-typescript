@@ -3,7 +3,7 @@ import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { strerror } from "../util/errors.js";
 import { quotePath } from "../util/quote.js";
-import { Ignore, parseIgnore } from "./ignore.js";
+import { Ignore, ignorePattern, type IgnorePattern } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
 import { isOverFile, listUntracked, Walker } from "./untracked.js";
 
@@ -23,8 +23,8 @@ export interface CleanRequest {
   only?: ReadonlySet<BStr>;
 }
 
-/** Patterns as they would stand in an ignore file. */
-export const patterns = (list: readonly BStr[]): ReturnType<typeof parseIgnore> => parseIgnore(list.join("\n"), "", "");
+/** Ignore patterns that somebody typed. */
+export const patterns = (list: readonly BStr[]): IgnorePattern[] => list.map((p, i) => ignorePattern(p, "", "", i + 1)).filter((p) => p !== null);
 
 /** Paths to delete, directories with a trailing slash. */
 export function findCleanable(repo: Repository, ix: Index, r: CleanRequest): BStr[] {
