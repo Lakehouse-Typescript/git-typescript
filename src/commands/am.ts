@@ -107,7 +107,7 @@ export async function am(c: Invocation): Promise<number> {
   const work = new Am(repo, session, o);
 
   if (!running) {
-    if (session.exists && !session.rebasing) {
+    if (session.exists && !session.rebasing && !input.rebasing) {
       if (action === "abort" || action === "quit") {
         session.destroy();
         return 0;
