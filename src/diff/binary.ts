@@ -54,7 +54,7 @@ function half(ctx: Context, from: Uint8Array, to: Uint8Array): BStr {
   let head = `literal ${to.length}`;
   let body = whole;
   if (from.length && to.length) {
-    const delta = new DeltaIndex(from).delta(to, whole.length);
+    const delta = new DeltaIndex(from).encode(to, whole.length);
     if (delta) {
       const small = zlib.deflate(delta);
       if (small.length < whole.length) {

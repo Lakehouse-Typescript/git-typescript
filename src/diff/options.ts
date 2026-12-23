@@ -88,6 +88,8 @@ export class DiffOptions {
   colorMovedWs: MovedWs = {};
   wordDiff: "none" | "color" | "plain" | "porcelain" = "none";
   wordRegex: BStr | null = null;
+  /** Given on the command line, so drivers do not override it. */
+  wordRegexSet = false;
   wsErrorHighlight = { old: false, new: true, context: false };
   submodule: "short" | "log" | "diff" = "short";
   /** null: ask configuration and .gitmodules per submodule. */
@@ -226,10 +228,11 @@ export class DiffOptions {
       const all = ["'--name-only'", "'--name-status'", "'--check'", "'-s'"].slice(0, 4);
       throw fatal(`options ${all.slice(0, 3).join(", ")}, and ${all[3]} cannot be used together`);
     }
+    for (const only of ["name-only", "name-status", "check"] as const) if (this.formats.has(only)) this.formats = new Set([only]);
     if (this.pickaxe && this.pickaxe.kind === "G" && this.pickaxe.regex) throw fatal("options '-G' and '--pickaxe-regex' cannot be used together, use '--pickaxe-regex' with '-S'");
     if (this.pickaxe && this.pickaxe.kind === "object" && this.pickaxe.all) throw fatal("options '--pickaxe-all' and '--find-object' cannot be used together, use '--pickaxe-all' with '-G' and '-S'");
     if (this.copiesHarder) this.detectRename = "copy";
-    if (["raw", "numstat", "stat", "shortstat", "dirstat", "summary", "check", "patch"].some((f) => this.formats.has(f as DiffFormat))) this.recursive = true;
+    if (["numstat", "stat", "shortstat", "dirstat", "summary", "check", "patch"].some((f) => this.formats.has(f as DiffFormat))) this.recursive = true;
     // Relative output cannot include what lies elsewhere, so hunks of moved code stay honest.
     if (this.pickaxe) this.recursive = true;
     if (this.quiet) {
@@ -533,11 +536,15 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.call("word-diff-regex", "regex", "use <regex> to decide what a word is", (v) => {
     if (d.wordDiff === "none") d.wordDiff = "plain";
     d.wordRegex = v;
+    d.wordRegexSet = true;
   }, { noNeg: true });
   p.opt("color-words", "regex", "equivalent to --word-diff=color --word-diff-regex=<regex>", (v) => {
     d.color = "always";
     d.wordDiff = "color";
-    if (v !== null) d.wordRegex = v;
+    if (v !== null) {
+      d.wordRegex = v;
+      d.wordRegexSet = true;
+    }
   }, { noNeg: true });
   p.opt("color-moved", "mode", "moved lines of code are colored differently", (v, off) => {
     if (off) d.colorMoved = "no";

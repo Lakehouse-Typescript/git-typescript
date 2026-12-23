@@ -22,16 +22,20 @@ export type ContentLine = Extract<PatchLine, { moved?: Moved }>;
 /** Writes patch lines, right away or, when moved code is to be found first, all at the end. */
 export class Painter {
   private queue: PatchLine[] | null;
+  /** Nothing is printed: only the question whether there are changes matters. */
+  readonly silent: boolean;
   constructor(
     readonly out: Output,
     readonly opts: DiffOptions,
     readonly colors: DiffColors,
-    defer = false,
+    o: { defer?: boolean; silent?: boolean } = {},
   ) {
-    this.queue = defer ? [] : null;
+    this.queue = o.defer ? [] : null;
+    this.silent = o.silent ?? false;
   }
 
   put(l: PatchLine): void {
+    if (this.silent) return;
     if (this.queue) this.queue.push(l);
     else this.out.write(this.render(l));
   }
@@ -55,7 +59,7 @@ export class Painter {
     const c = this.colors;
     const lead = this.opts.linePrefix;
     switch (l.kind) {
-      case "raw": return lead === "" ? l.text : l.text.replace(/^(?=[^])/gm, lead);
+      case "raw": return lead === "" ? l.text : l.text.replace(/^(?=[^])/gm, () => lead);
       case "meta": return `${lead}${c.meta}${l.text}${c.reset}\n`;
       case "hunk": {
         const tail = l.func === "" ? "" : `${c.context} ${c.reset}${c.func}${l.func}${c.reset}`;

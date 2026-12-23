@@ -5,7 +5,6 @@ import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { wildmatch } from "../util/wildmatch.js";
 import type { WorkTree } from "../worktree/worktree.js";
-import { sideId } from "./content.js";
 import type { DiffOptions } from "./options.js";
 import { pickaxe } from "./pickaxe.js";
 import { detectRenames } from "./rename.js";
@@ -28,7 +27,7 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   if (opts.pickaxe) pairs = pickaxe(pairs, opts, cx);
   if (opts.orderFile !== null) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
   if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
-  pairs = settle(pairs, opts, cx);
+  pairs = settle(pairs);
   if (opts.filter) pairs = filtered(pairs, opts.filter);
   opts.found.changes = pairs.length > 0;
   return pairs;
@@ -39,7 +38,7 @@ function below(pairs: DiffPair[], dir: BStr): DiffPair[] {
 }
 
 /** Give every pair its final letter and drop those that do not differ. */
-function settle(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): DiffPair[] {
+function settle(pairs: DiffPair[]): DiffPair[] {
   const out: DiffPair[] = [];
   for (const p of pairs) {
     const { one, two } = p;
@@ -57,8 +56,6 @@ function settle(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): DiffPair
     }
     out.push(p);
   }
-  void opts;
-  void cx;
   return out;
 }
 
@@ -128,5 +125,3 @@ function rotated(pairs: DiffPair[], opts: DiffOptions): DiffPair[] {
   }
   return skip ? pairs.slice(at) : [...pairs.slice(at), ...pairs.slice(0, at)];
 }
-
-export { sideId };

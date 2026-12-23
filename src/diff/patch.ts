@@ -1,13 +1,14 @@
 import { S_IFDIR, S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import { modeStr } from "../objects/tree.js";
+import type { Context } from "../context.js";
 import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import { bin, bytesEqual, splitLines, type BStr } from "../util/bytes.js";
 import { needsQuote, cEscape } from "../util/quote.js";
 import { binaryPatch } from "./binary.js";
 import { sideBytes, sideId } from "./content.js";
-import { DriverSet, type DiffDriver } from "./driver.js";
-import { externalDiff, externalFor } from "./external.js";
+import { DriverSet, wordRegExp, type DiffDriver } from "./driver.js";
+import { externalDiff, externalFor, type ExternalProgram } from "./external.js";
 import { hunkRange, type Hunk } from "./hunks.js";
 import { quotesHigh, shownPath } from "./names.js";
 import type { DiffOptions } from "./options.js";
@@ -62,14 +63,14 @@ export function showPatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: P
     const none = opts.repo?.algo.nullOid ?? "0".repeat(40);
     const gone: DiffPair = { one, two: { path: one.path, mode: 0, oid: none, dirty: 0 }, status: "D", score: 0 };
     const made: DiffPair = { one: { path: two.path, mode: 0, oid: none, dirty: 0 }, two, status: "A", score: 0 };
-    filePatch(gone, opts, cx, st, drivers, program ? { program } : null);
-    filePatch(made, opts, cx, st, drivers, program ? { program } : null);
+    filePatch(gone, opts, cx, st, drivers, program);
+    filePatch(made, opts, cx, st, drivers, program);
     return true;
   }
-  return filePatch(p, opts, cx, st, drivers, program ? { program } : null);
+  return filePatch(p, opts, cx, st, drivers, program);
 }
 
-function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState, drivers: DriverSet, ext: { program: NonNullable<ReturnType<typeof externalFor>> } | null): boolean {
+function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState, drivers: DriverSet, ext: ExternalProgram | null): boolean {
   const { one, two } = p;
   const { painter } = st;
   const { repo } = opts;
@@ -116,7 +117,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
     if (opts.binary && ((one.mode !== 0 && drivers.isBinary(one, repo, cx)) || (two.mode !== 0 && drivers.isBinary(two, repo, cx)))) len = idA.length;
     head.push(`index ${abbreviate(idA, opts, len)}..${abbreviate(idB, opts, len)}${one.mode === two.mode ? ` ${modeStr(one.mode)}` : ""}`);
   }
-  if (ext) return externalDiff(ext.program, head, p, opts, cx, st);
+  if (ext) return externalDiff(ext, head, p, opts, cx, st);
 
   const labelA = prefixed(preA, one.mode ? nameA : nameB, high);
   const labelB = prefixed(preB, two.mode ? nameB : nameA, high);
@@ -153,7 +154,8 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const after = convB ? convertedText(two, convB, opts, cx) : bin(sideBytes(two, repo, cx));
   if (must) header();
   if (p.rewrite) {
-    showRewrite(before, after, sideA, sideB, opts, painter, drivers, two.path);
+    // These two lines ignore -R.
+    showRewrite(before, after, prefixed(opts.srcPrefix, nameA, high), prefixed(opts.dstPrefix, nameB, high), opts, painter, drivers, two.path);
     return true;
   }
   if (before === after) return must;
@@ -161,15 +163,21 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const other = drivers.forPath(two.path);
   const driver = own.func ? own : { ...own, func: other.func };
   const t = compareText(before, after, opts, one.mode ? own : other);
-  const hunks = hunksOf(t, opts, driver);
+  const hunks = hunksOf(t, opts, driver, contextFromEnv(repo?.ctx ?? cx.ctx) ?? opts.context);
   if (hunks.length === 0) return must;
   header();
   painter.meta(`--- ${sideA}${nameA.includes(" ") && one.mode ? "\t" : ""}`);
   painter.meta(`+++ ${sideB}${nameB.includes(" ") && two.mode ? "\t" : ""}`);
   const rule = drivers.wsRule(repo, two.path);
   if (opts.wordDiff !== "none") showWords(t, hunks, opts, painter, own, other);
-  else showHunks(t, hunks, opts, painter, rule.blankAtEof ? blankAtEof(t.a, t.b) : 0, rule);
+  else showHunks(t, hunks, painter, rule.blankAtEof ? blankAtEof(t.a, t.b) : 0, rule);
   return true;
+}
+
+/** GIT_DIFF_OPTS may set the number of context lines. */
+function contextFromEnv(ctx: Context | undefined): number | null {
+  const m = /^(?:--unified=|-u)[ \t]*(\d*)/.exec(ctx?.env["GIT_DIFF_OPTS"] ?? "");
+  return m && Number(m[1]);
 }
 
 type Rule = ReturnType<DriverSet["wsRule"]>;
@@ -186,8 +194,7 @@ export function eachLine(t: TextDiff, h: Hunk, f: (kind: "context" | "old" | "ne
   for (; b < h.b1; b++) f("context", b);
 }
 
-function showHunks(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, eof: number, rule: Rule): void {
-  void opts;
+function showHunks(t: TextDiff, hunks: readonly Hunk[], painter: Painter, eof: number, rule: Rule): void {
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
     eachLine(t, h, (kind, i) => {
@@ -198,7 +205,8 @@ function showHunks(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, paint
 }
 
 function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, own: DiffDriver, other: DiffDriver): void {
-  const words = opts.wordRegex !== null ? opts.wordRegExp : (own.words ?? other.words ?? opts.wordRegExp);
+  const set = opts.wordRegex === null ? null : wordRegExp(opts.wordRegex);
+  const words = opts.wordRegexSet ? set : (own.words ?? other.words ?? set);
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
     const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, lineOptions(opts, own));

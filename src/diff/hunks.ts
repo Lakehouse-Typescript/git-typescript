@@ -56,7 +56,6 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
     if (i >= n) break;
     let last = i;
     let pendingNew = 0;
-    let real = i;
     for (let k = i + 1; k < n; k++) {
       const prev = changes[k - 1]!;
       const c = changes[k]!;
@@ -71,10 +70,7 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
         last = k;
         pendingNew = 0;
       } else pendingNew += c.bLen;
-      real = last;
     }
-    void real;
-
     let start = changes[i]!;
     let a0 = Math.max(start.a - o.context, 0);
     let b0 = Math.max(start.b - o.context, 0);

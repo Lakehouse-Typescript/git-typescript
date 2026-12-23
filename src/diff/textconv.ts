@@ -95,7 +95,7 @@ class TextCache {
     const who = formatIdent(repo.ident("author", { strict: false }));
     const by = formatIdent(repo.ident("committer", { strict: false }));
     const commit = repo.writeCommit({ tree, parents: [], author: who, committer: by, message: this.driver.textconv! });
-    repo.refs.update(this.ref, commit, { message: "" });
+    repo.refs.update(this.ref, commit);
     this.dirty = false;
   }
 }

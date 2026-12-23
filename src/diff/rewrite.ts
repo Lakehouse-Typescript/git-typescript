@@ -49,6 +49,11 @@ function rewritten(p: DiffPair, threshold: number, opts: DiffOptions, cx: DiffCo
   return Math.floor((removed * MAX_SCORE) / x.length);
 }
 
+/** Undo a break. */
+export function rejoin(gone: DiffPair, made: DiffPair): DiffPair {
+  return { one: gone.one, two: made.two, status: "M", score: gone.score, rewrite: gone.score > 0 ? true : undefined };
+}
+
 /** Put halves back together that no rename used. */
 export function mergeBroken(pairs: DiffPair[]): DiffPair[] {
   const other = new Map<string, DiffPair>();
@@ -63,7 +68,7 @@ export function mergeBroken(pairs: DiffPair[]): DiffPair[] {
       continue;
     }
     gone.add(q);
-    out.push({ one: p.one, two: q.two, status: "M", score: p.score, rewrite: p.score > 0 ? true : undefined });
+    out.push(rejoin(p, q));
   }
   return out;
 }

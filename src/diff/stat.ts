@@ -111,15 +111,6 @@ function compactNote(p: DiffPair): string {
   return exec(one.mode) && !exec(two.mode) ? "mode -x" : "";
 }
 
-export interface StatLayout {
-  width: number;
-  nameWidth: number;
-  graphWidth: number;
-  count: number;
-  color: boolean;
-  linePrefix: BStr;
-}
-
 export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: ShowContext, color: boolean): void {
   if (files.length === 0) return;
   const lead = opts.linePrefix;
@@ -267,14 +258,10 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
     for (const p of pairs) {
       const { one, two } = p;
       if (p.status === "U") continue;
-      const path = shownPath(two.mode || !one.mode ? two.path : one.path, opts);
-      const changed = !(one.mode && two.mode && same(one, two, opts, cx));
-      if (!changed && one.mode === two.mode) {
-        if (mode === "files") continue;
-      }
+      const path = two.mode || !one.mode ? two.path : one.path;
       let damage = 0;
-      if (mode === "files") damage = 1;
-      else if (!changed) continue;
+      if (one.mode && two.mode && same(one, two, opts, cx)) damage = 0;
+      else if (mode === "files") damage = 1;
       else {
         const x = sideBytes(one, opts.repo, cx);
         const y = sideBytes(two, opts.repo, cx);
@@ -322,8 +309,8 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
 
 // ---- summary
 
-/** " create mode 100644 file" and its relatives. */
-export function showSummary(pairs: readonly DiffPair[], opts: DiffOptions, cx: ShowContext): void {
+/** " create mode 100644 file" and its relatives. Returns whether there was anything to say. */
+export function showSummary(pairs: readonly DiffPair[], opts: DiffOptions, cx: ShowContext): boolean {
   const high = quotesHigh(opts.repo);
   let out = "";
   const lead = opts.linePrefix;
@@ -333,16 +320,17 @@ export function showSummary(pairs: readonly DiffPair[], opts: DiffOptions, cx: S
     const modes = (name: BStr | null): void => {
       if (one.mode && two.mode && one.mode !== two.mode) out += `${lead} mode change ${modeStr(one.mode)} => ${modeStr(two.mode)}${name === null ? "" : ` ${name}`}\n`;
     };
-    if (p.status === "A") out += `${lead} create mode ${modeStr(two.mode)} ${quotePath(shownPath(two.path, opts), high)}\n`;
-    else if (p.status === "D") out += `${lead} delete mode ${modeStr(one.mode)} ${quotePath(shownPath(one.path, opts), high)}\n`;
+    if (p.status === "A") out += `${lead} create mode ${modeStr(two.mode)} ${quotePath(two.path, high)}\n`;
+    else if (p.status === "D") out += `${lead} delete mode ${modeStr(one.mode)} ${quotePath(one.path, high)}\n`;
     else if (p.status === "R" || p.status === "C") {
-      out += `${lead} ${p.status === "R" ? "rename" : "copy"} ${renameLabel(shownPath(one.path, opts), shownPath(two.path, opts), high)} (${pct}%)\n`;
+      out += `${lead} ${p.status === "R" ? "rename" : "copy"} ${renameLabel(one.path, two.path, high)} (${pct}%)\n`;
       modes(null);
     } else if (p.status !== "U") {
-      const name = quotePath(shownPath(two.path, opts), high);
+      const name = quotePath(two.path, high);
       if (p.rewrite) out += `${lead} rewrite ${name} (${pct}%)\n`;
       modes(p.rewrite ? null : name);
     }
   }
   cx.out.write(out);
+  return out !== "";
 }

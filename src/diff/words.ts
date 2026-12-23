@@ -1,4 +1,4 @@
-import { splitLines, type BStr } from "../util/bytes.js";
+import { type BStr } from "../util/bytes.js";
 import type { DiffColors } from "./colors.js";
 import type { DiffOptions } from "./options.js";
 import { diffLines, type XdiffOptions } from "./xdiff.js";
@@ -133,17 +133,16 @@ export class WordDiff {
     const y = this.split(after);
     const changes = diffLines(x.map((w) => before.slice(w.from, w.to) + "\n"), y.map((w) => after.slice(w.from, w.to) + "\n"), this.line);
     let at = 0;
-    const span = (l: readonly Word[], from: number, len: number, text: BStr): Word => {
+    const span = (l: readonly Word[], from: number, len: number): Word => {
       if (len === 0) {
         const p = from === 0 ? 0 : l[from - 1]!.to;
         return { from: p, to: p };
       }
-      void text;
       return { from: l[from]!.from, to: l[from + len - 1]!.to };
     };
     for (const c of changes) {
-      const o = span(x, c.a, c.aLen, before);
-      const n = span(y, c.b, c.bLen, after);
+      const o = span(x, c.a, c.aLen);
+      const n = span(y, c.b, c.bLen);
       if (at < n.from) this.print(styles.context, after.slice(at, n.from));
       if (o.from !== o.to) this.print(styles.old, before.slice(o.from, o.to));
       if (n.from !== n.to) this.print(styles.new, after.slice(n.from, n.to));
@@ -152,5 +151,3 @@ export class WordDiff {
     if (at < after.length) this.print(styles.context, after.slice(at));
   }
 }
-
-export { splitLines };

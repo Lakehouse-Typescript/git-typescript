@@ -40,8 +40,8 @@ function passer(a: readonly BStr[], b: readonly BStr[], opts: DiffOptions): (c: 
   return (c) => (opts.ignoreBlankLines && every(c, blank)) || (res.length > 0 && every(c, known));
 }
 
-export function hunksOf(t: TextDiff, opts: DiffOptions, driver: DiffDriver | null): Hunk[] {
-  return makeHunks(t.a, t.b, t.changes, { context: opts.context, interHunk: opts.interHunk, functionContext: opts.functionContext, func: driver?.func ?? null }, t.ignorable);
+export function hunksOf(t: TextDiff, opts: DiffOptions, driver: DiffDriver | null, context = opts.context): Hunk[] {
+  return makeHunks(t.a, t.b, t.changes, { context, interHunk: opts.interHunk, functionContext: opts.functionContext, func: driver?.func ?? null }, t.ignorable);
 }
 
 /** Lines added and deleted, counting only what a patch would show. */

@@ -2,6 +2,8 @@ import type { Repository } from "../repository.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { bin, type BStr } from "../util/bytes.js";
+import { revisions } from "../revision/parse.js";
+import { fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { unquoteC } from "../util/quote.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
@@ -144,7 +146,19 @@ export class Attributes {
     else if (ctx.env["XDG_CONFIG_HOME"]) this.outer.push(...load(`${ctx.env["XDG_CONFIG_HOME"]}/git/attributes`));
     else if (ctx.home()) this.outer.push(...load(`${ctx.home()}/.config/git/attributes`));
     this.info = load(repo.gitPath("info/attributes"));
-    this.source = treeish;
+    this.source = treeish ?? this.configuredSource();
+  }
+
+  /** Tree to read all .gitattributes files from, named by --attr-source or attr.tree. */
+  private configuredSource(): Oid | null {
+    const { repo } = this;
+    const named = repo.ctx.env["GIT_ATTR_SOURCE"];
+    const name = named ?? repo.config.get("attr.tree");
+    if (name === null) return null;
+    const f = revisions(repo).find(name, { want: "treeish", quiet: true });
+    const tree = f ? repo.peelTo(f.oid, "tree") : null;
+    if (tree === null && named !== undefined) throw fatal("bad --attr-source or GIT_ATTR_SOURCE", "REVISION_NOT_FOUND");
+    return tree ?? repo.algo.emptyTree;
   }
 
   private fromTree(tree: Oid, dir: BStr): BStr | null {
@@ -176,8 +190,7 @@ export class Attributes {
     if (!r) {
       let t: BStr | null;
       if (this.source !== null) t = this.fromTree(this.source, dir);
-      else if (this.repo.workTree === null) t = null;
-      else if (this.direction === "index") t = this.fromIndex(dir);
+      else if (this.repo.workTree === null || this.direction === "index") t = this.fromIndex(dir);
       else if (this.direction === "checkout") t = this.fromIndex(dir) ?? this.fromFile(dir);
       else t = this.fromFile(dir) ?? this.fromIndex(dir);
       r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", (m) => this.repo.ctx.warning(m));

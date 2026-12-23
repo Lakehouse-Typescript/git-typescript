@@ -4,6 +4,7 @@ import { cutPieces, similarity, sizesRuleOut, type Pieces } from "./similarity.j
 import type { DiffContext } from "./diffcore.js";
 import type { DiffOptions } from "./options.js";
 import { sideBytes, sideId } from "./content.js";
+import { rejoin } from "./rewrite.js";
 import { MAX_SCORE, type DiffPair, type DiffSide } from "./types.js";
 
 /** Turning deletions and additions of similar files into renames and copies. */
@@ -75,30 +76,33 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
       return similarity(pieces(s.side), pieces(t.side), min);
     };
     const open = (): Target[] => [...targets.values()].filter((t) => !t.from);
-    let usable = copies ? sources : sources.filter((s) => s.count.uses === 0);
+    let usable = sources;
     if (!copies && opts.breakScore === null) {
-      matchByName(usable, open(), Math.floor(least + (MAX_SCORE - least) / 2), compare, take);
-      usable = usable.filter((s) => s.count.uses === 0);
+      const unused = (): Source[] => sources.filter((s) => s.count.uses === 0);
+      matchByName(unused(), open(), Math.floor(least + (MAX_SCORE - least) / 2), compare, take);
+      usable = unused();
     }
     matchSimilar(usable, open(), least, copies, opts, compare, take);
   }
 
   const out: DiffPair[] = [];
-  const renamedTo = new Set<BStr>();
-  for (const t of targets.values()) if (t.from) renamedTo.add(t.side.path);
+  const unmatched = new Set<BStr>();
+  for (const t of targets.values()) if (!t.from) unmatched.add(t.side.path);
   const used = new Map<DiffPair, Source>();
   for (const s of sources) used.set(s.pair, s);
   for (const pair of pairs) {
     const t = targets.get(pair);
     if (t) {
-      if (t.from) out.push({ one: t.from.side, two: t.side, status: "R", score: t.score, source: t.from.count });
+      // A rewritten file may turn out to be closest to its own past.
+      if (t.from?.pair.broken && t.from.side.path === t.side.path) out.push(rejoin(t.from.pair, pair));
+      else if (t.from) out.push({ one: t.from.side, two: t.side, status: "R", score: t.score, source: t.from.count });
       else out.push(pair);
       continue;
     }
     if (pair.one.mode !== 0 && pair.two.mode === 0) {
       // The old content is accounted for when it moved, or when something else took its place.
       if (pair.broken) {
-        if (renamedTo.has(pair.one.path)) continue;
+        if (!unmatched.has(pair.one.path)) continue;
         used.get(pair)!.count.uses++;
       } else if (used.get(pair) && used.get(pair)!.count.uses > 0) continue;
     }
@@ -184,8 +188,8 @@ function matchSimilar(sources: readonly Source[], targets: readonly Target[], le
   for (const target of targets) {
     const best: Candidate[] = [];
     for (const source of sources) {
+      // Poor matches take a place too, which decides the order of equally good ones.
       const score = compare(source, target, least);
-      if (score < least) continue;
       const c: Candidate = { source, target, score, sameName: sameName(source.side, target.side) };
       if (best.length < CANDIDATES) {
         best.push(c);
@@ -195,7 +199,7 @@ function matchSimilar(sources: readonly Source[], targets: readonly Target[], le
       for (let i = 1; i < best.length; i++) if (better(best[i]!, best[worst]!) < 0) worst = i;
       if (better(c, best[worst]!) > 0) best[worst] = c;
     }
-    all.push(...best);
+    for (const c of best) if (c.score >= least) all.push(c);
   }
   all.sort((a, b) => better(b, a));
   for (const reuse of copies ? [false, true] : [false]) {
