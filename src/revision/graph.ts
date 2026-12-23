@@ -319,21 +319,24 @@ function limited(repo: Repository, o: WalkOptions): CommitNode[] {
 }
 
 /** Children before parents, with lines of history kept together. */
-export function topoSort<T extends CommitNode>(list: readonly T[], firstParent = false): T[] {
+export function topoSort<T extends CommitNode>(list: readonly T[], firstParent = false, byDate = false): T[] {
   const byOid = new Map(list.map((c) => [c.oid, c]));
   const degree = new Map<Oid, number>(list.map((c) => [c.oid, 0]));
   const parents = (c: T): readonly Oid[] => (firstParent ? c.parents.slice(0, 1) : c.parents);
   for (const c of list) for (const p of parents(c)) if (degree.has(p)) degree.set(p, degree.get(p)! + 1);
   const stack = list.filter((c) => degree.get(c.oid) === 0).reverse();
   const out: T[] = [];
-  while (stack.length) {
-    const c = stack.pop()!;
+  const ready = byDate ? new CommitQueue() : null;
+  if (ready) while (stack.length) ready.push(stack.pop()!);
+  for (;;) {
+    const c = ready ? (ready.pop() as T | null) : stack.pop();
+    if (!c) break;
     out.push(c);
     for (const p of parents(c)) {
       const d = degree.get(p);
       if (d === undefined) continue;
       degree.set(p, d - 1);
-      if (d === 1) stack.push(byOid.get(p)!);
+      if (d === 1) (ready ?? stack).push(byOid.get(p)!);
     }
   }
   return out;

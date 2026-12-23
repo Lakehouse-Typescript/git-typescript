@@ -3,12 +3,12 @@ import type { BStr } from "../util/bytes.js";
 import { parseColor, RESET } from "../util/color.js";
 import type { GraphStyle, LaneGraph } from "./graph-draw.js";
 
-const DEFAULT_COLORS = ["red", "green", "yellow", "blue", "magenta", "cyan", "bold red", "bold green", "bold yellow", "bold blue", "bold magenta", "bold cyan"];
+export const LANE_COLORS = ["red", "green", "yellow", "blue", "magenta", "cyan", "bold red", "bold green", "bold yellow", "bold blue", "bold magenta", "bold cyan"];
 
 export function graphColors(repo: Repository): string[] {
   const set = repo.config.get("log.graphcolors");
   const out: string[] = [];
-  for (const name of set === null ? DEFAULT_COLORS : set.split(",")) {
+  for (const name of set === null ? LANE_COLORS : set.split(",")) {
     const c = parseColor(name.trim());
     if (c !== null) {
       out.push(c);
