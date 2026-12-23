@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { autoMaintenance } from "../commit/maintenance.js";
 import { parseBool, type Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Oid } from "../objects/hash.js";
@@ -13,11 +14,11 @@ import { fetchMany, passedOn, type PassedOn } from "../transport/fetch-many.js";
 import { fetchFormat } from "../transport/fetch-table.js";
 import { fetchFrom, type FetchOptions } from "../transport/fetch.js";
 import { noteCommits } from "../transport/fetched-graph.js";
-import { autoMaintenance } from "../transport/maintenance.js";
 import { makePartial } from "../transport/partial.js";
 import type { TagMode } from "../transport/ref-map.js";
 import { parseRefspecs } from "../transport/refspec.js";
 import { remotesOf, type Remote } from "../transport/remote.js";
+import { negotiationAlgorithm } from "../transport/negotiate.js";
 import { negotiationTips } from "../transport/tips.js";
 import { openTransport, using } from "../transport/transport.js";
 import { anonymizeUrl } from "../transport/url.js";
@@ -101,6 +102,8 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   const { trace } = ctx;
   const format = fetchFormat(repo, o.porcelain);
 
+  negotiationAlgorithm(config);
+  if (o.negotiateOnly && recurseAsked && o.recurse !== "no") throw fatal("options '--negotiate-only' and '--recurse-submodules' cannot be used together", "INVALID_ARGUMENT");
   if (o.negotiateOnly && !o.restrict?.length) throw fatal("--negotiate-only needs one or more --negotiation-restrict=*", "INVALID_ARGUMENT");
   if (o.deepen !== null && o.deepen !== 0) {
     if (o.deepen < 0) throw fatal("negative depth in --deepen is not supported", "INVALID_ARGUMENT");
@@ -200,7 +203,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (o.filter) throw fatal("--filter can only be used with the remote configured in extensions.partialclone", "INVALID_ARGUMENT");
     if (o.atomic) throw fatal("--atomic can only be used when fetching from one remote", "INVALID_ARGUMENT");
     if (o.stdin) throw fatal("--stdin can only be used when fetching from one remote", "INVALID_ARGUMENT");
-    status = await fetchMany(repo, many, { ...shared, jobs: jobCount(o.jobs) ?? config.int("fetch.parallel") ?? 1 });
+    status = await fetchMany(repo, many, { ...shared, serverOptions: o.serverOptions ?? [], jobs: jobCount(o.jobs) ?? config.int("fetch.parallel") ?? 1 });
   }
 
   if (!status && remote && o.recurse !== "no" && o.recurseDefault !== "no") {
@@ -219,7 +222,12 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (!ok) status = 1;
   }
   if (!status && (o.graph ?? config.bool("fetch.writecommitgraph", false))) await noteCommits(repo, remote ? news : null);
-  if (o.maintenance) await autoMaintenance(repo, { quiet: o.verbosity < 0 });
+  if (o.maintenance) {
+    // Everything came once more, which leaves much to throw away.
+    const off = (key: string): boolean => config.int(key) === 0;
+    const settings = { "gc.autoPackLimit": off("gc.autopacklimit") ? "0" : "1", "maintenance.incremental-repack.auto": off("maintenance.incremental-repack.auto") ? "0" : "-1" };
+    await autoMaintenance(repo, o.verbosity < 0, o.refetch ? { settings } : {});
+  }
   return status;
 }
 

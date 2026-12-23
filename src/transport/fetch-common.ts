@@ -1,3 +1,4 @@
+import type { Context } from "../context.js";
 import { parseTag } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import type { ReceivePackOptions } from "../packs/receive.js";
@@ -11,7 +12,7 @@ import { fatal } from "../util/errors.js";
 import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
-import type { ShallowChange } from "./shallow.js";
+import { extendedShallow, type ShallowChange } from "./shallow.js";
 import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings } from "./take-pack.js";
 
 /** What both generations of the protocol need for fetching. */
@@ -91,6 +92,8 @@ export class FetchSession {
   connected = true;
   /** How the ends of our history move with this fetch. */
   shallow: ShallowChange | null = null;
+  /** The refs to be fetched. */
+  chosen: readonly RemoteRef[] = [];
   /** The server's own ends of history. */
   serverShallow: Oid[] = [];
   /** Objects that our refs reach, as far as we looked. */
@@ -240,7 +243,10 @@ export class FetchSession {
     const index = store || o.promisor || strict;
     const keep = store && (o.lock || limit > 0) ? `fetch-pack ${ctx.platform.pid()} on ${ctx.platform.hostname()}` : null;
     const options: ReceivePackOptions = { fixThin: !!o.thin };
-    const argv: BStr[] = this.shallow ? ["git", "--shallow-file", this.shallow.path] : ["git"];
+    // Without being asked to cut history, the server may still lack the parents of some commits.
+    const ends = !this.shallow && this.serverShallow.length ? extendedShallow(repo, this.serverShallow) : null;
+    const shallowFile = this.shallow?.path ?? ends?.path;
+    const argv: BStr[] = shallowFile === undefined ? ["git"] : ["git", "--shallow-file", shallowFile];
     const bars = !o.quiet && !!o.progress;
     if (index) {
       argv.push("index-pack", "--stdin");
@@ -253,7 +259,7 @@ export class FetchSession {
       }
       if (o.promisor) {
         argv.push("--promisor");
-        options.promisor = "";
+        options.promisor = keep === null ? "" : this.chosen.map((r) => `${r.oid} ${r.name}\n`).join("");
       }
     } else {
       argv.push("unpack-objects");
@@ -267,13 +273,29 @@ export class FetchSession {
       argv.push(o.promisor ? `--fsck-objects${fsck.text}` : `--strict${fsck.text}`);
     }
     const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars ? "Unpacking objects" : null, resolving: null };
-    const got = await asChild(ctx, argv, () => takePack(this.view, start.head, source, options, titles));
+    const view = ends ? repo.withEnv({ GIT_SHALLOW_FILE: ends.path }) : this.view;
+    let got;
+    try {
+      got = await asChild(ctx, argv, () => takePack(view, start.head, source, options, titles));
+    } finally {
+      if (ends) view.close();
+      ends?.remove();
+    }
     if (!got) throw fatal(index ? (o.lock ? "fetch-pack: invalid index-pack output" : "index-pack failed") : "unpack-objects failed", "PROTOCOL_ERROR");
     if (ended()) throw fatal("error in sideband demultiplexer", "PROTOCOL_ERROR");
     repo.odb.refresh();
     this.connected &&= got.connected;
     if (got.base !== null) this.packs.push({ base: got.base, checksum: got.pack!, kept: got.kept });
   }
+}
+
+/** Complain about what the server does not have or give. True when it had everything. */
+export function reportUnfound(ctx: Context, asked: readonly Sought[]): boolean {
+  for (const s of asked) {
+    if (s.status === "missing") ctx.error(`no such remote ref ${s.name}`);
+    if (s.status === "unadvertised") ctx.error(`Server does not allow request for unadvertised object ${s.name}`);
+  }
+  return asked.every((s) => s.status === "found");
 }
 
 /** The commit that an object is or that a tag leads to, when all of it is here. */

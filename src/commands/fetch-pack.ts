@@ -6,6 +6,7 @@ import { StdioChannel } from "../transport/channel.js";
 import { preferredVersion } from "../transport/connect.js";
 import { fetchPack as run, sought, type FetchPackOptions, type Sought } from "../transport/fetch-pack.js";
 import { listRemoteRefs } from "../transport/ls-refs.js";
+import { reportUnfound } from "../transport/fetch-common.js";
 import { describeAddress, openSession, type Session } from "../transport/native.js";
 import { PacketReader, PacketTrace } from "../transport/pktline.js";
 import { readGreeting } from "../transport/remote-refs.js";
@@ -95,14 +96,7 @@ export async function fetchPack(c: Invocation & { repo: Repository }): Promise<n
   if (o.selfContained && got.connected) ctx.out("connectivity-ok\n");
   const status = await channel.close();
   for (const r of got.refs) ctx.out(`${r.oid} ${r.name}\n`);
-  let ok = status === 0;
-  for (const s of asked) {
-    if (s.status === "found") continue;
-    ok = false;
-    if (s.status === "missing") ctx.error(`no such remote ref ${s.name}`);
-    if (s.status === "unadvertised") ctx.error(`Server does not allow request for unadvertised object ${s.name}`);
-  }
-  return ok ? 0 : 1;
+  return reportUnfound(ctx, asked) && status === 0 ? 0 : 1;
 }
 
 /** An object id, a ref name, or both. */

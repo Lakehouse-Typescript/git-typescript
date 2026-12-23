@@ -240,7 +240,7 @@ class Matcher {
     const { nullOid } = this.repo.algo;
     const specs = this.specs.filter((s) => !s.negative);
     for (const r of this.theirs) {
-      if (this.updates.has(r.name)) continue;
+      if (this.updates.has(r.name) || excluded(this.specs, r.name)) continue;
       const src = this.origin(r.name, specs);
       if (this.o.mirror || (src !== null && !this.ours.some((x) => x.name === src))) this.add(r.name, nullOid, null, false);
     }
@@ -259,7 +259,7 @@ class Matcher {
         const part = globPart(dst, name);
         if (part !== null) src = fillGlob(s.src, part);
       } else if (dst === name) src = s.src;
-      if (src !== null) return excluded(this.specs, src) ? null : src;
+      if (src !== null) return src;
     }
     return null;
   }

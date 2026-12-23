@@ -43,9 +43,9 @@ export function passedOn(o: PassedOn): BStr[] {
 }
 
 /** Fetch from several remotes, each in a command of its own. */
-export async function fetchMany(repo: Repository, names: readonly BStr[], o: PassedOn & { jobs: number }): Promise<number> {
+export async function fetchMany(repo: Repository, names: readonly BStr[], o: PassedOn & { jobs: number; serverOptions: readonly BStr[] }): Promise<number> {
   const { ctx } = repo;
-  const argv = ["-c", "fetch.bundleURI=", "fetch", "--append", "--no-auto-gc", "--no-write-commit-graph", ...passedOn(o)];
+  const argv = ["-c", "fetch.bundleURI=", "fetch", "--append", "--no-auto-gc", "--no-write-commit-graph", ...o.serverOptions.map((x) => `--server-option=${x}`), ...passedOn(o)];
   const announce = (name: BStr): void => {
     if (o.verbosity >= 0 && !o.porcelain) ctx.out(`Fetching ${name}\n`);
   };

@@ -1,4 +1,4 @@
-import type { Config } from "../config/config.js";
+import { missingValue, type Config } from "../config/config.js";
 import type { Oid } from "../objects/hash.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { CommitQueue } from "../revision/graph.js";
@@ -22,7 +22,9 @@ export type NegotiationAlgorithm = "consecutive" | "skipping" | "noop";
 
 export function negotiationAlgorithm(config: Config): NegotiationAlgorithm {
   const standard = config.bool("feature.experimental") ? "skipping" : "consecutive";
-  const v = config.get("fetch.negotiationalgorithm");
+  const e = config.entry("fetch.negotiationalgorithm");
+  if (e && e.value === null) throw missingValue(e);
+  const v = e?.value ?? undefined;
   switch (v?.toLowerCase()) {
     case undefined:
     case "default": return standard;
@@ -116,8 +118,7 @@ class Walk implements Negotiator {
     const todo = [from];
     for (let c = todo.pop(); c; c = todo.pop()) {
       let v = this.visits.get(c.oid);
-      // Ancestors of an advertised commit have the mark already, and it is still to be mentioned.
-      if (v?.common || v?.advertised) continue;
+      if (v?.common) continue;
       if (!v) v = this.enqueue(c, true);
       else {
         v.common = true;

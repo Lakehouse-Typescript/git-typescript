@@ -33,6 +33,7 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   const allowAny = v2 || greeting.caps.has("allow-tip-sha1-in-want") || greeting.caps.has("allow-reachable-sha1-in-want");
   s.markComplete(refs);
   const chosen = s.choose(refs, task.sought, { all: !!task.all, allowAny });
+  s.chosen = chosen;
   if (s.allHere(chosen)) {
     if (!v2 && !channel.stateless) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
     return { refs: chosen, packs: [], connected: false };

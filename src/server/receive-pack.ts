@@ -1,3 +1,4 @@
+import { autoMaintenance } from "../commit/maintenance.js";
 import { runHookLive, startHook, type HookStreamOptions } from "../hooks.js";
 import { hookScript } from "../hook-list.js";
 import { Quarantine } from "../objects/quarantine.js";
@@ -7,7 +8,6 @@ import { alternateTips } from "../refs/alternates.js";
 import { Revisions } from "../revision/parse.js";
 import { checkConnected } from "../transport/connected.js";
 import { innerGit } from "../transport/inner.js";
-import { autoMaintenance } from "../transport/maintenance.js";
 import { addShallow, extendedShallow, newRoots } from "../transport/shallow.js";
 import { readFsckSettings, type FsckSettings } from "../transport/take-pack.js";
 import { drain, MAX_DATA, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
@@ -477,7 +477,7 @@ class Receiver {
     if (feed) await this.hook("post-receive", [], { stdin: feed, env: { ...this.certificate, ...this.optionEnv() } });
     const changed = commands.filter((c) => c.problem === null && !c.nothing).map((c) => c.ref);
     if (changed.length) await this.hook("post-update", changed, {});
-    if (config.bool("receive.autogc", true)) await autoMaintenance(repo, { quiet: true, ...(this.messages ? { stderr: this.messages } : {}) });
+    if (config.bool("receive.autogc", true)) await autoMaintenance(repo, true, this.messages ? { stderr: this.messages } : {});
     if (config.bool("receive.updateserverinfo", false)) await innerGit(ctx, ["update-server-info"], { stderr: this.messages ?? "inherit" });
   }
 }

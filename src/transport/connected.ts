@@ -29,7 +29,10 @@ export async function checkConnected(repo: Repository, oids: Iterable<Oid>, o: C
   if (!list.length) return true;
   const { ctx } = repo;
   const args = ["rev-list", "--objects", "--stdin"];
-  if (hasPromisor(repo)) args.push("--exclude-promisor-objects");
+  if (hasPromisor(repo)) {
+    if (promised(repo, list)) return true;
+    args.push("--exclude-promisor-objects");
+  }
   args.push("--not");
   if (!o.fresh) {
     if (o.hiddenFrom) args.push(`--exclude-hidden=${o.hiddenFrom}`);
@@ -40,6 +43,13 @@ export async function checkConnected(repo: Repository, oids: Iterable<Oid>, o: C
   if (o.shallowFile !== undefined) args.unshift("--shallow-file", o.shallowFile);
   const r = await innerGit(ctx, args, { stdin: list.map((x) => x + "\n").join(""), env: { GIT_DIR: repo.gitDir, ...o.env }, stdout: "ignore", stderr: o.quiet ? "ignore" : (o.stderr ?? "inherit") });
   return r.status === 0;
+}
+
+/** Whether all of them came from promisor remotes, which then have the rest too. */
+function promised(repo: Repository, oids: readonly Oid[]): boolean {
+  repo.odb.refresh();
+  const packs = repo.odb.packs().filter((p) => p.has("promisor"));
+  return oids.every((x) => packs.some((p) => p.index.find(x) >= 0));
 }
 
 export function hasPromisor(repo: Repository): boolean {

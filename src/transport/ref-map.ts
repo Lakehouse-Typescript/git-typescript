@@ -62,7 +62,7 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
   let targets: FetchTarget[] = [];
   let followTags = o.tags === "follow";
   const aside: FetchTarget[] = [];
-  if (specs.length) {
+  if (named.length) {
     for (const s of specs) targets.push(...matching(listed, byName, s, "merge"));
     targets = targets.filter((t) => t.exact || !excluded(specs, t.name));
     followTags &&= specs.some((s) => s.dst !== null);

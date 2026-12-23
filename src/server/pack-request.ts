@@ -71,6 +71,8 @@ export class PackRequest {
   readonly wantedRefs = new Map<BStr, Oid>();
   /** Objects both sides have, in the order they were named. */
   readonly common = new Set<Oid>();
+  /** Those of them that did not follow from one before. */
+  readonly news: Oid[] = [];
   /** Every `have` line, known here or not. */
   haves = 0;
   readonly clientShallow = new Set<Oid>();
@@ -205,6 +207,7 @@ export class PackRequest {
     const { odb } = this.repo;
     const type = odb.has(oid, true) ? odb.typeOf(oid) : null;
     if (type === null) return false;
+    if (!this.heldAlready(oid)) this.news.push(oid);
     this.common.add(oid);
     if (type !== "commit") return true;
     const c = this.repo.node(oid);

@@ -25,7 +25,7 @@ export async function fetchCommand(r: Request): Promise<void> {
 
   if (!done && req.haves) {
     const ready = !waitForDone && req.satisfied();
-    const acks = [...req.common].map((o) => `ACK ${o}`);
+    const acks = req.news.map((o) => `ACK ${o}`);
     req.section("acknowledgments", [...(acks.length ? acks : ["NAK"]), ...(ready ? ["ready"] : [])]);
     if (!ready) return end();
     req.delimit();

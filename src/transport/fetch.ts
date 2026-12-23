@@ -10,7 +10,7 @@ import { fatal, GitError } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { checkConnected } from "./connected.js";
 import { FetchHead } from "./fetch-head.js";
-import { isDeepening, type FetchPackOptions } from "./fetch-common.js";
+import { isDeepening, reportUnfound, type FetchPackOptions } from "./fetch-common.js";
 import { sought, type Sought } from "./fetch-pack.js";
 import { FetchTable, type FetchFormat } from "./fetch-table.js";
 import { RefUpdates } from "./fetch-update.js";
@@ -196,7 +196,7 @@ class Fetch {
         }),
       );
       this.locks.push(...packs.flatMap((p) => (p.kept ? [`${p.base}.keep`] : [])));
-      if (failed) return false;
+      if (failed || !reportUnfound(repo.ctx, wanted.filter((x) => x.status !== "shallow"))) return false;
       this.noteShallow(targets, asked, wanted);
       return trace.regionAsync("fetch", "consume_refs", () => this.complete(targets, connected));
     }
