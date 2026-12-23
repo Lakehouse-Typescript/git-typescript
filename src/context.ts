@@ -1,6 +1,6 @@
 import type { ConfigEnvironment } from "./config/config.js";
 import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
-import type { BStr } from "./util/bytes.js";
+import { fromText, type BStr } from "./util/bytes.js";
 import { clockFor, type Clock } from "./util/date.js";
 import { fatal } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
@@ -86,6 +86,9 @@ export class Context implements ConfigEnvironment {
   }
   homeOf(user: BStr): BStr | null {
     return this.platform.homeOf(user);
+  }
+  hostname(): BStr {
+    return fromText(this.platform.hostname());
   }
 
   /** Absolute form of a path given by the user. */

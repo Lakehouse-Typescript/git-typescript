@@ -1,4 +1,5 @@
 import { Config, type IncludeContext } from "./config/config.js";
+import { ConfigFile } from "./config/edit.js";
 import type { Context } from "./context.js";
 import { identFor, type Ident, type IdentOptions } from "./ident.js";
 import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
@@ -11,7 +12,7 @@ import { FilesBackend } from "./refs/files.js";
 import { openReftable } from "./refs/reftable.js";
 import type { RefBackend } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
-import { globalSources, setup, type Layout, type SetupOptions } from "./setup.js";
+import { globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
@@ -147,6 +148,10 @@ export class Repository {
     this.cfg = null;
     this.shared = undefined;
   }
+  /** The repository's own settings file, for changing it. Call `reloadConfig` afterwards. */
+  get configFile(): ConfigFile {
+    return new ConfigFile(this.ctx, this.configPath, this.show(this.configPath), { config: () => this.config });
+  }
   get configPath(): BStr {
     return this.commonDir + "/config";
   }
@@ -154,8 +159,25 @@ export class Repository {
     return hasWorktreeConfig(this.layout);
   }
 
-  private loadConfig(): Config {
-    const inc: IncludeContext = { gitDir: this.gitDir, branch: () => this.branchForConfig() };
+  /** What decides about conditional includes. */
+  get includeContext(): IncludeContext {
+    return { gitDir: this.gitDir, gitDirAlias: this.aliasOfGitDir(), workTree: this.workTree, branch: () => this.branchForConfig() };
+  }
+
+  /** A ".git" in the current directory, seen through the links that led the user's shell there. */
+  private aliasOfGitDir(): BStr | null {
+    const { fs, env, cwd } = this.ctx;
+    const pwd = env["PWD"];
+    const shown = this.layout.shownGitDir;
+    if (!pwd || pwd === cwd || isAbs(shown) || !isAbs(pwd) || this.prefix !== "") return null;
+    const a = fs.stat(pwd);
+    const b = fs.stat(cwd);
+    return a && b && a.ino === b.ino && a.dev === b.dev ? join(pwd, shown) : null;
+  }
+
+  /** Read every configuration file, following includes unless told otherwise. */
+  loadConfig(includes = true): Config {
+    const inc = includes ? this.includeContext : null;
     const c = new Config();
     const sources: { scope: "system" | "global" | "local" | "worktree"; path: BStr; shown: BStr }[] = [
       ...globalSources(this.ctx),
@@ -176,7 +198,8 @@ export class Repository {
       }
       return urls;
     };
-    for (const s of sources) c.loadFile(s, this.ctx, inc);
+    c.base = this.workTree;
+    loadSources(this.ctx, c, sources, inc);
     c.loadCommandLine(this.ctx.env, this.ctx, inc);
     return c;
   }

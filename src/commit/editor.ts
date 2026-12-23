@@ -1,9 +1,17 @@
-import type { Repository } from "../repository.js";
+import type { Config } from "../config/config.js";
+import type { Context } from "../context.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 
 type Which = "editor" | "sequence";
+
+/** Whose editor to run: a repository, or what stands in for it outside of one. */
+export interface EditorHost {
+  readonly ctx: Context;
+  readonly config: Config;
+  readonly workTree: BStr | null;
+}
 
 function dumbTerminal(env: Record<string, BStr>): boolean {
   const t = env["TERM"];
@@ -11,7 +19,7 @@ function dumbTerminal(env: Record<string, BStr>): boolean {
 }
 
 /** The editor to use, or null when the terminal cannot show one. */
-export function editorCommand(repo: Repository | null, which: Which = "editor", env = repo?.ctx.env ?? {}): BStr | null {
+export function editorCommand(repo: EditorHost | null, which: Which = "editor", env = repo?.ctx.env ?? {}): BStr | null {
   const config = (key: BStr): BStr | null => (repo ? repo.config.path(key, repo.ctx) : null);
   if (which === "sequence") {
     const s = env["GIT_SEQUENCE_EDITOR"] ?? config("sequence.editor");
@@ -24,12 +32,12 @@ export function editorCommand(repo: Repository | null, which: Which = "editor", 
 }
 
 /** Let the user edit a file and return its new text. Throws when the editor fails. */
-export function launchEditor(repo: Repository, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): BStr {
+export function launchEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): BStr {
   runEditor(repo, path, o);
   return readText(repo.ctx.fs, path) ?? "";
 }
 
-export function runEditor(repo: Repository, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): void {
+export function runEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?: Record<string, BStr> } = {}): void {
   const { ctx } = repo;
   const editor = editorCommand(repo, o.which);
   if (editor === null) throw editorFailed("Terminal is dumb, but EDITOR unset");

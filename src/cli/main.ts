@@ -1,7 +1,7 @@
 import type { Context } from "../context.js";
 import { Repository } from "../repository.js";
-import { protectedConfig } from "../setup.js";
-import type { Config } from "../config/config.js";
+import { globalSources, loadSources, protectedConfig } from "../setup.js";
+import { Config } from "../config/config.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
 import { basename, isAbs } from "../util/paths.js";
@@ -277,7 +277,8 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
 export async function main(ctx: Context, argv: readonly BStr[]): Promise<number> {
   let status = 0;
   try {
-    ctx.trace.begin(argv, GIT_VERSION, lazyTraceConfig(ctx));
+    const early = earlyConfig(ctx);
+    ctx.trace.begin(argv, GIT_VERSION, (key) => early.get(key));
     const args = argv.slice(1) as BStr[];
     const prog = basename(argv[0] ?? "git").replace(/\.(cjs|mjs|js|exe)$/, "");
     if (prog.startsWith("git-") && prog !== "git-ts") {
@@ -319,18 +320,11 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
   return status;
 }
 
-function lazyTraceConfig(ctx: Context): (key: string) => BStr | null {
-  let c: Config | null = null;
-  return (key) => {
-    if (!c) {
-      try {
-        c = protectedConfig(ctx);
-      } catch {
-        return null;
-      }
-    }
-    return c.get(key);
-  };
+/** Settings of the machine and the user, which everything depends on. */
+function earlyConfig(ctx: Context): Config {
+  const c = new Config();
+  loadSources(ctx, c, globalSources(ctx), {});
+  return c;
 }
 
 export { VERSION_LINE };

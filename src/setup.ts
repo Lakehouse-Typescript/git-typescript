@@ -1,10 +1,10 @@
-import type { ConfigEntry } from "./config/config.js";
+import type { ConfigEntry, ConfigSource, IncludeContext } from "./config/config.js";
 import { Config } from "./config/config.js";
 import type { Context } from "./context.js";
 import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
 import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
-import { fatal } from "./util/errors.js";
+import { fatal, GitError, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, dirname, isAbs, isInside, join, normalizeAbs } from "./util/paths.js";
 
@@ -59,13 +59,13 @@ export function isGitDir(ctx: Context, dir: BStr): boolean {
 export function readGitFile(ctx: Context, path: BStr): BStr | null {
   const st = ctx.fs.stat(path);
   if (!st || (st.mode & 0o170000) !== 0o100000) return null;
-  if (st.size > 1 << 20) throw fatal(`too large to be a .git file: '${path}'`, "NOT_A_REPOSITORY");
+  if (st.size > 1 << 20) throw fatal(`too large to be a .git file: '${path}'`, "INVALID_ARGUMENT");
   const t = readText(ctx.fs, path) ?? "";
-  if (!t.startsWith("gitdir: ")) throw fatal(`invalid gitfile format: ${path}`, "NOT_A_REPOSITORY");
+  if (!t.startsWith("gitdir: ")) throw fatal(`invalid gitfile format: ${path}`, "INVALID_ARGUMENT");
   const target = t.slice(8).replace(/[\r\n]+$/, "");
-  if (target === "") throw fatal(`no path in gitfile: ${path}`, "NOT_A_REPOSITORY");
+  if (target === "") throw fatal(`no path in gitfile: ${path}`, "INVALID_ARGUMENT");
   const abs = normalizeAbs(isAbs(target) ? target : `${dirname(path)}/${target}`);
-  if (!isGitDir(ctx, abs)) throw fatal(`not a git repository: ${isAbs(target) ? target : abs}`, "NOT_A_REPOSITORY");
+  if (!isGitDir(ctx, abs)) throw fatal(`gitfile does not point to a valid repository: ${path}`, "INVALID_ARGUMENT");
   return real(ctx, abs);
 }
 
@@ -163,17 +163,32 @@ function gitDirIsMain(gitDir: BStr, commonDir: BStr, f: RepositoryFormat): boole
 }
 
 /** Configuration that a repository itself must not be able to influence. */
-export function protectedConfig(ctx: Context): Config {
+export function protectedConfig(ctx: Context, includes = true): Config {
   const c = new Config();
-  for (const s of globalSources(ctx)) c.loadFile(s, ctx, {});
-  c.loadCommandLine(ctx.env, ctx, {});
+  const inc = includes ? {} : null;
+  loadSources(ctx, c, globalSources(ctx), inc);
+  c.loadCommandLine(ctx.env, ctx, inc);
   return c;
 }
 
-export function globalSources(ctx: Context): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
+/** Read files that may be missing but must be readable otherwise. */
+export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSource[], inc: IncludeContext | null): void {
+  for (const s of sources) {
+    try {
+      c.loadFile(s, ctx, inc);
+    } catch (e) {
+      if (e instanceof GitError) throw e;
+      ctx.warning(`unable to access '${s.shown}': ${strerror(e)}`);
+      throw fatal("unknown error occurred while reading the configuration files", "CONFIG_INVALID");
+    }
+  }
+}
+
+/** The files of the machine and of the user, in the order they are read. */
+export function globalSources(ctx: Context, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
   const out: { scope: "system" | "global"; path: BStr; shown: BStr }[] = [];
   const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: ctx.abs(p), shown: p });
-  if (!ctx.envBool("GIT_CONFIG_NOSYSTEM", false)) add("system", ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig");
+  if (system && !ctx.envBool("GIT_CONFIG_NOSYSTEM", false)) add("system", ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig");
   const g = ctx.env["GIT_CONFIG_GLOBAL"];
   if (g !== undefined) {
     if (g !== "") add("global", g);
@@ -237,6 +252,20 @@ export interface SetupOptions {
 
 /** Locate the repository for `ctx.cwd` and the environment. */
 export function setup(ctx: Context, opts: SetupOptions = {}): Layout | null {
+  if (!opts.gently) return locate(ctx, opts);
+  try {
+    return locate(ctx, opts);
+  } catch (e) {
+    // A repository that must not be used is as good as none.
+    if (!(e instanceof GitError)) throw e;
+    if (e.code === "NOT_A_REPOSITORY") return null;
+    if (e.code !== "UNSUPPORTED") throw e;
+    ctx.warning(e.message);
+    return null;
+  }
+}
+
+function locate(ctx: Context, opts: SetupOptions): Layout | null {
   const envDir = ctx.env["GIT_DIR"];
   if (envDir !== undefined) {
     let dir = ctx.abs(envDir);
@@ -251,7 +280,6 @@ export function setup(ctx: Context, opts: SetupOptions = {}): Layout | null {
       }
     }
     if (!isGitDir(ctx, dir)) {
-      if (opts.gently) return null;
       throw fatal(`not a git repository: '${envDir}'`, "NOT_A_REPOSITORY");
     }
     const l = build(ctx, dir, shown, { explicit: true, found: null, ignoreFormat: opts.ignoreFormat });
@@ -282,15 +310,13 @@ export function setup(ctx: Context, opts: SetupOptions = {}): Layout | null {
     }
     const up = dirname(dir);
     if (up === dir || ceilings.has(up)) {
-      if (opts.gently) return null;
       throw fatal("not a git repository (or any of the parent directories): .git", "NOT_A_REPOSITORY");
     }
     if (!ctx.envBool("GIT_DISCOVERY_ACROSS_FILESYSTEM", false)) {
       device ??= ctx.fs.stat(dir)?.dev ?? null;
       const next = ctx.fs.stat(up)?.dev ?? null;
       if (device !== null && next !== null && next !== device) {
-        if (opts.gently) return null;
-        throw fatal(
+          throw fatal(
           `not a git repository (or any parent up to mount point ${dir})\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).`,
           "NOT_A_REPOSITORY",
         );

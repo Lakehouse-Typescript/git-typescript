@@ -12,7 +12,13 @@ export class Invocation {
     readonly args: BStr[],
     /** The repository around the current directory, when there is one. */
     readonly maybeRepo: Repository | null,
+    private readonly startPaging: (fallback: boolean) => void = () => {},
   ) {}
+
+  /** For commands with `ownPager`: send the output from here on through a pager, if the user's choice or `fallback` says so. */
+  page(fallback = true): void {
+    this.startPaging(fallback);
+  }
 
   /** The repository; fails the way git does when there is none. */
   get repo(): Repository {

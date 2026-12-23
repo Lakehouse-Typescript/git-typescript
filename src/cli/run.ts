@@ -54,16 +54,21 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     if (repo?.workTree) ctx.trace.repo(repo.workTree);
     let want = opts.pager ?? null;
     if (want === null && !spec.ownPager && !help) want = pagerConfig(ctx, repo, name);
-    if (want === true) {
+    const page = (): void => {
+      if (want !== true || pager) return;
       const cmd = choosePager(ctx, repo?.config ?? protectedConfig(ctx), typeof pagerOverride.get(ctx) === "string" ? (pagerOverride.get(ctx) as BStr) : null);
       if (cmd !== null) pager = startPager(ctx, cmd);
-    }
+    };
+    page();
     if (spec.workTree && !help && !completion && repo && repo.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
     ctx.trace.command(name);
     const mod = await spec.load();
     const f = mod[spec.fn] as CommandFn | undefined;
     if (!f) throw new GitError("UNSUPPORTED", `'${name}' is not available yet`);
-    status = (await f(new Invocation(ctx, name, args, repo))) ?? 0;
+    status = (await f(new Invocation(ctx, name, args, repo, (fallback) => {
+      want ??= pagerConfig(ctx, repo, name) ?? fallback;
+      page();
+    }))) ?? 0;
     ctx.stdout.flush();
   } catch (e) {
     status = reportFailure(ctx, e);
@@ -74,7 +79,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     }
   }
   if (pager) {
-    await pager.finish();
+    await (pager as PagerHandle).finish();
     ctx.stdout = out;
     if (status === 141) status = 0;
   }
@@ -85,8 +90,7 @@ const pagerOverride = new WeakMap<Context, BStr | null>();
 
 /** pager.<cmd>: a boolean, or the program to use. */
 export function pagerConfig(ctx: Context, repo: Repository | null, name: string): boolean | null {
-  const c = repo?.config ?? null;
-  const e = c?.entry(`pager.${name}`);
+  const e = (repo?.config ?? protectedConfig(ctx)).entry(`pager.${name}`);
   if (!e) return null;
   const v = e.value;
   if (v === null || /^(true|yes|on|1)$/i.test(v)) return true;

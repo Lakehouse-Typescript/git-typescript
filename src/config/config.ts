@@ -1,9 +1,8 @@
 import type { FileSystem } from "../platform/types.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { parseColor } from "../util/color.js";
-import { fatal, GitError } from "../util/errors.js";
-import { readText } from "../util/fsutil.js";
-import { dirname, isAbs, join } from "../util/paths.js";
+import { fatal, GitError, isMissing } from "../util/errors.js";
+import { dirname, isAbs, join, resolve } from "../util/paths.js";
 import { shDequoteList } from "../util/quote.js";
 import { wildmatch } from "../util/wildmatch.js";
 
@@ -30,7 +29,11 @@ export interface RawEntry {
 
 /** Thrown for unreadable syntax; the caller knows what to call the source. */
 export class ConfigSyntaxError extends Error {
-  constructor(readonly line: number) {
+  constructor(
+    readonly line: number,
+    /** The name as far as it was read, when a section header is wrong. */
+    readonly header: BStr | null = null,
+  ) {
     super(`bad config line ${line}`);
   }
 }
@@ -56,45 +59,32 @@ export function parseConfig(src: BStr, out: RawEntry[] = []): RawEntry[] {
     } else if (c === "[") {
       i++;
       let name = "";
-      for (;;) {
-        const d = src[i];
-        if (d === undefined || d === "\n") throw bad();
-        if (d === "]") {
-          i++;
-          break;
+      const badHeader = (): ConfigSyntaxError => {
+        // The end of the file counts as a line end.
+        if (i >= n && src[n - 1] !== "\n") line++;
+        return new ConfigSyntaxError(line, name);
+      };
+      while (isNameChar(src[i]) || src[i] === ".") name += src[i++]!.toLowerCase();
+      if (src[i] === " " || src[i] === "\t") {
+        while (src[i] === " " || src[i] === "\t") i++;
+        if (src[i] !== '"') throw badHeader();
+        name += ".";
+        for (i++; src[i] !== '"'; i++) {
+          if (src[i] === "\\") i++;
+          if (i >= n || src[i] === "\n") throw badHeader();
+          name += src[i];
         }
-        if (d === " " || d === "\t") {
-          while (src[i] === " " || src[i] === "\t") i++;
-          if (src[i] !== '"') throw bad();
-          i++;
-          let sub = "";
-          for (;;) {
-            let e = src[i++];
-            if (e === undefined || e === "\n") throw bad();
-            if (e === '"') break;
-            if (e === "\\") {
-              e = src[i++];
-              if (e === undefined || e === "\n") throw bad();
-            }
-            sub += e;
-          }
-          if (src[i] !== "]") throw bad();
-          i++;
-          name = name.toLowerCase() + "." + sub;
-          break;
-        }
-        if (!isNameChar(d) && d !== ".") throw bad();
-        name += d.toLowerCase();
         i++;
       }
+      if (src[i] !== "]" || name === "") throw badHeader();
+      i++;
       base = name;
     } else if (/[A-Za-z]/.test(c)) {
-      if (base === null) throw bad();
       let name = "";
       while (isNameChar(src[i])) name += src[i++];
       while (src[i] === " " || src[i] === "\t") i++;
       const at = line;
-      const key = base + "." + name.toLowerCase();
+      const key = (base === null ? "" : base + ".") + name.toLowerCase();
       if (i >= n || src[i] === "\n" || (src[i] === "\r" && src[i + 1] === "\n")) {
         out.push({ key, value: null, line: at });
         continue;
@@ -128,7 +118,7 @@ export function parseConfig(src: BStr, out: RawEntry[] = []): RawEntry[] {
         if (d === "\\") {
           let e = src[i++];
           if (e === "\r" && src[i] === "\n") e = src[i++];
-          if (e === "\n") {
+          if (e === undefined || e === "\n") {
             line++;
             continue;
           }
@@ -147,7 +137,9 @@ export function parseConfig(src: BStr, out: RawEntry[] = []): RawEntry[] {
         }
         value += d;
       }
-      out.push({ key, value: trim ? value.slice(0, value.length - trim) : value, line: at });
+      if (trim) value = value.slice(0, value.length - trim);
+      const nul = value.indexOf("\0");
+      out.push({ key, value: nul < 0 ? value : value.slice(0, nul), line: at });
     } else {
       throw bad();
     }
@@ -169,10 +161,10 @@ export function splitKey(key: BStr): { section: BStr; subsection: BStr | null; n
 export function canonicalKey(key: BStr): BStr | null {
   const first = key.indexOf(".");
   const last = key.lastIndexOf(".");
-  if (first <= 0 || last === key.length - 1) return null;
+  if (last <= 0 || last === key.length - 1) return null;
   const section = key.slice(0, first);
   const name = key.slice(last + 1);
-  if (!/^[A-Za-z0-9-]+$/.test(section) || !/^[A-Za-z][A-Za-z0-9-]*$/.test(name)) return null;
+  if (!/^[A-Za-z0-9-]*$/.test(section) || !/^[A-Za-z][A-Za-z0-9-]*$/.test(name)) return null;
   if (key.includes("\n")) return null;
   return section.toLowerCase() + key.slice(first, last + 1) + name.toLowerCase();
 }
@@ -185,15 +177,25 @@ export function parseBool(v: BStr | null): boolean | null {
   if (s === "true" || s === "yes" || s === "on") return true;
   if (s === "false" || s === "no" || s === "off" || s === "") return false;
   const n = parseInteger(v);
-  return typeof n === "number" ? n !== 0 : null;
+  return typeof n === "number" && isInt32(n) ? n !== 0 : null;
 }
+/** A valid integer as plain digits, exact however large it is. */
+export function integerText(v: BStr): string {
+  const [, sign, digits, unit] = INTEGER.exec(v)!;
+  const n = BigInt(/^0[0-7]/.test(digits!) ? `0o${digits!.slice(1)}` : digits!) * BigInt(UNITS[unit!.toLowerCase()]!);
+  return String(sign === "-" ? -n : n);
+}
+export const isInt32 = (n: number): boolean => n >= -0x80000000 && n <= 0x7fffffff;
+
+const INTEGER = /^[ \t\n\v\f\r]*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)([kKmMgG]?)$/;
+const UNITS: Record<string, number> = { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
 
 export function parseInteger(v: BStr): number | "invalid unit" | "out of range" {
-  const m = /^\s*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)([kKmMgG]?)$/.exec(v);
+  const m = INTEGER.exec(v);
   if (!m) return "invalid unit";
   const digits = m[2]!;
   const n = /^0[xX]/.test(digits) ? parseInt(digits, 16) : digits.length > 1 && digits[0] === "0" ? parseInt(digits, 8) : Number(digits);
-  const mul = { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[3]!.toLowerCase()]!;
+  const mul = UNITS[m[3]!.toLowerCase()]!;
   const r = n * mul * (m[1] === "-" ? -1 : 1);
   return Math.abs(r) > 2 ** 63 ? "out of range" : r;
 }
@@ -202,6 +204,7 @@ export interface ConfigEnvironment {
   fs: FileSystem;
   home: () => BStr | null;
   homeOf: (user: BStr) => BStr | null;
+  hostname: () => BStr;
 }
 
 /** Expand "~/", "~user/" and "%(prefix)/" at the start of a path. */
@@ -219,6 +222,10 @@ export function expandUser(p: BStr, env: ConfigEnvironment): BStr {
 export interface IncludeContext {
   /** Absolute git directory, for gitdir: conditions. */
   gitDir?: BStr;
+  /** The git directory by the path the user took to it, when links make that another one. */
+  gitDirAlias?: BStr | null;
+  /** Top of the work tree, for worktree: conditions. */
+  workTree?: BStr | null;
   /** Short name of the checked-out branch, for onbranch: conditions. */
   branch?: () => BStr | null;
 }
@@ -231,7 +238,41 @@ export interface ConfigSource {
   shown: BStr;
 }
 
+/** Whether a gitdir: or worktree: pattern fits a directory, by its real name or by an alias. */
+function matchesPlace(pattern: BStr, places: (BStr | null | undefined)[], ignoreCase: boolean, src: ConfigSource, origin: ConfigOrigin, env: ConfigEnvironment): boolean {
+  let pat = expandUser(pattern, env);
+  // The directory of the file is taken literally, however many wildcards are in its name.
+  let literal = 0;
+  if (pat.startsWith("./") || pat === ".") {
+    if (origin !== "file") throw fatal("relative config include conditionals must come from files", "CONFIG_INVALID");
+    let dir: BStr;
+    try {
+      dir = dirname(env.fs.realpath(src.path));
+    } catch {
+      return false;
+    }
+    pat = dir + pat.slice(1);
+    literal = dir.length;
+  } else if (!isAbs(pat)) pat = "**/" + pat;
+  if (pat.endsWith("/")) pat += "**";
+  const same = (a: BStr, b: BStr): boolean => (ignoreCase ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const test = (dir: BStr): boolean =>
+    same(dir.slice(0, literal), pat.slice(0, literal)) && wildmatch(pat.slice(literal), dir.slice(literal), { pathname: true, ignoreCase });
+  for (const p of places) {
+    if (!p) continue;
+    if (test(p)) return true;
+    try {
+      if (test(env.fs.realpath(p))) return true;
+    } catch {
+      // compare as given
+    }
+  }
+  return false;
+}
+
 export class Config {
+  /** Directory that relative paths in values start from; null for the current one. */
+  base: BStr | null = null;
   readonly entries: ConfigEntry[] = [];
   private index: Map<BStr, ConfigEntry[]> | null = null;
 
@@ -323,16 +364,17 @@ export class Config {
     if (v === null) return null;
     if (v.startsWith(":(optional)")) {
       const p = expandUser(v.slice(11), env);
-      return env.fs.stat(p) ? p : null;
+      return env.fs.stat(this.base === null ? p : resolve(this.base, p)) ? p : null;
     }
     return expandUser(v, env);
   }
 
   color(key: BStr, fallback: BStr): BStr {
-    const v = this.get(key);
-    if (v === null) return fallback;
-    const c = parseColor(v);
-    if (c === null) throw fatal(`invalid color value: ${v}`, "CONFIG_INVALID");
+    const e = this.entry(key);
+    if (!e) return fallback;
+    if (e.value === null) throw missingValue(e);
+    const c = parseColor(e.value);
+    if (c === null) throw badVariable(e, `invalid color value: ${e.value}`);
     return c;
   }
 
@@ -350,8 +392,13 @@ export class Config {
 
   /** Read a file and what it includes. A missing file adds nothing and returns false. */
   loadFile(src: ConfigSource, env: ConfigEnvironment, inc: IncludeContext | null, depth = 0): boolean {
-    const text = readText(env.fs, src.path);
-    if (text === null) return false;
+    let text: BStr;
+    try {
+      text = bin(env.fs.readFile(src.path));
+    } catch (e) {
+      if (isMissing(e)) return false;
+      throw e;
+    }
     this.loadText(text, src, "file", env, inc, depth);
     return true;
   }
@@ -380,11 +427,11 @@ export class Config {
     } else {
       return;
     }
-    if (r.value === null) throw fatal(`missing value for '${r.key}'`, "CONFIG_INVALID");
+    if (r.value === null) throw badLine({ ...r, scope: src.scope, origin, file: src.shown }, `missing value for '${r.key}'`);
     let path = expandUser(r.value, env);
     let shown = path;
     if (!isAbs(path)) {
-      if (origin !== "file") throw fatal("relative config includes must come from files", "CONFIG_INVALID");
+      if (origin !== "file") throw badLine({ ...r, scope: src.scope, origin, file: src.shown }, "relative config includes must come from files");
       shown = join(dirname(src.shown), path);
       path = join(dirname(src.path), path);
     }
@@ -395,41 +442,11 @@ export class Config {
   }
 
   private condition(cond: BStr, src: ConfigSource, origin: ConfigOrigin, env: ConfigEnvironment, inc: IncludeContext): boolean {
-    let m = /^gitdir(\/i)?:([^]*)$/.exec(cond);
+    let m = /^(gitdir|worktree)(\/i)?:([^]*)$/.exec(cond);
     if (m) {
-      if (!inc.gitDir) return false;
-      let pat = expandUser(m[2]!, env);
-      let prefixLen = 0;
-      if (pat.startsWith("./") || pat === ".") {
-        if (origin !== "file") throw fatal("relative config include conditionals must come from files", "CONFIG_INVALID");
-        let dir: BStr;
-        try {
-          dir = dirname(env.fs.realpath(src.path));
-        } catch {
-          return false;
-        }
-        pat = dir + pat.slice(1);
-        prefixLen = dir.length;
-      } else if (!isAbs(pat)) {
-        pat = "**/" + pat;
-      }
-      if (pat.endsWith("/")) pat += "**";
-      const icase = !!m[1];
-      const test = (dir: BStr): boolean => {
-        if (prefixLen > 0) {
-          const a = dir.slice(0, prefixLen);
-          const b = pat.slice(0, prefixLen);
-          if (icase ? a.toLowerCase() !== b.toLowerCase() : a !== b) return false;
-        }
-        return wildmatch(pat.slice(prefixLen), dir.slice(prefixLen), { pathname: true, ignoreCase: icase });
-      };
-      let real = inc.gitDir;
-      try {
-        real = env.fs.realpath(inc.gitDir);
-      } catch {
-        // compare as given
-      }
-      return test(real) || test(inc.gitDir);
+      const at = m[1] === "gitdir" ? inc.gitDir : inc.workTree;
+      if (!at) return false;
+      return matchesPlace(m[3]!, [at, m[1] === "gitdir" ? inc.gitDirAlias : null], !!m[2], src, origin, env);
     }
     m = /^onbranch:([^]*)$/.exec(cond);
     if (m) {
@@ -439,6 +456,7 @@ export class Config {
       if (pat.endsWith("/")) pat += "**";
       return wildmatch(pat, b, { pathname: true });
     }
+    if (cond.startsWith("hostname:")) return wildmatch(cond.slice(9), env.hostname(), { pathname: true });
     m = /^hasconfig:remote\.\*\.url:([^]*)$/.exec(cond);
     if (m) {
       const pat = m[1]!;
@@ -459,22 +477,23 @@ export class Config {
     const add = (key0: BStr, value: BStr | null): void => {
       const key = canonicalKey(key0);
       if (key === null) {
-        if (!key0.includes(".")) throw new GitError("CONFIG_INVALID", `key does not contain a section: ${key0}`);
-        throw new GitError("CONFIG_INVALID", `invalid key: ${key0}`);
+        const last = key0.lastIndexOf(".");
+        const detail = last <= 0 ? `key does not contain a section: ${key0}` : last === key0.length - 1 ? `key does not contain variable name: ${key0}` : `invalid key: ${key0}`;
+        throw envError(detail);
       }
       this.add({ key, value, scope: "command", origin: "command line", file: "", line: -1 });
       if (env && inc) this.maybeInclude({ key, value, line: -1 }, { scope: "command", path: "", shown: "" }, "command line", env, inc, 0);
     };
     const count = vars["GIT_CONFIG_COUNT"];
     if (count !== undefined && count !== "") {
-      if (!/^\d+$/.test(count)) throw new GitError("CONFIG_INVALID", "bogus count in GIT_CONFIG_COUNT");
+      if (!/^\d+$/.test(count)) throw envError("bogus count in GIT_CONFIG_COUNT");
       const n = Number(count);
-      if (n > 0x7fffffff) throw new GitError("CONFIG_INVALID", "too many entries in GIT_CONFIG_COUNT");
+      if (n > 0x7fffffff) throw envError("too many entries in GIT_CONFIG_COUNT");
       for (let i = 0; i < n; i++) {
         const k = vars[`GIT_CONFIG_KEY_${i}`];
         const v = vars[`GIT_CONFIG_VALUE_${i}`];
-        if (k === undefined) throw new GitError("CONFIG_INVALID", `missing config key GIT_CONFIG_KEY_${i}`);
-        if (v === undefined) throw new GitError("CONFIG_INVALID", `missing config value GIT_CONFIG_VALUE_${i}`);
+        if (k === undefined) throw envError(`missing config key GIT_CONFIG_KEY_${i}`);
+        if (v === undefined) throw envError(`missing config value GIT_CONFIG_VALUE_${i}`);
         add(k, v);
       }
     }
@@ -484,6 +503,8 @@ export class Config {
 }
 
 /** GIT_CONFIG_PARAMETERS: 'key'='value' pairs, or the older 'key=value'. */
+const envError = (detail: string): GitError => new GitError("CONFIG_INVALID", "unable to parse command-line config", { detail });
+
 export function parseConfigParameters(s: BStr): [BStr, BStr | null][] {
   const bad = (): GitError => new GitError("CONFIG_INVALID", "bogus format in GIT_CONFIG_PARAMETERS");
   const out: [BStr, BStr | null][] = [];
@@ -533,17 +554,22 @@ export function where(e: ConfigEntry): string {
   }
 }
 
-export function missingValue(e: ConfigEntry): GitError {
-  return new GitError("CONFIG_INVALID", badVariable(e).message, { detail: `missing value for '${e.key}'` });
+/** Ends the command while files are still being read; `detail` says what is wrong with a setting. */
+export function badLine(e: ConfigEntry, detail: string): GitError {
+  const where = e.origin === "file" || e.origin === "blob" ? `${e.origin} ${e.file}` : e.origin;
+  return new GitError("CONFIG_INVALID", e.origin === "command line" ? "unable to parse command-line config" : `bad config line ${e.line} in ${where}`, { detail });
 }
 
-/** Ends the command because of a bad setting; the caller has printed what is wrong with it. */
-export function badVariable(e: ConfigEntry): GitError {
-  return new GitError("CONFIG_INVALID", e.origin === "command line" ? `unable to parse '${e.key}' from command-line config` : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`);
+/** Ends the command because of a bad setting; `detail` says what is wrong with it. */
+export function badVariable(e: ConfigEntry, detail?: string): GitError {
+  const message = e.origin === "command line" ? `unable to parse '${e.key}' from command-line config` : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`;
+  return new GitError("CONFIG_INVALID", message, { detail });
 }
+export const missingValue = (e: ConfigEntry): GitError => badVariable(e, `missing value for '${e.key}'`);
 
-export function entryInt(e: ConfigEntry): number {
-  const n = e.value === null ? "invalid unit" : parseInteger(e.value);
+export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => true): number {
+  let n = e.value === null ? "invalid unit" : parseInteger(e.value);
+  if (typeof n === "number" && !fits(n)) n = "out of range";
   if (typeof n === "string") {
     const src = e.origin === "command line" ? "" : where(e);
     throw fatal(`bad numeric config value '${e.value ?? ""}' for '${e.key}'${src}: ${n}`, "CONFIG_INVALID");

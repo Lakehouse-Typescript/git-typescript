@@ -3,7 +3,6 @@ import { parseBool } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { BStr } from "./bytes.js";
 import { fatal } from "./errors.js";
-import type { Output } from "./io.js";
 
 const NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 const ATTRS: Record<string, [on: number, off: number]> = {
@@ -36,7 +35,7 @@ function colorCode(word: string, base: number): string | null {
   if (/^#[0-9a-f]{3}$/i.test(word)) {
     return `${base + 8};2;${[1, 2, 3].map((i) => parseInt(word[i]! + word[i]!, 16)).join(";")}`;
   }
-  if (/^-?\d+$/.test(word)) {
+  if (/^[+-]?\d+$/.test(word)) {
     const v = Number(word);
     if (v < -1 || v > 255) return null;
     if (v === -1) return "";
@@ -49,14 +48,13 @@ function colorCode(word: string, base: number): string | null {
 
 /** Escape sequence for a config color such as "bold red blue"; null when invalid. */
 export function parseColor(value: string): BStr | null {
-  const words = value.trim() === "" ? [] : value.trim().split(/\s+/);
-  if (words.length === 1 && words[0]!.toLowerCase() === "reset") return RESET;
+  const words = value.match(/[^ \t\n\r\v\f]+/g) ?? [];
   let reset = false;
   let fg: string | null = null;
   let bg: string | null = null;
   const attrs: number[] = [];
-  for (const w0 of words) {
-    const w = w0.toLowerCase();
+  for (const word of words) {
+    const w = word.toLowerCase();
     if (w === "reset") {
       reset = true;
       continue;
@@ -68,7 +66,7 @@ export function parseColor(value: string): BStr | null {
       else return null;
       continue;
     }
-    let name = w;
+    let name = word;
     let off = false;
     if (name.startsWith("no")) {
       off = true;
@@ -81,7 +79,7 @@ export function parseColor(value: string): BStr | null {
   }
   attrs.sort((x, y) => x - y);
   const parts = [...attrs.map(String), ...(fg ? [fg] : []), ...(bg ? [bg] : [])];
-  if (parts.length === 0 && !reset) return "";
+  if (parts.length === 0) return reset ? RESET : "";
   return "\x1b[" + (reset ? ";" : "") + parts.join(";") + "m";
 }
 
@@ -102,7 +100,7 @@ export function colorWhen(v: BStr | null, name: string): ColorWhen {
 }
 
 /** Whether "auto" means color for this output. */
-export function autoColor(ctx: Context, config: Config | null, out: Output): boolean {
+export function autoColor(ctx: Context, config: Config | null, out: { readonly isTTY: boolean }): boolean {
   if (!out.isTTY && !(ctx.env["GIT_PAGER_IN_USE"] === "true" && (config?.bool("color.pager", true) ?? true))) return false;
   const term = ctx.env["TERM"];
   return term !== undefined && term !== "dumb";
