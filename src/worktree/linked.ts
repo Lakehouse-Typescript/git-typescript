@@ -74,12 +74,12 @@ export function mainPath(repo: Repository): BStr {
   return basename(commonDir) === ".git" ? commonDir.slice(0, -5) || "/" : commonDir;
 }
 
-/** The main work tree can have settings of its own, which a linked one does not see. */
+/** The main work tree can be bare by a setting of its own, which a linked one does not see. */
 function mainIsBare(repo: Repository): boolean {
   const { config, commonDir } = repo;
   const own = config.bool("extensions.worktreeconfig", false) ? readText(repo.ctx.fs, `${commonDir}/config.worktree`) : null;
   const last = own === null ? undefined : parseConfig(own).filter((e) => e.key === "core.bare").pop();
-  return last ? parseBool(last.value) === true : config.bool("core.bare", false);
+  return (last !== undefined && parseBool(last.value) === true) || config.bool("core.bare", repo.bare);
 }
 
 function describe(repo: Repository, id: BStr | null, path: BStr, expire: number): LinkedWorktree {
