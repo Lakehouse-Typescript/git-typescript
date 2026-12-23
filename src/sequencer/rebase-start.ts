@@ -125,7 +125,6 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
     if (r.autostash) return giveUp(1);
     throw new ExitError(1);
   }
-  if (!r.interactive) repo.refs.setNote("AUTO_MERGE", null);
 
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
     const name = r.branch ?? own.branch?.replace(/^refs\/heads\//, "");
@@ -249,7 +248,10 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
       return 1;
     }
     ({ list, ok } = edited);
-  } else list = planned.filter((t) => t.kind !== "comment" || t.line === "");
+  } else {
+    list = planned.filter((t) => t.kind !== "comment" || t.line === "");
+    while (list.at(-1)?.kind === "comment") list.pop();
+  }
   if (ok) trackRefs(repo, state, list);
   const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
   if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));

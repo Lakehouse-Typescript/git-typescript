@@ -10,7 +10,7 @@ import { RevisionQuery } from "../revision/rev-list.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror, type GitError } from "../util/errors.js";
-import { exists, readText, removeTree, writeText } from "../util/fsutil.js";
+import { exists, readText, removeFile, removeTree, writeText } from "../util/fsutil.js";
 import { commitNested } from "./commit.js";
 import { namedCommit } from "./message.js";
 import { loadOptions, saveOptions, type PickOptions } from "./options.js";
@@ -110,6 +110,8 @@ export class Sequence {
     this.write("head", `${this.headOrNull()}\n`);
     saveOptions(repo, this.o);
     this.mark();
+    repo.refs.setNote("AUTO_MERGE", null);
+    removeFile(repo.ctx.fs, repo.gitPath("MERGE_LABELS"));
     return this.run(list);
   }
 

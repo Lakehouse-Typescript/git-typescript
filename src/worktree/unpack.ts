@@ -218,7 +218,7 @@ class Unpacker {
     const from = this.out.length;
     const n = trees.length;
     const last = trees[n - 1]!;
-    const lists = trees.map((t) => (typeof t === "string" ? this.repo.tree(t) : []));
+    const lists = trees.map((t) => (typeof t !== "string" ? [] : n > 1 ? withoutTwins(this.repo.tree(t)) : this.repo.tree(t)));
     const at: number[] = new Array(n).fill(0);
     let i = lo;
     let exact = typeof last === "string";
@@ -776,6 +776,17 @@ class Unpacker {
     this.fail("modified", cur.path);
     return false;
   }
+}
+
+/** The entries of a tree without directories that share their name with a file or a submodule, which only damaged trees have. */
+function withoutTwins(list: TreeEntry[]): TreeEntry[] {
+  const twin = (e: TreeEntry, i: number): boolean => {
+    if (!isTree(e)) return false;
+    // Nothing but longer names comes between the two.
+    for (let k = i - 1; k >= 0 && list[k]!.name.startsWith(e.name); k--) if (list[k]!.name === e.name) return true;
+    return false;
+  };
+  return list.some(twin) ? list.filter((e, i) => !twin(e, i)) : list;
 }
 
 function fatalPath(repo: Repository, path: BStr): Error {
