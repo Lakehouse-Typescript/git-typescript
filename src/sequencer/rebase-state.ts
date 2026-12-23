@@ -115,14 +115,47 @@ export class RebaseState {
     this.write("author-script", `GIT_AUTHOR_NAME=${shQuote(m[1]!)}\nGIT_AUTHOR_EMAIL=${shQuote(m[2]!)}\nGIT_AUTHOR_DATE=${shQuote(`@${m[3] ?? "0"} ${m[4] ?? "+0000"}`)}\n`);
   }
 
+  /** What `writeAuthor` left, which users may have changed. Says what is wrong with it and returns null. */
   readAuthor(): Record<string, BStr> | null {
+    const { ctx } = this.repo;
     const text = this.read("author-script");
-    if (text === null) return null;
-    const env: Record<string, BStr> = {};
-    for (const w of splitCommand(text) ?? []) {
-      const m = /^(GIT_AUTHOR_(?:NAME|EMAIL|DATE))=([\s\S]*)$/.exec(w);
-      if (m) env[m[1]!] = m[2]!;
+    if (!text) {
+      ctx.error(`could not open '${this.repo.shownGitPath(`${this.name}/author-script`)}' for reading: No such file or directory`);
+      return null;
     }
-    return env;
+    const env: Record<string, BStr> = {};
+    let ok = true;
+    const bad = (message: BStr): void => {
+      ctx.error(message);
+      ok = false;
+    };
+    for (let at = 0; at < text.length; ) {
+      const eq = text.indexOf("=", at);
+      if (eq < 0) {
+        ctx.error(`no key present in '${text.slice(at).replace(/\n$/, "")}'`);
+        return null;
+      }
+      const key = text.slice(at, eq);
+      let end = text.indexOf("\n", eq);
+      if (end < 0) end = text.length;
+      const value = unquoted(text.slice(eq + 1, end));
+      if (value === null) {
+        ctx.error(`unable to dequote value of '${key}'`);
+        return null;
+      }
+      if (!AUTHOR.includes(key)) bad(`unknown variable '${key}'`);
+      else if (key in env) bad(`'${key}' already given`);
+      else env[key] = value;
+      at = end + 1;
+    }
+    for (const key of AUTHOR) if (!(key in env)) bad(`missing '${key}'`);
+    return ok ? env : null;
   }
+}
+
+const AUTHOR = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"];
+
+/** The text in single quotes, where only quotes and exclamation marks stand outside of them. */
+function unquoted(text: BStr): BStr | null {
+  return /^'[^']*'(?:\\['!]'[^']*')*$/.test(text) ? text.slice(1, -1).replace(/'\\(['!])'/g, "$1") : null;
 }

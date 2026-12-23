@@ -55,9 +55,8 @@ function addOrigin(message: BStr, oid: Oid, config: TrailerConfig): BStr {
 }
 
 export function withTrailers(repo: Repository, message: BStr, o: { origin: Oid | null; signOff: boolean; trailers?: readonly BStr[] }): BStr {
-  if (o.trailers?.length) message = addTrailers(repo, message, o.trailers);
-  if (o.origin === null && !o.signOff) return message;
   const config = new TrailerConfig(repo.config, repo.ctx);
   if (o.origin !== null) message = addOrigin(message, o.origin, config);
-  return o.signOff ? signOff(message, repo.ident("committer"), config, { last: true }) : message;
+  if (o.signOff) message = signOff(message, repo.ident("committer"), config, { last: true });
+  return o.trailers?.length ? addTrailers(repo, message, o.trailers) : message;
 }

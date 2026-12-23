@@ -36,7 +36,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
     if (o.verbose) state.write("verbose", "");
   };
   if (isAncestor(repo, p.head, p.onto)) {
-    if (!o.quiet) ctx.out(`Fast-forwarded ${branch.replace(/^refs\/heads\//, "")} to ${p.ontoName}.\n`);
+    if (!o.quiet) ctx.out(`Fast-forwarded ${branch === "detached HEAD" ? "HEAD" : branch.replace(/^refs\/heads\//, "")} to ${p.ontoName}.\n`);
     save();
     return finishPatches(repo, state, o.quiet);
   }

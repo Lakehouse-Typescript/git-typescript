@@ -16,7 +16,7 @@ import { RebaseState, type RebaseOptions } from "./rebase-state.js";
 import { newRoot, Rebase } from "./rebase.js";
 import { moveHead, Site } from "./site.js";
 import { TODO, TodoEditor, trackRefs } from "./todo-edit.js";
-import { formatItem, formatTodo, type TodoItem } from "./todo.js";
+import { formatItem, formatTodo, meldsNext, type TodoItem } from "./todo.js";
 
 /** Starting a rebase. */
 
@@ -101,8 +101,9 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
 
   const points: RebasePoints = { ...own, upstream: r.keepBase && r.reapply !== false ? onto : upstream, onto, ontoName, restrict: null };
   if ((r.forkPoint ?? (r.upstream === null && !r.keepBase)) && upstreamName !== null) {
-    const ref = revisions(repo).findRef(upstreamName, { warn: false })?.ref;
-    if (ref !== undefined) points.restrict = forkPoint(repo, ref, own.head);
+    const found = revisions(repo).findRef(upstreamName, { warn: false });
+    if (found && found.count > 1) throw fatal(`Ambiguous refname: '${upstreamName}'`);
+    if (found) points.restrict = forkPoint(repo, found.ref, own.head);
   }
 
   const state = new RebaseState(repo, r.backend === "apply" ? "rebase-apply" : "rebase-merge");
@@ -121,7 +122,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
     const what = own.branch === null ? "HEAD" : `Current branch ${own.branch.replace(/^refs\/heads\//, "")}`;
     if (!r.force) {
-      if (r.branch !== null) await switchTo(repo, own);
+      if (r.branch !== null && !switchTo(repo, own)) return giveUp(1);
       if (!o.quiet) ctx.out(`${what} is up to date.\n`);
       return giveUp(0);
     }
@@ -160,11 +161,11 @@ function findBranch(repo: Repository, name: BStr | null): { head: Oid; branch: B
 function findOnto(repo: Repository, r: RebaseRequest, upstream: Oid | null, upstreamName: BStr | null, head: Oid): { onto: Oid; name: BStr } {
   if (r.keepBase) {
     const onto = singleBase(repo, upstream!, head);
-    if (onto === null) throw fatal(`'${upstreamName!}': need exactly one merge base${r.branch === null ? "" : " with branch"}`);
+    if (onto === null) throw fatal(`'${upstreamName!}': need exactly one merge base with branch`);
     return { onto, name: `${upstreamName!}...${r.branch ?? "HEAD"}` };
   }
   if (r.onto === null) {
-    if (upstream !== null) return { onto: upstream, name: upstreamName! };
+    if (upstream !== null) return { onto: commitNamed(repo, upstreamName!, ""), name: upstreamName! };
     const root = newRoot(repo);
     return { onto: root, name: root };
   }
@@ -210,8 +211,11 @@ function showUpstreamChanges(repo: Repository, p: RebasePoints, verbose: boolean
 }
 
 /** Go to the branch that was named, when nothing else is to do. */
-async function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }): Promise<void> {
-  if (!moveHead(repo, to.head, to.branch, `${reflogAction(repo, "rebase")}: checkout ${(to.branch ?? to.head).replace(/^refs\/heads\//, "")}`)) throw fatal(`could not switch to ${to.branch ?? to.head}`);
+function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }): boolean {
+  const name = (to.branch ?? to.head).replace(/^refs\/heads\//, "");
+  const ok = moveHead(repo, to.head, to.branch, `${reflogAction(repo, "rebase")}: checkout ${name}`);
+  if (!ok) repo.ctx.error(`could not switch to ${name}`);
+  return ok;
 }
 
 /** Write the list, let the user change it, go to the new base and work the list off. */
@@ -252,6 +256,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
   if (!ok) return 1;
   const run = new Rebase(repo, state, state.loadOptions());
   if (r.force) run.o.fastForward = false;
+  if (skip.from !== p.onto && meldsNext(list)) state.write("rewritten-pending", `${skip.from}\n`);
   run.list = list.map((t) => (t.kind === "comment" ? t : { ...t, line: "" }));
   return run.run(skip.count);
 }

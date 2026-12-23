@@ -7,6 +7,7 @@ import { expandFormat } from "../revision/pretty.js";
 import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { branchesInUse } from "../worktree/linked.js";
 import { namedCommit } from "./message.js";
 import { appliesCommit, item, type TodoItem } from "./todo.js";
@@ -41,27 +42,35 @@ interface Plan extends PlanOptions {
 interface Planned {
   c: WalkedCommit;
   empty: boolean;
+  /** What the list says about it. */
   title: BStr;
+  subject: BStr;
+}
+
+interface Selection {
+  commits: Planned[];
+  /** Commits that are left out, and what their children stand on instead. */
+  gone: Map<Oid, Oid | undefined>;
 }
 
 /** Writes what a line says about a commit, in the format the user wants. */
 class Titles {
-  private readonly format: BStr | null;
+  private readonly format: BStr;
   constructor(private readonly repo: Repository) {
-    this.format = repo.config.get("rebase.instructionformat") || null;
+    this.format = repo.config.get("rebase.instructionformat") || "%s";
+    if (!this.format.includes("%")) throw fatal(`invalid --pretty format: # ${this.format}`);
   }
-  of(oid: Oid): BStr {
-    if (this.format === null) return namedCommit(this.repo, oid).subject;
-    return expandFormat(this.repo, oid, this.format.replace(/^# /, "")).replace(/\n/g, " ");
+  of(oid: Oid, format = this.format): BStr {
+    return expandFormat(this.repo, oid, format.replace(/^# /, "")).replace(/\n/g, " ");
   }
 }
 
 export function planRebase(repo: Repository, options: PlanOptions): TodoItem[] {
   const p: Plan = { ...options, prefix: commentPrefix(repo) };
-  const commits = selectCommits(repo, p);
-  let list = p.merges ? new MergePlan(repo, p, commits).list() : commits.map((x) => pickItem(p, x));
+  const { commits, gone } = selectCommits(repo, p);
+  let list = p.merges ? new MergePlan(repo, p, commits, gone).list() : commits.map((x) => pickItem(p, x));
   if (p.updateRefs) list = addUpdateRefs(repo, list, p.head, p.prefix);
-  if (p.autosquash) list = moveFixups(repo, list, new Map(commits.map((x) => [x.c.oid, x.title])));
+  if (p.autosquash) list = moveFixups(repo, list, new Map(commits.map((x) => [x.c.oid, x.subject])));
   if (p.execs.length) list = addExecs(list, p.execs);
   if (!list.some((t) => t.kind !== "comment")) list.push(item("noop", null, ""));
   return list;
@@ -70,7 +79,7 @@ export function planRebase(repo: Repository, options: PlanOptions): TodoItem[] {
 const pickItem = (p: Plan, x: Planned): TodoItem => item("pick", x.c.oid, note(p, x));
 const note = (p: Plan, x: Planned): BStr => `# ${x.title}${x.empty ? ` ${p.prefix} empty` : ""}`;
 
-function selectCommits(repo: Repository, p: Plan): Planned[] {
+function selectCommits(repo: Repository, p: Plan): Selection {
   const from = p.upstream ?? (p.rootOnto ? p.onto : null);
   const args: BStr[] = ["--reverse", "--topo-order", ...(p.merges ? [] : ["--no-merges"])];
   if (from === null) args.push(p.head);
@@ -78,21 +87,21 @@ function selectCommits(repo: Repository, p: Plan): Planned[] {
   else args.push("--cherry-mark", "--right-only", `${from}...${p.head}`);
   if (p.restrict !== null) args.push(`^${p.restrict}`);
   const out: Planned[] = [];
-  let skipped = false;
+  const gone = new Map<Oid, Oid | undefined>();
   const titles = new Titles(repo);
   for (const c of RevisionQuery.parse(repo, args).walk()) {
-    if (c.mark === "=") {
-      if (!p.quiet) repo.ctx.warning(`skipped previously applied commit ${revisions(repo).abbrev(c.oid)}`);
-      skipped = true;
-      continue;
-    }
     const [first] = c.parents;
     const empty = c.parents.length < 2 && c.tree === (first === undefined ? repo.algo.emptyTree : repo.node(first).tree);
+    if (c.mark === "=" && !empty) {
+      if (!p.quiet) repo.ctx.warning(`skipped previously applied commit ${revisions(repo).abbrev(c.oid)}`);
+      gone.set(c.oid, first !== undefined && gone.has(first) ? gone.get(first) : first);
+      continue;
+    }
     if (empty && !p.keepEmpty) continue;
-    out.push({ c, empty, title: titles.of(c.oid) });
+    out.push({ c, empty, title: titles.of(c.oid), subject: titles.of(c.oid, "%s") });
   }
-  if (skipped && !p.quiet) advise(repo.ctx, repo.config, "skippedCherryPicks", "use --reapply-cherry-picks to include skipped commits");
-  return out;
+  if (gone.size && !p.quiet) advise(repo.ctx, repo.config, "skippedCherryPicks", "use --reapply-cherry-picks to include skipped commits");
+  return { commits: out, gone };
 }
 
 // ---- other branches
@@ -132,7 +141,7 @@ function moveFixups(repo: Repository, list: readonly TodoItem[], titles: Readonl
   const owner = new Map<number, number>();
   list.forEach((t, i) => {
     if (t.oid === null || t.kind === "drop") return;
-    const title = titles.get(t.oid) ?? namedCommit(repo, t.oid).subject;
+    const title = titles.get(t.oid) ?? new Titles(repo).of(t.oid, "%s");
     const kind = MARKER.exec(title)?.[1];
     let rest = title;
     while (kind && MARKER.test(rest)) rest = rest.replace(MARKER, "");
@@ -201,10 +210,16 @@ class MergePlan {
     private readonly repo: Repository,
     private readonly p: Plan,
     private readonly commits: readonly Planned[],
+    private readonly gone: ReadonlyMap<Oid, Oid | undefined>,
   ) {
     for (const x of commits) this.known.set(x.c.oid, x);
     for (const r of repo.refs.list("refs/heads/")) if (r.oid !== null) this.branches.set(r.oid, r.name.slice("refs/heads/".length));
     this.limit = repo.config.int("rebase.maxlabellength") ?? 234;
+  }
+
+  /** What stands in for a parent that is left out. */
+  private real(parent: Oid): Oid | undefined {
+    return this.gone.has(parent) ? this.gone.get(parent) : parent;
   }
 
   list(): TodoItem[] {
@@ -214,11 +229,16 @@ class MergePlan {
     const left = p.upstream === null ? undefined : mergeBases(repo, p.upstream, p.head)[0];
     this.labels.set(left ?? p.upstream ?? p.onto, "onto");
     const tips: Oid[] = [];
+    const ends = new Map<Oid, Oid[]>();
     for (const { c, title } of this.commits) {
       for (const parent of c.parents.slice(1)) {
-        if (!this.known.has(parent)) continue;
-        this.labelFor(parent, mergedName(title));
-        if (!tips.includes(parent)) tips.push(parent);
+        const tip = this.real(parent);
+        if (tip === undefined || !this.known.has(tip)) continue;
+        if (!this.labels.has(parent)) {
+          this.labelFor(parent, mergedName(title));
+          if (tip !== parent) ends.set(tip, [...(ends.get(tip) ?? []), parent]);
+        }
+        if (!tips.includes(tip)) tips.push(tip);
       }
     }
     const last = this.commits[this.commits.length - 1]?.c.oid ?? null;
@@ -236,8 +256,10 @@ class MergePlan {
       out.push(start);
       for (const x of s.commits) {
         out.push(x.c.parents.length > 1 ? this.merge(x) : pickItem(p, x));
-        const own = this.labels.get(x.c.oid);
-        if (own !== undefined) out.push(item("label", null, own));
+        for (const oid of [x.c.oid, ...(ends.get(x.c.oid) ?? [])]) {
+          const own = this.labels.get(oid);
+          if (own !== undefined) out.push(item("label", null, own));
+        }
       }
     }
     return out;
@@ -249,7 +271,7 @@ class MergePlan {
     for (let x = at === null ? undefined : this.known.get(at); at !== null && x && !done.has(at); x = at === null ? undefined : this.known.get(at)) {
       commits.unshift(x);
       done.add(at);
-      at = x.c.parents[0] ?? null;
+      at = x.c.parents[0] === undefined ? null : (this.real(x.c.parents[0]) ?? null);
     }
     if (!commits.length) return null;
     if (at !== null && done.has(at) && !this.labels.has(at)) this.labelFor(at, "branch-point", false);
@@ -267,7 +289,10 @@ class MergePlan {
   }
 
   private merge(x: Planned): TodoItem {
-    const heads = x.c.parents.slice(1).map((h) => this.labels.get(h) ?? revisions(this.repo).abbrev(h));
+    const heads = x.c.parents.slice(1).map((h) => {
+      const real = this.real(h) ?? h;
+      return this.labels.get(h) ?? this.labels.get(real) ?? revisions(this.repo).abbrev(real);
+    });
     return item("merge", x.c.oid, `${heads.join(" ")} ${note(this.p, x)}`, "-C");
   }
 
@@ -296,8 +321,12 @@ function mergedName(title: BStr): BStr {
 /** Keep letters, digits and bytes of other characters; everything else becomes a dash. */
 function clean(text: BStr, limit: number): BStr {
   const s = text.replace(/[^0-9A-Za-z\x80-\xff]+/g, "-").replace(/^-/, "");
-  if (s.length < limit) return s;
-  let end = Math.max(limit - 1, 0);
-  while (end > 0 && (s.charCodeAt(end) & 0xc0) === 0x80) end--;
+  if (limit < 0 || s.length < limit) return s;
+  let end = 0;
+  for (const [ch] of s.matchAll(/[\xc0-\xff][\x80-\xbf]*|[^]/g)) {
+    // One byte is kept free after plain letters only.
+    if (end + ch.length > (ch.length > 1 ? limit : limit - 1)) break;
+    end += ch.length;
+  }
   return s.slice(0, end);
 }

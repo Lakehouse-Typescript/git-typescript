@@ -1,5 +1,6 @@
 import { runGit } from "../cli/nested.js";
 import { reflogAction } from "../commit/create.js";
+import { hasLocalChanges } from "../merge/autostash.js";
 import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -66,7 +67,7 @@ function refuseUnresolved(repo: Repository): void {
   const site = new Site(repo);
   site.refresh();
   const paths = [...new Set(site.ix.entries.filter((e) => e.stage > 0).map((e) => e.path))];
-  if (!paths.length) return;
+  if (!paths.length && !hasLocalChanges(repo, site.ix, site.wt).unstaged) return;
   for (const p of paths) repo.ctx.out(`${p}: needs merge\n`);
   repo.ctx.out("You must edit all merge conflicts and then\nmark them as resolved using git add\n");
   throw new ExitError(1);

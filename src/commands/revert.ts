@@ -27,6 +27,7 @@ function declare(c: Invocation, kind: PickKind, o: PickOptions, x: { mode: Resum
   p.flag("n,no-commit", "don't automatically commit", () => (o.noCommit = true));
   p.flag("commit", "opposite of --no-commit", () => (o.noCommit = false));
   p.bool("e,edit", "edit the commit message", (v) => (o.edit = v));
+  p.noop("r", { hidden: true });
   p.bool("s,signoff", "add a Signed-off-by trailer", (v) => (o.signOff = v));
   p.call("m,mainline", "parent-number", "select mainline parent", (v, off) => {
     const n = off ? 0 : /^\d+$/.test(v) ? Number(v) : 0;

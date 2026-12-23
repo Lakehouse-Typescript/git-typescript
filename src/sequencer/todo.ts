@@ -173,3 +173,9 @@ export function parseTodo(repo: Repository, text: BStr, o: { comment: BStr; reba
   });
   return { items, ok };
 }
+
+/** Whether the next line that does something melds into the commit before it. */
+export function meldsNext(list: readonly TodoItem[]): boolean {
+  const next = list.find((t) => t.kind !== "comment" && t.kind !== "noop" && t.kind !== "drop");
+  return next !== undefined && (next.kind === "fixup" || next.kind === "squash");
+}

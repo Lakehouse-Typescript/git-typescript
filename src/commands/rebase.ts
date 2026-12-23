@@ -114,9 +114,12 @@ function declare(c: Invocation, g: Given): Options {
     use("merge");
     g.interactive = true;
   });
+  p.bool("p,preserve-merges", "(REMOVED) was: try to recreate merges instead of ignoring them", (v) => {
+    if (v) throw fatal("--preserve-merges was replaced by --rebase-merges\nNote: Your `pull.rebase` configuration may also be set to 'preserve',\nwhich is no longer supported; use 'merges' instead");
+  }, { hidden: true });
   p.bool("rerere-autoupdate", "update the index with reused conflict resolution if possible", (v) => (g.rerere = v));
   p.call("empty", "(drop|keep|stop)", "how to handle commits that become empty", (v) => (g.empty = emptyMode(c.ctx, v)), { hint: "(drop|keep|stop)", noNeg: true });
-  p.bool("keep-empty", "keep commits which start empty", (v) => {
+  p.bool("k,keep-empty", "keep commits which start empty", (v) => {
     if (g.backend === "apply") throw needsMerge(v ? "--keep-empty" : "--no-keep-empty");
     g.backend = "merge";
     g.keepEmpty = v;
@@ -245,9 +248,9 @@ function decide(repo: Repository, g: Given, d: Defaults, args: readonly BStr[]):
 }
 
 function checkTrailer(repo: Repository, t: BStr): void {
-  if (t === "") throw failure(repo, "empty --trailer argument");
-  const cfg = new TrailerConfig(repo.config);
-  if (t[0] === "=" || cfg.separators.includes(t[0]!)) throw failure(repo, `invalid trailer '${t}': missing key before separator`);
+  if (t === "") throw failure(repo, "empty --trailer argument", 128);
+  const cfg = new TrailerConfig(repo.config, repo.ctx);
+  if (t[0] === "=" || cfg.separators.includes(t[0]!)) throw failure(repo, `invalid trailer '${t}': missing key before separator`, 128);
 }
 
 function defaultBackend(name: BStr): "apply" | "merge" {
@@ -277,7 +280,7 @@ function chooseBackend(g: Given, d: Defaults, patchOptions: boolean): "apply" | 
   return backend;
 }
 
-function failure(repo: Repository, message: BStr): ExitError {
+function failure(repo: Repository, message: BStr, status = 1): ExitError {
   repo.ctx.error(message);
-  return new ExitError(1);
+  return new ExitError(status);
 }

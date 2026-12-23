@@ -1,6 +1,6 @@
 import { runGit } from "../cli/nested.js";
-import { createCommit, reflogAction } from "../commit/create.js";
-import { commentPrefix } from "../commit/message.js";
+import { createCommit, postRewrite, reflogAction } from "../commit/create.js";
+import { commentPrefix, type Cleanup } from "../commit/message.js";
 import { deferMaintenance } from "../commit/maintenance.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffTrees } from "../diff/compare.js";
@@ -19,7 +19,9 @@ import { adviceOn } from "../util/advice.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
 import { removeFile, writeText } from "../util/fsutil.js";
+import { formatTz } from "../util/date.js";
 import { MemoryOutput } from "../util/io.js";
+import { shQuote } from "../util/quote.js";
 import { commitDirectly, commitNested, type DirectCommit, type NestedCommit } from "./commit.js";
 import { finishRebase } from "./rebase-finish.js";
 import { mergeStep } from "./rebase-merge.js";
@@ -28,7 +30,7 @@ import { labelOf, namedCommit, revertMessage, withTrailers, type NamedCommit } f
 import { Site, usesTrees } from "./site.js";
 import { SquashChain } from "./squash.js";
 import { explainFix, readRefs, TODO, TodoEditor, writeRefs } from "./todo-edit.js";
-import { formatItem, formatTodo, type TodoItem } from "./todo.js";
+import { formatItem, formatTodo, meldsNext, type TodoItem } from "./todo.js";
 
 export const RESOLVE = `Resolve all conflicts manually, mark them as resolved with
 "git add/rm <conflicted_files>", then run "git rebase --continue".
@@ -177,11 +179,6 @@ export class Rebase {
     return h;
   }
 
-  /** Whether the next line that does something melds into the same commit. */
-  private meldsOn(): boolean {
-    const next = this.list.find((t) => t.kind !== "comment" && t.kind !== "noop" && t.kind !== "drop");
-    return next !== undefined && (next.kind === "fixup" || next.kind === "squash");
-  }
 
   // ---- applying a commit
 
@@ -205,7 +202,7 @@ export class Rebase {
       repo.refs.update("HEAD", oid, head, { message: `${this.action}: fast-forward` });
       return this.afterPick(t, c, true);
     }
-    if (melds) chain.add(t, head);
+    if (melds) chain.add(t, c.message, head, (m) => this.complete(m));
     const base = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
     const text = melds ? chain.text : this.complete(t.kind === "revert" ? revertMessage(repo, c, null, false) : c.message);
     const own = labelOf(c);
@@ -225,20 +222,19 @@ export class Rebase {
       if (!o.dropRedundant) return this.empty(t, c, text);
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
       removeFile(ctx.fs, repo.gitPath("AUTO_MERGE"));
-      if (melds) chain.dropLast();
-      if (!this.meldsOn()) this.flushRewritten();
+      if (!meldsNext(this.list)) this.flushRewritten();
       if (t.kind !== "edit") return null;
       ctx.err(`Stopped at ${c.short}...  ${t.arg}\n`);
       return this.stopWith(t, c, 0, false);
     }
-    if (melds) return this.meld(t, head, now);
-    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.adds ? "whitespace" : "verbatim", action: this.reflog(t.kind) });
+    if (melds) return this.meld(t, head, now, unchanged && (base === tree || o.keepRedundant));
+    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(repo.commit(oid).author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
     if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
   }
 
-  private get adds(): boolean {
-    return this.o.signOff || this.o.trailers.length > 0;
+  private get cleanup(): Cleanup {
+    return this.o.signOff && !this.o.trailers.length ? "whitespace" : "verbatim";
   }
   /** The message with the trailers that were asked for. */
   complete(message: BStr): BStr {
@@ -247,8 +243,10 @@ export class Rebase {
 
   author(line: BStr): Ident | BStr {
     if (!this.o.ignoreDate) return line;
+    const { clock } = this.repo.ctx;
+    const now = clock.now();
     const { name, email } = splitIdent(line) ?? { name: "", email: "" };
-    return { name, email, date: { time: this.repo.ctx.clock.now(), tz: this.repo.ident("committer").date.tz } };
+    return { name, email, date: { time: now, tz: clock.offset(now) } };
   }
   /** Dates for commits, as --committer-date-is-author-date wants them. */
   private committer(author: Ident | BStr): Ident | undefined {
@@ -271,13 +269,23 @@ export class Rebase {
     }
   }
 
+  /** Bring the dates for a new commit in line with the options. */
+  dated(author: Record<string, BStr>): Record<string, BStr> {
+    const { o, repo } = this;
+    const env = { ...author };
+    const now = repo.ctx.clock.now();
+    if (o.ignoreDate) env["GIT_AUTHOR_DATE"] = `@${now} ${formatTz(repo.ctx.clock.offset(now))}`;
+    if (o.committerDateIsAuthorDate) env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"]!;
+    return env;
+  }
+
   async nested(kind: string, c: NestedCommit, author?: BStr): Promise<number> {
     const { o, repo, site } = this;
-    const env: Record<string, BStr> = { GIT_REFLOG_ACTION: this.reflog(kind), ...c.env };
-    const date = (author === undefined ? null : splitIdent(author)?.rawDate) ?? null;
-    if (o.committerDateIsAuthorDate && date !== null) env["GIT_COMMITTER_DATE"] = `@${date}`;
+    const date = author === undefined ? null : splitIdent(author)?.rawDate;
+    const env = { GIT_REFLOG_ACTION: this.reflog(kind), ...(c.env ? this.dated(c.env) : date && o.committerDateIsAuthorDate ? { GIT_COMMITTER_DATE: `@${date}` } : {}) };
     const status = await commitNested(repo, { sign: o.sign, allowEmpty: true, allowEmptyMessage: !c.edit, ...c, env });
     site.forget();
+    if (c.edit) this.reread();
     return status;
   }
 
@@ -299,23 +307,26 @@ export class Rebase {
   }
 
   /** Commit the changes of `t` together with the ones before. */
-  private async meld(t: TodoItem, head: Oid, tree: Oid): Promise<StepResult> {
+  private async meld(t: TodoItem, head: Oid, tree: Oid, allowEmpty: boolean): Promise<StepResult> {
     const { repo, chain } = this;
-    const more = this.meldsOn();
+    const more = meldsNext(this.list);
     const { author } = repo.commit(head);
     const { parents } = repo.node(head);
     const { single } = chain;
-    if (more || single !== null) {
+    const emptied = !allowEmpty && tree === (parents[0] === undefined ? repo.algo.emptyTree : repo.node(parents[0]).tree);
+    if (!emptied && (more || single !== null)) {
       const message = more ? chain.text : this.complete(single!);
-      const made = this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: more ? "verbatim" : "whitespace", action: this.reflog(t.kind) });
+      const made = this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
       if (made === null) return { stop: 1 };
+      postRewrite(repo, "amend", [[head, made]]);
     } else {
       const own = namedCommit(repo, t.oid!);
-      writeMergeMessage(repo, own.message);
+      writeMergeMessage(repo, emptied ? chain.text : own.message);
+      if (emptied) this.state.write("message", chain.text);
       repo.refs.update("REBASE_HEAD", own.oid, undefined, { noDeref: true, skipLog: true });
-      const file = repo.gitPath("SQUASH_MSG");
-      writeText(repo.ctx.fs, file, chain.text);
-      const status = await this.nested(t.kind, { edit: true, amend: true, file }, author);
+      let { file } = chain;
+      if (!more && single === null) writeText(repo.ctx.fs, (file = repo.gitPath("SQUASH_MSG")), chain.text);
+      const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, author);
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
     }
     if (!more) chain.forget();
@@ -366,7 +377,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     this.describe(c.oid);
     if (amend) {
       state.write("amend", `${this.head()}\n`);
-      const sign = o.sign === null || o.sign === false ? "" : `-S${o.sign}`;
+      const sign = o.sign === null || o.sign === false ? "" : shQuote(`-S${o.sign}`);
       ctx.err(`You can amend the commit now, with\n\n  git commit --amend ${sign}\n\nOnce you are satisfied with your changes, run\n\n  git rebase --continue\n`);
     } else if (status) ctx.err(`Could not apply ${c.short}... ${t.arg}\n`);
     return { stop: status };
@@ -398,7 +409,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
   private exec(t: TodoItem): StepResult {
     const { repo, site, o, state } = this;
     const { ctx } = repo;
-    ctx.err(`Executing: ${t.arg}\n`);
+    if (!o.quiet) ctx.err(`Executing: ${t.arg}\n`);
     const env: Record<string, BStr> = { ...ctx.env, ...deferMaintenance(ctx.env) };
     if (repo.layout.explicit || repo.gitDir !== `${repo.workTree}/.git`) {
       env["GIT_DIR"] = repo.gitDir;
@@ -415,7 +426,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const dirty = this.reportDirty("cannot rebase");
     if (status !== 0) {
       ctx.warning(`execution failed: ${t.arg}\n${dirty ? "and made changes to the index and/or the working tree.\n" : ""}You can fix the problem, and then run\n\n  git rebase --continue\n\n`);
-      return { stop: status === 127 || error !== undefined ? 127 : 1, again: o.reschedule };
+      return { stop: 1, again: o.reschedule };
     }
     if (!dirty) return null;
     ctx.warning(`execution succeeded: ${t.arg}\nbut left changes to the index and/or the working tree.\nCommit or stash your changes, and then run\n\n  git rebase --continue\n\n`);
@@ -450,7 +461,10 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const { repo } = this;
     const own = repo.refs.oid(REWRITTEN + name);
     if (own !== null) return own;
-    return revisions(repo).tryCommit(name);
+    const found = revisions(repo).find(name, { want: "committish" });
+    const oid = found && repo.peelTo(found.oid, "commit");
+    if (found && oid === null) repo.ctx.error(`object ${found.oid} is a ${repo.odb.info(found.oid).type}, not a commit`);
+    return oid ?? null;
   }
 
   private reset(t: TodoItem): StepResult {
@@ -486,7 +500,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
 
   record(old: Oid): void {
     this.state.append("rewritten-pending", `${old}\n`);
-    if (!this.meldsOn()) this.flushRewritten();
+    if (!meldsNext(this.list)) this.flushRewritten();
   }
   flushRewritten(): void {
     const { state } = this;
@@ -521,23 +535,12 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const changed = stagedPaths(repo, site.ix, repo.node(head).tree).length > 0;
     const amend = state.line("amend");
     const melding = chain.length > 0;
-    let finishing = false;
     if (amend !== null && head === amend && !changed && melding) {
       // The last one is left out. What came before still needs its message.
-      const more = this.meldsOn();
-      chain.dropLast();
-      if (chain.length > 0 && !more) finishing = true;
-      state.remove("stopped-sha");
-      if (!finishing) return null;
-      const { single } = chain;
-      if (single !== null) {
-        const made = this.commit({ tree: repo.node(head).tree, parents: repo.node(head).parents, message: single, author: repo.commit(head).author, old: head, cleanup: "whitespace", action: this.reflog("continue") });
-        if (made === null) return 1;
-        chain.forget();
-        this.flushRewritten();
-        return null;
-      }
-      const status = await this.nested("continue", { edit: true, amend: true, file: chain.file }, repo.commit(head).author);
+      chain.dropLast(head);
+      if (chain.length === 0 || meldsNext(this.list)) return null;
+      const edit = chain.edits;
+      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, repo.commit(head).author);
       if (status !== 0) {
         ctx.error("could not commit staged changes.");
         return 1;
@@ -557,10 +560,12 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       ctx.error("\nYou have uncommitted changes in your working tree. Please, commit them\nfirst and then run 'git rebase --continue' again.");
       return 1;
     }
-    const env = state.readAuthor();
+    const known = state.has("message");
+    const env = known ? state.readAuthor() : null;
     if (env === null) {
-      const sign = o.sign === null || o.sign === false ? "" : `-S${o.sign}`;
+      const sign = o.sign === null || o.sign === false ? "" : shQuote(`-S${o.sign}`);
       ctx.error(`you have staged changes in your working tree\nIf these changes are meant to be squashed into the previous commit, run:\n\n  git commit --amend ${sign}\n\nIf they are meant to go into a new commit, run:\n\n  git commit ${sign}\n\nIn both cases, once you're done, continue with:\n\n  git rebase --continue\n`);
+      if (known) ctx.error("could not commit staged changes.");
       return 1;
     }
     const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) });

@@ -55,8 +55,13 @@ export const explainFix = (repo: Repository): void => repo.ctx.err(FIX);
 
 type Level = "ignore" | "warn" | "error";
 function missingLevel(repo: Repository): Level {
-  const v = repo.config.get("rebase.missingcommitscheck");
-  if (v === null) return "ignore";
+  const entry = repo.config.entry("rebase.missingcommitscheck");
+  if (entry === null) return "ignore";
+  const v = entry.value;
+  if (v === null) {
+    repo.ctx.warning("missing value for option rebase.missingCommitsCheck. Ignoring.");
+    return "ignore";
+  }
   const level = v.toLowerCase();
   if (level === "ignore" || level === "warn" || level === "error") return level;
   repo.ctx.warning(`unrecognized setting ${v} for option rebase.missingCommitsCheck. Ignoring.`);

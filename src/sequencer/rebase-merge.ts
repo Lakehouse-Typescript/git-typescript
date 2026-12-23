@@ -70,9 +70,9 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   const message = r.complete(like !== null ? namedCommit(repo, like).message : title || `Merge branch${heads.length > 1 ? "es" : ""} '${t.arg}'`);
   state.writeAuthor(author);
   writeMergeMessage(repo, message);
-  state.write("message", message);
-  if (others.length > 1 || o.strategyOptions.length || !usesTrees(o.strategy)) return withCommand(r, t, others);
+  if (others.length > 1 || o.strategyOptions.length || !usesTrees(o.strategy)) return withCommand(r, t, others, message);
 
+  state.write("message", message);
   const other = others[0]!;
   const bases = mergeBases(repo, head, other);
   if (bases.includes(other)) {
@@ -84,7 +84,12 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
   const labels = { base: "", ours: "HEAD", theirs: heads[0]! };
   const result = mergeCommits(repo, bases, head, other, mergeOptions(repo, labels));
   const applied = site.edit((ix, wt) => (wt.refresh(ix), applyTreeMerge(repo, ix, wt, repo.node(head).tree, result, "merge")));
-  if (!applied) return { stop: 1, again: true };
+  if (!applied) {
+    ctx.error(`could not even attempt to merge '${heads[0]}'`);
+    removeFile(ctx.fs, repo.gitPath("MERGE_MSG"));
+    state.remove("message");
+    return { stop: 1, again: true };
+  }
   writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${result.tree}\n`);
   if (mergeVerbosity(repo) > 0) printMergeMessages(repo, result);
   ctx.stdout.flush();
@@ -104,12 +109,15 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
 }
 
 /** Let `git merge` do what is beyond two heads and the usual strategy. */
-async function withCommand(r: Rebase, t: TodoItem, others: readonly Oid[]): Promise<StepResult> {
+async function withCommand(r: Rebase, t: TodoItem, others: readonly Oid[], message: BStr): Promise<StepResult> {
   const { o, state } = r;
   const args: BStr[] = ["merge", "-s", o.strategy ?? "octopus", ...o.strategyOptions.map((s) => `-X${s}`), t.flag === "-C" ? "--no-edit" : "--edit", "--no-ff", "--no-log", "--no-stat"];
   args.push("-F", r.repo.shownGitPath("MERGE_MSG"));
   if (o.sign !== null) args.push(o.sign === false ? "--no-gpg-sign" : `-S${o.sign}`);
-  if ((await r.git([...args, ...others], state.readAuthor() ?? {})) !== 0) return unmerged(r, t);
+  if ((await r.git([...args, ...others], r.dated(state.readAuthor() ?? {}))) !== 0) {
+    state.write("message", message);
+    return unmerged(r, t);
+  }
   if (t.oid !== null) r.record(t.oid);
   return null;
 }

@@ -373,13 +373,17 @@ export class Merge {
     const noEditor = !r.edit;
     const tree = this.reload().ix.writeTree();
     if (r.verify && repo.hasHook("pre-merge-commit") && !commitHook(repo, "pre-merge-commit", [], { noEditor })) return stop();
-    if (r.signOff) this.message = signOff(this.text(), repo.ident("committer"), new TrailerConfig(repo.config, ctx));
+    if (r.signOff) {
+      const text = this.text();
+      const end = text.replace(/\n+$/, "").length;
+      this.message = signOff(text.slice(0, end), repo.ident("committer"), new TrailerConfig(repo.config, ctx)).replace(/\n$/, "") + text.slice(end);
+    }
     this.writeState();
     let draft = this.text();
     const prefix = commentPrefix(repo);
     if (r.edit) {
       const help = r.cleanup === "scissors" ? `${EDIT_HELP}An empty message aborts the commit.\n` : `${EDIT_HELP}Lines starting with '${prefix}' will be ignored, and an empty message aborts\nthe commit.\n`;
-      draft += `${draft.endsWith("\n") ? "" : "\n"}${r.cleanup === "scissors" ? scissorsNotice(prefix) + `${prefix}\n` : ""}${commentLines(help, prefix)}`;
+      draft += `\n${r.cleanup === "scissors" ? scissorsNotice(prefix) + `${prefix}\n` : ""}${commentLines(help, prefix)}`;
     }
     writeMergeMessage(repo, draft);
     const file = repo.shownGitPath("MERGE_MSG");
@@ -405,7 +409,7 @@ export class Merge {
     if (r.squash) {
       this.say("Squash commit -- not updating HEAD\n");
       writeText(ctx.fs, repo.gitPath("SQUASH_MSG"), this.squashMessage(head));
-    } else if (r.message === "") this.say("No merge message -- not updating HEAD\n");
+    } else if ((this.message ?? r.message) === "") this.say("No merge message -- not updating HEAD\n");
     else if (now !== null) {
       repo.refs.update("HEAD", now, head, { message: `${this.action}: ${what}` });
       await autoMaintenance(repo, r.verbosity < 0);

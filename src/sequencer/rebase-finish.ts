@@ -25,10 +25,7 @@ export async function finishRebase(r: Rebase): Promise<number> {
   if (o.verbose && before !== null) printStat(repo, before, now, { summary: false });
   r.flushRewritten();
   const pairs = (state.read("rewritten-list") ?? "").split("\n").filter((l) => l !== "");
-  if (pairs.length) {
-    await runGit(ctx, ["notes", "copy", "--for-rewrite=rebase"], { cwd: repo.workTree ?? ctx.cwd, stdin: pairs.map((l) => `${l}\n`).join(""), stdout: "ignore" });
-    postRewrite(repo, "rebase", pairs.map((l) => l.split(" ") as [Oid, Oid]));
-  }
+  postRewrite(repo, "rebase", pairs.map((l) => l.split(" ") as [Oid, Oid]));
   await restoreAutostash(repo, state);
   if (!o.quiet) ctx.err(`${ctx.stderr.isTTY ? "\r\x1b[K" : ""}Successfully rebased and updated ${branch}.\n`);
   const ok = moveBranches(r);
@@ -43,7 +40,7 @@ export function moveBranch(repo: Repository, state: RebaseState, action: BStr): 
   const before = state.line("orig-head");
   const now = repo.head();
   if (!branch.startsWith("refs/") || now === null) return;
-  if (now !== before) repo.refs.update(branch, now, before, { message: `${action}: ${branch} onto ${state.line("onto")}` });
+  repo.refs.update(branch, now, before, { message: `${action}: ${branch} onto ${state.line("onto")}` });
   repo.refs.setSymref("HEAD", branch, { message: `${action}: returning to ${branch}` });
 }
 

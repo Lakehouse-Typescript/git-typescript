@@ -41,6 +41,7 @@ export async function createAutostash(repo: Repository): Promise<Oid | null> {
   const oid = trimEndBytes(r.stdout);
   if (r.status !== 0 || oid === "") throw fatal("Cannot autostash");
   ctx.out(`Created autostash: ${revisions(repo).abbrev(oid)}\n`);
+  ctx.stdout.flush();
   resetHard(repo);
   return oid;
 }

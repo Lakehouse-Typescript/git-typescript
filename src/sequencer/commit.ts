@@ -4,8 +4,9 @@ import { cleanupMessage, commentPrefix, type Cleanup } from "../commit/message.j
 import { deferMaintenance } from "../commit/maintenance.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { readText, writeText } from "../util/fsutil.js";
+import { MemoryOutput } from "../util/io.js";
 
 /** Recording applied commits. */
 
@@ -69,7 +70,8 @@ export async function commitNested(repo: Repository, o: NestedCommit): Promise<n
   if (o.allowEmptyMessage) args.push("--allow-empty-message");
   const { ctx } = repo;
   const env = { ...deferMaintenance(ctx.env), ...(o.edit ? {} : { GIT_EDITOR: ":" }), ...o.env };
-  const { status, stdout } = await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdin: "inherit", ...(o.hushed ? {} : { stdout: "inherit" }), env });
-  if (o.hushed && status !== 0) ctx.err(stdout);
+  const said = new MemoryOutput();
+  const { status } = await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdin: "inherit", ...(o.hushed ? { stdout: said, stderr: said } : { stdout: "inherit" }), env });
+  if (o.hushed && status !== 0) ctx.err(bin(said.bytes()));
   return status;
 }
