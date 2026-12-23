@@ -8,11 +8,10 @@ import { fatal, GitError } from "../util/errors.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { absorbGitDir } from "./absorb.js";
-import { refuseSymlinks } from "./clone.js";
 import { connect } from "./connect.js";
 import { checkGitDir, submoduleGitDir } from "./gitdir.js";
 import { isActiveSubmodule, submodules } from "./modules.js";
-import { checkGitFile, forgetOpened, isPopulated, openSubmodule } from "./repo.js";
+import { checkGitFile, forgetOpened, isPopulated, openSubmodule, refuseSymlinks } from "./repo.js";
 
 /** Taking the files of submodules along when the superproject moves (--recurse-submodules). */
 

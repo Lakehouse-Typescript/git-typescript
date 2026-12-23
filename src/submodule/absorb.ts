@@ -8,7 +8,7 @@ import { connect } from "./connect.js";
 import { checkGitDir, submoduleGitDir } from "./gitdir.js";
 import { gitlinkPaths } from "./links.js";
 import { submodules } from "./modules.js";
-import { forgetOpened, openSubmodule, populatedGitDir } from "./repo.js";
+import { forgetOpened, openSubmodule, populatedGitDir, refuseSymlinks } from "./repo.js";
 
 /**
  * Move the git directory of a submodule from its work tree to where the
@@ -17,6 +17,7 @@ import { forgetOpened, openSubmodule, populatedGitDir } from "./repo.js";
 export function absorbGitDir(repo: Repository, path: BStr, superPrefix: BStr): void {
   const { ctx } = repo;
   const { fs } = ctx;
+  refuseSymlinks(repo, path);
   const place = `${repo.requireWorkTree()}/${path}`;
   const dot = `${place}/.git`;
   const st = fs.lstat(dot);

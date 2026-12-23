@@ -41,7 +41,7 @@ export async function submoduleStatus(repo: Repository, link: Gitlink, names: Na
   };
   if (link.unmerged) return print("U", repo.algo.nullOid, false);
   const active = isActiveSubmodule(repo, path, s.name);
-  if (active) checkGitFile(repo, path);
+  checkGitFile(repo, path);
   if (!active || !isPopulated(repo, path)) return print("-", link.oid, false);
   const head = openSubmodule(repo, path)?.head() ?? null;
   if (head === null || head === link.oid) await print(" ", link.oid, true);

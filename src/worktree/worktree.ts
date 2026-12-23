@@ -12,7 +12,7 @@ import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, isCrlfText, type SmudgeMeta } from "./convert.js";
 import type { LateFiles } from "./late.js";
 import { followsAlong, moveSubmodule } from "../submodule/move.js";
-import { checkedOutCommit, isPopulated, openSubmodule } from "../submodule/repo.js";
+import { checkedOutCommit, isPopulated, openSubmodule, refuseSymlinks } from "../submodule/repo.js";
 
 export interface CheckoutOptions {
   /** Overwrite what is there. */
@@ -202,6 +202,7 @@ export class WorkTree {
   /** Compare the bytes, after conversion, with what the entry names. */
   contentMatches(e: IndexEntry, st: Stat): boolean {
     if ((e.mode & S_IFMT) === S_IFGITLINK) {
+      if (this.behindSymlink(e.path)) refuseSymlinks(this.repo, e.path);
       const h = this.gitlinkHead(e.path);
       return h === null || h === e.oid;
     }

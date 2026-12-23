@@ -1,9 +1,9 @@
 import type { Oid } from "../objects/hash.js";
 import { Repository } from "../repository.js";
 import { isGitDir, readGitFile } from "../setup.js";
-import { isDir } from "../platform/types.js";
+import { isDir, S_IFLNK, S_IFMT } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import { submoduleGitDir } from "./gitdir.js";
 import { submodules } from "./modules.js";
 
@@ -47,8 +47,24 @@ export function populatedGitDir(repo: Repository, path: BStr): BStr | null {
     throw e;
   }
 }
+/** Fail when a submodule is reached through a symbolic link. */
+export function refuseSymlinks(repo: Repository, path: BStr): void {
+  const { ctx } = repo;
+  const top = repo.requireWorkTree();
+  const isLink = (p: BStr): boolean => ((ctx.fs.lstat(`${top}/${p}`)?.mode ?? 0) & S_IFMT) === S_IFLNK;
+  for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
+    const lead = path.slice(0, at);
+    if (!isLink(lead)) continue;
+    ctx.error(`expected '${lead}' in submodule path '${path}' not to be a symbolic link`);
+    throw new ExitError(128);
+  }
+  if (!isLink(path)) return;
+  ctx.error(`expected submodule path '${path}' not to be a symbolic link`);
+  throw new ExitError(128);
+}
 /** Fail when the ".git" file of a submodule leads nowhere. */
 export function checkGitFile(repo: Repository, path: BStr): void {
+  refuseSymlinks(repo, path);
   const { ctx } = repo;
   const dot = `${repo.requireWorkTree()}/${path}/.git`;
   const st = ctx.fs.stat(dot);

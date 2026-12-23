@@ -10,7 +10,7 @@ import { submoduleGitDir } from "./gitdir.js";
 import { initSubmodule, submoduleRemote, superprojectUrl } from "./init.js";
 import { gitlinks, Names, type Gitlink } from "./links.js";
 import { forgetSubmodules, isActiveSubmodule, parseUpdateStrategy, submodules, type Submodule, type UpdateStrategy } from "./modules.js";
-import { forgetOpened, openSubmodule, submoduleEnv } from "./repo.js";
+import { forgetOpened, openSubmodule, refuseSymlinks, submoduleEnv } from "./repo.js";
 import { gitInside } from "./run.js";
 
 export interface UpdateOptions extends CloneOptions {
@@ -144,6 +144,7 @@ class OneUpdate {
   /** 0, or 1 when others may go on, or the status to stop with. */
   async run(): Promise<number> {
     const { repo, t, o } = this;
+    refuseSymlinks(repo, this.path);
     this.reconnect();
     const sub = this.open();
     const head = t.fresh ? null : sub.head();

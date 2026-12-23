@@ -6,6 +6,7 @@ import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/t
 import { bin, type BStr } from "../util/bytes.js";
 import { GitError, fatal } from "../util/errors.js";
 import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
+import { refuseSymlinks } from "../submodule/repo.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import type { DiffOptions, SubmoduleIgnore } from "./options.js";
 import { DIRTY_COMMITS, DIRTY_MODIFIED, DIRTY_UNTRACKED, type DiffPair, type DiffSide, type DiffStatus } from "./types.js";
@@ -155,6 +156,8 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
   const mode = wt.modeFor(st, e);
   const rule = (e.mode & S_IFMT) === S_IFGITLINK ? submoduleRule(repo, opts, e.path) : null;
   if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
+  // Where it matters what changed inside, a link in place of a submodule is not followed.
+  if (rule !== null && rule !== "dirty" && t === 0o120000 && !opts.quick && (opts.formats.size === 0 || opts.formats.has("patch"))) refuseSymlinks(repo, e.path);
   if (mode === MODE_GITLINK && rule !== null) {
     const head = wt.gitlinkHead(e.path);
     let dirty = 0;

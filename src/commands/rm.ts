@@ -7,7 +7,7 @@ import type { Repository } from "../repository.js";
 import { absorbGitDir } from "../submodule/absorb.js";
 import { gitmodulesClean, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { submoduleDirt } from "../submodule/dirty.js";
-import { checkDotGit, isPopulated } from "../submodule/repo.js";
+import { checkGitFile, isPopulated } from "../submodule/repo.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
@@ -74,7 +74,13 @@ export async function rm(c: Invocation): Promise<number> {
 
   const links = new Map(list.filter((e) => isGitlink(e.mode)).map((e) => [e.path, e]));
   if (links.size && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
-  if (!o.cached) for (const { path } of links.values()) if (isPopulated(repo, path)) absorbGitDir(repo, path, "");
+  if (!o.cached) {
+    for (const { path } of links.values()) {
+      if (!repo.ctx.fs.lstat(`${wt.abs(path)}/.git`)) continue;
+      checkGitFile(repo, path);
+      absorbGitDir(repo, path, "");
+    }
+  }
   if (!o.force && refuse(repo, ix, wt, list, o.cached)) return 1;
 
   for (const e of list) {
@@ -97,9 +103,8 @@ function removeFiles(repo: Repository, ix: Index, wt: WorkTree, list: readonly I
   for (const e of list) {
     if (isGitlink(e.mode)) {
       const st = wt.lstat(e.path);
-      if (st && isDir(st.mode)) {
-        removeTree(fs, wt.abs(e.path));
-      }
+      if (st && !isDir(st.mode)) throw fatal(`could not remove '${e.path}'`);
+      if (st) removeTree(fs, wt.abs(e.path));
       done = true;
       if (removeFromGitmodules(repo, e.path)) modules = true;
       continue;
@@ -145,8 +150,8 @@ function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexE
     // Symbolic links on the way are followed, as they are when the file is removed.
     const st = lookup(repo, wt.abs(e.path));
     if (!st || (isDir(st.mode) && !link)) continue;
-    if (link) checkDotGit(repo, e.path);
-    const changed = wt.isModified(ix, e, st) || (link && (submoduleDirt(repo, e.path, "always") !== 0 || holdsOthers(repo, e.path, st)));
+    if (link && isDir(st.mode)) checkGitFile(repo, e.path);
+    const changed = wt.isModified(ix, e, st) || (link && !cached && (submoduleDirt(repo, e.path, "always") !== 0 || holdsOthers(repo, e.path, st)));
     const old = head === null ? null : repo.treeEntry(head, e.path);
     const differs = !old || old.mode === MODE_TREE || old.oid !== e.oid || old.mode !== e.mode;
     if (changed && differs) {

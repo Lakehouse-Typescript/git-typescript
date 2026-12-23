@@ -9,7 +9,7 @@ import { dirname } from "../util/paths.js";
 import { S_IFLNK, S_IFMT } from "../platform/types.js";
 import { connect } from "./connect.js";
 import { checkGitDir, submoduleGitDir } from "./gitdir.js";
-import { submoduleEnvChanges } from "./repo.js";
+import { refuseSymlinks, submoduleEnvChanges } from "./repo.js";
 
 export interface CloneOptions {
   quiet: boolean;
@@ -27,22 +27,6 @@ export interface CloneOptions {
 export const cloneDefaults = (): CloneOptions => ({
   quiet: false, progress: false, references: [], dissociate: false, depth: 0, requireInit: false, singleBranch: null, filter: null, refFormat: null, objectFormat: null,
 });
-
-/** Fail when a submodule would be written through a symbolic link. */
-export function refuseSymlinks(repo: Repository, path: BStr): void {
-  const { ctx } = repo;
-  const top = repo.requireWorkTree();
-  const isLink = (p: BStr): boolean => ((ctx.fs.lstat(`${top}/${p}`)?.mode ?? 0) & S_IFMT) === S_IFLNK;
-  for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
-    const lead = path.slice(0, at);
-    if (!isLink(lead)) continue;
-    ctx.error(`expected '${lead}' in submodule path '${path}' not to be a symbolic link`);
-    throw new ExitError(128);
-  }
-  if (!isLink(path)) return;
-  ctx.error(`expected submodule path '${path}' not to be a symbolic link`);
-  throw new ExitError(128);
-}
 
 /**
  * Get the repository of a submodule below the git directory of the superproject

@@ -6,12 +6,11 @@ import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
 import { absorbGitDir } from "./absorb.js";
-import { refuseSymlinks } from "./clone.js";
 import { ownConfig } from "./edit.js";
 import { submoduleGitDir } from "./gitdir.js";
 import type { Gitlink, Names } from "./links.js";
 import { submodules } from "./modules.js";
-import { forgetOpened } from "./repo.js";
+import { forgetOpened, refuseSymlinks } from "./repo.js";
 
 /** Empty a submodule's directory and forget its settings; its repository stays below the superproject's git directory. */
 export async function deinitSubmodule(repo: Repository, link: Gitlink, names: Names, o: { force: boolean; quiet: boolean }): Promise<void> {
@@ -41,7 +40,7 @@ export async function deinitSubmodule(repo: Repository, link: Gitlink, names: Na
   try {
     mkdirs(fs, place);
   } catch {
-    ctx.err(`could not create empty submodule directory ${shown}`);
+    ctx.out(`could not create empty submodule directory ${shown}`);
   }
   forgetOpened(repo);
   const section = `submodule.${s.name}`;
