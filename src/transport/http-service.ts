@@ -273,14 +273,12 @@ export class HttpChannel implements Channel {
 class PacketGuard implements ByteSource {
   private head = "";
   private left = 0;
-  private broken = false;
   constructor(
     private readonly ctx: Context,
     private readonly from: ByteSource,
   ) {}
 
   async read(): Promise<Uint8Array | null> {
-    if (this.broken) return null;
     const c = await this.from.read();
     if (c === null) {
       if (this.head !== "") this.ctx.error(`${this.head.length} bytes of length header were received`);
@@ -297,17 +295,16 @@ class PacketGuard implements ByteSource {
       this.head += String.fromCharCode(c[at++]!);
       if (this.head.length < 4) continue;
       const n = /^[0-9a-fA-F]{4}$/.test(this.head) ? parseInt(this.head, 16) : -1;
-      if (n < 0) return this.stop(`remote-curl: bad line length character: ${this.head}`);
-      if (n === 2) return this.stop("remote-curl: unexpected response end packet");
+      if (n < 0) throw this.stop(`remote-curl: bad line length character: ${this.head}`);
+      if (n === 2) throw this.stop("remote-curl: unexpected response end packet");
       this.head = "";
       this.left = Math.max(0, n - 4);
     }
     return c;
   }
-  private stop(why: BStr): null {
-    this.broken = true;
+  private stop(why: BStr): Error {
     this.ctx.report("fatal: ", why);
-    return null;
+    return hungUp();
   }
   close(): void {
     this.from.close();
