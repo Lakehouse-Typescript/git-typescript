@@ -22,5 +22,5 @@ export function adviceColor(ctx: Context, config: Config): BStr {
 export function advise(ctx: Context, config: Config | null, key: string, msg: BStr): void {
   if (!adviceOn(ctx, config, key)) return;
   const explicit = config?.has(`advice.${key.toLowerCase()}`) ?? false;
-  ctx.hint(explicit ? msg : `${msg}\nDisable this message with "git config set advice.${key} false"`);
+  ctx.hint(explicit ? msg : `${msg}\nDisable this message with "git config set --global advice.${key} false"`);
 }
