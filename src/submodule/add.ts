@@ -66,7 +66,7 @@ export async function addSubmodule(repo: Repository, url: BStr, place: BStr | nu
   recordGitDir(repo, name);
   if (present) {
     if (!existing) throw fatal(`'${path}' already exists and is not a valid git repo`);
-    ctx.err(`Adding existing repo at '${path}' to the index\n`);
+    ctx.out(`Adding existing repo at '${path}' to the index\n`);
   } else {
     announceLeftover(repo, name, path, from, o);
     await cloneSubmodule(repo, name, path, from, o);
@@ -122,7 +122,7 @@ function announceLeftover(repo: Repository, name: BStr, path: BStr, url: BStr, o
   const dir = submoduleGitDir(repo, name);
   if (!exists(repo.ctx.fs, dir)) return;
   if (o.force) {
-    repo.ctx.err(`Reactivating local git directory for submodule '${name}'\n`);
+    repo.ctx.out(`Reactivating local git directory for submodule '${name}'\n`);
     return;
   }
   const old = isGitDir(repo.ctx, dir) ? openSubmoduleStore(repo, path, name) : null;
