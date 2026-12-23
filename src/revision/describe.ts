@@ -26,6 +26,8 @@ export interface DescribeOptions {
   /** Fall back to the commit id. */
   always?: boolean;
   debug?: (line: BStr) => void;
+  /** Leave out the warning about renamed tags. */
+  quiet?: boolean;
 }
 
 const enum Rank {
@@ -86,8 +88,8 @@ export class Describer {
     const { odb, refs } = this.repo;
     for (const r of refs.list(this.o.all ? "" : "refs/tags/")) {
       if (!r.oid || !this.wanted(r.name)) continue;
-      const peeled = this.repo.peelTag(r.oid);
-      if (peeled === null || odb.typeOf(peeled) === null) continue;
+      const peeled = this.repo.peelTag(r.oid) ?? r.oid;
+      if (odb.typeOf(peeled) === null) continue;
       const annotated = peeled !== r.oid;
       const isTag = r.name.startsWith("refs/tags/");
       const rank = !isTag ? Rank.Ref : annotated ? Rank.Annotated : Rank.Light;
@@ -113,7 +115,7 @@ export class Describer {
       const t = parseTag(this.repo.odb.read(n.tag, "tag").data, n.tag);
       const lead = this.o.all ? "tags/" : "";
       if (lead + t.tag !== n.path && n.rank === Rank.Annotated) {
-        this.repo.ctx.warning(`tag '${n.path.slice(lead.length)}' is externally known as '${t.tag}'`);
+        if (!this.o.quiet) this.repo.ctx.warning(`tag '${n.path.slice(lead.length)}' is externally known as '${t.tag}'`);
         return { text: lead + t.tag, renamed: true };
       }
     }
@@ -131,7 +133,8 @@ export class Describer {
     const exact = this.names.get(oid);
     if (exact && this.usable(exact)) {
       const { text, renamed } = this.show(exact);
-      return o.long || renamed ? text + this.suffix(0, oid) : text;
+      const next = exact.tag === null ? oid : parseTag(repo.odb.read(exact.tag, "tag").data, exact.tag).object;
+      return o.long || renamed ? text + this.suffix(0, next) : text;
     }
     if (this.max === 0) throw new Undescribable(`no tag exactly matches '${oid}'`);
     o.debug?.("No exact match on refs or tags, searching to describe");

@@ -1,4 +1,4 @@
-import { badVariable } from "../config/config.js";
+import { badVariable, expandUser } from "../config/config.js";
 import { splitIdent } from "../ident.js";
 import { parseHeaders } from "../objects/commit.js";
 import type { HashAlgo } from "../objects/hash.js";
@@ -131,9 +131,9 @@ function settings(repo: Repository): Settings {
         s.minTrust = t as TrustLevel;
         break;
       }
-      case "gpg.program": case "gpg.openpgp.program": s.program.openpgp = repo.config.path(e.key, ctx) ?? v; break;
-      case "gpg.x509.program": s.program.x509 = repo.config.path(e.key, ctx) ?? v; break;
-      case "gpg.ssh.program": s.program.ssh = repo.config.path(e.key, ctx) ?? v; break;
+      case "gpg.program": case "gpg.openpgp.program": s.program.openpgp = expandUser(v, ctx); break;
+      case "gpg.x509.program": s.program.x509 = expandUser(v, ctx); break;
+      case "gpg.ssh.program": s.program.ssh = expandUser(v, ctx); break;
     }
   }
   return s;

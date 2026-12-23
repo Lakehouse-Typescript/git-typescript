@@ -170,28 +170,51 @@ export function isAncestor(repo: Repository, anc: Oid, from: Oid | readonly Oid[
 /** Commits only in `a`, and only in `b`. */
 export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; behind: number } {
   if (a === b) return { ahead: 0, behind: 0 };
+  const BOTH = P1 | P2;
   const flags = new Map<Oid, number>([[a, P1], [b, P2]]);
+  const waiting = new Set<Oid>([a, b]);
   const q = new CommitQueue(deepestFirst);
   q.push(repo.node(a));
   q.push(repo.node(b));
+  /** Queued commits seen from one side only. */
   let single = 2;
+  /** The deepest commit that left the queue as such. */
+  let deepest: CommitNode | null = null;
   // Late discoveries can turn counted commits into shared ones, so count at the end.
-  while (single > 0) {
+  const share = (from: Oid): void => {
+    const todo = [from];
+    while (todo.length) {
+      const oid = todo.pop()!;
+      if (waiting.has(oid)) single--;
+      for (const p of repo.node(oid).parents) {
+        const had = flags.get(p);
+        if (had === undefined || had === BOTH) continue;
+        flags.set(p, BOTH);
+        todo.push(p);
+      }
+    }
+  };
+  for (;;) {
     const c = q.pop();
     if (!c) break;
+    // Shared commits can still reach one of the others when dates are out of order.
+    if (single === 0 && (!deepest || deepestFirst(c, deepest) > 0)) break;
+    waiting.delete(c.oid);
     const f = flags.get(c.oid)!;
-    if (f !== (P1 | P2)) single--;
+    if (f !== BOTH) {
+      single--;
+      if (!deepest || deepestFirst(c, deepest) > 0) deepest = c;
+    }
     for (const p of c.parents) {
       const had = flags.get(p);
       const now = (had ?? 0) | f;
       if (had === now) continue;
       flags.set(p, now);
       if (had === undefined) {
+        waiting.add(p);
         q.push(repo.node(p));
-        if (now !== (P1 | P2)) single++;
-      } else if (now === (P1 | P2)) {
-        spread(repo, flags, p, () => single--, q);
-      }
+        if (now !== BOTH) single++;
+      } else share(p);
     }
   }
   let ahead = 0;
@@ -201,24 +224,6 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; 
     else if (f === P2) behind++;
   }
   return { ahead, behind };
-}
-function spread(repo: Repository, flags: Map<Oid, number>, from: Oid, waitingGone: () => void, q: CommitQueue): void {
-  const waiting = new Set<Oid>();
-  for (const n of q) waiting.add(n.oid);
-  const todo = [from];
-  while (todo.length) {
-    const oid = todo.pop()!;
-    if (waiting.has(oid)) {
-      waitingGone();
-      continue;
-    }
-    for (const p of repo.node(oid).parents) {
-      const had = flags.get(p);
-      if (had === undefined || had === (P1 | P2)) continue;
-      flags.set(p, P1 | P2);
-      todo.push(p);
-    }
-  }
 }
 
 export interface WalkOptions {

@@ -20,6 +20,8 @@ export interface OptTraits {
   stop?: boolean;
   /** Text that replaces the argument hint in usage. */
   hint?: string;
+  /** Value to use when a required one is missing at the end of the command line. */
+  whenLast?: BStr;
 }
 
 type Kind = "flag" | "required" | "optional" | "number" | "group" | "text" | "sub";
@@ -391,8 +393,8 @@ export class Options {
       }
       let v: BStr | null = at < a.length ? a.slice(at) : null;
       if (o.kind === "required" && v === null) {
-        if (i + 1 >= args.length) throw this.fail(`${how.described} requires a value`);
-        v = args[++i]!;
+        v = args[++i] ?? o.whenLast ?? null;
+        if (v === null) throw this.fail(`${how.described} requires a value`);
       }
       this.noteMode(o, how, v);
       o.apply(v, false, how);
@@ -457,8 +459,8 @@ export class Options {
     }
     let v = inline;
     if (v === null && o.kind === "required") {
-      if (i + 1 >= args.length) throw this.fail(`${how.described} requires a value`);
-      v = args[++i]!;
+      v = args[++i] ?? o.whenLast ?? null;
+      if (v === null) throw this.fail(`${how.described} requires a value`);
     }
     this.noteMode(o, how, v);
     o.apply(v, false, how);

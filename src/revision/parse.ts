@@ -1,3 +1,4 @@
+import { badVariable, missingValue } from "../config/config.js";
 import { S_IFMT } from "../platform/types.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
 import { isOid } from "../objects/hash.js";
@@ -130,35 +131,69 @@ export class Revisions {
     return null;
   }
 
+  /** Remote that `git push` would use for a branch; null when nothing in the configuration says. */
+  pushRemote(short: BStr): BStr | null {
+    const c = this.repo.config;
+    return c.get(`branch.${short}.pushremote`) ?? c.get("remote.pushdefault") ?? c.get(`branch.${short}.remote`);
+  }
+
+  /** Destination that the remote's push refspecs give to a branch. `none` when there are no refspecs. */
+  pushRefspec(short: BStr): { to: BStr | null; none: boolean } {
+    const specs = this.repo.config.list(`remote.${this.pushRemote(short) ?? "origin"}.push`, true);
+    const full = "refs/heads/" + short;
+    for (const s of specs) {
+      const src = s.slice(s.startsWith("+") ? 1 : 0, Math.max(0, s.indexOf(":")));
+      const to = src === full || src.includes("*") ? mapRefspec(s, full) : null;
+      if (to !== null) return { to, none: false };
+    }
+    return { to: null, none: specs.length === 0 };
+  }
+
   /** Full name of the ref that follows where `git push` would send the branch. */
   push(short: BStr | null): BStr {
     const c = this.repo.config;
     const b = this.branchOf(short);
     if (b === null) throw fatal("HEAD does not point to a branch", "REF_NOT_FOUND");
-    const remote = c.get(`branch.${b}.pushremote`) ?? c.get("remote.pushdefault") ?? c.get(`branch.${b}.remote`) ?? "origin";
+    const remote = this.pushRemote(b) ?? "origin";
     const full = "refs/heads/" + b;
-    const specs = c.list(`remote.${remote}.push`, true);
     const track = (r: BStr): BStr => {
       const t = this.tracking(remote, r);
       if (t === null) throw fatal(`push destination '${r}' on remote '${remote}' has no local tracking branch`, "REF_NOT_FOUND");
       return t;
     };
-    if (specs.length) {
-      for (const s of specs) {
-        const d = mapRefspec(s, full);
-        if (d !== null) return track(d);
-      }
-      throw fatal(`push refspecs for '${remote}' do not include '${b}'`, "REF_NOT_FOUND");
-    }
+    const spec = this.pushRefspec(b);
+    if (spec.to !== null) return track(spec.to);
+    if (!spec.none) throw fatal(`push refspecs for '${remote}' do not include '${b}'`, "REF_NOT_FOUND");
     if (c.bool(`remote.${remote}.mirror`, false)) return track(full);
-    const how = (c.get("push.default") ?? "simple").toLowerCase();
+    const how = this.pushDefault;
     if (how === "nothing") throw fatal("push has no destination (push.default is 'nothing')", "REF_NOT_FOUND");
     if (how === "matching" || how === "current") return track(full);
     if (how === "upstream" || how === "tracking") return this.upstream(b);
-    const up = this.tryUpstream(b);
-    const cur = track(full);
-    if (remote === (c.get(`branch.${b}.remote`) ?? "origin") && up !== null && up !== cur) throw fatal("cannot resolve 'simple' push to a single destination", "REF_NOT_FOUND");
-    return cur;
+    // A branch pushed to another place than it is fetched from goes there under its own name.
+    if (remote !== (c.get(`branch.${b}.remote`) ?? "origin")) return track(full);
+    const up = this.upstream(b);
+    if (up !== track(full)) throw fatal("cannot resolve 'simple' push to a single destination", "REF_NOT_FOUND");
+    return up;
+  }
+  tryPush(short: BStr | null): BStr | null {
+    void this.pushDefault;
+    try {
+      return this.push(short);
+    } catch (e) {
+      if (e instanceof GitError) return null;
+      throw e;
+    }
+  }
+  private get pushDefault(): BStr {
+    const e = this.repo.config.entry("push.default");
+    if (!e) return "simple";
+    if (e.value === null) throw missingValue(e);
+    if (!["nothing", "matching", "simple", "upstream", "tracking", "current"].includes(e.value)) {
+      this.repo.ctx.error(`malformed value for push.default: ${e.value}`);
+      this.repo.ctx.error("must be one of nothing, matching, simple, upstream or current");
+      throw badVariable(e);
+    }
+    return e.value;
   }
 
   // ---- refs

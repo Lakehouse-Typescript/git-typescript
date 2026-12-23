@@ -2,7 +2,9 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { checkCommitSignature, checkSignature, reportSignature, splitSignature } from "../commit/signature.js";
 import type { Oid } from "../objects/hash.js";
-import { RefFormat } from "../refs/filter.js";
+import { AtomScope } from "../refs/atoms.js";
+import { RefFormat } from "../refs/format.js";
+import { RefItem } from "../refs/item.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -44,7 +46,7 @@ export function verifyTag(c: Invocation): number {
   p.str("format", "format", "format to use for the output", (v) => (format = v));
   const names = p.parse(c.args);
   if (names.length === 0) throw p.usageError();
-  const shape = format === null ? null : new RefFormat(repo, format);
+  const shape = format === null ? null : new RefFormat(format, new AtomScope(repo));
   if (shape) o.quiet = true;
   let failed = false;
   for (const name of names) {
@@ -53,7 +55,7 @@ export function verifyTag(c: Invocation): number {
       ctx.error(`tag '${name}' not found.`);
       failed = true;
     } else if (!checkTag(repo, oid, name, o)) failed = true;
-    else if (shape) ctx.out(shape.formatObject(oid, name) + "\n");
+    else if (shape) ctx.out(shape.format(new RefItem(repo, name, oid)) + "\n");
   }
   return failed ? 1 : 0;
 }

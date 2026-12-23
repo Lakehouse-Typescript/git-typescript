@@ -96,11 +96,11 @@ export class RefStore {
         } catch {
           // reported as broken below
         }
-        if (oid) out.push({ ...r, oid });
+        if (oid !== null && !isNullOid(oid)) out.push({ ...r, oid });
         else if (opts.broken) out.push({ ...r, broken: true });
         continue;
       }
-      if (r.broken || !isValidRefName(r.name)) {
+      if (r.broken || r.oid === null || isNullOid(r.oid) || !isValidRefName(r.name)) {
         if (opts.broken) out.push({ ...r, broken: true });
         continue;
       }
