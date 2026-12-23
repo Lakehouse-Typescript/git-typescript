@@ -335,6 +335,7 @@ async function go(repo: Repository, r: Request, at: Named | null, guessed: Split
     quiet: r.quiet,
     force,
     merge: r.merge,
+    style: r.style,
     keepIgnored: !r.overwriteIgnored,
     headOnly: !at && !guessed && keepsFiles(repo, r),
     stay: !making && !r.detach && !guessed && (at === null || (at.name === "HEAD" && at.branch === null)),

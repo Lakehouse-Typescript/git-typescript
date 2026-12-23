@@ -1,5 +1,5 @@
 import { clearOperationState } from "../commit/create.js";
-import { mergeAutostash } from "../merge/autostash.js";
+import { CONFLICTS, mergeAutostash, resetHard } from "../merge/autostash.js";
 import { describeTracking } from "../commit/tracking.js";
 import { diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
@@ -13,10 +13,13 @@ import type { Repository } from "../repository.js";
 import { walkCommits } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";
+import { applyStash, type ApplyRequest } from "../stash/apply.js";
+import { openStash, storeStash } from "../stash/entry.js";
+import { Saver } from "../stash/save.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, GitError } from "../util/errors.js";
-import { exists } from "../util/fsutil.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
+import { exists, readText, writeText } from "../util/fsutil.js";
 import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
 import { WorkTree } from "./worktree.js";
 
@@ -42,6 +45,7 @@ export interface SwitchOptions {
   force?: boolean;
   /** Take local changes along, with conflicts if need be. */
   merge?: boolean;
+  style?: ApplyRequest["style"] | null;
   /** Do not overwrite ignored files. */
   keepIgnored?: boolean;
   /** Leave files and index as they are. */
@@ -80,8 +84,16 @@ Turn off this advice by setting config variable advice.detachedHead to false
 `;
 }
 
-/** Bring index and files to `to`, keeping local changes unless forced. "refused", with nothing changed, when they are in the way. */
-export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored" | "recurse">): "done" | "refused" | "failed" {
+/** Leads to the local changes while they are in no other place. */
+const SAVED = "CHECKOUT_AUTOSTASH_HEAD";
+
+const MOVABLE: readonly string[] = ["modified", "overwrite"];
+
+/**
+ * Bring index and files to `to`, keeping local changes unless forced. "refused", with nothing changed, when something is in the way;
+ * with `merge` that is "changes", without a message, for local changes.
+ */
+export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "merge" | "keepIgnored" | "recurse">): "done" | "refused" | "changes" | "failed" {
   const { ctx } = repo;
   const lock = repo.lockIndex();
   try {
@@ -96,6 +108,7 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
     }
     const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force });
     if (!r.ok) {
+      if (o.merge && r.failures.some((f) => MOVABLE.includes(f.kind))) return "changes";
       reportFailures(repo, r.failures, o.force ? null : "checkout");
       if (r.failures.length) {
         if (o.force) throw new ExitError(128);
@@ -145,6 +158,8 @@ function showLocalChanges(repo: Repository, ix: Index, wt: WorkTree, tree: Oid |
 class Switch {
   private readonly oldRef: BStr | null;
   private readonly old: Oid | null;
+  /** How it went when local changes were merged back in. */
+  private stashed: "applied" | "kept" | "lost" | null = null;
 
   constructor(
     private readonly repo: Repository,
@@ -158,14 +173,57 @@ class Switch {
 
   async run(): Promise<number> {
     const { repo, to, o, old } = this;
-    const moved = o.headOnly ? "done" : moveFiles(repo, old, to.commit, o);
+    let moved = o.headOnly ? "done" : moveFiles(repo, old, to.commit, o);
+    if (moved === "changes") moved = await this.moveAround();
     if (moved === "refused") return 1;
     if (!o.quiet && this.oldRef === null && old !== null && to.commit !== null && old !== to.commit) this.leave(old, to.commit);
+    const labels = this.stashed === "kept" ? readText(repo.ctx.fs, repo.gitPath("MERGE_LABELS")) : null;
     this.moveHead();
+    if (labels !== null) writeText(repo.ctx.fs, repo.gitPath("MERGE_LABELS"), labels);
+    if (this.stashed && !o.quiet) {
+      const ix = repo.readIndex();
+      repo.ctx.out("The following paths have local changes:\n");
+      showLocalChanges(repo, ix, new WorkTree(repo, () => ix), to.commit === null ? null : repo.node(to.commit).tree);
+    }
     const { nullOid } = repo.algo;
     if (old === null && to.commit === null) return 0;
     const hook = repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]);
     return hook || (moved === "failed" && o.force) ? 1 : 0;
+  }
+
+  /** Local changes are in the way: take them off, move, and merge them back in. */
+  private async moveAround(): Promise<ReturnType<typeof moveFiles>> {
+    const { repo, to, o, old } = this;
+    const { ctx } = repo;
+    const name = to.create?.start ?? to.name;
+    const message = `autostash while switching to '${name}'`;
+    let saved;
+    try {
+      saved = await new Saver(repo, { message }).create();
+    } catch (e) {
+      throw e instanceof ExitError ? fatal("Cannot autostash") : e;
+    }
+    if (!saved) return moveFiles(repo, old, to.commit, { ...o, merge: false });
+    repo.refs.update(SAVED, saved.oid, undefined, { noDeref: true });
+    resetHard(repo);
+    const moved = moveFiles(repo, old, to.commit, { ...o, merge: false, quiet: true });
+    const from = this.oldRef === null ? revisions(repo).abbrev(old!) : shortBranch(this.oldRef);
+    const { outcome } = applyStash(repo, openStash(repo, saved.oid)!, { quiet: true, style: o.style ?? undefined, labels: { ours: name, theirs: "local", base: from } });
+    this.stashed = outcome === "applied" ? "applied" : this.keep(saved.oid, message) ? "kept" : "lost";
+    if (this.stashed === "applied") ctx.err("Applied autostash.\n");
+    if (this.stashed === "kept") ctx.err(CONFLICTS);
+    repo.refs.delete(SAVED, undefined, { noDeref: true, skipLog: true });
+    return moved;
+  }
+  private keep(oid: Oid, message: BStr): boolean {
+    try {
+      storeStash(this.repo, oid, message);
+      return true;
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      this.repo.ctx.error(`cannot store ${oid}`);
+      return false;
+    }
   }
 
   /** A commit as HEAD's old or new place; the dots are there for old scripts. */
@@ -181,6 +239,7 @@ class Switch {
     const say = (text: BStr): void => {
       if (!o.quiet) ctx.err(text + "\n");
     };
+    if (this.stashed === "kept") say("");
     const existed = to.branch !== null && refs.oid(`refs/heads/${to.branch}`) !== null;
     if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true, lenient: true });
     const was = this.oldRef === null ? (this.old ?? "(invalid)") : shortBranch(this.oldRef);

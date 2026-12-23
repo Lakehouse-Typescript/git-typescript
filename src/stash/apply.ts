@@ -3,7 +3,7 @@ import { applyToIndex, treeChanges } from "../diff/tree-patch.js";
 import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
-import { mergeTrees } from "../merge/ort.js";
+import { mergeTrees, type TreeMergeOptions } from "../merge/ort.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -17,6 +17,7 @@ export interface ApplyRequest {
   /** Restore what was staged as staged. */
   index?: boolean;
   quiet?: boolean;
+  style?: TreeMergeOptions["style"];
   labels?: { ours?: BStr | null; theirs?: BStr | null; base?: BStr | null };
 }
 /** applied: all is well. conflicts: files with conflicts are left to sort out. refused: something was in the way of all or some of it. */
@@ -78,7 +79,7 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
     if (talk) ctx.out("Already up to date.\n");
     return "applied";
   }
-  const r = mergeTrees(repo, s.baseTree, current, s.tree, mergeOptions(repo, labels));
+  const r = mergeTrees(repo, s.baseTree, current, s.tree, { ...mergeOptions(repo, labels), ...(o.style ? { style: o.style } : {}) });
   if (!applyTreeMerge(repo, ix, wt, current, r, "merge")) return "refused";
   writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${r.tree}\n`);
   if (talk) printMergeMessages(repo, r);

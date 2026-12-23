@@ -9,7 +9,7 @@ import { storeStash } from "../stash/entry.js";
 import { trimEndBytes, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
-import { unpackTrees } from "../worktree/unpack.js";
+import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 /** Local changes put aside for the time an operation takes. */
@@ -52,8 +52,11 @@ export function resetHard(repo: Repository): void {
   try {
     const ix = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
-    const r = unpackTrees(repo, ix, wt, { trees: [head === null ? null : repo.node(head).tree], merge: true, update: true, reset: "untracked", command: "reset" });
-    if (!r.ok) throw fatal("could not reset --hard");
+    const r = unpackTrees(repo, ix, wt, { trees: [head === null ? null : repo.node(head).tree], merge: true, update: true, reset: "tracked", command: "reset" });
+    if (!r.ok) {
+      reportFailures(repo, r.failures, "reset");
+      throw fatal("could not reset --hard");
+    }
     ix.clearUndo();
     ix.writeTo(lock);
   } finally {
@@ -62,7 +65,7 @@ export function resetHard(repo: Repository): void {
 }
 
 const KEPT = 'Autostash exists; creating a new stash entry.\nYour changes are safe in the stash.\nYou can run "git stash pop" or "git stash drop" at any time.\n';
-const CONFLICTS = `Your local changes are stashed, however applying them
+export const CONFLICTS = `Your local changes are stashed, however applying them
 resulted in conflicts.  You can either resolve the conflicts
 and then discard the stash with "git stash drop", or, if you
 do not want to resolve them now, run "git reset --hard" and
