@@ -191,10 +191,15 @@ class Call {
     const inc: IncludeContext | null = includes ? (repo?.includeContext ?? {}) : null;
     if (s.kind === "all") return repo ? (includes ? repo.config : repo.loadConfig(false)) : protectedConfig(ctx, includes);
     const { config } = this;
-    if (s.kind === "stdin") config.loadText(bin(ctx.stdin.readAll()), { scope: "command", path: "", shown: "" }, "standard input", ctx, inc);
-    else if (s.kind === "blob") this.readBlob(config, s.name, inc, strict);
+    if (s.kind === "stdin") {
+      const text = bin(ctx.stdin.readAll());
+      const load = (c: Config): void => c.loadText(text, { scope: "command", path: "", shown: "" }, "standard input", ctx, inc);
+      config.reread = load;
+      load(config);
+    } else if (s.kind === "blob") this.readBlob(config, s.name, inc, strict);
     else {
       let there = false;
+      config.reread = (c) => void c.loadFile(s, ctx, inc);
       try {
         there = config.loadFile(s, ctx, inc);
         if (!there && strict) throw fatal(`unable to read config file '${s.shown}': No such file or directory`, "CONFIG_NOT_FOUND");
@@ -218,8 +223,10 @@ class Call {
     const o = repo.odb.tryRead(oid);
     if (!o) return failed(`unable to load config blob object '${name}'`);
     if (o.type !== "blob") return failed(`reference '${name}' does not point to a blob`);
+    const load = (c: Config): void => c.loadText(bin(o.data), { scope: "command", path: name, shown: name }, "blob", ctx, inc);
+    config.reread = load;
     try {
-      config.loadText(bin(o.data), { scope: "command", path: name, shown: name }, "blob", ctx, inc);
+      load(config);
     } catch (e) {
       if (!(e instanceof GitError) || !e.message.startsWith("bad config line")) throw e;
       if (e.detail !== null) ctx.error(e.detail);
@@ -518,9 +525,9 @@ function getCommand(call: Call): number {
   if (o.fixed && o.pattern === null) throw fatal("--fixed-value only applies with 'value-pattern'", "USAGE");
   if (o.fallback !== null && (o.all || o.url !== null)) throw fatal("--default= cannot be used with --all or --url=", "USAGE");
   if (o.url !== null && (o.all || o.regexp || o.pattern !== null)) throw fatal("--url= cannot be used with --all, --regexp or --value", "USAGE");
+  if (o.url === null && args[0] === "" && show.type === "color" && o.fallback !== null && !o.regexp) return getColor(call, "", o.fallback);
   call.c.page();
   if (o.url !== null) return urlMatch(call, args[0]!, o.url);
-  if (args[0] === "" && show.type === "color" && o.fallback !== null && !o.regexp) return getColor(call, "", o.fallback);
   return lookup(call, { ...o, name: args[0]!, names: show.names ?? false });
 }
 

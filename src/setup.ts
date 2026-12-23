@@ -195,13 +195,13 @@ function gitDirIsMain(gitDir: BStr, commonDir: BStr, f: RepositoryFormat): boole
 export function protectedConfig(ctx: Context, includes = true): Config {
   const c = new Config();
   const inc = includes ? {} : null;
-  loadSources(ctx, c, globalSources(ctx), inc);
-  c.loadCommandLine(ctx.env, ctx, inc);
+  loadSources(ctx, c, globalSources(ctx), inc, true);
   return c;
 }
 
-/** Read files that may be missing but must be readable otherwise. */
-export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSource[], inc: IncludeContext | null): void {
+/** Read files that may be missing but must be readable otherwise, and what `git -c` says when `all` is set. */
+export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSource[], inc: IncludeContext | null, all = false): void {
+  c.reread ??= (again) => loadSources(ctx, again, sources, inc, all);
   for (const s of sources) {
     try {
       c.loadFile(s, ctx, inc);
@@ -211,6 +211,7 @@ export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSou
       throw fatal("unknown error occurred while reading the configuration files", "CONFIG_INVALID");
     }
   }
+  if (all) c.loadCommandLine(ctx.env, ctx, inc);
 }
 
 /** The files of the machine and of the user, in the order they are read. */

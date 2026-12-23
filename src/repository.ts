@@ -210,20 +210,8 @@ export class Repository {
       const p = this.gitDir + "/config.worktree";
       sources.push({ scope: "worktree", path: p, shown: this.show(p) });
     }
-    let urls: BStr[] | null = null;
-    c.remoteUrlSource = () => {
-      if (!urls) {
-        urls = [];
-        const plain = new Config();
-        plain.remoteUrlSource = () => [];
-        for (const s of sources) plain.loadFile(s, this.ctx, inc);
-        urls = plain.entries.filter((e) => /^remote\.[^]*\.url$/.test(e.key) && e.value !== null).map((e) => e.value!);
-      }
-      return urls;
-    };
     c.base = this.workTree;
-    loadSources(this.ctx, c, sources, inc);
-    c.loadCommandLine(this.ctx.env, this.ctx, inc);
+    loadSources(this.ctx, c, sources, inc, true);
     return c;
   }
 

@@ -1,4 +1,5 @@
 import type { Config } from "../config/config.js";
+import { checkSettings } from "../config/check.js";
 import type { Context } from "../context.js";
 import { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
@@ -63,6 +64,8 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     const completion = isCompletionRequest(args);
     let repo: Repository | null = opts.repo ?? null;
     if (!repo && spec.setup !== "none") repo = Repository.discover(ctx, { gently: help || completion || spec.setup === "maybe", enter: true });
+    // Where settings are repaired, they may be wrong.
+    if (repo && !opts.repo && !help && !completion && name !== "config") checkSettings(ctx, repo.config);
     ctx.signLocks = () => repo?.config.bool("core.lockfilepid", false) ?? false;
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;

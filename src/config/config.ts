@@ -278,6 +278,8 @@ function matchesPlace(pattern: BStr, places: (BStr | null | undefined)[], ignore
   return false;
 }
 
+const REMOTE_URL = /^remote\.[^]+\.url$/;
+
 export class Config {
   /** Directory that relative paths in values start from; null for the current one. */
   base: BStr | null = null;
@@ -361,8 +363,7 @@ export class Config {
   /** A number that has no sign. */
   size(key: BStr): number | null {
     const e = this.entry(key);
-    if (e?.value?.includes("-")) throw badNumber(e, "invalid unit");
-    return e ? entryInt(e) : null;
+    return e ? entrySize(e) : null;
   }
 
   /** A number, or a boolean word. */
@@ -425,6 +426,9 @@ export class Config {
       throw fatal(`bad config line ${e.line} in ${what}`, "CONFIG_INVALID");
     }
     for (const r of raw) {
+      if (this.urlsAllowed === false && REMOTE_URL.test(r.key)) {
+        throw fatal("remote URLs cannot be configured in file directly or indirectly included by includeIf.hasconfig:remote.*.url", "CONFIG_INVALID");
+      }
       this.add({ ...r, scope: src.scope, origin, file: src.shown });
       if (inc) this.maybeInclude(r, src, origin, env, inc, depth);
     }
@@ -450,7 +454,10 @@ export class Config {
     if (depth + 1 > 10) {
       throw fatal(`exceeded maximum include depth (10) while including\n\t${shown}\nfrom\n\t${src.shown}\nThis might be due to circular includes.`, "CONFIG_INVALID");
     }
+    const { urlsAllowed } = this;
+    if (urlsAllowed !== null && r.key.startsWith("includeif.hasconfig:")) this.urlsAllowed = false;
     this.loadFile({ scope: src.scope, path, shown }, env, inc, depth + 1);
+    this.urlsAllowed = urlsAllowed;
   }
 
   private condition(cond: BStr, src: ConfigSource, origin: ConfigOrigin, env: ConfigEnvironment, inc: IncludeContext): boolean {
@@ -471,18 +478,30 @@ export class Config {
     if (cond.startsWith("hostname:")) return wildmatch(cond.slice(9), env.hostname(), { pathname: true });
     m = /^hasconfig:remote\.\*\.url:([^]*)$/.exec(cond);
     if (m) {
+      if (this.urlsAllowed !== null) return true;
       const pat = m[1]!;
-      return this.remoteUrls(env).some((u) => wildmatch(pat, u, { pathname: true }));
+      return this.remoteUrls().some((u) => wildmatch(pat, u, { pathname: true }));
     }
     return false;
   }
 
-  /** Set by the loader so that hasconfig: can see URLs from files not read yet. */
-  remoteUrlSource: (() => BStr[]) | null = null;
-  private remoteUrls(_env: ConfigEnvironment): BStr[] {
-    if (this.remoteUrlSource) return this.remoteUrlSource();
-    return this.entries.filter((e) => /^remote\..*\.url$/s.test(e.key) && e.value !== null).map((e) => e.value!);
+  /** Reads everything once more into another object, so that hasconfig: can see URLs from files not read yet. */
+  reread: ((c: Config) => void) | null = null;
+  private urls: BStr[] | null = null;
+  private remoteUrls(): BStr[] {
+    if (!this.urls) {
+      let from: Config = this;
+      if (this.reread) {
+        from = new Config();
+        from.urlsAllowed = true;
+        this.reread(from);
+      }
+      this.urls = from.entries.filter((e) => REMOTE_URL.test(e.key) && e.value !== null).map((e) => e.value!);
+    }
+    return this.urls;
   }
+  /** While only URLs are looked for: whether they may stand where we are. */
+  private urlsAllowed: boolean | null = null;
 
   /** Values given with `git -c` and GIT_CONFIG_COUNT. With `inc`, files they include are read too. */
   loadCommandLine(vars: Record<string, BStr>, env: ConfigEnvironment | null = null, inc: IncludeContext | null = null): void {
@@ -587,6 +606,10 @@ export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => tr
   if (typeof n === "number" && !fits(n)) n = "out of range";
   if (typeof n === "string") throw badNumber(e, n);
   return n;
+}
+export function entrySize(e: ConfigEntry): number {
+  if (e.value?.includes("-")) throw badNumber(e, "invalid unit");
+  return entryInt(e);
 }
 function badNumber(e: ConfigEntry, why: string): GitError {
   const src = e.origin === "command line" ? "" : where(e);

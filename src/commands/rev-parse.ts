@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { checkSettings } from "../config/check.js";
 import { Options } from "../cli/options.js";
 import { regularArguments, type ParseoptFlags } from "../cli/parseopt.js";
 import { storageText } from "../format.js";
@@ -103,7 +104,12 @@ class RevParse {
   }
 
   private get repo(): Repository {
-    return (this.repository ??= Repository.discover(this.c.ctx));
+    if (!this.repository) {
+      const { ctx } = this.c;
+      this.repository = Repository.discover(ctx);
+      checkSettings(ctx, this.repository.config);
+    }
+    return this.repository;
   }
 
   run(): number {
