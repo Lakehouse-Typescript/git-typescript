@@ -154,6 +154,7 @@ export class Saver {
         ix.writeTo(lock);
       } catch (e) {
         if (!(e instanceof GitError)) throw e;
+        if (e.detail !== null) repo.ctx.error(e.detail);
         repo.ctx.error("could not write index");
         throw new ExitError(this.status);
       }
