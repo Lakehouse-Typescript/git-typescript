@@ -364,7 +364,7 @@ class Updater {
 
   private fromStdin(): void {
     this.c.repo.enterWorkTree();
-    for (const p of pathList(bin(this.c.ctx.stdin.readAll()), this.nul, "line is badly quoted")) this.update(pathArgument(this.c.repo, p));
+    for (const p of pathList(bin(this.c.ctx.stdin.readAll()), this.nul)) this.update(pathArgument(this.c.repo, p));
   }
 
   private indexInfo(): void {

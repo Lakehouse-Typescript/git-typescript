@@ -119,7 +119,7 @@ export function checkoutIndex(c: Invocation): number {
     }
     if (stdin) {
       if (all) throw fatal("git checkout-index: don't mix '--all' and '--stdin'");
-      for (const p of pathList(bin(ctx.stdin.readAll()), nul, "line is badly quoted")) one(pathArgument(repo, p));
+      for (const p of pathList(bin(ctx.stdin.readAll()), nul)) one(pathArgument(repo, p));
     }
     if (all) {
       let last: BStr | null = null;

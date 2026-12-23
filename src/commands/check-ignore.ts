@@ -5,11 +5,11 @@ import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { quotePath } from "../util/quote.js";
+import { inputPaths } from "../worktree/arguments.js";
 import { Ignore, type IgnorePattern } from "../worktree/ignore.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { refuseDetours } from "../worktree/stage.js";
 import { WorkTree } from "../worktree/worktree.js";
-import { inputPaths } from "./check-attr.js";
 
 export function checkIgnore(c: Invocation): number {
   const { ctx } = c;

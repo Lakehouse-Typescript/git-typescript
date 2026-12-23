@@ -19,17 +19,39 @@ export function pathArgument(repo: Repository, arg: BStr): BStr {
 }
 
 /** Lines (unquoted where needed), or NUL-separated records. */
-export function pathList(text: BStr, nul: boolean, badQuote: BStr): BStr[] {
-  const list = text.split(nul ? "\0" : "\n");
+export function pathList(text: BStr, nul: boolean): BStr[] {
+  return nul ? split(text, "\0") : split(text, "\n").map((l) => pathInLine(l));
+}
+
+function split(text: BStr, end: BStr): BStr[] {
+  const list = text.split(end);
   if (list[list.length - 1] === "") list.pop();
-  if (nul) return list;
-  return list.map((l) => {
-    const line = l.endsWith("\r") ? l.slice(0, -1) : l;
-    if (line[0] !== '"') return line;
-    const q = unquoteC(line);
-    if (!q) throw fatal(badQuote.replace("%s", line));
-    return q.value;
-  });
+  return list;
+}
+
+/** Paths from standard input, as they come. */
+export function* inputPaths(ctx: Context, nul: boolean): Generator<BStr> {
+  for (let line = ctx.stdin.readRecord(nul ? 0 : 10); line !== null; line = ctx.stdin.readRecord(nul ? 0 : 10)) {
+    yield nul ? line : pathInLine(line);
+  }
+}
+
+export function pathInLine(line: BStr, badQuote = "line is badly quoted"): BStr {
+  const plain = beforeNul(line);
+  if (plain[0] !== '"') return plain;
+  const q = unquoteC(plain);
+  if (!q) throw fatal(badQuote.replace("%s", plain));
+  return beforeNul(q.value);
+}
+
+/** A line whose end may be CR LF. */
+export function withoutCr(line: BStr): BStr {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
+function beforeNul(text: BStr): BStr {
+  const end = text.indexOf("\0");
+  return end < 0 ? text : text.slice(0, end);
 }
 
 /** `--pathspec-from-file` and `--pathspec-file-nul`, for commands that take a pathspec. */
@@ -58,6 +80,7 @@ export class PathspecFile {
     } catch (e) {
       throw fatal(`could not open '${file.shown}' for reading: ${strerror(e)}`);
     }
-    return pathList(text, this.nul, "line is badly quoted: %s");
+    if (this.nul) return pathList(text, true);
+    return split(text, "\n").map((l) => pathInLine(withoutCr(l), "line is badly quoted: %s"));
   }
 }

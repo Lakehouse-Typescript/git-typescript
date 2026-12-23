@@ -9,7 +9,7 @@ import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
 import { relative, resolve } from "../util/paths.js";
-import { unquoteC } from "../util/quote.js";
+import { pathInLine, withoutCr } from "../worktree/arguments.js";
 import type { ConverterHost } from "../worktree/convert.js";
 import { hostWithoutRepository, LooseFiles } from "../worktree/loose-files.js";
 
@@ -72,12 +72,7 @@ export function hashObject(c: Invocation): void {
   for (const f of files) addFile(ctx.abs(f), f, placed(ctx.abs(path ?? f)));
   if (!fromList) return;
   for (const line of ctx.stdin.records()) {
-    let f = line.replace(/\r$/, "");
-    if (f.startsWith('"')) {
-      const q = unquoteC(f);
-      if (!q || q.end !== f.length) throw fatal("line is badly quoted", "INVALID_ARGUMENT");
-      f = q.value;
-    }
+    const f = pathInLine(withoutCr(line));
     // These paths start at the top of the work tree.
     const abs = resolve(repo?.prefix ? top : ctx.cwd, f);
     addFile(abs, f, placed(abs));

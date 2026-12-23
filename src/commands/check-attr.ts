@@ -1,11 +1,11 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import type { Context } from "../context.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { quotePath, unquoteC } from "../util/quote.js";
+import { quotePath } from "../util/quote.js";
+import { inputPaths } from "../worktree/arguments.js";
 import { normalize } from "../worktree/pathspec.js";
 import { Attributes, lazyIndex, validName, type AttrValue } from "../worktree/attributes.js";
 
@@ -64,21 +64,6 @@ export function checkAttr(c: Invocation): number {
     }
   } else for (const path of paths) show(path);
   return 0;
-}
-
-/** Paths from standard input; without NULs they may be quoted. */
-export function* inputPaths(ctx: Context, nul: boolean): Generator<BStr> {
-  for (;;) {
-    const line = ctx.stdin.readRecord(nul ? 0 : 10);
-    if (line === null) return;
-    if (nul || line[0] !== '"') {
-      yield !nul && line.endsWith("\r") ? line.slice(0, -1) : line;
-      continue;
-    }
-    const q = unquoteC(line);
-    if (!q) throw fatal("line is badly quoted");
-    yield q.value;
-  }
 }
 
 function sourceTree(repo: Repository, name: BStr): BStr {
