@@ -11,8 +11,7 @@ type Saved = { mode: number; data: Uint8Array } | { link: string } | "missing" |
 export class Snapshot {
   private readonly ix: Index;
   /** Tracked files that differed from the index. */
-  private readonly changed = new Map<BStr, Saved>();
-  private readonly dirty: boolean;
+  private readonly changed = new Map<BStr, Saved>();  private readonly staged: BStr[];
 
   constructor(private readonly repo: Repository) {
     const ix = repo.readIndex();
@@ -24,7 +23,7 @@ export class Snapshot {
     }
     this.ix = ix;
     const head = repo.head();
-    this.dirty = this.changed.size > 0 || stagedPaths(repo, ix, head === null ? null : repo.node(head).tree).length > 0;
+    this.staged = stagedPaths(repo, ix, head === null ? null : repo.node(head).tree);
   }
 
   private save(wt: WorkTree, path: BStr): Saved {
@@ -66,14 +65,14 @@ export class Snapshot {
     } finally {
       lock.rollback();
     }
-    if (this.dirty) this.noteTree(wt);
+    if (this.changed.size > 0 || this.staged.length > 0) this.noteTree(wt);
   }
 
   /** Act like a stash that is applied: AUTO_MERGE is the tree that merging the changes back gives. */
   private noteTree(wt: WorkTree): void {
     const { repo } = this;
     const ix = this.ix.clone();
-    for (const path of this.changed.keys()) {
+    for (const path of [...this.changed.keys(), ...this.staged.filter((p) => !ix.has(p))]) {
       const st = wt.lstat(path);
       if (st && isDir(st.mode)) continue;
       if (st) ix.add(wt.entryFor(ix, path, st));
