@@ -34,8 +34,8 @@ export async function rm(c: Invocation): Promise<number> {
   const paths = from.declare(opts) && from.args(ctx, opts.parse(c.args));
   // The index alone can be changed in a bare repository too, where the directory we are in stands in for the work tree.
   const repo = o.cached && c.repo.workTree === null ? new Repository(ctx, { ...c.repo.layout, workTree: ctx.cwd, prefix: "" }) : c.repo;
-  if (!o.cached) repo.enterWorkTree();
   if (!paths.length && repo.prefix === "") throw fatal("No pathspec was given. Which files should I remove?");
+  if (!o.cached) repo.enterWorkTree();
   using lock = repo.lockIndex();
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);

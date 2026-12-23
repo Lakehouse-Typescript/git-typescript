@@ -10,7 +10,7 @@ export function showIndex(c: Invocation): number {
   const o = new Options(ctx, ["git show-index [--object-format=<hash-algorithm>] < <pack-idx-file>"]);
   let name: BStr | null = null;
   o.str("object-format", "hash-algorithm", "specify the hash algorithm to use", (v) => (name = v));
-  if (o.parse(c.args).length > 0) throw o.usageError();
+  o.parse(c.args);
   if (name !== null) {
     algo = hashAlgo(name);
     if (!algo) throw fatal("Unknown hash algorithm");

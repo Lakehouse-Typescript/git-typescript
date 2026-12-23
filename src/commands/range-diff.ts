@@ -61,7 +61,7 @@ function theRanges(repo: Repository, args: readonly BStr[], options: Options): {
   const dashes = args.indexOf("--");
   const count = dashes < 0 ? args.length : dashes;
   const exact = dashes >= 0;
-  const isRevision = (a: BStr): boolean => revisions(repo).find(a) !== null;
+  const isRevision = (a: BStr): boolean => revisions(repo).find(a, { want: "committish" }) !== null;
   const [a, b, d] = args as [BStr, BStr, BStr];
   if (exact ? count === 3 : count > 2 && args.slice(0, 3).every(isRevision)) {
     const wrong = args.slice(0, 3).find((x) => !isRevision(x));

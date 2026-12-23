@@ -66,7 +66,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
       if (items) return items;
     }
   }
-  const f = rev.find(name, { want: "committish", ...o });
+  const f = rev.find(name, o);
   if (!f) return o.ignoreMissing ? [] : null;
   if (f.path === undefined && !repo.odb.tryInfo(f.oid) && !repo.tryNode(f.oid)) {
     if (o.ignoreMissing) return [];

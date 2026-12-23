@@ -383,9 +383,9 @@ function destination(repo: Repository, r: Request, at: Named | null, guessed: Sp
     if (commit === null) return { name: branch, branch, commit, orphan: {}, note: "checkout -b" };
     return { name: branch, branch, commit, create: { start: at?.name ?? "HEAD", force, track: r.track ?? undefined, createReflog: r.createReflog, quiet: r.quiet } };
   }
+  if (at === null && r.command === "switch" && !r.detach) throw fatal("missing branch or commit argument");
   if (commit === null) throw fatal("You are on a branch yet to be born");
   if (at === null) {
-    if (r.command === "switch" && !r.detach) throw fatal("missing branch or commit argument");
     return { name: "HEAD", branch: null, commit };
   }
   if (r.command === "switch" && !r.detach && at.branch === null) throw notABranch(repo, at);

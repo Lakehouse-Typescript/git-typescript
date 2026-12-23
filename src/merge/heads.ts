@@ -22,7 +22,7 @@ export interface MergeSource {
 /** Find what a name stands for, or null when it is no commit. */
 export function mergeSource(repo: Repository, name: BStr): MergeSource | null {
   const revs = revisions(repo);
-  const found = revs.find(name, { want: "committish" });
+  const found = revs.find(name);
   const commit = found && repo.peelTo(found.oid, "commit");
   if (!found || commit === null) {
     if (found) {

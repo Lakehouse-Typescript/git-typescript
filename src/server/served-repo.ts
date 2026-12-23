@@ -45,7 +45,7 @@ export function locate(ctx: Context, dir: BStr, strict: boolean): Found | null {
     const st = fs.stat(p);
     if (!st) return null;
     if ((st.mode & 0o170000) !== 0o040000) {
-      const target = readGitFile(ctx, p);
+      const target = readGitFile(ctx, p, path);
       return target === null ? null : { gitDir: target, gitFile: p, path };
     }
     return isGitDir(ctx, p) ? { gitDir: fs.realpath(p), gitFile: null, path } : null;

@@ -8,7 +8,7 @@ import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
-import { GIT_VERSION } from "../version.js";
+import { FULL_VERSION } from "../version.js";
 
 /** Options and settings of `git format-patch` that are not about commits or changes. */
 
@@ -53,7 +53,7 @@ export class SeriesOptions {
   attach: Attachment | null = null;
   threading: Threading = "none";
   /** null: nothing below the patch. */
-  signature: BStr | null = GIT_VERSION;
+  signature: BStr | null = FULL_VERSION;
   base: BStr | "auto" | "try" | null = null;
   quiet = false;
   progress = false;
@@ -86,7 +86,7 @@ export class SeriesOptions {
     this.subjectPrefix = text("format.subjectprefix") ?? this.subjectPrefix;
     if (c.get("format.numbered")?.toLowerCase() !== "auto") this.numbered = c.bool("format.numbered");
     const attach = c.entry("format.attach");
-    if (attach && attach.value !== "") this.attach = { boundary: attach.value ?? GIT_VERSION, inline: false };
+    if (attach && attach.value !== "") this.attach = { boundary: attach.value ?? FULL_VERSION, inline: false };
     const thread = c.entry("format.thread");
     if (thread?.value === "deep" || thread?.value === "shallow") this.threading = thread.value;
     else if (thread) this.threading = c.bool("format.thread") ? "shallow" : "none";
@@ -190,8 +190,8 @@ export class SeriesOptions {
         this.fromSetting = null;
       })
       .str("in-reply-to", "message-id", "make first mail a reply to <message-id>", (v) => (this.replyTo = v))
-      .opt("attach", "boundary", "attach the patch", (v, off) => (this.attach = off ? null : { boundary: v ?? GIT_VERSION, inline: false }))
-      .opt("inline", "boundary", "inline the patch", (v) => (this.attach = { boundary: v ?? GIT_VERSION, inline: true }), { noNeg: true })
+      .opt("attach", "boundary", "attach the patch", (v, off) => (this.attach = off ? null : { boundary: v ?? FULL_VERSION, inline: false }))
+      .opt("inline", "boundary", "inline the patch", (v) => (this.attach = { boundary: v ?? FULL_VERSION, inline: true }), { noNeg: true })
       .opt("thread", "style", "enable message threading, styles: shallow, deep", (v, off) => {
         if (v !== null && v !== "shallow" && v !== "deep") throw o.usageError();
         this.threading = off ? "none" : (v ?? "shallow");

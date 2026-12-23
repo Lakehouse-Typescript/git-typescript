@@ -4,7 +4,9 @@ import type { Context } from "./context.js";
 export const PACKAGE_VERSION = "0.1.0";
 /** Git release whose behaviour and formats this one follows. */
 export const GIT_VERSION = "2.98.0";
-export const VERSION_LINE = `git version ${GIT_VERSION} (git-ts ${PACKAGE_VERSION})`;
+/** Both, as patches and people get to see them. */
+export const FULL_VERSION = `${GIT_VERSION} (git-ts ${PACKAGE_VERSION})`;
+export const VERSION_LINE = `git version ${FULL_VERSION}`;
 /** Sent to servers and to clients. */
 export const DEFAULT_AGENT = `git/${GIT_VERSION}-git-ts`;
 

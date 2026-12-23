@@ -66,7 +66,7 @@ export function readTree(c: Invocation): number {
     const trees: Oid[] = [];
     const revs = revisions(repo);
     for (const a of args) {
-      const f = revs.find(a, { want: "treeish" });
+      const f = revs.find(a);
       if (!f) throw fatal(`Not a valid object name ${a}`);
       if (trees.length >= MAX_TREES) throw fatal(`I cannot read more than ${MAX_TREES} trees`);
       const t = repo.peelTo(f.oid, "tree");

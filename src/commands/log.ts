@@ -4,7 +4,7 @@ import { fatal } from "../util/errors.js";
 import { LogCommand } from "../revision/log-command.js";
 
 export function log(c: Invocation): number {
-  const l = new LogCommand(c, { merges: "off", always: true, follow: true });
+  const l = new LogCommand(c, { merges: "off", always: true, follow: true, want: "committish" });
   l.run();
   return l.status();
 }
@@ -41,7 +41,7 @@ export function whatchanged(c: Invocation): number {
     if (known) kept = !o.startsWith("--no-");
     return known;
   };
-  const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", own });
+  const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", own, want: "committish" });
   if (!kept) {
     c.ctx.err(FAREWELL);
     throw fatal("refusing to run without --i-still-use-this", "INVALID_ARGUMENT");

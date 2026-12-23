@@ -18,7 +18,7 @@ import { combineMessages, refuseBranchesInto, squashRange } from "./squash-range
 
 function commitToChange(repo: Repository, spec: BStr): Oid {
   const revs = revisions(repo);
-  const found = revs.find(spec);
+  const found = revs.find(spec, { want: "committish" });
   const oid = found ? revs.commitOf(found.oid) : null;
   if (oid === null) throw new HistoryError(`commit cannot be found: ${spec}`);
   return oid;

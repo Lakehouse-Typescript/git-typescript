@@ -204,11 +204,11 @@ export class Options {
     this.ctx.error(msg);
     return new ExitError(USAGE);
   }
-  /** Message plus the usage text. */
   /** An error that does not end the command by itself. */
   complain(msg: string): void {
     this.ctx.error(msg);
   }
+  /** Message plus the usage text. */
   usageError(msg?: string): ExitError {
     if (msg !== undefined) this.ctx.error(msg);
     this.ctx.err(this.usage());
@@ -238,7 +238,7 @@ export class Options {
     });
     let need = true;
     for (const o of this.opts) {
-      if ((o.kind === "sub" && !o.help) || (o.hidden && !all)) continue;
+      if ((o.kind === "sub" && !o.help) || (o.hidden && !all && !(o.aliasOf && this.parsed))) continue;
       if (o.kind === "group") {
         out += "\n";
         need = false;

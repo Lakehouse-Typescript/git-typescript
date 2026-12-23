@@ -57,7 +57,7 @@ export function joinParts(repo: Repository, t: NoteText): BStr {
 }
 
 export function resolveObject(repo: Repository, name: BStr): Oid {
-  const at = revisions(repo).find(name, { quiet: true });
+  const at = revisions(repo).find(name);
   if (!at) throw fatal(`failed to resolve '${name}' as a valid ref.`, "REVISION_NOT_FOUND");
   return at.oid;
 }

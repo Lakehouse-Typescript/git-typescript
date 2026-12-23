@@ -30,7 +30,7 @@ export function formatPatch(c: Invocation): Promise<number> {
   const rest = o.declare(new Options(ctx, ["git format-patch [<options>] [<since> | <revision-range>]"])).parse(c.args, { keepDashDash: true, keepUnknown: true });
   o.finish();
 
-  const query = new RevisionQuery(repo, { fallback: "HEAD", diff });
+  const query = new RevisionQuery(repo, { fallback: "HEAD", diff, want: "committish" });
   query.settings.maxParents = 1;
   for (const e of config.entries.filter((x) => x.key === "format.notes")) {
     const on = parseBool(e.value);

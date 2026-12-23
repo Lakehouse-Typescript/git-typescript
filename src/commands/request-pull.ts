@@ -73,7 +73,7 @@ function findOffer(c: Invocation, name: BStr): Offer | null {
   if (symref === null && !isValidRefName(name, { onelevel: true })) c.ctx.err(`fatal: No such ref: ${name}\n`);
   const all = symref !== null ? [symref] : [...repo.refs.list("refs/heads/"), ...repo.refs.list("refs/tags/")].map((r) => r.name).filter((r) => isTail(r, name));
   const ref = all[0] ?? null;
-  const oid = ref === null ? revisions(repo).find(name)?.oid ?? null : repo.refs.oid(ref);
+  const oid = ref === null ? revisions(repo).find(name, { quiet: true })?.oid ?? null : repo.refs.oid(ref);
   const commit = oid && revisions(repo).commitOf(oid);
   if (all.length > 1 || (oid !== null && commit === null)) {
     refuse(c, `Ambiguous revision: ${name}`);

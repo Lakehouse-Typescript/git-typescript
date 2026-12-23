@@ -40,7 +40,7 @@ export function mergeTree(c: Invocation): number {
     .flag("stdin", "perform multiple merges, one per line of input", () => (a.stdin = true))
     .str("merge-base", "tree-ish", "specify a merge-base for the merge", (v) => (a.base = v))
     .str("X,strategy-option", "option=value", "option for selected merge strategy", (v) => (v === null ? (a.strategy = []) : a.strategy.push(v)));
-  const rest = p.parse(c.args);
+  const rest = p.parse(c.args, { stopAtNonOption: true });
   const given = mode !== null;
   mode ??= rest.length === 2 ? "real" : "trivial";
   if (mode === "trivial" && (given ? c.args.length - rest.length > 1 : c.args.length > rest.length && rest.length === 3)) throw fatal("--trivial-merge is incompatible with all other options");
@@ -84,7 +84,7 @@ function realMerge(c: Invocation, a: Args, one: BStr, two: BStr): boolean {
   let r: TreeMergeResult;
   if (a.base !== null) {
     const tree = (s: BStr): Oid => {
-      const t = rev.find(s);
+      const t = rev.find(s, { want: "treeish" });
       const found = t && repo.peelTo(t.oid, "tree");
       if (!found) throw fatal(`could not parse as tree '${s}'`);
       return found;
@@ -92,8 +92,9 @@ function realMerge(c: Invocation, a: Args, one: BStr, two: BStr): boolean {
     r = mergeTrees(repo, tree(a.base), tree(one), tree(two), o);
   } else {
     const commit = (s: BStr): Oid => {
-      const f = rev.tryCommit(s);
-      if (f) return f;
+      const f = rev.find(s);
+      const oid = f && rev.commitOf(f.oid);
+      if (oid) return oid;
       throw notMergeable(repo, "merge-tree", s);
     };
     const [x, y] = [commit(one), commit(two)];

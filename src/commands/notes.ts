@@ -275,7 +275,7 @@ const remove: Sub = (c, args, ref) => {
   const t = openNotes(c, ref, "remove");
   let failed = false;
   const drop = (name: BStr): void => {
-    const at = revisions(c.repo).find(name, { quiet: true });
+    const at = revisions(c.repo).find(name);
     if (!at) {
       ctx.error(`Failed to resolve '${name}' as a valid ref.`);
       failed = true;

@@ -40,6 +40,8 @@ export interface LogDefaults {
   /** Look at all of history, and at changes even if they are not shown. */
   full?: boolean;
   objects?: boolean;
+  /** What short object names are likely to mean. */
+  want?: RevisionOptions["want"];
   /** Obey log.follow. */
   follow?: boolean;
   unknown?: RevisionOptions["unknown"];
@@ -94,6 +96,7 @@ export class LogCommand {
         return d.own?.(o) ?? false;
       },
       ...(d.unknown ? { unknown: d.unknown } : {}),
+      ...(d.want ? { want: d.want } : {}),
     });
     this.applyConfig();
     if (this.lineArgs.length) this.query.settings.limited = true;

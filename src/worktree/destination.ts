@@ -23,7 +23,7 @@ export interface Named {
 export function lookUp(repo: Repository, arg: BStr, exact = false): Named | null {
   const text = arg === "-" ? "@{-1}" : arg;
   const rev = revisions(repo);
-  const oid = text === "" ? null : exact ? (rev.find(text)?.oid ?? null) : rev.findOrBase(text);
+  const oid = text === "" ? null : exact ? (rev.find(text, { want: "committish" })?.oid ?? null) : rev.findOrBase(text);
   if (oid === null) return null;
   const name = text === "@" ? "HEAD" : (rev.expandBranch(text, { local: true }) ?? text);
   const ref = `refs/heads/${name}`;

@@ -8,9 +8,16 @@ import { isDir } from "../platform/types.js";
 import { parseSharedMode } from "../repository.js";
 import { realPlace } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, isErrno, strerror } from "../util/errors.js";
+import { ExitError, fatal, isErrno, strerror } from "../util/errors.js";
 import { mkdirs } from "../util/fsutil.js";
 import { basename, dirname, join } from "../util/paths.js";
+
+const USAGE =
+  "git init [-q | --quiet] [--bare] [--template=<template-directory>]\n" +
+  "         [--separate-git-dir <git-dir>] [--object-format=<format>]\n" +
+  "         [--ref-storage-format=<format>] [--object-storage-format=<format>]\n" +
+  "         [-b <branch-name> | --initial-branch=<branch-name>]\n" +
+  "         [--shared[=<permissions>]] [<directory>]";
 
 export function init(c: Invocation): number {
   const { ctx } = c;
@@ -23,13 +30,7 @@ export function init(c: Invocation): number {
   let format: BStr | null = null;
   let refFormat: BStr | null = null;
   let objectStorage: BStr | null = null;
-  const p = new Options(ctx, [
-    "git init [-q | --quiet] [--bare] [--template=<template-directory>]\n" +
-      "         [--separate-git-dir <git-dir>] [--object-format=<format>]\n" +
-      "         [--ref-storage-format=<format>] [--object-storage-format=<format>]\n" +
-      "         [-b <branch-name> | --initial-branch=<branch-name>]\n" +
-      "         [--shared[=<permissions>]] [<directory>]",
-  ]);
+  const p = new Options(ctx, [USAGE]);
   p.str("template", "template-directory", "directory from which templates will be used", (v) => (template = v));
   p.bool("bare", "create a bare repository", (v) => (bare = v));
   p.opt("shared", "permissions", "specify that the git repository is to be shared amongst several users", (v) => (shared = v ?? "group"), { noNeg: true });
@@ -53,7 +54,8 @@ export function init(c: Invocation): number {
     enter(c, args[0]!, sharedMode);
     if (bare) gitDir = ctx.cwd;
   } else if (args.length > 1) {
-    throw p.usageError();
+    ctx.err(`usage: ${USAGE}\n`);
+    throw new ExitError(129);
   }
 
   let algo: HashAlgo | null = null;

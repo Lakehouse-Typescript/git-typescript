@@ -521,7 +521,7 @@ export class Revisions {
 
   private typeHint(kind: string): Wanted | undefined {
     if (kind === "commit" || kind === "") return "committish";
-    return kind === "tree" ? "treeish" : kind === "blob" ? "blob" : undefined;
+    return kind === "tree" ? "treeish" : undefined;
   }
 
   /** A commit on the way to another one; null, with a word about it, when it is not there. */

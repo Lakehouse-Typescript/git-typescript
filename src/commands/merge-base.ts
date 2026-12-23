@@ -62,7 +62,7 @@ export function mergeBase(c: Invocation): number {
 }
 
 function commit(repo: Repository, name: BStr): Oid {
-  const oid = revisions(repo).find(name, { want: "committish" })?.oid;
+  const oid = revisions(repo).find(name)?.oid;
   if (oid === undefined) throw fatal(`Not a valid object name ${name}`, "REVISION_NOT_FOUND");
   const found = revisions(repo).commitOf(oid);
   if (found !== null) return found;

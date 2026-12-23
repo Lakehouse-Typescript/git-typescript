@@ -176,7 +176,7 @@ class Lister {
   private overlay(ix: Index, name: BStr): void {
     const { repo } = this.c;
     if (this.stage) throw fatal("options 'ls-files --with-tree' and '-s/-u' cannot be used together");
-    const oid = revisions(repo).find(name, { want: "treeish" })?.oid;
+    const oid = revisions(repo).find(name)?.oid;
     if (oid === undefined) throw fatal(`tree-ish ${name} not found.`);
     const tree = repo.peelTo(oid, "tree");
     if (tree === null) throw fatal(`bad tree-ish ${name}`);

@@ -20,6 +20,7 @@ import { isValidRefName } from "../refs/names.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
 import { patchTwins } from "./patch-twins.js";
+import type { Wanted } from "./parse.js";
 import { expandRevision, type RevisionItem } from "./ranges.js";
 import { RefSets } from "./ref-sets.js";
 import { ReflogWalk, type ReflogStep } from "./reflog-walk.js";
@@ -66,6 +67,8 @@ export interface RevisionOptions {
   noWalk?: boolean;
   /** Keep `tree:path` and other objects instead of refusing them. */
   objects?: boolean;
+  /** What short object names that could mean several things are likely to mean; ranges always prefer commits. */
+  want?: Wanted;
   /** Told of named objects that are missing; true to go on without them. */
   lost?: (oid: Oid, name: BStr) => boolean;
 }
@@ -160,6 +163,8 @@ export class RevisionQuery {
     else end = args.length;
     const head = args.slice(0, end);
     let options = true;
+    /** The first argument that nobody knows. Everything else that may be wrong is told first. */
+    let strange: BStr | null = null;
     for (let i = 0; i < head.length; i++) {
       const a = head[i]!;
       if (options && a.startsWith("-") && a.length > 1) {
@@ -180,8 +185,8 @@ export class RevisionQuery {
           continue;
         }
         const used = this.o.unknown?.(head, i) ?? 0;
-        if (used <= 0) throw fatal(`unrecognized argument: ${a}`, "INVALID_ARGUMENT");
-        i += used - 1;
+        if (used > 0) i += used - 1;
+        else strange ??= a;
         continue;
       }
       if (this.revision(a)) {
@@ -199,14 +204,15 @@ export class RevisionQuery {
     }
     this.pathArgs.push(...paths);
     this.finish();
+    if (strange !== null) throw fatal(`unrecognized argument: ${strange}`, "INVALID_ARGUMENT");
   }
 
   /** Add what one argument names. False when it is no revision. */
   revision(arg: BStr): boolean {
     if (arg === "") return false;
-    const { lost } = this.o;
+    const { lost, want } = this.o;
     const promised = (oid: Oid): boolean => this.excludePromisor && promisedObjects(this.repo).has(oid);
-    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, promised, ...(lost ? { lost } : {}) });
+    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, promised, ...(lost ? { lost } : {}), ...(want ? { want } : {}) });
     this.missed = !list;
     if (!list && !this.ignoreMissing) return false;
     for (const it of list ?? []) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
@@ -542,7 +548,7 @@ export class RevisionQuery {
 
   private addPathCommit(spec: BStr): void {
     const s = this.settings;
-    const it = expandRevision(this.repo, spec, { single: true });
+    const it = expandRevision(this.repo, spec, { single: true, want: "committish" });
     const oid = it && this.repo.peelTo(it[0]!.oid, "commit");
     if (!oid) {
       this.repo.ctx.error(`could not get commit for --ancestry-path argument ${spec}`);
