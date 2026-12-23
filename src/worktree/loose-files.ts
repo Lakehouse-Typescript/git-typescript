@@ -4,7 +4,7 @@ import { SHA1 } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { Attributes } from "./attributes.js";
-import { Converter, isCrlfText, type ConverterHost } from "./convert.js";
+import { Converter, type ConverterHost } from "./convert.js";
 
 /** What stands in for the repository of files outside of one. */
 export function hostWithoutRepository(ctx: Context, config: Config): ConverterHost {
@@ -16,17 +16,13 @@ export class LooseFiles {
   readonly converter: Converter;
   constructor(
     readonly host: ConverterHost,
-    private readonly repo: Repository | null,
+    repo: Repository | null,
   ) {
     this.converter = new Converter(host, new Attributes(repo ?? { ctx: host.ctx, config: host.config }));
   }
 
-  clean(path: BStr, data: Uint8Array, check: boolean): Uint8Array {
-    return this.converter.toGit(path, data, { check, indexHasCrlf: () => this.hasCrlf(path) });
-  }
-  private hasCrlf(path: BStr): boolean {
-    const e = this.repo?.readIndex().get(path);
-    const d = e && this.repo!.odb.tryRead(e.oid)?.data;
-    return !!d && isCrlfText(d);
+  /** What the index has for the name does not count. */
+  clean(path: BStr, data: Uint8Array, check: boolean | "warn"): Uint8Array {
+    return this.converter.toGit(path, data, { check });
   }
 }

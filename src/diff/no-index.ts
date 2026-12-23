@@ -96,7 +96,7 @@ export class FileComparison {
     const link = isLnk(stat.mode);
     const mode = link ? 0o120000 : stat.mode & 0o100 ? 0o100755 : 0o100644;
     if (isPipe(stat)) return { ...none, mode, hashed: this.nullOid, data: ctx.fs.readFile(path) };
-    return { ...none, mode, file: name, read: () => (link ? unbin(ctx.fs.readlink(path)) : this.files().clean(name, ctx.fs.readFile(path), true)) };
+    return { ...none, mode, file: name, read: () => (link ? unbin(ctx.fs.readlink(path)) : this.files().clean(name, ctx.fs.readFile(path), "warn")) };
   }
 
   private add(a: Place, b: Place): void {
