@@ -7,6 +7,7 @@ import { introduce } from "./capability.js";
 import { FIRST_WINDOW, growWindow, MAX_IN_VAIN, skipRest } from "./fetch-classic.js";
 import type { FetchSession } from "./fetch-common.js";
 import type { Negotiator } from "./negotiate.js";
+import type { PackAddress } from "./pack-uris.js";
 import { hungUp, PacketWriter, type PacketReader } from "./pktline.js";
 import { acceptPromisors, automaticFilter } from "./promisor-accept.js";
 import type { RemoteRef } from "./remote-refs.js";
@@ -15,15 +16,7 @@ import { demultiplex, RemoteText } from "./sideband.js";
 
 /** Fetching with protocol version 2: every request stands alone. */
 
-export interface PackAddress {
-  checksum: Oid;
-  url: BStr;
-}
-
-/** Packs that the server wants us to get elsewhere. */
-export type PackDownloader = (packs: readonly PackAddress[]) => Promise<void>;
-
-export async function fetchV2(s: FetchSession, wants: readonly RemoteRef[], download: PackDownloader): Promise<void> {
+export async function fetchV2(s: FetchSession, wants: readonly RemoteRef[]): Promise<void> {
   const { repo } = s;
   const { trace } = repo.ctx;
   const { caps } = s.greeting;
@@ -47,7 +40,7 @@ export async function fetchV2(s: FetchSession, wants: readonly RemoteRef[], down
   }
   trace.leave("fetch-pack", "negotiation_v2");
   trace.data("negotiation_v2", "total_rounds", round);
-  await readAnswer(s, wants, download);
+  await readAnswer(s, wants);
 }
 
 class Requests {
@@ -76,6 +69,10 @@ class Requests {
     if (o.quiet || !o.progress) w.line("no-progress");
     if (o.includeTag) w.line("include-tag");
     if (config.bool("repack.usedeltabaseoffset", true)) w.line("ofs-delta");
+    if (caps.lists("fetch", "sideband-all")) {
+      w.line("sideband-all");
+      s.voice ??= new RemoteText(repo.ctx, config, o.url ?? null);
+    }
     const shallow = caps.lists("fetch", "shallow");
     if (shallow) {
       for (const c of repo.shallow) w.line(`shallow ${c}`);
@@ -88,8 +85,8 @@ class Requests {
     if (filter) w.line(`filter ${s.filter}`);
     else if (s.filter !== undefined) repo.ctx.warning("filtering not recognized by server, ignoring");
     repo.ctx.trace.data("fetch", filter ? "filter/effective" : "filter/none", filter ? s.filter! : "");
-    const protocols = config.get("fetch.uriprotocols");
-    if (protocols !== null && caps.lists("fetch", "packfile-uris")) w.line(`packfile-uris ${protocols}`);
+    const protocols = (config.get("fetch.uriprotocols") ?? "").split(",").filter((p) => p === "http" || p === "https").join(",");
+    if (protocols !== "" && caps.lists("fetch", "packfile-uris")) w.line(`packfile-uris ${protocols}`);
     const byName = caps.lists("fetch", "ref-in-want");
     for (const r of this.wants) {
       const name = byName && !/^[0-9a-f]{40,64}$/.test(r.name) ? r.name : null;
@@ -98,6 +95,7 @@ class Requests {
     }
     const done = this.haves(w);
     await channel.send(w.flush().take());
+    channel.reader.voice = s.voice;
     return done;
   }
 
@@ -170,7 +168,7 @@ async function readAcknowledgements(s: FetchSession, n: Negotiator, common: Set<
 }
 
 /** The sections from the end of the negotiation to the pack. */
-async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download: PackDownloader): Promise<void> {
+async function readAnswer(s: FetchSession, wants: readonly RemoteRef[]): Promise<void> {
   const { reader } = s.channel;
   const { repo, o } = s;
   const elsewhere: PackAddress[] = [];
@@ -205,9 +203,12 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
     }
   }
   if (title === "packfile-uris") {
+    const { trace } = reader;
+    reader.trace = trace?.redacting() ?? null;
     for (;;) {
       const l = await nextLine(reader);
       if (l.text === null) {
+        reader.trace = trace;
         title = await section(l.mark!);
         break;
       }
@@ -217,10 +218,12 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
     }
   }
   if (title !== "packfile") throw fatal(title === null ? "expected 'packfile'" : `expected 'packfile', received '${title}'`, "PROTOCOL_ERROR");
-  const bands = demultiplex(repo.ctx, reader, new RemoteText(repo.ctx, repo.config, o.url ?? null), "fetch-pack");
+  s.scattered = elsewhere.length > 0;
+  const bands = demultiplex(repo.ctx, reader, s.voice ?? new RemoteText(repo.ctx, repo.config, o.url ?? null), "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);
-  if (elsewhere.length) await download(elsewhere);
+  if (elsewhere.length) await (await import("./pack-uris.js")).fetchPackUris(s, elsewhere);
+  s.checkModules();
 }
 
 /** Only find out which of the commits below `tips` are at the other end as well. */

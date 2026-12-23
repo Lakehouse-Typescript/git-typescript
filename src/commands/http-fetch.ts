@@ -1,7 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { isUsageRequest } from "../cli/options.js";
 import { HttpClient, HttpFailure } from "../http/client.js";
-import { Download } from "../http/pack-download.js";
+import { Download, downloadFailed } from "../http/pack-download.js";
 import { ObjectWalker } from "../http/walker.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -113,10 +113,7 @@ async function fetchPack(repo: Repository, url: BStr, name: Oid, program: readon
   try {
     file = await Download.start(ctx, client, url, `${odb.dir}/pack/pack-${name}.pack.temp`);
   } catch (e) {
-    if (!(e instanceof HttpFailure)) throw e;
-    const [, scheme = "", host = ""] = /^([^:]*):\/\/(?:[^/@]*@)?([^/:]*)/.exec(url) ?? [];
-    const what = ctx.envBool("GIT_TRACE_REDACT", true) ? `failed to get '${scheme}' url from '${host}' (full URL redacted due to GIT_TRACE_REDACT setting)` : `unable to get pack file '${url}'`;
-    throw fatal(`${what}\n${e.message}`, "REMOTE_ERROR");
+    throw e instanceof HttpFailure ? downloadFailed(ctx, url, e) : e;
   } finally {
     client.close();
   }

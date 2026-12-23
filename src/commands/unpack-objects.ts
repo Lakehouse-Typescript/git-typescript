@@ -35,8 +35,8 @@ export function unpackObjects(c: Invocation): number {
   let bar: Progress | null = null;
   if (!quiet) {
     o.onProgress = (_, done, total, bytes) => {
-      bar ??= new Progress(ctx, "Unpacking objects", total);
-      bar.update(done, bytes);
+      bar ??= Progress.open(ctx, ctx.stderr.isTTY, "Unpacking objects", total);
+      if (done > 0) bar?.update(done, bytes);
     };
   }
   const x = new PackUnpacker(repo, o);

@@ -48,6 +48,7 @@ export interface ReceivePackOptions extends IndexOptions {
 }
 
 /** Inflated entries are kept up to this many bytes; the rest is read back when a delta needs it. */
+const HEADER_SIZE = 12;
 const KEEP_BYTES = 192 << 20;
 
 export interface Entry {
@@ -149,7 +150,10 @@ export class PackIndexer {
       onBytes: (b) => this.store(b),
       onLarge: (code, size) => (code === OBJ_BLOB && size > big ? this.hashLarge(size) : null),
     });
-    if (options.header) this.guard(() => this.stream.header(options.header!));
+    if (options.header) {
+      this.pushed = HEADER_SIZE;
+      this.guard(() => this.stream.header(options.header!));
+    }
   }
 
   // ---- receiving
@@ -598,7 +602,7 @@ export class PackReceiver {
       all.set(this.head);
       all.set(chunk, this.head.length);
       this.head = all;
-      if (all.length < 12) return;
+      if (all.length < HEADER_SIZE) return;
       this.start(u32(all, 8));
       chunk = all;
       this.head = null;

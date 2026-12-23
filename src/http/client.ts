@@ -28,8 +28,8 @@ export interface Ask {
   initial?: boolean;
   /** Reading something, which may be tried again when the server is busy. */
   retry?: boolean;
-  /** Only the refusal matters, if there is one. */
-  probe?: boolean;
+  /** The answer is not to be packed on its way. */
+  plain?: boolean;
 }
 
 export interface Answer {
@@ -397,7 +397,7 @@ export class HttpClient {
     if (auth !== null) headers.push(["Authorization", auth]);
     headers.push(["User-Agent", s.userAgent]);
     if (!a.headers?.some(([k]) => k === "Accept")) headers.push(["Accept", "*/*"]);
-    if (!a.probe) headers.push(["Accept-Encoding", "deflate, gzip, br, zstd"]);
+    if (!a.plain) headers.push(["Accept-Encoding", "deflate, gzip, br, zstd"]);
     if (typeof a.body === "function") headers.push(["Transfer-Encoding", "chunked"]);
     const cookies = this.jar?.headerFor(url);
     if (cookies) headers.push(["Cookie", cookies]);

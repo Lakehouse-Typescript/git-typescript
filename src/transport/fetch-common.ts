@@ -1,7 +1,8 @@
 import type { Context } from "../context.js";
 import { parseTag } from "../objects/commit.js";
+import { Fsck } from "../objects/fsck.js";
 import type { Oid } from "../objects/hash.js";
-import type { ReceivePackOptions } from "../packs/receive.js";
+import type { ReceivedPack, ReceivePackOptions } from "../packs/receive.js";
 import type { ByteSource } from "../platform/types.js";
 import { alternateTips } from "../refs/alternates.js";
 import type { Repository } from "../repository.js";
@@ -13,7 +14,8 @@ import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
 import { extendedShallow, type ShallowChange } from "./shallow.js";
-import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings } from "./take-pack.js";
+import type { RemoteText } from "./sideband.js";
+import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings, type PackDisplay } from "./take-pack.js";
 
 /** What both generations of the protocol need for fetching. */
 
@@ -96,6 +98,12 @@ export class FetchSession {
   filter: BStr | undefined;
   /** The refs to be fetched. */
   chosen: readonly RemoteRef[] = [];
+  /** Says what the server has to say, when it does so from the start. */
+  voice: RemoteText | null = null;
+  /** Not everything comes in one pack. */
+  scattered = false;
+  /** Files that trees name and that nobody has checked yet. */
+  private readonly modules = new Set<Oid>();
   /** The server's own ends of history. */
   serverShallow: Oid[] = [];
   /** Objects that our refs reach, as far as we looked. */
@@ -239,23 +247,73 @@ export class FetchSession {
 
   /** Store the pack that `source` brings. */
   async receive(source: ByteSource, ended: () => boolean): Promise<void> {
-    const { repo, o, fsck } = this;
-    const { config, ctx } = repo;
-    const strict = config.bool("fetch.fsckobjects") ?? config.bool("transfer.fsckobjects") ?? false;
-    const limit = config.int("fetch.unpacklimit") ?? config.int("transfer.unpacklimit") ?? 100;
+    const { repo, o } = this;
+    const { ctx } = repo;
     await this.channel.finish();
     let start = await readPackHead(source);
     if (typeof start === "string") {
       if (!o.keep) throw fatal("protocol error: bad pack header", "PROTOCOL_ERROR");
       start = { head: EMPTY, version: 0, count: 0 };
     }
-    const store = o.keep || (limit > 0 && start.count >= limit);
+    // Without being asked to cut history, the server may still lack the parents of some commits.
+    const ends = !this.shallow && this.serverShallow.length ? extendedShallow(repo, this.serverShallow) : null;
+    const { argv, options, titles } = this.plan(start, this.shallow?.path ?? ends?.path);
+    const view = ends ? repo.withEnv({ GIT_SHALLOW_FILE: ends.path }) : this.view;
+    let got;
+    try {
+      got = await asChild(ctx, argv, () => takePack(view, start.head, source, options, titles));
+    } finally {
+      if (ends) view.close();
+      ends?.remove();
+    }
+    if (!got) throw fatal(argv.includes("index-pack") ? (o.lock ? "fetch-pack: invalid index-pack output" : "index-pack failed") : "unpack-objects failed", "PROTOCOL_ERROR");
+    if (ended()) throw fatal("error in sideband demultiplexer", "PROTOCOL_ERROR");
+    this.note(got);
+  }
+
+  private note(got: ReceivedPack): void {
+    this.repo.odb.refresh();
+    this.connected &&= got.connected;
+    if (got.base !== null) this.packs.push({ base: got.base, checksum: got.pack!, kept: got.kept });
+    for (const oid of got.modules) this.modules.add(oid);
+  }
+
+  /** Store one of the packs that come from elsewhere. */
+  async receiveApart(source: ByteSource): Promise<ReceivedPack | null> {
+    const { ctx } = this.repo;
+    const start = await readPackHead(source);
+    const { argv, options, titles } = this.plan(null, undefined);
+    const got = await asChild(ctx, argv, () => {
+      if (typeof start === "string") throw fatal(start.startsWith("eof") ? "early EOF" : "pack signature mismatch", "OBJECT_CORRUPT");
+      return takePack(this.repo, start.head, source, options, titles);
+    });
+    if (got) this.note(got);
+    return got;
+  }
+
+  /** Check files that the trees of one pack name and that came with another. */
+  checkModules(): void {
+    const { modules, repo, fsck, o } = this;
+    if (!modules.size) return;
+    const f = new Fsck(repo.algo, fsck.load(), ({ oid, severity, message }) => {
+      if (severity === "warn") repo.ctx.warning(`object ${oid}: ${message}`);
+      else repo.ctx.error(`object ${oid}: ${message}`);
+      return severity === "error";
+    });
+    f.expectModules(modules);
+    if (f.finish((oid) => repo.odb.tryRead(oid, false), () => !!o.promisor)) throw fatal("fsck failed", "OBJECT_CORRUPT");
+  }
+
+  /** How to store a pack, given its header (null for one from elsewhere), and the program that does it in traces. */
+  plan(start: { version: number; count: number } | null, shallowFile: BStr | undefined): { argv: BStr[]; options: ReceivePackOptions; titles: PackDisplay } {
+    const { repo, o, fsck, scattered } = this;
+    const { config, ctx } = repo;
+    const strict = config.bool("fetch.fsckobjects") ?? config.bool("transfer.fsckobjects") ?? false;
+    const limit = config.int("fetch.unpacklimit") ?? config.int("transfer.unpacklimit") ?? 100;
+    const store = o.keep || scattered || !start || (limit > 0 && start.count >= limit);
     const index = store || o.promisor || strict;
     const keep = store && (o.lock || limit > 0) ? `fetch-pack ${ctx.platform.pid()} on ${ctx.platform.hostname()}` : null;
     const options: ReceivePackOptions = { fixThin: !!o.thin };
-    // Without being asked to cut history, the server may still lack the parents of some commits.
-    const ends = !this.shallow && this.serverShallow.length ? extendedShallow(repo, this.serverShallow) : null;
-    const shallowFile = this.shallow?.path ?? ends?.path;
     const argv: BStr[] = shallowFile === undefined ? ["git"] : ["git", "--shallow-file", shallowFile];
     const bars = !o.quiet && !!o.progress;
     if (index) {
@@ -263,7 +321,7 @@ export class FetchSession {
       if (bars) argv.push("-v");
       if (o.thin) argv.push("--fix-thin");
       if (keep !== null) argv.push(`--keep=${(options.keep = keep)}`);
-      if (o.selfContained) {
+      if (o.selfContained && !scattered) {
         argv.push("--check-self-contained-and-connected");
         options.links = true;
       }
@@ -276,26 +334,14 @@ export class FetchSession {
       if (o.quiet || !o.progress) argv.push("-q");
       options.unpackLimit = Infinity;
     }
-    if (limit > 0 && !o.keep) argv.push(`--pack_header=${start.version},${start.count}`);
+    if (limit > 0 && !o.keep && !scattered && start) argv.push(`--pack_header=${start.version},${start.count}`);
     if (strict) {
       options.fsck = fsck.load();
-      options.links = !o.promisor;
-      argv.push(o.promisor ? `--fsck-objects${fsck.text}` : `--strict${fsck.text}`);
+      options.links = !o.promisor && !scattered;
+      argv.push(!options.links ? `--fsck-objects${fsck.text}` : `--strict${fsck.text}`);
     }
-    const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars ? "Unpacking objects" : null, resolving: null };
-    const view = ends ? repo.withEnv({ GIT_SHALLOW_FILE: ends.path }) : this.view;
-    let got;
-    try {
-      got = await asChild(ctx, argv, () => takePack(view, start.head, source, options, titles));
-    } finally {
-      if (ends) view.close();
-      ends?.remove();
-    }
-    if (!got) throw fatal(index ? (o.lock ? "fetch-pack: invalid index-pack output" : "index-pack failed") : "unpack-objects failed", "PROTOCOL_ERROR");
-    if (ended()) throw fatal("error in sideband demultiplexer", "PROTOCOL_ERROR");
-    repo.odb.refresh();
-    this.connected &&= got.connected;
-    if (got.base !== null) this.packs.push({ base: got.base, checksum: got.pack!, kept: got.kept });
+    const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars && ctx.stderr.isTTY ? "Unpacking objects" : null, resolving: null };
+    return { argv, options, titles };
   }
 }
 

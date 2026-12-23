@@ -10,7 +10,7 @@ import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport, type Session } from "./native.js";
 import type { InfoField, RemoteInfo } from "./object-info.js";
 import { DumbHttp } from "./http-dumb.js";
-import { hungUp, PacketTrace } from "./pktline.js";
+import { hungUp, PacketReader, PacketTrace, sourceFrom } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
@@ -39,6 +39,10 @@ class SmartHttp extends NativeTransport {
     const who = greeting.version === 2 ? this.o.who : service === "git-upload-pack" ? "fetch-pack" : "send-pack";
     channel.speak(greeting.version, trace.as(who));
     traceGreeting(ctx, greeting);
+    if (greeting.version === 2 && trace.on) {
+      const again = new PacketReader(sourceFrom(this.found.body), trace.as(who));
+      while ((await again.line()).mark !== "eof");
+    }
     return { channel, greeting };
   }
   private channel: HttpChannel | null = null;

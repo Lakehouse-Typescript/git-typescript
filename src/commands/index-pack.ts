@@ -128,7 +128,7 @@ export function indexPack(c: Invocation): number {
         last = { stage, bar: new Progress(ctx, stage === "Receiving" ? first : "Resolving deltas", total) };
         bars.push(last);
       }
-      last.bar.update(done, stdin && bytes > 0 ? bytes : undefined);
+      if (done > 0 || stage !== "Receiving") last.bar.update(done, stdin && bytes > 0 ? bytes : undefined);
       if (done === total) last.bar.stop();
     };
   }

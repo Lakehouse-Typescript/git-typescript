@@ -14,6 +14,7 @@ import { anonymizeUrl } from "./url.js";
 /** Requests above this size are worth packing. */
 const SMALL = 1024;
 const FLUSH = unbin("0000");
+const MAX_PACKET = 65520;
 
 export interface HttpOptions extends ClientOptions {
   verbose?: number;
@@ -149,11 +150,16 @@ export class HttpChannel implements Channel {
   }
 
   async send(request: Uint8Array): Promise<void> {
-    this.hear(request.length > this.at.client.settings.postBuffer ? await this.stream(() => sourceFrom(request)) : await this.whole(request));
+    this.hear(request.length > this.room ? await this.stream(() => sourceFrom(request)) : await this.whole(request));
+  }
+
+  /** Longer requests are sent while they are made. The buffer must have place for one more packet. */
+  private get room(): number {
+    return this.at.client.settings.postBuffer - MAX_PACKET;
   }
 
   open(): Promise<ByteSink> {
-    const { postBuffer } = this.at.client.settings;
+    const { room } = this;
     const parts: Uint8Array[] = [];
     let size = 0;
     let pipe: Pipe | null = null;
@@ -163,7 +169,7 @@ export class HttpChannel implements Channel {
         if (pipe) return pipe.write(data);
         parts.push(data.slice());
         size += data.length;
-        if (size <= postBuffer) return;
+        if (size <= room) return;
         const p = (pipe = new Pipe(parts));
         answer = this.stream(() => p).finally(() => p.drop());
         return Promise.resolve();
@@ -216,7 +222,7 @@ export class HttpChannel implements Channel {
           ...(packed ? [["Content-Encoding", "gzip"] as const] : []),
         ],
         body,
-        probe: body === FLUSH,
+        plain: body === FLUSH,
         retry: service !== "git-receive-pack" && body instanceof Uint8Array,
       });
       const read = async (): Promise<Uint8Array | null> => {

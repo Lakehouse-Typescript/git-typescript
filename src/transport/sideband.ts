@@ -106,6 +106,7 @@ export function demultiplex(ctx: Context, reader: PacketReader, show: RemoteText
   let over = false;
   let failed = false;
   const trace = reader.trace;
+  reader.voice = null;
   reader.trace = trace?.as("sideband") ?? null;
   const end = (): void => {
     over = true;

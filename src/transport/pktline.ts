@@ -29,6 +29,13 @@ export class PacketTrace {
   as(who: string): PacketTrace {
     return new PacketTrace(this.ctx, who);
   }
+  /** Hides the paths of addresses, which may give access. */
+  redacting(): PacketTrace {
+    const t = this.as(this.who);
+    t.redact = this.ctx.envBool("GIT_TRACE_REDACT", true);
+    return t;
+  }
+  private redact = false;
   show(data: Uint8Array | BStr, out: boolean): void {
     if (!this.on && !this.packs) return;
     const head = typeof data === "string" ? data.slice(0, 5) : bin(data, 0, Math.min(5, data.length));
@@ -46,6 +53,7 @@ export class PacketTrace {
       if (this.quiet && head[0] === "\x01") return;
       const s = typeof data === "string" ? data : bin(data);
       text = s.replace(/\n$/, "").replace(/[^\x20-\x7e]/g, (c) => (c === "\n" ? "\n" : "\\" + c.charCodeAt(0).toString(8)));
+      if (this.redact) text = text.replace(/^((?:\\1)?[0-9a-f]+ [^:/ ]*:\/\/[^/]*\/).*/s, "$1<redacted>");
     }
     this.ctx.trace.log("PACKET", `packet: ${this.who.padStart(12)}${out ? ">" : "<"} ${text}`, "pkt-line.ts:1");
   }
@@ -71,6 +79,8 @@ export class PacketReader {
   private held: Packet | undefined = undefined;
   /** Fail with the peer's words when it sends an ERR packet. */
   errPackets = true;
+  /** Set when each packet starts with the number of its band: hears what is meant for the user. */
+  voice: { write(data: Uint8Array): void; last(data: Uint8Array): void } | null = null;
   constructor(
     readonly source: ByteSource,
     public trace: PacketTrace | null = null,
@@ -100,6 +110,19 @@ export class PacketReader {
       this.held = undefined;
       return h;
     }
+    for (;;) {
+      const p = await this.next();
+      if (!this.voice || p === null || typeof p === "string") return p;
+      const data = p.subarray(1);
+      if (p[0] === 1) return data;
+      if (p[0] === 2) this.voice.write(data);
+      else if (p[0] === 3) {
+        this.voice.last(data);
+        throw new GitError("REMOTE_ERROR", "remote error");
+      } else throw new GitError("PROTOCOL_ERROR", p.length ? `protocol error: bad band #${p[0]}` : "protocol error: missing sideband designator");
+    }
+  }
+  private async next(): Promise<Packet> {
     if (!(await this.fill(4))) {
       if (this.buf.length === this.at) return null;
       throw hungUp();

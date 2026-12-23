@@ -6,7 +6,7 @@ import { checkConnected } from "./connected.js";
 import type { Channel } from "./channel.js";
 import { agreeOnAbilities, fetchClassic } from "./fetch-classic.js";
 import { FetchSession, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-common.js";
-import { fetchV2, type PackDownloader } from "./fetch-v2.js";
+import { fetchV2 } from "./fetch-v2.js";
 import { PacketWriter } from "./pktline.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
 import { addShallow, newRoots, refuseShallow } from "./shallow.js";
@@ -19,8 +19,6 @@ export interface FetchTask {
   sought: Sought[];
   /** Get every ref. */
   all?: boolean;
-  /** Gets the packs that the server keeps somewhere else. */
-  download?: PackDownloader;
 }
 
 /** Get the objects behind refs of a server, and all that they need. */
@@ -40,7 +38,7 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   }
   const wants = s.deepen || o.refetch ? chosen : chosen.filter((r) => !s.isComplete(r.oid));
   if (can) await fetchClassic(s, wants, can);
-  else await fetchV2(s, wants, task.download ?? refuse);
+  else await fetchV2(s, wants);
   if (s.shallow) {
     s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: true, shallowFile: s.shallow.path });
     if (!s.connected) {
@@ -52,8 +50,6 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   settleShallow(s, task.sought);
   return { refs: chosen, packs: s.packs, connected: s.connected };
 }
-
-const refuse: PackDownloader = () => Promise.reject(fatal("cannot get packs from other addresses", "UNSUPPORTED"));
 
 const byName = (a: RemoteRef, b: RemoteRef): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 

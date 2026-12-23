@@ -10,10 +10,12 @@ import { Progress } from "../util/progress.js";
 
 export type PackProblem = "eof before pack header was fully read" | "protocol error (pack signature mismatch detected)" | "protocol error (pack version unsupported)";
 
+const HEAD_SIZE = 12;
+
 /** The first bytes of a pack, and how many objects it announces. */
 export async function readPackHead(source: ByteSource): Promise<{ head: Uint8Array; version: number; count: number } | PackProblem> {
   let head: Uint8Array = EMPTY;
-  while (head.length < 12) {
+  while (head.length < HEAD_SIZE) {
     const b = await source.read();
     if (b === null) return "eof before pack header was fully read";
     head = concat([head, b]);
@@ -44,12 +46,14 @@ export async function takePack(repo: Repository, head: Uint8Array, source: ByteS
         bar?.stop();
         bar = title === null ? null : new Progress(ctx, title, total);
       }
-      bar?.update(done, bytes > 0 ? bytes : undefined);
+      if (done > 0 || now !== "Receiving") bar?.update(done, bytes > 0 ? bytes : undefined);
       if (now === "Receiving" && done === total) bar?.stop();
     },
   });
   try {
-    receiver.push(head);
+    // The speed is measured from the header on.
+    receiver.push(head.subarray(0, HEAD_SIZE));
+    if (head.length > HEAD_SIZE) receiver.push(head.subarray(HEAD_SIZE));
     while (!receiver.done) {
       const b = await source.read();
       if (b === null) break;

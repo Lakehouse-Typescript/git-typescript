@@ -39,7 +39,7 @@ export async function listRemoteRefs(at: Party, channel: Channel, greeting: Gree
       throw e instanceof GitError && e.message === hungUp().message ? incomplete() : e;
     });
     if (l.text !== null) {
-      const ref = parseRefLine(l.text, algo);
+      const ref = parseRefLine(ctx, l.text, algo);
       if (ref.name === "HEAD" || isValidRefName(ref.name)) refs.push(ref);
       else ctx.warning(`remote advertised invalid ref name '${ref.name}', ignoring`);
     }

@@ -1,7 +1,7 @@
 import type { Context } from "../context.js";
 import type { ByteSource } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
-import { isErrno } from "../util/errors.js";
+import { fatal, isErrno, type GitError } from "../util/errors.js";
 import { HttpFailure, type Answer, type HttpClient } from "./client.js";
 
 const NOTHING_LEFT = 416;
@@ -32,7 +32,7 @@ export class Download {
     let at = fs.fstat(this.fd).size;
     let a: Answer;
     try {
-      a = await client.ask({ url, base, ...(at > 0 ? { headers: [["Range", `bytes=${at}-`]] } : {}) });
+      a = await client.ask({ url, base, plain: true, ...(at > 0 ? { headers: [["Range", `bytes=${at}-`]] } : {}) });
     } catch (e) {
       if (at > 0 && e instanceof HttpFailure && e.status === NOTHING_LEFT) return;
       throw e;
@@ -69,6 +69,13 @@ export class Download {
       if (!isErrno(e, "ENOENT")) throw e;
     }
   }
+}
+
+/** Not everybody may see the whole address of a pack. */
+export function downloadFailed(ctx: Context, url: BStr, e: HttpFailure): GitError {
+  const [, scheme = "", host = ""] = /^([^:]*):\/\/(?:[^/@]*@)?([^/:]*)/.exec(url) ?? [];
+  const what = ctx.envBool("GIT_TRACE_REDACT", true) ? `failed to get '${scheme}' url from '${host}' (full URL redacted due to GIT_TRACE_REDACT setting)` : `unable to get pack file '${url}'`;
+  return fatal(`${what}\n${e.message}`, "REMOTE_ERROR");
 }
 
 function openAnew({ fs }: Context, path: BStr): number {

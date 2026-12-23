@@ -1,4 +1,6 @@
+import type { Context } from "../context.js";
 import { hashAlgo, SHA1, type HashAlgo, type Oid } from "../objects/hash.js";
+import { isValidRefName } from "../refs/names.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import type { ProtocolVersion } from "./connect.js";
@@ -136,13 +138,13 @@ async function readClassic(reader: PacketReader, version: ProtocolVersion, push:
   for (const s of caps.all("symref")) {
     const colon = s.indexOf(":");
     const ref = refs.find((r) => r.name === s.slice(0, colon));
-    if (ref && colon > 0) ref.target = s.slice(colon + 1);
+    if (ref && isValidRefName(s.slice(colon + 1), { onelevel: true })) ref.target = s.slice(colon + 1);
   }
   return { version, caps, algo, refs, shallow };
 }
 
 /** One line of an answer to ls-refs. */
-export function parseRefLine(line: BStr, algo: HashAlgo): RemoteRef {
+export function parseRefLine(ctx: Context, line: BStr, algo: HashAlgo): RemoteRef {
   const [oid = "", name = "", ...more] = line.split(" ");
   const bad = (): GitError => new GitError("PROTOCOL_ERROR", `invalid ls-refs response: ${line}`);
   if (name === "") throw bad();
@@ -150,7 +152,11 @@ export function parseRefLine(line: BStr, algo: HashAlgo): RemoteRef {
   if (oid === "unborn") ref.oid = algo.nullOid;
   else if (oid.length !== algo.hexsz || !/^[0-9a-f]+$/.test(oid)) throw bad();
   for (const m of more) {
-    if (m.startsWith("symref-target:")) ref.target = m.slice(14);
+    if (m.startsWith("symref-target:")) {
+      const target = m.slice(14);
+      if (target.startsWith("refs/") && isValidRefName(target)) ref.target = target;
+      else ctx.warning(`remote advertised invalid symref-target '${target}', ignoring`);
+    }
     else if (m.startsWith("peeled:")) {
       ref.peeled = m.slice(7);
       if (ref.peeled.length !== algo.hexsz || !/^[0-9a-f]+$/.test(ref.peeled)) throw bad();

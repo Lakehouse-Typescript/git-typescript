@@ -452,6 +452,10 @@ export class Fsck {
   hasQueued(): boolean {
     return this.pendingModules().length > 0 || [...this.attributes].some((o) => !this.attributesDone.has(o));
   }
+  /** Take these from somebody else. */
+  expectModules(oids: Iterable<Oid>): void {
+    for (const o of oids) this.modules.add(o);
+  }
   /** Leave these to somebody else. */
   forget(oids: readonly Oid[]): void {
     for (const o of oids) this.modules.delete(o);
