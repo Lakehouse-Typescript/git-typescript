@@ -6,11 +6,13 @@ import { exists } from "../util/fsutil.js";
 
 /** Refusing to start something while something else is not finished. */
 
+export const RESOLVE_FIRST = "Fix them up in the work tree, and then use 'git add/rm <file>'\nas appropriate to mark resolution and make a commit.";
+
 /** "Merging is not possible because you have unmerged files.", with `paths` listed on standard output. */
 export function refuseUnmerged(repo: Repository, doing: string, paths: readonly BStr[] = []): ExitError {
   const { ctx, config } = repo;
   ctx.error(`${doing} is not possible because you have unmerged files.`);
-  if (adviceOn(ctx, config, "resolveConflict")) ctx.hint("Fix them up in the work tree, and then use 'git add/rm <file>'\nas appropriate to mark resolution and make a commit.");
+  if (adviceOn(ctx, config, "resolveConflict")) ctx.hint(RESOLVE_FIRST);
   ctx.err("fatal: Exiting because of an unresolved conflict.\n");
   for (const p of paths) ctx.out(`U\t${p}\n`);
   return new ExitError(128);

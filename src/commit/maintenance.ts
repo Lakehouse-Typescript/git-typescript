@@ -19,3 +19,9 @@ export async function autoMaintenance(repo: Repository, quiet: boolean, o: Maint
   for (const [k, v] of Object.entries(o.settings ?? {})) addConfigParameter(ctx, k, v);
   await innerGit(ctx, ["maintenance", "run", "--auto", quiet ? "--quiet" : "--no-quiet", detach ? "--detach" : "--no-detach"], { stdout: "ignore", stderr: o.stderr ?? "inherit" });
 }
+
+/** Environment for commands whose own automatic maintenance would come too early. */
+export function deferMaintenance(env: Readonly<Record<string, BStr | undefined>>): Record<string, BStr> {
+  const params = env["GIT_CONFIG_PARAMETERS"];
+  return { GIT_CONFIG_PARAMETERS: `${params ? `${params} ` : ""}'maintenance.auto'='false'` };
+}

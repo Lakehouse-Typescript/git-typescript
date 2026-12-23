@@ -1,14 +1,13 @@
 import { createCommit, commitHook, clearOperationState, mergeTagHeaders, reflogAction } from "../commit/create.js";
 import { EditorError, launchEditor } from "../commit/editor.js";
+import { printStat } from "./stat.js";
 import { autoMaintenance } from "../commit/maintenance.js";
 import { cleanupMessage, commentLines, commentPrefix, scissorsNotice, type Cleanup } from "../commit/message.js";
 import { checkCommitSignature, meetsTrust, minTrustLevel } from "../commit/signature.js";
 import { signOff } from "../commit/signoff.js";
 import { TrailerConfig } from "../commit/trailers.js";
-import { diffFiles, diffTrees } from "../diff/compare.js";
-import { diffcore } from "../diff/diffcore.js";
+import { diffFiles } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
-import { showDiff } from "../diff/output.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -411,7 +410,7 @@ export class Merge {
       repo.refs.update("HEAD", now, head, { message: `${this.action}: ${what}` });
       await autoMaintenance(repo, r.verbosity < 0);
     }
-    if (now !== null && r.stat !== null && r.verbosity >= 0) this.showStat(head, now);
+    if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, r.stat === "compact");
     repo.hook("post-merge", [r.squash ? "1" : "0"]);
     if (now !== null) await mergeAutostash.finish(repo);
   }
@@ -425,20 +424,6 @@ export class Merge {
       out += `\ncommit ${c.oid}\n${printer.print(c.oid)}`;
     }
     return out;
-  }
-
-  private showStat(from: Oid, to: Oid): void {
-    const { repo, r } = this;
-    const d = new DiffOptions(repo);
-    d.loadUiConfig(repo.config);
-    d.recursive = true;
-    d.addFormat("stat");
-    if (r.stat === "compact") d.compactSummary = true;
-    else d.addFormat("summary");
-    d.detectRename = "rename";
-    d.finish();
-    const pairs = diffcore(diffTrees(repo, repo.node(from).tree, repo.node(to).tree, d), d);
-    showDiff(pairs, d, { out: repo.ctx.stdout });
   }
 
   private suggestConflicts(): number {
