@@ -417,7 +417,7 @@ class RevList {
       fetch: !this.selective(),
       missing: (oid, type, path) => this.lose(oid, type, path),
       ...(q.excludePromisor ? { want: (oid: Oid) => !this.fromPromisor(oid) } : {}),
-      ...(paths.empty ? {} : { select: (path: BStr, tree: boolean) => paths.matches(path, tree) || (tree && paths.passes(path)) }),
+      ...(paths.empty ? {} : { select: (path: BStr, tree: boolean) => (tree ? paths.matchesTree(path) || paths.passes(path) : paths.matches(path)) }),
     });
     for (const it of q.items) {
       const end = unwrapTags(repo, it.oid);

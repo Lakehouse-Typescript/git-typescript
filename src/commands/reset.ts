@@ -76,7 +76,7 @@ export async function reset(c: Invocation): Promise<number> {
       const ix = repo.readIndex();
       if (kind === "mixed") {
         const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
-        const spec = some ? Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : null) : undefined;
+        const spec = some ? Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : undefined) : undefined;
         resetEntries(repo, ix, target.tree, { spec, noteMissing });
         ix.skipWorktreeUpdated = true;
         if (wt && refresh) {

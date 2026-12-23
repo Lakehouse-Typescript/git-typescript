@@ -4,7 +4,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import type { Attributes, AttrValue } from "./attributes.js";
+import { Attributes, type AttrValue } from "./attributes.js";
 
 type AttrTest = { name: BStr; want: AttrValue | null };
 
@@ -42,6 +42,20 @@ export interface PathspecOptions {
 /** What is needed to know where paths start. */
 export type PathspecPlace = Pick<Repository, "ctx" | "prefix" | "workTree"> & Partial<Pick<Repository, "tryRepoPath">>;
 
+function ownAttributes(place: PathspecPlace | Repository): (() => Attributes) | null {
+  if (!("odb" in place)) return null;
+  let a: Attributes | undefined;
+  return () => (a ??= new Attributes(place));
+}
+
+function attrValue(text: BStr): BStr {
+  const v = text.replace(/\\(.)/g, "$1");
+  if (/^(?:\\.|[^\\])*\\$/.test(text)) throw fatal("Escape character '\\' not allowed as last character in attr value");
+  const odd = /[^-\w,]/.exec(v);
+  if (odd) throw fatal(`cannot use '${odd[0]}' for value matching`);
+  return v;
+}
+
 function parseAttr(spec: BStr): AttrTest[] {
   const out: AttrTest[] = [];
   for (const w of spec.split(" ")) {
@@ -50,7 +64,7 @@ function parseAttr(spec: BStr): AttrTest[] {
     let want: AttrValue | null = true;
     if (w[0] === "-") [name, want] = [w.slice(1), false];
     else if (w[0] === "!") [name, want] = [w.slice(1), null];
-    else if (w.includes("=")) [name, want] = [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1).replace(/\\(.)/g, "$1")];
+    else if (w.includes("=")) [name, want] = [w.slice(0, w.indexOf("=")), attrValue(w.slice(w.indexOf("=") + 1))];
     if (!/^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(name)) throw fatal(`invalid attribute name ${name}`);
     out.push({ name, want });
   }
@@ -72,7 +86,7 @@ export class Pathspec {
     return new Pathspec([{ original: path, match: path, exclude: false, icase: false, literal: true, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: path }], null);
   }
 
-  static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = null): Pathspec {
+  static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = ownAttributes(repo)): Pathspec {
     const { ctx } = repo;
     const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
     const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
@@ -99,8 +113,7 @@ export class Pathspec {
       if (!literalAll && original[0] === ":") {
         if (original[1] === "(") {
           const end = matchingParen(original);
-          if (end < 0) throw fatal(`Missing ')' at the end of pathspec magic in '${original}'`);
-          for (const m of splitMagic(original.slice(2, end))) {
+          for (const m of splitMagic(original.slice(2, end < 0 ? undefined : end))) {
             if (m === "") continue;
             if (m.startsWith("attr:")) {
               if (attrs.length) throw fatal("Only one 'attr:' specification is allowed.");
@@ -116,6 +129,7 @@ export class Pathspec {
             else if (m === "glob") glob = true;
             else exclude = true;
           }
+          if (end < 0) throw fatal(`Missing ')' at the end of pathspec magic in '${original}'`);
           rest = original.slice(end + 1);
         } else {
           let i = 1;
@@ -207,6 +221,10 @@ export class Pathspec {
   /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
   matches(path: BStr, isDir = false, used?: Set<number>): boolean {
     return this.pick((it) => this.itemMatches(it, path, isDir), used);
+  }
+  /** `matches` for a directory whose files are looked at on their own; the attributes are theirs. */
+  matchesTree(path: BStr): boolean {
+    return this.pick((it) => this.textMatches(it, path, true) && (!it.exclude || this.attrsMatch(it, path)));
   }
   private pick(fits: (it: PathspecItem) => boolean, used?: Set<number>): boolean {
     if (this.items.length === 0) return true;

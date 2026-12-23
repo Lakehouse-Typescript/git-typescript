@@ -65,9 +65,10 @@ export function submoduleRule(repo: Repository, opts: DiffOptions, path: BStr): 
 export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: DiffOptions, base: BStr = "", into = new PairList(repo, opts)): DiffPair[] {
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   const wanted = (path: BStr, isDir: boolean): boolean => !spec || spec.matches(path, isDir);
+  const takes = (dir: BStr): boolean => !spec || spec.matchesTree(dir);
   /** With -t and wildcards every directory is looked at, and shown. */
   const wild = opts.showTrees && spec !== null && spec.items.some((i) => !i.exclude && !i.plain);
-  const deep = (path: BStr): boolean => !spec || wild || spec.mayContain(path) || spec.matches(path, true);
+  const deep = (path: BStr): boolean => !spec || wild || spec.mayContain(path) || spec.matchesTree(path);
   const read = (oid: Oid | null): TreeEntry[] => (oid === null ? [] : repo.tree(oid));
   const limit = opts.maxDepth;
   const levels = (path: BStr): number => (path === "" ? 0 : path.split("/").length);
@@ -95,9 +96,9 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
     const mk = (z: TreeEntry | null): DiffSide => side(path, z ? canonMode(z.mode) : 0, z ? z.oid : repo.algo.nullOid);
     if (isTree(x) || isTree(y)) {
       if (opts.recursive && deep(path) && enters(path)) {
-        if (opts.showTrees && (wild || wanted(path, true) || leads(path))) into.push(mk(x), mk(y));
+        if (opts.showTrees && (wild || takes(path) || leads(path))) into.push(mk(x), mk(y));
         walk(isTree(x) ? x!.oid : null, isTree(y) ? y!.oid : null, path + "/");
-      } else if (wanted(path, true) || (!(opts.recursive && limit === null) && leads(path))) into.push(mk(x), mk(y));
+      } else if (takes(path) || (!(opts.recursive && limit === null) && leads(path))) into.push(mk(x), mk(y));
       return;
     }
     if (wanted(path, (e.mode & S_IFMT) === S_IFGITLINK)) into.push(mk(x), mk(y));

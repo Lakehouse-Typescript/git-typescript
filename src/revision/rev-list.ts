@@ -566,7 +566,7 @@ export class RevisionQuery {
     const { diff } = this;
     if (diff?.follow) diff.follow = followable(repo, this.pathArgs, diff.followSet) && diff.follow;
     // The name changes on the way, so commits are only compared when it is their turn.
-    if (this.pathArgs.length && !diff?.follow) this.paths = Pathspec.parse(repo, this.pathArgs, {}, null);
+    if (this.pathArgs.length && !diff?.follow) this.paths = Pathspec.parse(repo, this.pathArgs);
     if (this.parents || log.graph) s.ancestry = true;
     if (this.simplifyByDecoration) {
       s.simplifyMerges = s.ancestry = true;

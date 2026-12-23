@@ -34,7 +34,7 @@ export function diffOutput(ctx: Context, opts: DiffOptions): Output {
 /** Take over the paths, settle the options and open the output. */
 export function prepareDiff(repo: Repository, opts: DiffOptions, paths: readonly BStr[]): ShowContext {
   const wt = repo.workTree === null ? null : new WorkTree(repo);
-  if (paths.length) opts.pathspec = Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : null);
+  if (paths.length) opts.pathspec = Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : undefined);
   if (opts.follow) followable(repo, paths, true);
   opts.finish();
   return { wt, out: diffOutput(repo.ctx, opts) };
