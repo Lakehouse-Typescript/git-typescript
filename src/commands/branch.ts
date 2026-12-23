@@ -15,6 +15,7 @@ import { adviceOn, adviceText } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { columnLayout } from "../util/column.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
+import { StorageError } from "../refs/backend.js";
 import { readText, writeText } from "../util/fsutil.js";
 
 const USAGE = [
@@ -95,7 +96,12 @@ export function branch(c: Invocation): number | void | Promise<number> {
   trackSetting(repo, undefined);
   const color = wantsColor(repo, r, ["color.branch", "color.ui"]);
   const layout = columnLayout(ctx, repo, "branch", column);
-  const current = repo.headRef();
+  let current: BStr | null;
+  try {
+    current = repo.headRef();
+  } catch (e) {
+    throw e instanceof GitError && !(e instanceof StorageError) ? fatal("failed to resolve HEAD as a valid ref") : e;
+  }
   if (current !== null && !current.startsWith("refs/heads/")) throw fatal("HEAD not found below refs/heads!");
   const head = current === null ? null : shortBranch(current);
 

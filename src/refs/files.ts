@@ -254,6 +254,7 @@ export class FilesBackend implements RefBackend {
       lock: (name, needed) => {
         const h = this.lockRef(name, needed, o.blocker);
         locks.set(name, h);
+        if (o.logOnly) return null;
         return (h.value = this.readLocked(name, needed, o.blocker));
       },
       unlock,
@@ -548,7 +549,7 @@ export class FilesBackend implements RefBackend {
   }
 
   editReflog(name: BStr, edit: ReflogEdit): void {
-    const held = this.begin({ blocker: () => null });
+    const held = this.begin({ blocker: () => null, logOnly: true });
     try {
       held.lock(name, false);
       const next = edit(this.readReflog(name));

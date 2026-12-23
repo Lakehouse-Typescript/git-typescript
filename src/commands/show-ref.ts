@@ -71,7 +71,8 @@ export function showRef(c: Invocation): number {
   if (verify) {
     if (args.length === 0) throw fatal("--verify requires a reference", "INVALID_ARGUMENT");
     for (const name of args) {
-      const oid = name.startsWith("refs/") || name === "HEAD" || /^[A-Z_]+$/.test(name) ? refs.oid(name) : null;
+      const known = name.startsWith("refs/") ? isValidRefName(name) : /^[A-Z_]+$/.test(name);
+      const oid = known ? refs.oid(name) : null;
       if (oid !== null) show(name, oid);
       else if (quiet) return 1;
       else throw fatal(`'${name}' - not a valid ref`, "REF_NOT_FOUND");
@@ -91,7 +92,7 @@ export function showRef(c: Invocation): number {
   const prefixes = branches || tags ? [...(branches ? ["refs/heads/"] : []), ...(tags ? ["refs/tags/"] : [])] : [""];
   for (const prefix of prefixes) {
     for (const r of refs.list(prefix, { broken: true })) {
-      if (r.broken && r.symref !== undefined) continue;
+      if (r.broken && r.symref !== undefined && isValidRefName(r.name)) continue;
       if (args.length && !args.some((a) => r.name.endsWith(a) && (r.name.length === a.length || r.name[r.name.length - a.length - 1] === "/"))) continue;
       found = true;
       show(r.name, (r.broken ? null : r.oid) ?? zero);

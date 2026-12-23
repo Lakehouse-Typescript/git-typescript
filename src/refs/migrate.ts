@@ -36,7 +36,11 @@ export function migrateRefs(repo: Repository, format: "files" | "reftable", o: M
   const damaged = refs.find((r) => r.symref === undefined && r.oid === null);
   if (damaged) throw new GitError("REF_INVALID", `cannot read ref '${damaged.name}'`);
   const logs = function* (): Generator<[BStr, ReflogEntry[]]> {
-    if (!o.noReflog) for (const name of old.listReflogs()) yield [name, old.readReflog(name)];
+    if (o.noReflog) return;
+    for (const name of old.listReflogs()) {
+      const entries = old.readReflog(name);
+      if (entries.length) yield [name, entries];
+    }
   };
   next.fill(refs, logs());
   if (o.dryRun) return dir;

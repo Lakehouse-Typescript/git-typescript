@@ -37,7 +37,7 @@ export function isValidRefName(name: BStr, opts: { onelevel?: boolean; pattern?:
 
 /** HEAD, FETCH_HEAD, ORIG_HEAD and friends: capitals directly in the git directory. */
 export function isRootRef(name: BStr): boolean {
-  return /^[A-Z_-]+$/.test(name) && (name.endsWith("HEAD") || IRREGULAR.has(name));
+  return name === "HEAD" || (name.endsWith("_HEAD") && /^[A-Z_-]+$/.test(name)) || IRREGULAR.has(name);
 }
 const IRREGULAR = new Set(["AUTO_MERGE", "BISECT_EXPECTED_REV", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF", "MERGE_AUTOSTASH"]);
 
@@ -45,7 +45,7 @@ const IRREGULAR = new Set(["AUTO_MERGE", "BISECT_EXPECTED_REV", "NOTES_MERGE_PAR
 export const isPseudoRef = (name: BStr): boolean => name === "FETCH_HEAD" || name === "MERGE_HEAD";
 
 export function isPseudoSyntax(name: BStr): boolean {
-  return /^[A-Z_-]+$/.test(name);
+  return /^[A-Z_]+$/.test(name);
 }
 
 /** Names that every worktree has for itself. */

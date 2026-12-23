@@ -7,6 +7,7 @@ import type { BStr } from "../util/bytes.js";
 import { parseExpiry } from "../util/date.js";
 import { GitError } from "../util/errors.js";
 import { wildmatch } from "../util/wildmatch.js";
+import { listWorktrees } from "../worktree/linked.js";
 import type { ReflogEntry } from "./backend.js";
 
 const DAY = 86400;
@@ -63,6 +64,7 @@ export class ReflogExpirer {
   private readonly usual: Policy;
   private readonly whole = new Map<Oid, boolean>();
   private tips: Oid[] | null = null;
+  private trusted: Reach | null = null;
   constructor(
     private readonly repo: Repository,
     private readonly o: ExpireOptions,
@@ -125,24 +127,28 @@ export class ReflogExpirer {
       const tip = this.repo.refs.oid(ref);
       return new Reach(this.repo, tip === null ? [] : [tip]);
     }
-    this.tips ??= this.repo.refs.list("").map((r) => r.oid!);
-    return new Reach(this.repo, this.tips);
+    return new Reach(this.repo, this.allTips());
+  }
+  private allTips(): Oid[] {
+    return (this.tips ??= this.repo.refs.list("").map((r) => r.oid!));
   }
 
-  /** Everything the commit leads to is there. */
+  /** Everything the commit leads to is there. What refs and the HEADs of work trees lead to is taken to be. */
   private complete(oid: Oid): boolean {
     if (isNullOid(oid)) return true;
-    const { odb } = this.repo;
-    const known = this.whole.get(oid);
+    const commit = commitOf(this.repo, oid);
+    if (commit === null) return false;
+    const known = this.whole.get(commit);
     if (known !== undefined) return known;
-    if (odb.typeOf(oid) !== "commit") return false;
+    this.trusted ??= new Reach(this.repo, [...this.allTips(), ...listWorktrees(this.repo).flatMap((w) => w.head ?? [])]);
+    if (this.trusted.has(commit)) return true;
     // Post-order over commits, so that one missing object marks everything built on it.
     const stack: { oid: Oid; parents: Oid[]; at: number; ok: boolean }[] = [];
     const enter = (c: Oid): void => {
       const node = this.repo.tryNode(c);
       stack.push({ oid: c, parents: node ? [...node.parents] : [], at: 0, ok: node !== null && this.treeComplete(node.tree) });
     };
-    enter(oid);
+    enter(commit);
     for (;;) {
       const top = stack[stack.length - 1]!;
       if (top.ok && top.at < top.parents.length) {
@@ -178,6 +184,17 @@ export class ReflogExpirer {
   }
 }
 
+/** The commit an entry is about; null when it is about something else or gone. */
+function commitOf(repo: Repository, oid: Oid): Oid | null {
+  try {
+    const commit = repo.peelTo(oid, "commit");
+    return commit !== null && repo.tryNode(commit) ? commit : null;
+  } catch (e) {
+    if (e instanceof GitError) return null;
+    throw e;
+  }
+}
+
 /** Answers what some commits lead to, walking no further than needed. */
 class Reach {
   private readonly seen = new Set<Oid>();
@@ -202,15 +219,9 @@ class Reach {
   has(oid: Oid): boolean {
     if (this.none) return false;
     if (isNullOid(oid)) return true;
-    let commit: Oid | null;
-    try {
-      commit = this.repo.peelTo(oid, "commit");
-    } catch (e) {
-      if (!(e instanceof GitError)) throw e;
-      commit = null;
-    }
+    const commit = commitOf(this.repo, oid);
     // Nothing can be said about what is not a commit or gone.
-    if (commit === null || !this.repo.tryNode(commit)) return true;
+    if (commit === null) return true;
     while (!this.seen.has(commit)) {
       const next = this.queue.pop();
       if (!next) return false;

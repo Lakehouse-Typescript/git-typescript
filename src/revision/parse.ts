@@ -1,7 +1,7 @@
 import { badVariable, missingValue } from "../config/config.js";
 import { S_IFMT } from "../platform/types.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
-import { isOid } from "../objects/hash.js";
+import { isNullOid, isOid } from "../objects/hash.js";
 import { splitMessage } from "../objects/commit.js";
 import { MODE_TREE } from "../objects/tree.js";
 import type { ReflogEntry } from "../refs/backend.js";
@@ -225,12 +225,12 @@ export class Revisions {
       if (!r) return null;
       if (r.oid !== null) return { name: r.name, oid: r.oid };
       symbolic = r.chain.length > 0;
-      if (full === "HEAD") return null;
     } catch (e) {
       if (!(e instanceof GitError) || e instanceof StorageError) throw e;
       symbolic = refs.isSymbolic(full);
     }
-    if (warn) ctx.warning(`ignoring ${symbolic ? "dangling symref" : "broken ref"} ${full}`);
+    // Files directly in the git directory need not be refs at all.
+    if (warn && full !== "HEAD" && (symbolic || full.includes("/"))) ctx.warning(`ignoring ${symbolic ? "dangling symref" : "broken ref"} ${full}`);
     return null;
   }
 
@@ -639,12 +639,12 @@ export class Revisions {
   private fromReflog(name: BStr, inner: BStr, o: FindOptions): Oid | null {
     const { repo } = this;
     let ref: BStr;
-    let tip: Oid | null;
+    let tip: Oid;
     if (name === "") {
       ref = repo.headRef() ?? "HEAD";
-      const r = this.findLog(ref);
-      tip = r?.oid ?? repo.refs.oid(ref);
-      if (!r && tip === null) return null;
+      const oid = this.findLog(ref)?.oid ?? repo.refs.oid(ref);
+      if (oid === null) return null;
+      tip = oid;
     } else {
       const r = this.findLog(name);
       if (!r) return null;
@@ -685,8 +685,10 @@ export class Revisions {
   /** Where a ref was after entry `i`, with a word about entries that are missing after it. */
   private loggedAt(ref: string, tip: Oid | null, log: ReflogEntry[], i: number): Oid {
     const e = log[i]!;
-    const next = log[i + 1];
-    const after = next?.old ?? tip ?? e.new;
+    const then = log[i + 1]?.old;
+    // A log that starts anew says nothing about what was before.
+    const next = then !== undefined && !isNullOid(then);
+    const after = next ? then : (tip ?? e.new);
     if (after !== e.new) {
       const { ctx } = this.repo;
       const date = formatDate({ time: e.time, tz: e.tz }, { type: "rfc", local: false }, ctx.clock);

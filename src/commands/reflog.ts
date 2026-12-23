@@ -8,7 +8,7 @@ import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, parseExpiry } from "../util/date.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { listWorktrees } from "../worktree/linked.js";
 
 const SHOW = "git reflog [show] [<log-options>] [<ref>]";
@@ -64,7 +64,11 @@ function write(c: Invocation, args: BStr[]): number {
   };
   object(from, "old");
   object(to, "new");
-  repo.refs.addReflog(name, { old: from, new: to, message });
+  try {
+    repo.refs.addReflog(name, { old: from, new: to, message });
+  } catch (e) {
+    throw e instanceof GitError ? new GitError(e.code, `cannot commit reflog update: ${e.message}`, { cause: e.cause }) : e;
+  }
   return 0;
 }
 

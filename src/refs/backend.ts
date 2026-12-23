@@ -79,6 +79,8 @@ export function askHook(hook: RefHook | undefined, state: "preparing" | "prepare
 export interface SessionOptions {
   /** Nobody else sees the repository yet and there are no refs: write many quickly. */
   initial?: boolean;
+  /** The values of refs do not matter: they are not read. */
+  logOnly?: boolean;
   /** What stops a new ref of this name from existing, or null. */
   blocker: (name: BStr) => BStr | null;
 }

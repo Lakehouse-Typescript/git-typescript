@@ -3,7 +3,7 @@ import { isNullOid } from "../objects/hash.js";
 
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import type { PackRefsOptions, RawRef, RefBackend, RefChange, ReflogEdit, RefHook, RefRecord, ReflogEntry } from "./backend.js";
+import { RefRejected, StorageError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type ReflogEntry } from "./backend.js";
 import { isSafeRefName, isValidRefName } from "./names.js";
 import { NameRoom } from "./room.js";
 import { RefTransaction, type UpdateOptions } from "./transaction.js";
@@ -37,7 +37,7 @@ export class RefStore {
   ) {}
 
   readRaw(name: BStr): RawRef | null {
-    if (!isSafeRefName(name) && !name.startsWith("main-worktree/") && !name.startsWith("worktrees/")) return null;
+    if (!isValidRefName(name, { onelevel: true }) && !isSafeRefName(name)) return null;
     return this.backend.read(name);
   }
 
@@ -187,7 +187,7 @@ export class RefStore {
   private write(changes: readonly RefChange[]): void {
     const session = this.backend.begin({ blocker: () => null });
     try {
-      for (const c of changes) if (c.value !== undefined || c.forceLog) session.lock(c.name, false);
+      for (const c of changes) if (c.value !== undefined) session.lock(c.name, false);
       session.prepare(changes);
       session.commit();
     } finally {
@@ -197,7 +197,23 @@ export class RefStore {
 
   /** Add an entry to a log, making the log when there is none. */
   addReflog(name: BStr, entry: { old: Oid; new: Oid; message: BStr }): void {
-    this.write([{ name, log: { ...entry, ...this.o.identity() }, forceLog: true }]);
+    const room = new NameRoom(this.backend, [name], false);
+    const session = this.backend.begin({ blocker: (n) => room.blocker(n) });
+    try {
+      let stored: RawRef | null;
+      try {
+        stored = session.lock(name, false);
+      } catch (e) {
+        throw e instanceof GitError && !(e instanceof StorageError) ? new GitError(e.code, `cannot lock ref '${name}': ${e.message}`, { cause: e.cause }) : e;
+      }
+      // In tables any name can have a log.
+      const why = stored === null && this.backend.format === "files" ? room.blocker(name) : null;
+      if (why !== null) throw new RefRejected("refname conflict", why);
+      session.prepare([{ name, log: { ...entry, ...this.o.identity() }, forceLog: true }]);
+      session.commit();
+    } finally {
+      session.abort();
+    }
   }
   editReflog(name: BStr, edit: ReflogEdit): void {
     this.backend.editReflog(name, edit);

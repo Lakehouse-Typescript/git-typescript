@@ -260,9 +260,11 @@ export class RefTransaction {
       const log = { old: s.had ?? zero, new: next ?? zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
       // Writing the value that is there already shows up only where symbolic refs lead to it.
       if (next === null ? u.new === null && s.replacesSymref : u.new!.oid === undefined || s.had !== next || s.replacesSymref) c.log = log;
-      const names = s.chain.map((via) => via.name);
-      if ([s, ...s.chain].some((x) => x.sideLog)) names.push("HEAD");
-      for (const name of names) out.push({ name, log, ...(u.createReflog ? { forceLog: true } : {}) });
+      const symbolic = u.new !== null && u.new.symref !== undefined;
+      const also = (name: BStr, l: typeof log): void => void out.push({ name, log: l, ...(u.createReflog ? { forceLog: true } : {}) });
+      if (!symbolic || next !== null) for (const via of s.chain) also(via.name, log);
+      // The log of HEAD does not follow a new symbolic ref to its object.
+      if ([s, ...s.chain].some((x) => x.sideLog)) also("HEAD", symbolic ? { ...log, new: zero } : log);
     }
     return out;
   }
