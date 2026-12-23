@@ -26,6 +26,8 @@ export interface RevisionItem {
 export interface RangeOptions extends FindOptions {
   /** Names that turn out to be missing count as nothing. */
   ignoreMissing?: boolean;
+  /** Missing objects that a remote promised are no revisions, but they may have parents. */
+  promised?: (oid: Oid) => boolean;
   /** Told of missing objects; true to keep them. */
   lost?: (oid: Oid, name: BStr) => boolean;
   /** Reject anything but single objects. */
@@ -68,6 +70,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
   if (!f) return null;
   if (f.path === undefined && !repo.odb.tryInfo(f.oid)) {
     if (o.ignoreMissing) return [];
+    if (o.promised?.(f.oid)) return null;
     if (!o.lost?.(f.oid, name)) throw fatal(`bad object ${name}`, "OBJECT_NOT_FOUND");
   }
   return [{ ...f, name, exclude }];
@@ -107,6 +110,7 @@ function expandParents(repo: Repository, base: BStr, op: BStr, digits: BStr | un
   if (!f) return null;
   if (!repo.odb.has(f.oid)) {
     if (o.ignoreMissing) return [];
+    if (o.promised?.(f.oid)) return op === "@" ? [] : null;
     throw fatal(`bad object ${base}`, "OBJECT_NOT_FOUND");
   }
   const c = repo.peelTo(f.oid, "commit");

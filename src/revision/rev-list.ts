@@ -2,6 +2,7 @@ import { Options } from "../cli/options.js";
 import { addDiffOptions, type DiffOptions } from "../diff/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { Pack } from "../objects/pack.js";
+import { promisedObjects } from "../objects/promised.js";
 import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL } from "../util/date.js";
@@ -198,7 +199,8 @@ export class RevisionQuery {
   revision(arg: BStr): boolean {
     if (arg === "") return false;
     const { lost } = this.o;
-    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, ...(lost ? { lost } : {}) });
+    const promised = (oid: Oid): boolean => this.excludePromisor && promisedObjects(this.repo).has(oid);
+    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, promised, ...(lost ? { lost } : {}) });
     this.missed = !list;
     if (!list && !this.ignoreMissing) return false;
     for (const it of list ?? []) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
