@@ -221,6 +221,14 @@ See "git help submodule" for more information.`,
 
 const missing = (path: BStr): GitError => fatal(`unable to stat '${path}': No such file or directory`);
 
+/** Refuse to work from a directory where a submodule belongs that is not there. */
+export function refuseEmptySubmodule(ix: Index, prefix: BStr): void {
+  for (let s = prefix.indexOf("/"); s > 0; s = prefix.indexOf("/", s + 1)) {
+    const e = ix.get(prefix.slice(0, s));
+    if (e && modeType(e.mode) === "commit") throw fatal(`in unpopulated submodule '${e.path}'`);
+  }
+}
+
 /** Refuse paths that lead through a symbolic link or into a submodule. */
 export function refuseDetours(ix: Index, wt: WorkTree, spec: Pathspec): void {
   for (const it of spec.items) {

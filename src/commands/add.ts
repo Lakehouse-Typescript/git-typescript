@@ -13,7 +13,7 @@ import { Ignore } from "../worktree/ignore.js";
 import { stageEdited } from "../worktree/patch-edit.js";
 import { PatchOptions, selectPatches } from "../worktree/patch-select.js";
 import { Pathspec, type PathspecItem } from "../worktree/pathspec.js";
-import { ignoredByName, refuseDetours, reportRefresh, reportSparse, Stager } from "../worktree/stage.js";
+import { ignoredByName, refuseDetours, refuseEmptySubmodule, reportRefresh, reportSparse, Stager } from "../worktree/stage.js";
 import { listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
 
@@ -90,6 +90,7 @@ export async function add(c: Invocation): Promise<number> {
   using lock = repo.lockIndex();
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);
+  refuseEmptySubmodule(ix, repo.prefix);
   const spec = Pathspec.parse(repo, paths, { preferFull: true }, () => wt.converter().attributes);
   refuseDetours(ix, wt, spec);
   const stager = new Stager(repo, ix, wt, {
