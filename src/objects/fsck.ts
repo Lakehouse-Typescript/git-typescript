@@ -262,7 +262,8 @@ export class Fsck {
         at = nl + 1;
       }
     }
-    if (at < s.length && s[at] !== "\n") return this.report(oid, type, "extraHeaderEntry", "invalid format - extra header(s) after 'tagger'") || bad;
+    // With extra headers only their own severity counts, whatever the tagger line is like.
+    if (at < s.length && s[at] !== "\n") return this.report(oid, type, "extraHeaderEntry", "invalid format - extra header(s) after 'tagger'");
     return bad;
   }
 

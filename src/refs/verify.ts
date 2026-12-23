@@ -1,5 +1,5 @@
-import { missingValue } from "../config/config.js";
 import { FsckOptions, isFsckId, type FsckId } from "../objects/fsck.js";
+import { fsckSettings } from "../objects/fsck-config.js";
 import { isNullOid } from "../objects/hash.js";
 import type { DirEntry } from "../platform/types.js";
 import type { Repository } from "../repository.js";
@@ -39,12 +39,7 @@ export class Verifier {
     private readonly o: VerifyOptions,
   ) {
     this.levels.strict = !!o.strict;
-    for (const e of repo.config.entries) {
-      const id = /^fsck\.([a-z0-9]+)$/.exec(e.key)?.[1];
-      if (id === undefined || !isFsckId(id)) continue;
-      if (e.value === null) throw missingValue(e);
-      this.levels.set(id, e.value);
-    }
+    fsckSettings(repo, this.levels, isFsckId);
   }
 
   note(text: BStr): void {

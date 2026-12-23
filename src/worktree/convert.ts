@@ -1,3 +1,4 @@
+import type { ObjectType, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { SyncPipe } from "../platform/types.js";
 import { bin, concat, unbin, fromHex, type BStr } from "../util/bytes.js";
@@ -282,10 +283,13 @@ export interface SmudgeMeta {
 }
 
 /** One per command run: caches attribute plans and keeps filter processes alive. */
+/** What conversions need from a repository; files outside of one can be converted too. */
+export type ConverterHost = Pick<Repository, "ctx" | "config" | "workTree" | "gitDir"> & { odb: { hash(type: ObjectType, data: Uint8Array): Oid } };
+
 export class Converter {
   private readonly processes = new Map<BStr, FilterProcess | null>();
   constructor(
-    readonly repo: Repository,
+    private readonly repo: ConverterHost,
     readonly attributes: Attributes,
   ) {
     repo.ctx.onExit(() => this.close());

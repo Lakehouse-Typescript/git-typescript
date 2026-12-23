@@ -9,12 +9,16 @@ export interface PagerHandle {
   finish(): Promise<void>;
 }
 
+/** The configured program to page through; "cat" when there should be none. */
+export function pagerCommand(ctx: Context, config: Config, override: BStr | null = null): BStr {
+  return (ctx.env["GIT_PAGER"] ?? override ?? config.get("core.pager") ?? ctx.env["PAGER"] ?? "less") || "cat";
+}
+
 /** Program to page through, or null when the output should go straight out. */
 export function choosePager(ctx: Context, config: Config, override: BStr | null = null): BStr | null {
   if (!ctx.stdout.isTTY || !ctx.canSpawn) return null;
-  const { env } = ctx;
-  const cmd = env["GIT_PAGER"] ?? override ?? config.get("core.pager") ?? env["PAGER"] ?? "less";
-  return cmd === "" || cmd === "cat" ? null : cmd;
+  const cmd = pagerCommand(ctx, config, override);
+  return cmd === "cat" ? null : cmd;
 }
 
 class PipeOutput implements Output {
