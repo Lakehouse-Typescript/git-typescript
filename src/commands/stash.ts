@@ -98,7 +98,10 @@ async function save_(c: Invocation, args: BStr[], how: "push" | "implied" | "sav
   const status = how === "implied" ? 1 : 128;
   if (patch && stray) throw refuse(repo, "Can't use --patch and --include-untracked or --all at the same time", status);
   if (o.staged && stray) throw refuse(repo, "Can't use --staged and --include-untracked or --all at the same time", status);
-  if (patch) o.choose = select;
+  if (patch) {
+    select.lines(repo);
+    o.choose = select;
+  }
   o.keepIndex = keep ?? patch;
   return new Saver(repo, o, status).push();
 }

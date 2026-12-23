@@ -7,8 +7,10 @@ import type { Repository } from "../repository.js";
 import { advise } from "../util/advice.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { AddMenu } from "../worktree/add-menu.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { Ignore } from "../worktree/ignore.js";
+import { stageEdited } from "../worktree/patch-edit.js";
 import { PatchOptions, selectPatches } from "../worktree/patch-select.js";
 import { Pathspec, type PathspecItem } from "../worktree/pathspec.js";
 import { ignoredByName, refuseDetours, reportRefresh, reportSparse, Stager } from "../worktree/stage.js";
@@ -60,12 +62,13 @@ export async function add(c: Invocation): Promise<number> {
     if (o.dryRun) throw fatal("options '--dry-run' and '--interactive/--patch' cannot be used together");
     if (from.file !== null) throw fatal("options '--pathspec-from-file' and '--interactive/--patch' cannot be used together");
     if (o.patch) await selectPatches(repo, { verb: "Stage", where: "", change: "index" }, given, picks);
-    else throw fatal("not implemented");
+    else await new AddMenu(repo, given, picks).run();
     return 0;
   }
   if (o.edit) {
     if (from.file !== null) throw fatal("options '--pathspec-from-file' and '--edit' cannot be used together");
-    throw fatal("not implemented");
+    await stageEdited(repo, given);
+    return 0;
   }
 
   if (chmod !== null && chmod !== "+x" && chmod !== "-x") throw fatal(`--chmod param '${chmod}' must be either -x or +x`);

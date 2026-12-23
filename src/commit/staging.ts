@@ -61,7 +61,8 @@ export class Staging {
     const lock = repo.lockIndex();
     if (mode === "interactive") {
       const ix = repo.readIndex();
-      wt.refresh(ix);
+      const { unmerged } = wt.refresh(ix);
+      if (unmerged.length) throw refuseUnmerged(repo, "Committing", unmerged);
       ix.draftTo(lock);
       const r = await runGit(repo.ctx, ["add", ...(o.interactive ?? [])], { env: { GIT_INDEX_FILE: lock.lockPath }, stdin: "inherit", stdout: "inherit" });
       if (r.status !== 0) throw fatal("interactive add failed");

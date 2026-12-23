@@ -118,6 +118,8 @@ export async function showInPager(ctx: Context, config: Config, text: BStr): Pro
   const pager = cmd === null ? null : startPager(ctx, cmd);
   try {
     ctx.stdout.write(text);
+  } catch (e) {
+    if (!pager || !(e instanceof PipeClosed)) throw e;
   } finally {
     await pager?.finish();
   }

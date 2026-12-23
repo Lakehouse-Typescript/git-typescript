@@ -11,12 +11,14 @@ import { prepareDiff, runDiff } from "../diff/run.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
-import { ExitError, fatal } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
 import { MemoryOutput } from "../util/io.js";
+import type { LockFile } from "../util/lock.js";
 import { posixRegExp, regexProblem } from "../util/regex.js";
 import { canSplit, parseDiff, parsePlace, patchOf, placeText, recount, split, type FileChange, type Hunk, type Line } from "./hunks.js";
 import { ask, KeyReader, promptColors, type PromptColors } from "./prompt.js";
+import { reportRefresh } from "./stage.js";
 import { WorkTree } from "./worktree.js";
 
 /** Choosing hunks interactively, for `add -p`, `checkout -p`, `reset -p`, `stash -p` and `commit -p`. */
@@ -34,6 +36,19 @@ export class PatchOptions {
     return o
       .int("U,unified", "n", "generate diffs with <n> lines context", (v) => (this.context = v), { noNeg: true })
       .int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (this.interHunk = v), { noNeg: true });
+  }
+  /** Lines around and between changes, if the options or the configuration say so. */
+  lines({ config }: Repository): { context: number | null; interHunk: number | null } {
+    const setting = (name: string): number | null => {
+      const n = config.int(name.toLowerCase());
+      if (n !== null && n < 0) throw fatal(`${name} cannot be negative`);
+      return n;
+    };
+    const context = setting("diff.context");
+    const interHunk = setting("diff.interHunkContext");
+    if (this.context !== null && this.context < 0) throw fatal("'--unified' cannot be negative");
+    if (this.interHunk !== null && this.interHunk < 0) throw fatal("'--inter-hunk-context' cannot be negative");
+    return { context: this.context ?? context, interHunk: this.interHunk ?? interHunk };
   }
   /** Refuse them when nothing is selected by hunks. */
   check(patch: boolean, name = "--patch"): void {
@@ -57,6 +72,8 @@ export interface PatchTask {
   toTree?: boolean;
   /** Where chosen hunks are applied: without `toTree` backwards, unless they are staged or stashed. */
   change: "index" | "files" | "both";
+  /** Leave out other files. */
+  only?: Set<BStr>;
   /** Another index to compare with and to change. */
   indexFile?: BStr;
 }
@@ -73,17 +90,23 @@ export function restoringTask(tree: Oid | null, isHead: boolean, staged: boolean
 const GERUNDS = { Stage: "staging", Stash: "stashing", Unstage: "unstaging", Discard: "discarding", Apply: "applying" };
 
 /** Let the user choose among the changes in `paths`, and apply what is chosen. */
-export async function selectPatches(repo: Repository, task: PatchTask, paths: readonly BStr[], o: PatchOptions): Promise<void> {
-  refreshIndex(repo);
-  const session = new PatchSession(repo, task, o);
-  await session.run(paths);
-  refreshIndex(repo);
+export async function selectPatches(repo: Repository, task: PatchTask, paths: readonly BStr[], o: PatchOptions, keys = new KeyReader(repo)): Promise<void> {
+  if (!task.cached) refreshIndex(repo);
+  await new PatchSession(repo, task, o, keys).run(paths);
 }
 
-function refreshIndex(repo: Repository): void {
-  using lock = repo.lockIndex();
+/** Look at the files again, unless somebody else is changing the index. */
+export function refreshIndex(repo: Repository): void {
+  let lock: LockFile;
+  try {
+    lock = repo.lockIndex();
+  } catch (e) {
+    if (e instanceof GitError && e.code === "LOCKED") return;
+    throw e;
+  }
+  using _ = lock;
   const ix = repo.readIndex();
-  new WorkTree(repo, () => ix).refresh(ix);
+  reportRefresh(repo.ctx, ix, new WorkTree(repo, () => ix).refresh(ix), null);
   if (ix.changed) ix.writeTo(lock);
 }
 
@@ -91,8 +114,9 @@ function refreshIndex(repo: Repository): void {
 class PatchSession {
   private readonly c: PromptColors;
   private readonly diffOptions: DiffOptions;
+  /** Whether the diff has colors, which is not up to the settings for questions. */
+  private readonly colored: boolean;
   readonly colors: DiffColors;
-  private readonly keys: KeyReader;
   /** Chosen hunks go in backwards. */
   private readonly reverse: boolean;
   private files: FileChange[] = [];
@@ -101,11 +125,12 @@ class PatchSession {
     private readonly repo: Repository,
     private readonly task: PatchTask,
     readonly o: PatchOptions,
+    private readonly keys: KeyReader,
   ) {
     this.c = promptColors(repo);
-    this.colors = diffColors(repo.config, this.c.on);
     this.diffOptions = this.settings();
-    this.keys = new KeyReader(repo);
+    this.colored = this.diffOptions.useColor(repo.ctx.stdout);
+    this.colors = diffColors(repo.config, this.colored);
     this.reverse = task.tree !== undefined && !task.toTree && task.verb !== "Stash" ? true : task.verb === "Discard";
   }
 
@@ -113,18 +138,11 @@ class PatchSession {
     const { repo, o, task } = this;
     const { config } = repo;
     const d = new DiffOptions(repo);
-    const setting = (key: BStr, name: string): number | null => {
-      const n = config.int(key);
-      if (n !== null && n < 0) throw fatal(`${name} cannot be negative`);
-      return n;
-    };
-    const context = setting("diff.context", "diff.context");
-    const interHunk = setting("diff.interhunkcontext", "diff.interHunkContext");
-    if (o.context !== null && o.context < 0) throw fatal("'--unified' cannot be negative");
-    if (o.interHunk !== null && o.interHunk < 0) throw fatal("'--inter-hunk-context' cannot be negative");
+    const { context, interHunk } = o.lines(repo);
     d.loadBasicConfig(config);
-    d.context = o.context ?? context ?? d.context;
-    d.interHunk = o.interHunk ?? interHunk ?? d.interHunk;
+    d.loadColorConfig(config);
+    d.context = context ?? d.context;
+    d.interHunk = interHunk ?? d.interHunk;
     const algorithm = config.get("diff.algorithm");
     if (algorithm !== null) {
       const a = algorithmName(algorithm);
@@ -148,10 +166,10 @@ class PatchSession {
 
   async run(paths: readonly BStr[]): Promise<void> {
     const { ctx } = this.repo;
-    const { files, binaries } = await this.changes(paths);
+    const { files, binaries, conflicts } = await this.changes(paths);
     this.files = files;
     if (!files.length) {
-      this.complain(binaries ? "Only binary files changed." : "No changes.");
+      if (!conflicts) this.complain(binaries ? "Only binary files changed." : "No changes.");
       return;
     }
     const { autoAdvance } = this.o;
@@ -166,11 +184,13 @@ class PatchSession {
   }
 
   /** The differences, once plain and once as the user sees them. */
-  private async changes(paths: readonly BStr[]): Promise<{ files: FileChange[]; binaries: number }> {
+  private async changes(paths: readonly BStr[]): Promise<{ files: FileChange[]; binaries: number; conflicts: boolean }> {
     const { repo, task } = this;
     const { ctx } = repo;
     const ix = repo.readIndex(task.indexFile);
     const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
+    let conflicts = false;
+    const unmerged = new Set(task.tree === undefined ? ix.rows.filter((e) => e.stage !== 0).map((e) => e.path) : []);
     const render = (color: "always" | "never"): BStr => {
       const d = this.diffOptions.clone();
       const out = new MemoryOutput();
@@ -178,22 +198,25 @@ class PatchSession {
       d.color = color;
       const cx = prepareDiff(repo, d, paths);
       const pairs = task.tree === undefined ? diffFiles(repo, ix, wt!, d) : diffTreeIndex(repo, task.tree, ix, task.cached ? null : wt, d, { cached: task.cached });
-      runDiff(pairs.filter((p) => p.status !== "U"), d, cx);
+      conflicts ||= pairs.some((p) => p.status === "U");
+      runDiff(pairs.filter((p) => p.status !== "U" && !unmerged.has(p.one.path) && (!task.only || task.only.has(p.one.path))), d, cx);
       return out.text();
     };
     const text = render("never");
-    let shown = this.c.on ? render("always") : text;
-    const filter = this.c.on ? repo.config.get("interactive.difffilter") : null;
+    let shown = this.colored ? render("always") : text;
+    const filter = this.colored ? repo.config.get("interactive.difffilter") : null;
     if (filter !== null) {
       const r = await ctx.run([filter], { shell: true, cwd: repo.workTree ?? ctx.cwd, stdin: unbin(shown) });
-      if (r.status !== 0) {
+      if (r.error !== undefined) {
+        ctx.cannotRun(filter, r.error);
         ctx.error(`failed to run '${filter}'`);
         throw new ExitError(1);
       }
+      ctx.tellDeath(filter, r);
       shown = bin(r.stdout);
     }
     const parsed = parseDiff(text, shown);
-    if (parsed) return parsed;
+    if (parsed) return { ...parsed, conflicts };
     ctx.error("mismatched output from interactive.diffFilter");
     ctx.hint("Your filter must maintain a one-to-one correspondence\nbetween its input and output lines.");
     throw new ExitError(1);
@@ -343,10 +366,12 @@ aborted and the hunk is left unchanged.
     const { change } = this.task;
     const patch = patchOf(f, this.reverse, (h) => h.use === true);
     if (patch === null) return;
-    if (change !== "both") {
-      if (!this.runApply(patch, change === "index")) ctx.error("'git apply' failed");
-      return;
-    }
+    if (change === "both") this.applyBoth(patch);
+    else if (!this.runApply(patch, change === "index")) ctx.error("'git apply' failed");
+    refreshIndex(this.repo);
+  }
+
+  private applyBoth(patch: BStr): void {
     const index = this.runApply(patch, true, true);
     const files = this.runApply(patch, false, true);
     if (index && files) {
@@ -356,7 +381,7 @@ aborted and the hunk is left unchanged.
       this.complain("The selected hunks do not apply to the index!");
       if (this.agrees("Apply them to the worktree anyway? ")) this.runApply(patch, false);
       else this.complain("Nothing was applied.\n");
-    } else ctx.out(patch);
+    } else this.out(patch);
   }
 
   private runApply(patch: BStr, cached: boolean, check = false): boolean {
@@ -364,7 +389,13 @@ aborted and the hunk is left unchanged.
     const { options } = applyArguments(repo.ctx, repo.config, [...(cached ? ["--cached"] : []), ...(check ? ["--check"] : []), ...(this.reverse ? ["-R"] : [])]);
     options.prefix = "";
     if (cached) options.indexFile = this.task.indexFile ?? null;
-    return new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) === 0;
+    try {
+      return new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) === 0;
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      repo.ctx.report("fatal: ", e.message);
+      return false;
+    }
   }
 }
 

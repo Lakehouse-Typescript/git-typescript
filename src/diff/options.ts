@@ -219,9 +219,7 @@ export class DiffOptions {
     this.fitTerminal = true;
     const ig = c.get("diff.ignoresubmodules");
     if (ig !== null) this.submoduleDefault = submoduleIgnore(ig, "diff.ignoresubmodules");
-    // "diff.color" is an older name.
-    const ui = c.entries.filter((e) => e.key === "color.diff" || e.key === "diff.color").pop() ?? c.entry("color.ui");
-    if (ui) this.color = colorWhen(ui.value, ui.key);
+    this.loadColorConfig(c);
     const ren = c.entry("diff.renames");
     this.detectRename = !ren ? "rename" : /^cop(y|ies)$/i.test(ren.value ?? "") ? "copy" : c.bool("diff.renames") ? "rename" : "none";
     const ctxLines = c.int("diff.context");
@@ -249,6 +247,11 @@ export class DiffOptions {
     this.textconv = true;
     this.itaInvisible = true;
     this.loadPrefixConfig(c);
+  }
+  loadColorConfig(c: Config): void {
+    // "diff.color" is an older name.
+    const ui = c.entries.filter((e) => e.key === "color.diff" || e.key === "diff.color").pop() ?? c.entry("color.ui");
+    if (ui) this.color = colorWhen(ui.value, ui.key);
   }
   /** With diff.mnemonicPrefix, name the sides for what they are: index, worktree, commit, object, 1, 2. */
   nameSides(from: "i" | "c" | "o" | "1", to: "w" | "i" | "2"): void {

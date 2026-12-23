@@ -1,7 +1,7 @@
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { columnLayout, formatColumns, terminalColumns, type ColumnLayout } from "../util/column.js";
-import { byPrefix, applyChoice } from "./choose.js";
+import { applyChoice, byPrefix, PROMPT_HELP_MANY, PROMPT_HELP_ONE } from "./choose.js";
 import { patterns, type Cleaner } from "./clean.js";
 import { Ignore } from "./ignore.js";
 import { ask, promptColors, type PromptColors } from "./prompt.js";
@@ -15,20 +15,6 @@ ask each            - confirm each deletion (like "rm -i")
 quit                - stop cleaning
 help                - this screen
 ?                   - help for prompt selection
-`;
-const PROMPT_HELP_ONE = `Prompt help:
-1          - select a numbered item
-foo        - select item based on unique prefix
-           - (empty) select nothing
-`;
-const PROMPT_HELP_MANY = `Prompt help:
-1          - select a single item
-3-5        - select a range of items
-2-3,6-9    - select multiple ranges
-foo        - select item based on unique prefix
--...       - unselect specified items
-*          - choose all items
-           - (empty) finish selecting
 `;
 
 const ROWS: ColumnLayout = { enabled: true, mode: "row", dense: false };

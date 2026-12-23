@@ -56,8 +56,9 @@ export function placeText(p: Place): BStr {
   return `@@ -${side(p.old)} +${side(p.new)} @@`;
 }
 
-const inOld = (l: Line): boolean => l.text[0] !== "+" && l.text[0] !== "\\";
-const inNew = (l: Line): boolean => l.text[0] !== "-" && l.text[0] !== "\\";
+// After editing there may be other lines, which count as nothing.
+const inOld = (l: Line): boolean => /^[- \n]/.test(l.text);
+const inNew = (l: Line): boolean => /^[+ \n]/.test(l.text);
 const isChange = (l: Line): boolean => l.text[0] === "+" || l.text[0] === "-";
 
 /** Set the counts from the lines. */

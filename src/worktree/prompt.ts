@@ -11,18 +11,16 @@ export interface PromptColors {
   help: BStr;
   error: BStr;
   reset: BStr;
-  /** Whether there are colors at all. */
-  on: boolean;
 }
 
 export function promptColors(repo: Repository): PromptColors {
   const { config, ctx } = repo;
   const wish = config.entry("color.interactive") ?? config.entry("color.ui");
   const when = wish ? colorWhen(wish.value, wish.key) : "auto";
-  if (when === "never" || (when === "auto" && !wantsAutoColor(repo, ctx.stdout))) return { header: "", prompt: "", help: "", error: "", reset: "", on: false };
+  if (when === "never" || (when === "auto" && !wantsAutoColor(repo, ctx.stdout))) return { header: "", prompt: "", help: "", error: "", reset: "" };
   const slot = (name: string, standard: BStr): BStr => config.color(`color.interactive.${name}`, standard);
   const strong = (c: BStr): BStr => `${BOLD.slice(0, -1)};${c.slice(2)}`;
-  return { header: slot("header", BOLD), prompt: slot("prompt", strong(BLUE)), help: slot("help", strong(RED)), error: slot("error", strong(RED)), reset: slot("reset", RESET), on: true };
+  return { header: slot("header", BOLD), prompt: slot("prompt", strong(BLUE)), help: slot("help", strong(RED)), error: slot("error", strong(RED)), reset: slot("reset", RESET) };
 }
 
 /** Ask and read a line; null at the end of the input. */
