@@ -49,7 +49,7 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
     if (one.mode === 0) {
       if (opts.renameEmpty || !isEmpty(two)) targets.set(pair, { pair, side: two, from: null, score: 0 });
     } else if (!opts.renameEmpty && isEmpty(one)) continue;
-    else if (two.mode === 0) sources.push({ pair, side: one, count: { uses: pair.broken && !pair.score ? 1 : 0 } });
+    else if (two.mode === 0 && pair.status !== "U") sources.push({ pair, side: one, count: { uses: pair.broken && !pair.score ? 1 : 0 } });
     else if (copies) sources.push({ pair, side: one, count: { uses: 1 } });
   }
   if (targets.size === 0 || sources.length === 0) return pairs;
@@ -96,11 +96,11 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
     if (t) {
       // A rewritten file may turn out to be closest to its own past.
       if (t.from?.pair.broken && t.from.side.path === t.side.path) out.push(rejoin(t.from.pair, pair));
-      else if (t.from) out.push({ one: t.from.side, two: t.side, status: "R", score: t.score, source: t.from.count });
+      else if (t.from) out.push({ one: t.from.side, two: t.side, status: pair.status === "U" ? "U" : "R", score: t.score, source: t.from.count });
       else out.push(pair);
       continue;
     }
-    if (pair.one.mode !== 0 && pair.two.mode === 0) {
+    if (pair.one.mode !== 0 && pair.two.mode === 0 && pair.status !== "U") {
       // The old content is accounted for when it moved, or when something else took its place.
       if (pair.broken) {
         if (!unmatched.has(pair.one.path)) continue;

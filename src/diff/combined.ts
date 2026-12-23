@@ -1,12 +1,10 @@
 import { modeStr } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
-import type { Index } from "../index/index.js";
 import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, trimEndBytes, type BStr } from "../util/bytes.js";
-import type { WorkTree } from "../worktree/worktree.js";
 import { diffColors } from "./colors.js";
-import { diffTreeIndex, diffTrees, side } from "./compare.js";
+import { diffTreeIndex, diffTrees } from "./compare.js";
 import { diffcore, type DiffContext } from "./diffcore.js";
 import { sideBytes, sideId } from "./content.js";
 import { DriverSet } from "./driver.js";
@@ -34,6 +32,8 @@ export interface CombineContext extends ShowContext {
 export interface CombinedFile {
   /** The result; mode 0 when it is gone. */
   two: DiffSide;
+  /** Missing from the work tree: only the header is shown. */
+  gone?: boolean;
   parents: { one: DiffSide; status: DiffStatus }[];
 }
 
@@ -86,24 +86,13 @@ function showFiles(files: readonly CombinedFile[], opts: DiffOptions, cx: Combin
   }
 }
 
-/** Unmerged paths of the index: our and their version against the work tree. */
-export function showCombinedFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, cx: CombineContext, o: { silentMissing?: boolean } = {}): void {
-  const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
-  const { nullOid } = repo.algo;
-  const { entries } = ix;
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if (e.stage === 0 || (spec && !spec.matches(e.path))) continue;
-    const { path } = e;
-    const stages = ix.stages(path);
-    while (entries[i + 1]?.path === path) i++;
-    const st = wt.lstat(path);
-    if (!st && o.silentMissing) continue;
-    const two = st ? side(path, wt.modeFor(st), nullOid, { worktree: true }) : side(path, 0, nullOid);
-    const parents = [stages[1], stages[2]].map((s): CombinedFile["parents"][number] => ({ one: side(path, s?.mode ?? 0, s?.oid ?? nullOid), status: s ? (st ? "M" : "D") : "A" }));
-    if (opts.has("raw") || opts.has("name-only") || opts.has("name-status")) cx.out.write(rawCombined({ two, parents }, opts, cx));
-    if (opts.has("patch")) cx.out.write(combinedPatch({ two, parents }, opts, cx));
-  }
+/** One file of the work tree against two versions of it. */
+export function showCombinedFile(two: DiffSide, sides: DiffSide[], opts: DiffOptions, cx: CombineContext): void {
+  const gone = two.mode === 0 && !two.worktree;
+  const f: CombinedFile = { two, gone, parents: sides.map((one) => ({ one, status: "M" })) };
+  if (opts.has("raw") || opts.has("name-only") || opts.has("name-status")) cx.out.write(rawCombined(f, opts, cx));
+  if (opts.has("patch")) cx.out.write(combinedPatch(f, opts, cx));
+  opts.found.combined = true;
 }
 
 function rawCombined(f: CombinedFile, opts: DiffOptions, cx: CombineContext): BStr {
@@ -161,7 +150,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     const path = shownPath(two.path, opts);
     let s = meta(`diff --${cx.dense ? "cc" : "combined"} ${prefixed("", path, high)}`);
     const len = opts.fullIndex ? two.oid.length : opts.abbrev;
-    s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(idOf(two, opts, cx), opts, len)}`);
+    s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(two.oid, opts, len)}`);
     if (modesDiffer) {
       if (two.mode === 0) s += meta(`deleted file mode ${sides.map((x) => modeStr(x.mode)).join(",")}`);
       else if (sides.every((x) => x.mode === 0)) s += meta(`new file mode ${modeStr(two.mode)}`);
@@ -172,6 +161,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
     else s += meta(`--- ${sides.every((x) => x.mode === 0) ? "/dev/null" : prefixed(opts.srcPrefix, path, high)}`);
     return s + meta(`+++ ${two.mode === 0 ? "/dev/null" : prefixed(opts.dstPrefix, path, high)}`);
   };
+  if (f.gone) return header(true);
   if (binary) return `${header(false)}${lead}Binary files differ\n`;
 
   // ---- which parents differ where

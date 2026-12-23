@@ -39,13 +39,13 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   for (const pair of pairs) {
     const { one, two } = pair;
     if (isTree(one) || isTree(two)) continue;
-    const renamed = one.mode !== 0 && two.mode !== 0 && one.path !== two.path;
-    const f: FileStat = { path: shownPath(two.path, opts), added: 0, deleted: 0, binary: false, pair };
-    if (renamed) f.from = shownPath(one.path, opts);
+    const renamed = one.path !== two.path;
+    const f: FileStat = { path: shownPath((pair.status === "U" ? one : two).path, opts), added: 0, deleted: 0, binary: false, pair };
     if (pair.status === "U") {
       out.push({ ...f, unmerged: true });
       continue;
     }
+    if (renamed) f.from = shownPath(one.path, opts);
     const equal = one.mode !== 0 && two.mode !== 0 && !one.dirty && !two.dirty && same(one, two, opts, cx);
     if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) {
       f.binary = true;
@@ -61,7 +61,7 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
       const t = compareText(bin(sideBytes(one, repo, cx)), bin(sideBytes(two, repo, cx)), opts, driver);
       Object.assign(f, countLines(t, opts));
       // Nothing left after ignoring what the options say.
-      if (f.added + f.deleted === 0 && !renamed && one.mode === two.mode) continue;
+      if (f.added + f.deleted === 0 && pair.status !== "R" && pair.status !== "C" && one.mode === two.mode) continue;
     }
     out.push(f);
   }
@@ -91,7 +91,7 @@ function label(f: FileStat, opts: DiffOptions): BStr {
   const high = quotesHigh(opts.repo);
   let s = f.from !== undefined ? renameLabel(f.from, f.path, high) : quotePath(f.path, high);
   if (opts.compactSummary) {
-    const c = compactNote(f.pair);
+    const c = f.from !== undefined && !(f.pair.one.mode && f.pair.two.mode) ? "" : compactNote(f.pair);
     if (c) s += ` (${c})`;
   }
   return s;
@@ -258,9 +258,8 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
     for (const p of pairs) {
       const { one, two } = p;
       if (p.status === "U") continue;
-      const path = two.mode || !one.mode ? two.path : one.path;
       let damage = 0;
-      if (one.mode && two.mode && same(one, two, opts, cx)) damage = 0;
+      if (one.mode && two.mode && one.file === undefined && same(one, two, opts, cx)) damage = 0;
       else if (mode === "files") damage = 1;
       else {
         const x = sideBytes(one, opts.repo, cx);
@@ -271,7 +270,7 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
         } else damage = x.length + y.length;
         if (damage === 0) damage = 1;
       }
-      list.push({ path, damage });
+      list.push({ path: two.path, damage });
     }
   }
   const total = list.reduce((n, f) => n + f.damage, 0);
@@ -325,10 +324,10 @@ export function showSummary(pairs: readonly DiffPair[], opts: DiffOptions, cx: S
     else if (p.status === "R" || p.status === "C") {
       out += `${lead} ${p.status === "R" ? "rename" : "copy"} ${renameLabel(one.path, two.path, high)} (${pct}%)\n`;
       modes(null);
-    } else if (p.status !== "U") {
+    } else if (p.status !== "U" || p.score) {
       const name = quotePath(two.path, high);
-      if (p.rewrite) out += `${lead} rewrite ${name} (${pct}%)\n`;
-      modes(p.rewrite ? null : name);
+      if (p.rewrite || p.status === "U") out += `${lead} rewrite ${name} (${pct}%)\n`;
+      modes(p.rewrite || p.status === "U" ? null : name);
     }
   }
   cx.out.write(out);

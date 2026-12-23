@@ -2,7 +2,7 @@ import type { Context } from "../context.js";
 import { S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, strerror } from "../util/errors.js";
 import { wildmatch } from "../util/wildmatch.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import type { DiffOptions } from "./options.js";
@@ -85,8 +85,8 @@ function orderPatterns(file: BStr, repo: Repository | null, cx: DiffContext): BS
   let text: BStr;
   try {
     text = bin(ctx.fs.readFile(ctx.abs(file)));
-  } catch {
-    throw fatal(`could not read orderfile '${file}'`);
+  } catch (e) {
+    throw fatal(`failed to read orderfile '${file}': ${strerror(e)}`);
   }
   const out = text.split("\n").filter((l) => l !== "" && l[0] !== "#");
   if (repo) orderCache.set(repo, (orderCache.get(repo) ?? new Map<BStr, BStr[]>()).set(file, out));

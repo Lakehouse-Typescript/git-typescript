@@ -1,3 +1,292 @@
-import { stub } from "../cli/stub.js";
+import { Invocation } from "../cli/command.js";
+import { Options, USAGE } from "../cli/options.js";
+import type { Config } from "../config/config.js";
+import { showCombined } from "../diff/combined.js";
+import { diffFiles, diffTreeIndex, diffTrees, side } from "../diff/compare.js";
+import { FileComparison } from "../diff/no-index.js";
+import { addDiffOptions, DiffOptions } from "../diff/options.js";
+import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
+import { diffOutput, prepareDiff, runDiff } from "../diff/run.js";
+import type { DiffPair, DiffSide } from "../diff/types.js";
+import type { Oid } from "../objects/hash.js";
+import { isLnk, isReg } from "../platform/types.js";
+import type { Repository } from "../repository.js";
+import type { RevisionItem } from "../revision/ranges.js";
+import { RevisionQuery } from "../revision/rev-list.js";
+import { protectedConfig } from "../setup.js";
+import type { BStr } from "../util/bytes.js";
+import { autoColor } from "../util/color.js";
+import { ExitError, fatal, strerror } from "../util/errors.js";
+import { Pathspec } from "../worktree/pathspec.js";
+import { baseWithHead, combiner } from "./diff-plumbing.js";
+import { COMMON_DIFF_HELP } from "./diff-usage.js";
 
-export const diff = stub("diff");
+const DIFF_USAGE = `usage: git diff [<options>] [<commit>] [--] [<path>...]
+   or: git diff [<options>] --cached [--merge-base] [<commit>] [--] [<path>...]
+   or: git diff [<options>] [--merge-base] <commit> [<commit>...] <commit> [--] [<path>...]
+   or: git diff [<options>] <commit>...<commit> [--] [<path>...]
+   or: git diff [<options>] <blob> <blob>
+   or: git diff [<options>] --no-index [--] <path> <path> [<pathspec>...]
+${COMMON_DIFF_HELP}
+`;
+
+export function diff(c: Invocation): number {
+  const { args, maybeRepo: repo } = c;
+  let at = 0;
+  let asked = false;
+  for (; at < args.length; at++) {
+    const a = args[at]!;
+    if (a === "--") {
+      at++;
+      break;
+    }
+    if (a[0] !== "-" || a === "-") break;
+    if (a === "--no-index") asked = true;
+  }
+  const names = args.slice(at);
+  if (asked) return compareFiles(c, false);
+  if (!repo) return compareFiles(c, true);
+  if (names.length === 2 && names.some((n) => repo.workTree !== null && repo.tryRepoPath(n) === null)) return compareFiles(c, true);
+  return new RepositoryDiff(c, repo).run();
+}
+
+/** Two files or directories, whether or not a repository knows them. */
+function compareFiles(c: Invocation, guessed: boolean): number {
+  const { ctx, maybeRepo: repo } = c;
+  const config: Config = repo?.config ?? protectedConfig(ctx);
+  const d = new DiffOptions(repo);
+  d.loadUiConfig(config);
+  d.abbrev = -1;
+  const p = new Options(ctx, ["git diff --no-index [<options>] <path> <path> [<pathspec>...]"]);
+  p.flag("no-index", "", () => undefined, { hidden: true });
+  addDiffOptions(p, d);
+  const names = p.parse(c.args);
+  const [first, second, ...limits] = names;
+  if (first === undefined || second === undefined) {
+    if (guessed) ctx.warning("Not a git repository. Use --no-index to compare two paths outside a working tree");
+    throw p.usageError();
+  }
+  if (d.formats.size === 0) d.formats.add("patch");
+  d.relative = null;
+  d.finish();
+  if (!d.exitCode) c.page();
+  const cx: ShowContext = { ctx, out: diffOutput(ctx, d) };
+  if (d.color === "auto") d.color = autoColor(ctx, config, cx.out) ? "always" : "never";
+  d.exitCode = true;
+  const limit = (directories: boolean): Pathspec | null => {
+    if (!limits.length) return null;
+    if (!directories) {
+      ctx.warning("Limiting comparison with pathspecs is only supported if both paths are directories.");
+      throw p.usageError();
+    }
+    return Pathspec.parse({ ctx, prefix: "", workTree: null }, limits, { reject: ["top", "attr"], anyTree: true });
+  };
+  const compare = (o: DiffOptions): void => runDiff(new FileComparison(ctx, o).compare(first, second, limit), o, cx);
+  compare(d);
+  const status = diffStatus(d);
+  if (status || !(d.has("summary") || d.has("dirstat"))) return status;
+  // These formats alone do not tell whether there are changes.
+  const quiet = d.clone();
+  quiet.formats = new Set(["no-output"]);
+  compare(quiet);
+  return diffStatus(quiet);
+}
+
+class RepositoryDiff {
+  private readonly d: DiffOptions;
+  private readonly q: RevisionQuery;
+  /** Options that only some kinds of comparison know. */
+  private readonly own: BStr[] = [];
+  private readonly trees: RevisionItem[] = [];
+  private readonly blobs: RevisionItem[] = [];
+
+  constructor(
+    private readonly c: Invocation,
+    private readonly repo: Repository,
+  ) {
+    this.d = new DiffOptions(repo);
+    this.d.loadUiConfig(repo.config);
+    this.d.recursive = true;
+    this.d.abbrev = -1;
+    this.q = new RevisionQuery(repo, {
+      diff: this.d,
+      objects: true,
+      unknown: (args, i) => {
+        this.own.push(args[i]!);
+        return 1;
+      },
+    });
+  }
+
+  private usage(msg?: string): ExitError {
+    if (msg !== undefined) this.c.ctx.error(msg);
+    this.c.ctx.err(DIFF_USAGE);
+    return new ExitError(USAGE);
+  }
+  /** Take one of `known` from the special options; any other is an error. */
+  private special(known: readonly BStr[]): Set<BStr> {
+    for (const o of this.own) if (!known.includes(o)) throw this.usage();
+    return new Set(this.own);
+  }
+
+  run(): number {
+    const { c, d, q, repo } = this;
+    if (c.args.length === 1 && c.args[0] === "-h") throw this.usage();
+    q.parse(c.args);
+    const merges = q.log.mergeDiff;
+    if (q.log.combinedAllPaths && merges !== "combined" && merges !== "dense") throw fatal("--combined-all-paths makes no sense without -c or --cc");
+    if (d.formats.size === 0) d.formats.add("patch");
+    if (!q.given && this.own.some((o) => o === "--cached" || o === "--staged")) this.addHead();
+    this.sort();
+    const cx = prepareDiff(repo, d, q.pathArgs);
+    if (!d.exitCode) {
+      c.page();
+      if (d.outputFile === null) cx.out = d.output = c.ctx.stdout;
+    }
+    this.compare(cx);
+    warnRenameLimit(d);
+    return diffStatus(d);
+  }
+
+  private addHead(): void {
+    const { repo } = this;
+    const head = repo.head();
+    this.trees.push({ name: "HEAD", exclude: false, oid: head ?? repo.algo.emptyTree });
+  }
+
+  private sort(): void {
+    const { repo } = this;
+    for (const it of this.q.items) {
+      const type = repo.odb.typeOf(it.oid);
+      const oid = type === "tag" ? (repo.peelTo(it.oid, "tree") ?? repo.peelTo(it.oid, "blob") ?? it.oid) : it.oid;
+      if (type === "commit" || type === "tree" || repo.odb.typeOf(oid) === "tree") this.trees.push(it);
+      else {
+        if (this.blobs.length === 2) throw fatal(`more than two blobs given: '${it.name}'`);
+        this.blobs.push({ ...it, oid });
+      }
+    }
+  }
+
+  private compare(cx: ShowContext): void {
+    const { trees, blobs, q } = this;
+    const paths = q.pathArgs.length;
+    if (blobs.length) {
+      if (trees.length || (blobs.length === 1 ? paths !== 1 : paths !== 0)) throw this.usage();
+      this.special([]);
+      this.compareBlobs(cx);
+      return;
+    }
+    const ranges = trees.filter((t) => t.side === "right").length;
+    if (ranges || trees.some((t) => t.exclude && !t.implied && !q.pathArgs.includes(t.name))) this.checkRanges();
+    if (this.own.includes("--merge-base") && trees.length && (ranges || trees.some((t) => t.exclude))) throw fatal("--merge-base does not work with ranges");
+    if (ranges) {
+      this.special([]);
+      const base = trees.filter((t) => t.implied);
+      if (base.length > 1) this.c.ctx.warning(`${this.rangeText()}: multiple merge bases, using ${base[0]!.oid}`);
+      if (!base.length) throw fatal(`${this.rangeText()}: no merge base`);
+      this.pairs(this.betweenTrees(base[0]!.oid, trees.find((t) => t.side === "right")!.oid), cx);
+    } else if (trees.length === 0) this.files(cx);
+    else if (trees.length === 1) this.index(trees[0]!, cx);
+    else if (trees.length === 2) {
+      const opts = this.special(["--merge-base"]);
+      let [a, b] = trees as [RevisionItem, RevisionItem];
+      if (b.exclude) [a, b] = [b, a];
+      const from = opts.has("--merge-base") ? baseWithHead(this.c, a, b) : a.oid;
+      this.pairs(this.betweenTrees(from, b.oid), cx);
+    } else {
+      this.special([]);
+      this.combined(cx);
+    }
+  }
+
+  private rangeText(): BStr {
+    const [a, b] = ["left", "right"].map((s) => this.trees.find((t) => t.side === s)!.name);
+    return `${a}...${b}`;
+  }
+
+  /** One `a...b` or `a..b` is fine, anything beside it is not. */
+  private checkRanges(): void {
+    const symmetric = this.trees.some((t) => t.side === "right");
+    const named = this.trees.filter((t) => !t.implied).length;
+    if (symmetric && named > 2) throw this.usage();
+    if (!symmetric && this.c.args.some((a) => /[^.]\.\.[^.]|^\.\.[^.]|[^.]\.\.$/.test(a)) && named > 2) throw this.usage();
+  }
+
+  private pairs(list: DiffPair[], cx: ShowContext): void {
+    runDiff(list, this.d, cx);
+  }
+  private treeOf(oid: Oid): Oid {
+    const t = this.repo.peelTo(oid, "tree");
+    if (t === null) throw fatal(`unable to read tree (${oid})`);
+    return t;
+  }
+  private betweenTrees(a: Oid, b: Oid): DiffPair[] {
+    return diffTrees(this.repo, this.treeOf(a), this.treeOf(b), this.d);
+  }
+
+  private files(cx: ShowContext): void {
+    const { repo, d, q } = this;
+    const { mergeDiff } = q.log;
+    let stage = q.settings.maxCount >= 0 ? q.settings.maxCount : undefined;
+    for (const o of this.own) {
+      if (o === "--base") stage = 1;
+      else if (o === "--ours") stage = 2;
+      else if (o === "--theirs") stage = 3;
+      else if (o === "-0") stage = 0;
+      else if (o !== "-q") throw this.usage(`invalid option: ${o}`);
+    }
+    repo.requireWorkTree();
+    const asked = mergeDiff === "combined" || mergeDiff === "dense";
+    const combine = asked || (stage === undefined && d.has("patch")) ? combiner(d, cx, mergeDiff !== "combined") : undefined;
+    this.pairs(diffFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine }), cx);
+  }
+
+  private index(tree: RevisionItem, cx: ShowContext): void {
+    const { repo, d, q } = this;
+    const opts = this.special(["--cached", "--staged", "--merge-base"]);
+    const cached = opts.has("--cached") || opts.has("--staged");
+    if (!cached) repo.requireWorkTree();
+    const { mergeDiff } = q.log;
+    const combine = mergeDiff === "combined" || mergeDiff === "dense" ? combiner(d, cx, mergeDiff === "dense") : undefined;
+    const from = opts.has("--merge-base") ? baseWithHead(this.c, tree) : tree.oid;
+    this.pairs(diffTreeIndex(repo, this.treeOf(from), repo.readIndex(), cx.wt ?? null, d, { cached, combine }), cx);
+  }
+
+  /** The first tree named itself is the result of merging the others. */
+  private combined(cx: ShowContext): void {
+    const { trees, d, q, repo } = this;
+    const at = Math.max(0, trees.findIndex((t) => !t.implied));
+    const parents = trees.filter((_, i) => i !== at).map((t) => this.treeOf(t.oid));
+    showCombined(repo, parents, this.treeOf(trees[at]!.oid), d, { ...cx, dense: q.log.mergeDiff !== "combined", allPaths: q.log.combinedAllPaths });
+  }
+
+  private compareBlobs(cx: ShowContext): void {
+    const { blobs, d, q } = this;
+    const blob = (b: RevisionItem, name: BStr): DiffSide => side(b.path ?? name, b.mode ?? 0o100644, b.oid);
+    const [a, b] = blobs as [RevisionItem, RevisionItem | undefined];
+    let one: DiffSide;
+    let two: DiffSide;
+    if (b) {
+      one = blob(a, a.name);
+      two = blob(b, b.name);
+    } else {
+      two = this.file(q.pathArgs[0]!, cx);
+      one = blob(a, two.path);
+      if (a.mode === undefined) one.mode = two.mode;
+    }
+    if (one.mode === two.mode && one.oid === two.oid) return;
+    if (d.reverse) [one, two] = [two, one];
+    this.pairs([{ one, two, status: "M", score: 0 }], cx);
+  }
+
+  private file(name: BStr, cx: ShowContext): DiffSide {
+    const { repo } = this;
+    const path = repo.tryRepoPath(name);
+    const wt = cx.wt;
+    if (path === null || !wt) throw fatal(`'${name}' is outside repository`);
+    const st = wt.lstat(path);
+    if (!st) throw fatal(`failed to stat '${path}': ${strerror({ code: "ENOENT" })}`);
+    if (!isReg(st.mode) && !isLnk(st.mode)) throw fatal(`'${path}': not a regular file or symlink`);
+    return side(path, wt.modeFor(st), repo.algo.nullOid, { worktree: true });
+  }
+}

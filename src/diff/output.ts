@@ -95,7 +95,8 @@ export function rawLine(p: DiffPair, opts: DiffOptions): BStr {
   const tab = opts.nul ? "\0" : "\t";
   let s = opts.linePrefix;
   if (!opts.has("name-status")) {
-    const id = (x: DiffSide): BStr => (opts.abbrev === null ? x.oid : abbreviate(x.oid, opts, opts.abbrev));
+    // Rename detection may have found out the ids of files in the work tree.
+    const id = (x: DiffSide): BStr => (opts.abbrev === null ? (x.hashed ?? x.oid) : abbreviate(x.hashed ?? x.oid, opts, opts.abbrev));
     s += `:${modeStr(one.mode)} ${modeStr(two.mode)} ${id(one)} ${id(two)} `;
   }
   const score = p.score > 0 || p.source ? String(Math.floor((p.score * 100) / 60000)).padStart(3, "0") : "";

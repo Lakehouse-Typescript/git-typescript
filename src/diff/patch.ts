@@ -119,8 +119,10 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   }
   if (ext) return externalDiff(ext, head, p, opts, cx, st);
 
-  const labelA = prefixed(preA, one.mode ? nameA : nameB, high);
-  const labelB = prefixed(preB, two.mode ? nameB : nameA, high);
+  // Paths outside of a repository may be absolute; "a" and "b" then take the place of the root.
+  const label = (prefix: BStr, name: BStr): BStr => prefixed(prefix, name.replace(/^\//, ""), high);
+  const labelA = label(preA, one.mode ? nameA : nameB);
+  const labelB = label(preB, two.mode ? nameB : nameA);
   let headed = false;
   const header = (): void => {
     if (headed) return;

@@ -1,15 +1,15 @@
 import type { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
 import type { Context } from "../context.js";
-import { showCombinedFiles } from "../diff/combined.js";
+import { showCombinedFile } from "../diff/combined.js";
 import { showCommitDiff, type CommitDiffOptions } from "../diff/commit-diff.js";
 import { diffFiles as compareFiles, diffTreeIndex, diffTrees, side } from "../diff/compare.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
-import { diffStatus, showDiff, warnRenameLimit } from "../diff/output.js";
+import { diffStatus, showDiff, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
-import type { DiffPair, DiffStatus } from "../diff/types.js";
+import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
-import { splitArguments, type NamedRevision, type SplitArguments } from "../revision/arguments.js";
+import { splitArguments, type SplitArguments } from "../revision/arguments.js";
 import { mergeBases } from "../revision/graph.js";
 import { formatCommit, parsePretty, type PrettyFormat } from "../revision/pretty.js";
 import { revisions } from "../revision/parse.js";
@@ -59,7 +59,12 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
   });
 }
 
-function finish(d: DiffOptions): number {
+/** For comparisons that show some files against two versions at once. */
+export function combiner(d: DiffOptions, cx: ShowContext, dense: boolean) {
+  return (two: DiffSide, sides: DiffSide[]): void => showCombinedFile(two, sides, d, { ...cx, dense });
+}
+
+export function finish(d: DiffOptions): number {
   warnRenameLimit(d);
   return diffStatus(d);
 }
@@ -72,12 +77,11 @@ export function diffFiles(c: Invocation): number {
   const { ctx, repo } = c;
   const d = new DiffOptions(repo);
   let stage: number | undefined;
-  let silentMissing = false;
   const how = { combined: false, dense: false };
   const STAGES: Record<string, number> = { "-0": 0, "-1": 1, "-2": 2, "-3": 3, "--base": 1, "--ours": 2, "--theirs": 3 };
   const a = parseAll(c, d, FILES_USAGE, (x) => {
     if (x in STAGES) stage = STAGES[x];
-    else if (x === "-q") silentMissing = true;
+    else if (x === "-q") return true;
     else if (x === "-c" || x === "--cc") {
       how.combined = true;
       how.dense = x === "--cc";
@@ -87,14 +91,13 @@ export function diffFiles(c: Invocation): number {
   });
   if (a.revisions.length) throw usage(ctx, FILES_USAGE);
   d.recursive = true;
-  if (how.dense && d.formats.size === 0) d.formats.add("patch");
+  if (how.combined && d.formats.size === 0) d.formats.add("patch");
   rawByDefault(d);
   const cx = prepareDiff(repo, d, a.paths);
   const { wt } = cx;
   if (!wt) throw fatal("this operation must be run in a work tree");
-  const ix = repo.readIndex();
-  if (how.combined) showCombinedFiles(repo, ix, wt, d, { ...cx, dense: how.dense }, { silentMissing });
-  else runDiff(compareFiles(repo, ix, wt, d, { stage, silentMissing }), d, cx);
+  if (stage === undefined && !how.combined && d.has("patch")) how.combined = how.dense = true;
+  runDiff(compareFiles(repo, repo.readIndex(), wt, d, { stage, combine: how.combined ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 
@@ -104,16 +107,19 @@ export function diffIndex(c: Invocation): number {
   let cached = false;
   let matchMissing = false;
   let mergeBase = false;
+  let combined = "";
   const a = parseAll(c, d, INDEX_USAGE, (x) => {
     if (x === "--cached") cached = true;
     else if (x === "-m") matchMissing = true;
     else if (x === "--merge-base") mergeBase = true;
+    else if (x === "-c" || x === "--cc") combined = x;
     else return false;
     return true;
   });
   const [one] = a.revisions;
   if (!one || a.revisions.length !== 1 || one.hidden) throw usage(ctx, INDEX_USAGE);
   d.recursive = true;
+  if (combined && d.formats.size === 0) d.formats.add("patch");
   rawByDefault(d);
   if (!cached) repo.requireWorkTree();
   const cx = prepareDiff(repo, d, a.paths);
@@ -122,17 +128,18 @@ export function diffIndex(c: Invocation): number {
     ctx.error(`bad tree object ${one.name}`);
     return 128;
   }
-  runDiff(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing }), d, cx);
+  runDiff(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing, combine: combined ? combiner(d, cx, combined === "--cc") : undefined }), d, cx);
   return finish(d);
 }
 
 /** The merge base --merge-base asks for: of one commit and HEAD, or of two commits. */
-export function baseWithHead(c: Invocation, one: NamedRevision, two?: NamedRevision): Oid {
+export function baseWithHead(c: Invocation, one: { oid: Oid }, two?: { oid: Oid }): Oid {
   const { repo } = c;
-  const commit = (r: NamedRevision): Oid => {
+  const commit = (r: { oid: Oid }): Oid => {
     const oid = repo.peelTo(r.oid, "commit");
-    if (oid === null) throw fatal(`invalid object name '${r.name}'.`);
-    return oid;
+    if (oid !== null) return oid;
+    c.ctx.error(`object ${r.oid} is a ${repo.odb.typeOf(r.oid)}, not a commit`);
+    throw fatal("no merge base found");
   };
   const a = commit(one);
   const b = two ? commit(two) : repo.head();

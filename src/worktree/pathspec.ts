@@ -26,6 +26,7 @@ export interface PathspecItem {
 }
 
 const MAGIC = new Set(["top", "literal", "icase", "glob", "exclude"]);
+const MNEMONIC: Record<string, string> = { top: "/", exclude: "!" };
 
 export interface PathspecOptions {
   /** Do not treat a missing argument list as "everything below the current directory". */
@@ -34,7 +35,11 @@ export interface PathspecOptions {
   /** Magic the command cannot handle. */
   reject?: string[];
   command?: string;
+  /** Paths belong to some directory tree, not to the repository. */
+  anyTree?: boolean;
 }
+/** What is needed to know where paths start. */
+export type PathspecPlace = Pick<Repository, "ctx" | "prefix" | "workTree"> & Partial<Pick<Repository, "tryRepoPath">>;
 
 function parseAttr(spec: BStr): AttrTest[] {
   const out: AttrTest[] = [];
@@ -59,7 +64,7 @@ export class Pathspec {
 
   static readonly ALL = new Pathspec([], null);
 
-  static parse(repo: Repository, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = null): Pathspec {
+  static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = null): Pathspec {
     const { ctx } = repo;
     const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
     const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
@@ -122,10 +127,9 @@ export class Pathspec {
           }
         }
         if (literal && glob) throw fatal(`${original}: 'literal' and 'glob' are incompatible`);
-        for (const r of opts.reject ?? []) {
-          const used = (r === "exclude" && exclude) || (r === "icase" && icase) || (r === "glob" && glob) || (r === "literal" && literal) || (r === "top" && top) || (r === "attr" && attrs.length > 0);
-          if (used) throw fatal(`${original}: pathspec magic not supported by this command: '${r}'`);
-        }
+        const uses: Record<string, boolean> = { top, literal, glob, icase, exclude, attr: attrs.length > 0 };
+        const refused = Object.keys(uses).filter((m) => uses[m] && opts.reject?.includes(m));
+        if (refused.length) throw fatal(`${original}: pathspec magic not supported by this command: ${refused.map((m) => `'${m}'${m in MNEMONIC ? ` (mnemonic: '${MNEMONIC[m]}')` : ""}`).join(", ")}`);
       }
       if (noglob && !glob) literal = true;
       const trailing = rest.endsWith("/") && rest !== "/";
@@ -138,7 +142,9 @@ export class Pathspec {
       } else {
         let p: BStr | null;
         if (repo.workTree === null) p = isAbs(rest) ? null : normalize(rest);
-        else p = globAwarePath(repo, rest);
+        else if (isAbs(rest)) p = repo.tryRepoPath?.(rest)?.replace(/\/$/, "") ?? null;
+        else p = normalize(repo.prefix + rest);
+        if (p === null && opts.anyTree) throw fatal(`'${original}' is outside the directory tree`);
         if (p === null) throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
         match = p;
         if (repo.prefix !== "" && match.startsWith(repo.prefix)) prefixLen = repo.prefix.length;
@@ -298,7 +304,3 @@ export function normalize(p: BStr): BStr | null {
   return out.join("/");
 }
 
-function globAwarePath(repo: Repository, rest: BStr): BStr | null {
-  if (isAbs(rest)) return repo.tryRepoPath(rest)?.replace(/\/$/, "") ?? null;
-  return normalize(repo.prefix + rest);
-}

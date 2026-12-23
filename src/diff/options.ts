@@ -23,6 +23,8 @@ export interface MovedWs {
 /** What a comparison came across, besides the pairs themselves. */
 export interface DiffFindings {
   changes: boolean;
+  /** Files were shown against several versions at once. */
+  combined?: boolean;
   checkFailed: boolean;
   /** Rename limit that would have been enough, when detection was cut short. */
   limitNeeded?: number;
@@ -111,7 +113,8 @@ export class DiffOptions {
   maxDepth: number | null = null;
   suppressBlankEmpty = false;
   /** Only literally one path, followed across renames. */
-  follow = false;
+  /** Go on beyond renames; "merges" looks at each parent of a merge by itself. */
+  follow: false | "path" | "merges" = false;
   output: Output | null = null;
   outputFile: BStr | null = null;
   pathspec: Pathspec | null = null;
@@ -369,14 +372,14 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     const e = parseDirstat(d, lead + (v ?? ""));
     if (e.length) throw fatal(`Failed to parse ${how.dashed === "-X" || how.dashed === "--dirstat" ? "--dirstat/-X" : how.dashed} option parameter:\n${e.join("").replace(/\n$/, "")}`);
   };
-  p.opt("X,dirstat", "param1>,<param2>...", "output the distribution of relative amount of changes for each sub-directory", dirstat(""), { noNeg: true });
+  p.opt("X,dirstat", "params", "output the distribution of relative amount of changes for each sub-directory", dirstat(""), { noNeg: true, hint: "<param1>,<param2>..." });
   p.flag("cumulative", "synonym for --dirstat=cumulative", () => dirstat("cumulative")(null, false, { described: "", dashed: "--cumulative" }));
-  p.opt("dirstat-by-file", "param1>,<param2>...", "synonym for --dirstat=files,<param1>,<param2>...", dirstat("files,"), { noNeg: true });
+  p.opt("dirstat-by-file", "params", "synonym for --dirstat=files,<param1>,<param2>...", dirstat("files,"), { noNeg: true, hint: "<param1>,<param2>..." });
   p.flag("check", "warn if changes introduce conflict markers or whitespace errors", () => d.addFormat("check"));
   p.flag("summary", "condensed summary such as creations, renames and mode changes", () => d.addFormat("summary"));
   p.flag("name-only", "show only names of changed files", () => d.addFormat("name-only"));
   p.flag("name-status", "show only names and status of changed files", () => d.addFormat("name-status"));
-  p.opt("stat", "width>[,<name-width>[,<count>]]", "generate diffstat", (v) => {
+  p.opt("stat", "width", "generate diffstat", (v) => {
     if (v !== null) {
       const m = /^(\d*)(?:,(\d*)(?:,(\d*))?)?$/.exec(v);
       if (!m) throw fail(`invalid --stat value: ${v}`);
@@ -385,7 +388,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
       d.statCount = Number(m[3] || 0);
     }
     d.addFormat("stat");
-  }, { noNeg: true });
+  }, { noNeg: true, hint: "<width>[,<name-width>[,<count>]]" });
   const width = (key: "statWidth" | "statNameWidth" | "statGraphWidth" | "statCount", name: string) => (v: BStr, _o: boolean): void => {
     if (!/^\d+$/.test(v)) throw fail(`--${name} expects a numerical value`);
     d[key] = Number(v);
@@ -444,15 +447,15 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.prefixSet = true;
   });
   p.int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (d.interHunk = v), { noNeg: true });
-  for (const [k, what] of [["new", "'+'"], ["old", "'-'"], ["context", "' '"]] as const) {
-    p.call(`output-indicator-${k}`, "char", `specify the character to indicate a ${k} line instead of ${what}`, (v, _o, how) => {
+  for (const [k, what] of [["new", "a new line instead of '+'"], ["old", "an old line instead of '-'"], ["context", "a context instead of ' '"]] as const) {
+    p.call(`output-indicator-${k}`, "char", `specify the character to indicate ${what}`, (v, _o, how) => {
       if (v.length > 1) throw fail(`${how.dashed.slice(2)} expects a character, got '${v}'`);
       d.indicators[k] = v;
     }, { noNeg: true });
   }
 
   p.group("Diff rename options");
-  p.opt("B,break-rewrites", "n>[/<m>]", "break complete rewrite changes into pairs of delete and create", (v, _o, how) => {
+  p.opt("B,break-rewrites", "n", "break complete rewrite changes into pairs of delete and create", (v, _o, how) => {
     const a = scorePrefix(v ?? "")!;
     let rest = a.rest;
     let m = 0;
@@ -464,7 +467,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     if (rest !== "") throw fail(`${how.dashed.slice(how.dashed.startsWith("--") ? 2 : 1)} expects <n>/<m> form`);
     d.breakScore = a.score;
     d.rewriteScore = m;
-  }, { noNeg: true });
+  }, { noNeg: true, hint: "<n>[/<m>]" });
   p.opt("M,find-renames", "n", "detect renames", (v, off, how) => {
     if (off) return void (d.detectRename = "none");
     const s = parseScore(v ?? "");
@@ -472,7 +475,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.renameScore = s;
     d.detectRename = "rename";
   }, { noNeg: true });
-  p.bool("D,irreversible-delete", "omit the preimage for deletes", (v) => (d.irreversibleDelete = v));
+  p.flag("D,irreversible-delete", "omit the preimage for deletes", () => (d.irreversibleDelete = true));
   p.opt("C,find-copies", "n", "detect copies", (v, _off, how) => {
     const s = parseScore(v ?? "");
     if (s === null) throw bad(how, null);
@@ -483,9 +486,11 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.bool("find-copies-harder", "use unmodified files as source to find copies", (v) => (d.copiesHarder = v));
   p.flag("no-renames", "disable rename detection", () => (d.detectRename = "none"));
   p.bool("rename-empty", "use empty blobs as rename source", (v) => (d.renameEmpty = v));
-  p.flag("follow", "continue listing the history of a file beyond renames", () => (d.follow = true));
-  p.flag("no-follow", "", () => (d.follow = false), { hidden: true });
-  p.call("l", "n", "prevent rename/copy detection if the number of rename/copy targets exceeds given limit", (v, _o, how) => {
+  p.opt("follow", "merges", "continue listing the history of a file beyond renames", (v, off) => {
+    if (v !== null && v !== "merges") throw fail(`invalid argument to --follow: '${v}'`);
+    d.follow = off ? false : (v ?? "path");
+  });
+  p.call("l", "n", "limit to cheap rename/copy detection if the number of rename/copy targets exceeds this value", (v, _o, how) => {
     if (!/^-?\d+$/.test(v)) throw fail(`${how.described} expects an integer value with an optional k/m/g suffix`);
     d.renameLimit = Number(v);
   });
@@ -495,11 +500,11 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.algorithm = "minimal";
     d.algorithmSet = true;
   });
-  p.bool("w,ignore-all-space", "ignore whitespace when comparing lines", (v) => (d.wsAll = v));
-  p.bool("b,ignore-space-change", "ignore changes in amount of whitespace", (v) => (d.wsChange = v));
-  p.bool("ignore-space-at-eol", "ignore changes in whitespace at EOL", (v) => (d.wsAtEol = v));
-  p.bool("ignore-cr-at-eol", "ignore carrier-return at the end of line", (v) => (d.wsCrAtEol = v));
-  p.bool("ignore-blank-lines", "ignore changes whose lines are all blank", (v) => (d.ignoreBlankLines = v));
+  p.flag("w,ignore-all-space", "ignore whitespace when comparing lines", () => (d.wsAll = true));
+  p.flag("b,ignore-space-change", "ignore changes in amount of whitespace", () => (d.wsChange = true));
+  p.flag("ignore-space-at-eol", "ignore changes in whitespace at EOL", () => (d.wsAtEol = true));
+  p.flag("ignore-cr-at-eol", "ignore carrier-return at the end of line", () => (d.wsCrAtEol = true));
+  p.flag("ignore-blank-lines", "ignore changes whose lines are all blank", () => (d.ignoreBlankLines = true));
   p.str("I,ignore-matching-lines", "regex", "ignore changes whose all lines match <regex>", (v) => {
     if (v === null) d.ignoreRegex = [];
     else d.ignoreRegex.push(v);
@@ -575,7 +580,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.bool("quiet", "disable all output of the program", (v) => (d.quiet = v));
   p.bool("ext-diff", "allow an external diff helper to be executed", (v) => (d.extDiff = v));
   p.bool("textconv", "run external text conversion filters when comparing binary files", (v) => (d.textconv = v));
-  p.opt("ignore-submodules", "when", "ignore changes to submodules in the diff generation", (v, off) => (d.ignoreSubmodules = off ? "none" : v === null ? "all" : submoduleIgnore(v, "--ignore-submodules")));
+  p.opt("ignore-submodules", "when", "ignore changes to submodules in the diff generation", (v) => (d.ignoreSubmodules = v === null ? "all" : submoduleIgnore(v, "--ignore-submodules")), { noNeg: true });
   p.opt("submodule", "format", "specify how differences in submodules are shown", (v) => {
     const f = submoduleFormat(v ?? "log");
     if (!f) throw fail(`failed to parse --submodule option parameter: '${v}'`);

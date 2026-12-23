@@ -1,6 +1,6 @@
 import type { Repository } from "../repository.js";
 import type { Index, IndexEntry } from "../index/index.js";
-import { S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
+import { isDir, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -47,7 +47,7 @@ export class PairList {
     this.push(a, side(a.path, 0, this.none));
   }
   unmerged(path: BStr, mode = 0): DiffPair {
-    const p: DiffPair = { one: side(path, 0, this.none), two: side(path, mode, this.none), status: "U", score: 0 };
+    const p: DiffPair = { one: side(path, 0, this.none), two: side(path, mode, this.none, mode ? { worktree: true } : {}), status: "U", score: 0 };
     this.pairs.push(p);
     this.opts.found.changes = true;
     return p;
@@ -161,8 +161,18 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
   return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true }) };
 }
 
-/** Index against the work tree (`git diff-files`, `git diff`). `stage` picks one side of unmerged paths. */
-export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: { stage?: number; silentMissing?: boolean } = {}): DiffPair[] {
+/** Receives paths that are to be shown against two versions at once. */
+type Combine = (two: DiffSide, parents: DiffSide[]) => void;
+
+export interface IndexFilesOptions {
+  /** The version of unmerged paths to compare with. */
+  stage?: number;
+  /** For unmerged paths that both sides have. */
+  combine?: Combine;
+}
+
+/** Index against the work tree (`git diff-files`, `git diff`). */
+export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffOptions, o: IndexFilesOptions = {}): DiffPair[] {
   const out = new PairList(repo, opts);
   const { entries } = ix;
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
@@ -174,15 +184,19 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
     }
     if (e.stage !== 0) {
       const path = e.path;
-      let own: IndexEntry | null = null;
-      while (entries[i]?.path === path) {
-        if (entries[i]!.stage === (o.stage ?? 2)) own = entries[i]!;
-        i++;
-      }
+      const stages: (IndexEntry | null)[] = [null, null, null, null];
+      for (; entries[i]?.path === path; i++) stages[entries[i]!.stage] = entries[i]!;
       i--;
+      const own = stages[o.stage ?? 2];
       const st = wt.lstat(path);
-      const pair = out.unmerged(path, st ? wt.modeFor(st) : 0);
-      if (opts.reverse) [pair.one, pair.two] = [pair.two, pair.one];
+      const [, , ours, theirs] = stages;
+      if (o.combine && ours && theirs) {
+        const versions = [ours, theirs].map((v) => side(path, v.mode, v.oid));
+        const stray = st !== null && isDir(st.mode) && wt.nested(path) === null;
+        o.combine(side(path, st && !stray ? wt.modeFor(st) : 0, repo.algo.nullOid, st ? { worktree: true } : {}), versions);
+        continue;
+      }
+      out.unmerged(path, st ? wt.modeFor(st) : 0);
       if (!own) continue;
       e = own;
     }
@@ -190,12 +204,12 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
     if (e.intentToAdd && opts.itaInvisible !== false) {
       const now = worktreeSide(repo, wt, ix, e, opts);
       if (now) out.added(now.side);
-      else if (!o.silentMissing) out.removed(side(e.path, e.mode, e.oid));
+      else out.removed(side(e.path, e.mode, e.oid));
       continue;
     }
     const now = worktreeSide(repo, wt, ix, e, opts);
     if (!now) {
-      if (!o.silentMissing) out.removed(side(e.path, e.mode, e.oid));
+      out.removed(side(e.path, e.mode, e.oid));
       continue;
     }
     if (now.changed || opts.copiesHarder) out.push(side(e.path, e.mode, e.oid), now.side);
@@ -207,6 +221,8 @@ export interface TreeIndexOptions {
   cached?: boolean;
   /** -m: treat files missing from the work tree as unchanged. */
   matchMissing?: boolean;
+  /** For changed files that both the tree and the index have. */
+  combine?: Combine;
 }
 
 /** A tree against the index, or against the work tree with the index as a guide (`git diff-index`). */
@@ -273,22 +289,15 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     e = e!;
     const path = e.path;
     if (e.stage !== 0) {
-      while (entries[i]?.path === path) i++;
-      const had = t && t.path === path ? t : null;
-      if (had) k++;
-      const st = !o.cached && wt ? wt.lstat(path) : null;
-      const pair = out.unmerged(path, st && wt ? wt.modeFor(st) : 0);
-      if (had) {
-        pair.one = side(path, had.mode, had.oid);
+      while (entries[i + 1]?.path === path) i++;
+      if (o.cached || !wt) {
+        i++;
+        const had = t && t.path === path ? t : null;
+        if (had) k++;
+        const pair = out.unmerged(path);
+        if (had) pair.one = side(path, had.mode, had.oid);
+        continue;
       }
-      if (opts.reverse) [pair.one, pair.two] = [pair.two, pair.one];
-      if (!o.cached && wt && had) {
-        const fake: IndexEntry = { ...e, mode: had.mode, oid: had.oid, stage: 0, size: 0, mtimeSec: 0 };
-        const now = worktreeSide(repo, wt, ix, fake, opts);
-        if (now?.changed) out.push(side(path, had.mode, had.oid), now.side);
-        else if (!now && !o.matchMissing) out.removed(side(path, had.mode, had.oid));
-      }
-      continue;
     }
     i++;
     const had = t && t.path === path ? t : null;
@@ -308,6 +317,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
       continue;
     }
     if (!had) out.added(now);
+    else if (o.combine && !o.cached && (now.oid !== had.oid || e.oid !== had.oid)) o.combine(now, [side(path, e.mode, e.oid), side(path, had.mode, had.oid)]);
     else if (now.oid !== had.oid || now.mode !== had.mode || now.worktree || opts.copiesHarder) {
       // Content in the work tree may be back to what the tree has.
       if (now.worktree && now.mode === had.mode && !now.dirty && (now.mode & S_IFMT) !== S_IFGITLINK && wt) {
