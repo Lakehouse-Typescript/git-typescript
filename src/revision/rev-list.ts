@@ -20,6 +20,7 @@ import { patchTwins } from "./patch-twins.js";
 import { expandRevision, type RevisionItem } from "./ranges.js";
 import { RefSets } from "./ref-sets.js";
 import { ReflogWalk, type ReflogStep } from "./reflog-walk.js";
+import { ChangedPaths } from "../commit-graph/paths.js";
 import { TreeComparer } from "./tree-same.js";
 import { HistoryWalk, type Entry, type GraphLinks, type Start, type Step, type WalkHooks, type WalkSettings } from "./walk.js";
 
@@ -649,6 +650,7 @@ export class RevisionQuery {
     const { repo, filter } = this;
     const cmp = this.settings.prune ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
     const names = this.simplifyByDecoration ? (this.decorations ?? defaultDecorations(repo)) : null;
+    const filters = cmp && !this.comparer ? ChangedPaths.of(repo, this.paths) : null;
     const { skipPacks } = this;
     const packed = skipPacks ? (oid: Oid): boolean => repo.odb.packs().some((p) => skipPacks(p) && p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {
@@ -658,7 +660,11 @@ export class RevisionQuery {
           if (names.get(c.oid).length) return "different";
           if (this.paths.empty) return "same";
         }
-        return cmp!.compare(p === null ? repo.algo.emptyTree : p.tree, c.tree);
+        const quick = filters && p?.oid === c.parents[0] ? filters.unchanged(c) : null;
+        if (quick) return "same";
+        const change = cmp!.compare(p === null ? repo.algo.emptyTree : p.tree, c.tree);
+        if (quick === false && change === "same") filters!.wasWrong();
+        return change;
       },
       accept: (c, step) => filter.matches(c.oid, step?.entry.message ?? null) && !packed?.(c.oid),
     };

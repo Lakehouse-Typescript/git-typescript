@@ -1,0 +1,19 @@
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+
+/** The true path of a directory, or the one given when there is none. */
+export function realDir(repo: Repository, given: BStr): BStr {
+  const { ctx } = repo;
+  const path = ctx.abs(given);
+  try {
+    return ctx.fs.realpath(path);
+  } catch {
+    return path;
+  }
+}
+
+/** One of the object directories a repository reads from, however it is spelled; null when it is none of them. */
+export function matchObjectDir(repo: Repository, given: BStr): BStr | null {
+  const want = realDir(repo, given);
+  return repo.odb.directories().find((dir) => realDir(repo, dir) === want) ?? null;
+}

@@ -1,5 +1,5 @@
 import type { WindowedFile } from "../objects/window.js";
-import { putU32, putU64, u32, u64 } from "./bytes.js";
+import { putU32, putU64, toHex, u32, u64 } from "./bytes.js";
 
 /** Files that consist of a header, a table of contents, chunks named by four letters, and a checksum. */
 
@@ -14,9 +14,9 @@ const hex = (n: number): string => n.toString(16);
 
 /**
  * Read the table of contents at `at`. Returns what is wrong as text when it makes
- * no sense. `end` is where the closing checksum starts.
+ * no sense. `end` is where the closing checksum starts, `align` what offsets are multiples of.
  */
-export function readChunks(file: WindowedFile, at: number, count: number, end: number): Map<number, Chunk> | string {
+export function readChunks(file: WindowedFile, at: number, count: number, end: number, align = 4): Map<number, Chunk> | string {
   const out = new Map<number, Chunk>();
   const table = file.slice(at, (count + 1) * ROW);
   const row = (i: number): { id: number; off: number } => {
@@ -24,12 +24,14 @@ export function readChunks(file: WindowedFile, at: number, count: number, end: n
     if (from + ROW > table.length) return { id: 0, off: 0 };
     return { id: u32(table, from), off: u64(table, from + 4) };
   };
+  // Not from the number, which may be too large to be exact.
+  const shown = (i: number): string => toHex(table, i * ROW + 4, (i + 1) * ROW).replace(/^0+(?=.)/, "");
   for (let i = 0; i < count; i++) {
     const { id, off } = row(i);
     if (id === 0) return "terminating chunk id appears earlier than expected";
-    if (off % 4 !== 0) return `chunk id ${hex(id)} not 4-byte aligned`;
+    if (off % align !== 0) return `chunk id ${hex(id)} not ${align}-byte aligned`;
     const next = row(i + 1).off;
-    if (next < off || next > end) return `improper chunk offset(s) ${hex(off)} and ${hex(next)}`;
+    if (next < off || next > end) return `improper chunk offset(s) ${shown(i)} and ${shown(i + 1)}`;
     if (out.has(id)) return `duplicate chunk ID ${hex(id)} found`;
     out.set(id, { at: off, size: next - off });
   }

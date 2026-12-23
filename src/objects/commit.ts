@@ -64,7 +64,7 @@ export function parseCommitLinks(data: Uint8Array, algo: HashAlgo, oid: Oid): { 
   const hex = algo.hexsz;
   // The header is almost always within the first few hundred bytes.
   let s = bin(data, 0, Math.min(data.length, 1024));
-  if (!s.startsWith("tree ") || s[5 + hex] !== "\n") throw new GitError("OBJECT_CORRUPT", `bogus commit object ${oid}`);
+  if (!s.startsWith("tree ") || s[5 + hex] !== "\n" || s.length === 6 + hex) throw new GitError("OBJECT_CORRUPT", `bogus commit object ${oid}`);
   const tree = s.slice(5, 5 + hex);
   const parents: Oid[] = [];
   let at = 6 + hex;

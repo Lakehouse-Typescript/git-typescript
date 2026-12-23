@@ -20,6 +20,7 @@ export class Progress {
   private rate = "";
   private samples: { at: number; bytes: number }[] = [];
   private ended = false;
+  private updated = false;
   private told = 0;
 
   constructor(
@@ -49,6 +50,7 @@ export class Progress {
 
   update(done: number, bytes?: number): void {
     this.done = done;
+    this.updated = true;
     if (bytes !== undefined) this.sample(bytes);
     if (this.ctx.onProgress && this.ctx.platform.now() - this.told >= TELL_MS) this.tell(false);
     if (!this.visible) return;
@@ -120,7 +122,7 @@ export class Progress {
     if (this.bytes !== null) trace.data("progress", "total_bytes", this.bytes);
     trace.leave("progress", this.title);
     this.tell(true);
-    if (!this.visible || this.waiting()) return;
+    if (!this.visible || !this.updated || this.waiting()) return;
     if (this.bytes !== null) this.rate = this.speed(0, this.start, this.ctx.platform.now());
     if (this.total > 0) this.percent = Math.floor((this.done * 100) / this.total);
     this.draw(`, ${message}.\n`);

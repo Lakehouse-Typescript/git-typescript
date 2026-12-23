@@ -1,3 +1,4 @@
+import { graphUsable, openCommitGraph, type CommitGraph } from "./commit-graph/graph.js";
 import { Config, type IncludeContext } from "./config/config.js";
 import { ConfigFile } from "./config/edit.js";
 import { fetchOnDemand, fetchPromised, promisorRemotes } from "./transport/lazy-fetch.js";
@@ -37,11 +38,6 @@ export interface CommitNode {
   readonly date: number;
   /** Topological level from the commit-graph; 0 when unknown. */
   readonly generation: number;
-}
-
-/** A fast source of CommitNode data, such as the commit-graph file. */
-export interface CommitSource {
-  get(oid: Oid): CommitNode | null;
 }
 
 const GRAFT_ADVICE = `Support for <GIT_DIR>/info/grafts is deprecated
@@ -424,8 +420,24 @@ export class Repository {
   // ---- typed object access
 
   private readonly nodes = new Map<Oid, CommitNode>();
-  /** Set by the commit-graph reader. */
-  commitSource: CommitSource | null | undefined = undefined;
+  private graph: CommitGraph | null | undefined = undefined;
+  /** The stored links between commits, unless they are switched off or not to be trusted. */
+  get commitGraph(): CommitGraph | null {
+    if (this.graph === undefined) this.graph = this.config.bool("core.commitgraph", true) && graphUsable(this) ? openCommitGraph(this) : null;
+    return this.graph;
+  }
+  /** Look for the commit-graph again when it is needed next. */
+  resetCommitGraph(): void {
+    this.graph?.close();
+    this.graph = undefined;
+  }
+  /** The commit-graph's idea of a commit; it can know some that are gone. */
+  private storedNode(oid: Oid): CommitNode | null {
+    const n = this.commitGraph?.get(oid) ?? null;
+    if (!n || !this.ctx.envBool("GIT_COMMIT_GRAPH_PARANOIA", false) || this.odb.has(oid)) return n;
+    this.ctx.error(`commit ${oid} exists in commit-graph but not in the object database`);
+    return null;
+  }
   private graftMap: Map<Oid, Oid[]> | null = null;
 
   get graftFile(): BStr {
@@ -479,6 +491,7 @@ export class Repository {
   resetGrafts(): void {
     this.graftMap = null;
     this.shallowSet = null;
+    this.resetCommitGraph();
     this.nodes.clear();
   }
 
@@ -488,7 +501,7 @@ export class Repository {
     if (have) return have;
     const graft = this.grafts.get(oid);
     let node: CommitNode | null = null;
-    if (!graft) node = this.commitSource?.get(oid) ?? null;
+    if (!graft) node = this.storedNode(oid);
     if (!node) {
       const o = this.odb.tryRead(oid);
       if (!o) return null;

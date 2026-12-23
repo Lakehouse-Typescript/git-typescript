@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { openMidx, type MultiPackIndex } from "../objects/midx.js";
+import { matchObjectDir, realDir } from "../objects/place.js";
 import { expireMidxPacks, repackMidx, verifyMidx, type MidxPlace } from "../packs/midx-maintain.js";
 import { writeMidx, type MidxResult } from "../packs/midx-write.js";
 import type { Repository } from "../repository.js";
@@ -46,21 +47,10 @@ function options(repo: Repository, usage: string[], s: Shared): Options {
 
 /** The object directory asked for; it has to be one this repository reads from. */
 function placeOf(repo: Repository, s: Shared): MidxPlace {
-  const { ctx, odb } = repo;
-  const { progress } = s;
-  const mine = { objectDir: repo.objectDir, progress };
-  if (s.objectDir === null) return mine;
-  const real = (dir: BStr): BStr => {
-    try {
-      return ctx.fs.realpath(dir);
-    } catch {
-      return dir;
-    }
-  };
-  const want = real(ctx.abs(s.objectDir));
-  if (real(repo.objectDir) === want) return mine;
-  const hit = odb.directories().find((dir) => real(dir) === want);
-  if (hit === undefined) throw fatal(`object directory is not an alternate of the current repository: '${want}'`, "NOT_FOUND");
+  const { progress, objectDir } = s;
+  if (objectDir === null) return { objectDir: repo.objectDir, progress };
+  const hit = matchObjectDir(repo, objectDir);
+  if (hit === null) throw fatal(`object directory is not an alternate of the current repository: '${realDir(repo, objectDir)}'`, "NOT_FOUND");
   return { objectDir: hit, progress };
 }
 
