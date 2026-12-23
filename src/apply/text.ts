@@ -30,6 +30,12 @@ export class PatchText {
   get done(): boolean {
     return this.at >= this.text.length;
   }
+  get position(): number {
+    return this.at;
+  }
+  since(position: number): BStr {
+    return this.text.slice(position, this.at);
+  }
   /** Whether the current line has its newline. */
   get whole(): boolean {
     return this.end < this.text.length;

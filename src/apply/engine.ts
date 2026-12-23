@@ -8,7 +8,7 @@ import { MODE_GITLINK, modeStr } from "../objects/tree.js";
 import { isDir, S_IFLNK, S_IFMT, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
-import { ExitError, GitError, isMissing, strerror } from "../util/errors.js";
+import { ExitError, fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
@@ -20,6 +20,7 @@ import { Attributes } from "../worktree/attributes.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { fixLine } from "./fix.js";
 import { PatchFiles } from "./files.js";
+import { squeezed, type NameRules } from "./names.js";
 import type { ApplyOptions } from "./options.js";
 import { PatchReader, reversed } from "./parse.js";
 import { PatchedText } from "./place.js";
@@ -44,9 +45,9 @@ export interface Task {
 
 /** The old side as it was found. */
 interface Before {
-  text: BStr;
+  /** The content; null when it cannot be had. */
+  text(): BStr | null;
   mode: number;
-  entry: IndexEntry | null;
 }
 
 const count = (n: number, one: string, many = one + "s"): string => `${n} ${n === 1 ? one : many}`;
@@ -57,6 +58,7 @@ export class Applier {
   private readonly wt: WorkTree | null;
   private readonly attributes: Attributes;
   private readonly paths: PathRules | null;
+  private readonly names: NameRules;
   private lock: LockFile | null = null;
   private ix: Index | null = null;
 
@@ -77,6 +79,7 @@ export class Applier {
     this.files = new PatchFiles(ctx, this.wt);
     this.attributes = new Attributes(repo ?? { ctx, config });
     this.paths = repo ? new PathRules(repo.config) : null;
+    this.names = { strip: opts.strip, prefix: repo?.prefix ?? "", root: opts.root };
   }
 
   private get usesIndex(): boolean {
@@ -150,7 +153,7 @@ export class Applier {
     return 0;
   }
 
-  /** One input: true when all went in, false when some was rejected or left with conflicts, null to give up. */
+  /** One input: true when all went in, false with conflicts left, null when something did not go in. */
   private one(name: BStr, text: BStr): boolean | null {
     const { opts } = this;
     this.input = name;
@@ -166,20 +169,19 @@ export class Applier {
     if (this.usesIndex || this.writesIndex) this.openIndex();
 
     const tasks = patches.map((patch): Task => ({ patch, result: "", rejected: false, stages: null, collides: false }));
-    let ok = true;
     if ((opts.check || opts.apply) && !this.checkAll(tasks) && !opts.reject) return null;
     if (this.wsErrors && opts.whitespace === "error") opts.apply = false;
     if (opts.apply) {
       this.writeOut(tasks);
-      if (tasks.some((t) => t.rejected || t.patch.hunks.some((h) => h.rejected))) ok = false;
-      if (this.conflicts(tasks)) ok = false;
+      if (tasks.some((t) => t.rejected || t.patch.hunks.some((h) => h.rejected))) return null;
+      if (this.conflicts(tasks)) return false;
     }
     if (opts.fakeAncestor !== null) this.fakeAncestor(patches, opts.fakeAncestor);
     const out = (s: BStr): void => this.ctx.out(s);
     if (opts.stat && opts.verbosity >= 0) out(statText(patches));
     if (opts.numstat && opts.verbosity >= 0) out(numstatText(patches, opts.nul));
     if (opts.summary && opts.verbosity >= 0) out(summaryText(patches));
-    return ok;
+    return true;
   }
 
   private openIndex(): Index {
@@ -195,13 +197,12 @@ export class Applier {
     const out: FilePatch[] = [];
     this.skipped = false;
     const reader = new PatchReader(this.ctx, new PatchText(name, text), {
-      strip: opts.strip,
-      prefix: this.repo?.prefix ?? "",
-      root: opts.root,
+      names: this.names,
       recount: opts.recount,
       reverse: opts.reverse,
       applying: opts.apply || opts.check,
       whitespace: (p) => (opts.whitespace === "nowarn" || !this.wanted(this.placed(p)) ? null : this.whitespaceRule(p)),
+      context: opts.whitespace === "fix" && !opts.reverse,
       onBadLine: (at, problem, line) => this.badLine(at, problem, line),
     });
     for (let p = reader.next(); p; p = reader.next()) {
@@ -211,7 +212,7 @@ export class Applier {
         if (opts.reverse) out.unshift(p);
         else out.push(p);
       } else {
-        if (opts.verbosity > 0) this.ctx.err(`Skipped patch '${shownName(p)}'.\n`);
+        this.detail(`Skipped patch '${shownName(p)}'.`);
         this.skipped = true;
       }
     }
@@ -220,9 +221,11 @@ export class Applier {
 
   /** The patch with its names from the top. */
   private placed(p: FilePatch): FilePatch {
-    const lead = (p.fromTop ? "" : (this.repo?.prefix ?? "")) + this.opts.root;
+    const { root } = this.opts;
+    const lead = (p.fromTop ? "" : (this.repo?.prefix ?? "")) + root;
     if (lead === "") return p;
-    return { ...p, oldName: p.oldName === null ? null : lead + p.oldName, newName: p.newName === null ? null : lead + p.newName };
+    const full = (name: BStr | null): BStr | null => (name === null ? null : root === "" ? lead + name : squeezed(lead + name));
+    return { ...p, oldName: full(p.oldName), newName: full(p.newName) };
   }
 
   private wanted(p: FilePatch): boolean {
@@ -238,7 +241,8 @@ export class Applier {
   }
 
   private whitespaceRule(p: FilePatch): WsRule {
-    const rule = wsRuleFor(this, this.attributes, p.newName ?? p.oldName!);
+    const rule = { ...wsRuleFor(this, this.attributes, p.newName ?? p.oldName!) };
+    if (p.crlf) rule.crAtEol = true;
     // Links never end in a newline.
     return ((p.newMode || p.oldMode) & S_IFMT) === S_IFLNK ? { ...rule, incompleteLine: false } : rule;
   }
@@ -287,13 +291,13 @@ export class Applier {
       if (!p.newMode) p.newMode = p.oldMode;
       if ((p.oldMode ^ p.newMode) & S_IFMT) {
         const of = oldName === newName ? "" : ` of ${oldName}`;
-        return this.error(`new mode (${modeStr(p.newMode)}) of ${newName} does not match old mode (${modeStr(p.oldMode)})${of}`);
+        return this.error(`new mode (${p.newMode.toString(8)}) of ${newName} does not match old mode (${p.oldMode.toString(8)})${of}`);
       }
     }
     if (!this.opts.unsafePaths || this.usesIndex) this.checkPath(p);
-    // A patch may change what is a link before it changes a file "in" it.
-    if (this.beyondLink((newName ?? oldName)!, newName !== null)) return this.error(`affected file '${newName ?? oldName}' is beyond a symbolic link`);
-    if (!this.apply(t, before)) return this.error(`${oldName ?? newName}: patch does not apply`);
+    if (newName !== null && this.beyondLink(newName)) return this.error(`affected file '${newName}' is beyond a symbolic link`);
+    const text = before.text();
+    if (text === null || !this.apply(t, text)) return this.error(`${oldName ?? newName}: patch does not apply`);
     this.remember(t);
     return true;
   }
@@ -322,7 +326,7 @@ export class Applier {
   private oldSide(p: FilePatch): Before | null {
     const { cached } = this.opts;
     const name = p.oldName;
-    const nothing: Before = { text: "", mode: 0, entry: null };
+    const nothing: Before = { text: () => "", mode: 0 };
     if (name === null || p.isNew) return nothing;
     const vanish = (): Before => {
       p.isNew = true;
@@ -331,7 +335,7 @@ export class Applier {
       return nothing;
     };
     const past = this.earlier(p);
-    if (past === "gone") return this.refuse(`${name}: has been deleted/renamed`);
+    if (past === "gone") return this.refuse(`path ${name} has been renamed/deleted`);
     let mode = past?.mode ?? 0;
     let st: Stat | null = null;
     let entry: IndexEntry | null = null;
@@ -342,6 +346,8 @@ export class Applier {
         } catch (e) {
           if (!isMissing(e)) return this.refuse(`${name}: ${strerror(e)}`);
         }
+        const why = st ? "ENOENT" : this.files.missing(name);
+        if (why !== "ENOENT") return this.refuse(`${name}: ${strerror({ code: why })}`);
       }
       if (this.usesIndex) {
         const ix = this.openIndex();
@@ -356,7 +362,7 @@ export class Applier {
         }
         mode = cached ? entry.mode : this.files.mode(st!, entry);
       } else {
-        if (!st) return p.isNew === null ? vanish() : this.refuse(`${name}: No such file or directory`);
+        if (!st) return p.isNew === null ? vanish() : this.refuse(`${name}: ${strerror({ code: "ENOENT" })}`);
         entry = this.repo && this.wt ? this.openIndex().get(name) : null;
         mode = this.files.mode(st, entry);
       }
@@ -366,7 +372,7 @@ export class Applier {
     if ((mode ^ p.oldMode) & S_IFMT) return this.refuse(`${name}: wrong type`);
     if (mode !== p.oldMode) this.warning(`${name} has type ${modeStr(mode)}, expected ${modeStr(p.oldMode)}`);
     if (!p.newMode && !p.isDelete) p.newMode = mode;
-    return { text: past ? past.text : this.load(p, name, mode, st, entry), mode, entry };
+    return { text: () => (past ? past.text : this.load(p, name, mode, st, entry)), mode };
   }
 
   private agrees(ix: Index, e: IndexEntry, st: Stat): boolean {
@@ -374,13 +380,14 @@ export class Applier {
     return !this.wt!.isModified(ix, e, st);
   }
 
-  private load(p: FilePatch, name: BStr, mode: number, st: Stat | null, entry: IndexEntry | null): BStr {
+  private load(p: FilePatch, name: BStr, mode: number, st: Stat | null, entry: IndexEntry | null): BStr | null {
     if (mode === MODE_GITLINK) {
       if (entry && this.usesIndex) return `Subproject commit ${entry.oid}\n`;
       // Without the index nobody looks which commit it is.
       return p.hunks[0]?.lines.find((l) => l[0] === "-")?.slice(1) ?? "";
     }
     if (this.opts.cached) return bin(this.repo!.odb.read(entry!.oid, "blob").data);
+    if (this.files.behindSymlink(name)) return this.refuse(`reading from '${name}' beyond a symbolic link`);
     return bin(this.files.read(name, st!, p.crlf));
   }
 
@@ -409,17 +416,15 @@ export class Applier {
     return this.error(`${name}: already exists in ${taken}`);
   }
 
-  /** Whether a name leads through a link; `after`: also one that the patches make. */
-  private beyondLink(name: BStr, after: boolean): boolean {
+  /** Whether a name leads through a link, one of those that the patches make included. */
+  private beyondLink(name: BStr): boolean {
     for (let s = name.lastIndexOf("/"); s > 0; s = name.lastIndexOf("/", s - 1)) {
       const dir = name.slice(0, s);
-      if (after) {
-        const change = this.links.get(dir);
-        if (change === "comes") return true;
-        const past = this.known.get(dir);
-        if (typeof past === "object" && (past.mode & S_IFMT) === S_IFLNK) return true;
-        if (change === "goes" || past === "gone") continue;
-      }
+      const change = this.links.get(dir);
+      if (change === "comes") return true;
+      const past = this.known.get(dir);
+      if (typeof past === "object" && (past.mode & S_IFMT) === S_IFLNK) return true;
+      if (change === "goes" || past === "gone") continue;
       if (this.usesIndex) {
         const e = this.openIndex().get(dir);
         if (e && (e.mode & S_IFMT) === S_IFLNK) return true;
@@ -433,7 +438,7 @@ export class Applier {
 
   // ---- applying
 
-  private apply(t: Task, before: Before): boolean {
+  private apply(t: Task, before: BStr): boolean {
     const p = t.patch;
     let done = false;
     if (this.opts.threeWay) {
@@ -443,12 +448,12 @@ export class Applier {
         t.stages = r.stages;
         done = true;
       } else {
-        this.say("Falling back to direct application...");
         if (t.collides) return false;
+        this.say("Falling back to direct application...");
       }
     }
     if (!done) {
-      const text = this.applyTo(before.text, p);
+      const text = this.applyTo(before, p);
       if (text === null) return false;
       t.result = text;
     }
@@ -456,10 +461,10 @@ export class Applier {
     return true;
   }
 
-  private merge(t: Task, before: Before): ThreeWayResult | null {
+  private merge(t: Task, before: BStr): ThreeWayResult | null {
     const p = t.patch;
-    if ((p.isNew && !t.collides) || p.oldMode === MODE_GITLINK || p.newMode === MODE_GITLINK) return null;
-    return mergeInstead(this, t, before.text, () => {
+    if (p.isDelete || (p.isNew && !t.collides) || (p.isRename && p.added + p.deleted === 0) || p.oldMode === MODE_GITLINK || p.newMode === MODE_GITLINK) return null;
+    return mergeInstead(this, t, before, () => {
       const name = p.newName!;
       const ix = this.openIndex();
       const e = ix.get(name);
@@ -499,17 +504,15 @@ export class Applier {
   private place(target: PatchedText, h: PatchHunk, nr: number, p: FilePatch): boolean {
     const { opts } = this;
     const placed = target.apply(h);
-    if (!placed) {
-      if (opts.verbosity > 0 || (opts.reject && opts.verbosity >= 0)) {
-        this.error(`while searching for:\n${h.lines.filter((l) => l[0] !== "+").map((l) => l.slice(1)).join("")}`);
-      }
+    if (typeof placed === "string") {
+      if (opts.verbosity > 0 || opts.reject) this.error(`while searching for:\n${placed}`);
       this.error(`patch failed: ${p.oldName ?? p.newName}:${h.oldStart}`);
       if (!opts.reject) return false;
       h.rejected = true;
       return true;
     }
-    if (opts.whitespace === "fix") this.countMended(h, p);
-    if (placed.blankTail) this.badLine(h.at + placed.blankTail, "new blank line at EOF", "+");
+    if (opts.whitespace === "fix" && !opts.noAdd) this.countMended(h, p);
+    if (placed.blankTail) this.badLine(h.at + inputLines(h, placed.blankTail), "new blank line at EOF", "+");
     if (placed.at !== placed.expected) {
       const offset = (placed.at - placed.expected) * (opts.reverse ? -1 : 1);
       this.detail(`Hunk #${nr} succeeded at ${placed.at + 1} (offset ${offset} line${offset === 1 ? "" : "s"}).`);
@@ -520,7 +523,13 @@ export class Applier {
 
   private countMended(h: PatchHunk, p: FilePatch): void {
     const rule = this.whitespaceRule(p);
-    for (const l of h.lines) if (l[0] === "+" && fixLine(l.slice(1), rule) !== l.slice(1)) this.wsMended++;
+    for (const l of h.lines) {
+      if (l[0] !== "+") continue;
+      const line = l.slice(1);
+      const mended = fixLine(line, rule);
+      // The loss of a CR alone is not counted.
+      if (mended !== line && mended !== line.replace(/\r\n$/, "\n")) this.wsMended++;
+    }
   }
 
   private hash(text: BStr): Oid {
@@ -571,7 +580,7 @@ export class Applier {
 
   private removeOld({ patch: p }: Task): void {
     if (p.isNew || p.isCopy || p.oldName === null) return;
-    if (this.usesIndex && (p.isDelete || p.isRename)) this.openIndex().remove(p.oldName);
+    if (this.usesIndex) this.openIndex().remove(p.oldName);
     if (!this.opts.cached) this.files.remove(p.oldName, p.oldMode, p.isDelete === true || p.isRename);
   }
 
@@ -586,7 +595,8 @@ export class Applier {
         this.files.write(name, mode, data);
       } catch (e) {
         if (e instanceof GitError) throw e;
-        this.error(`unable to write file '${name}' mode ${modeStr(mode)}: ${strerror(e)}`);
+        const why = isErrno(e, "EEXIST") && this.files.missing(name) === "ENOTDIR" ? { code: "ENOTDIR" } : e;
+        this.error(`unable to write file '${name}' mode ${modeStr(mode)}: ${strerror(why)}`);
         throw new ExitError(128);
       }
     }
@@ -595,7 +605,7 @@ export class Applier {
     if (t.stages) {
       ix.remove(name);
       t.stages.forEach((oid, i) => {
-        if (oid !== null) ix.add(makeEntry(name, mode, oid, i + 1));
+        if (oid !== null) this.addEntry(makeEntry(name, mode, oid, i + 1));
       });
       return;
     }
@@ -603,7 +613,7 @@ export class Applier {
       if (!p.isNew) return;
       const e = makeEntry(name, mode, this.repo!.odb.write("blob", new Uint8Array(0)));
       e.intentToAdd = true;
-      ix.add(e);
+      this.addEntry(e);
       return;
     }
     let oid: Oid;
@@ -618,7 +628,13 @@ export class Applier {
       if (!st) throw new PatchError(`unable to stat newly created file '${name}'`);
       fillStat(e, st);
     }
-    ix.add(e);
+    this.addEntry(e);
+  }
+
+  private addEntry(e: IndexEntry): void {
+    if (this.openIndex().add(e, { replace: false })) return;
+    this.error(`'${e.path}' appears as both a file and as a directory`);
+    throw new PatchError(`unable to add cache entry for ${e.path}`);
   }
 
   private rejects({ patch: p }: Task): void {
@@ -627,8 +643,9 @@ export class Applier {
       if (this.opts.verbosity > 0 || this.opts.reject) this.detail(`Applied patch ${this.shown(p)} cleanly.`);
       return;
     }
+    if (p.newName === null) throw fatal("internal error");
     this.say(`Applying patch ${this.shown(p)} with ${count(bad, "reject")}...`);
-    const name = p.newName ?? p.oldName!;
+    const name = p.newName;
     let out = `diff a/${name} b/${name}\t(rejected hunks)\n`;
     p.hunks.forEach((h, i) => {
       if (!h.rejected) {
@@ -636,7 +653,7 @@ export class Applier {
         return;
       }
       this.say(`Rejected hunk #${i + 1}.`);
-      out += hunkText(h);
+      out += h.source.endsWith("\n") ? h.source : `${h.source}\n`;
     });
     const file = this.files.abs(`${name}.rej`);
     removeFile(this.ctx.fs, file);
@@ -687,9 +704,12 @@ export class Applier {
 /** Without a repository only the parts of the path matter. */
 const saneAnywhere = (name: BStr): boolean => !name.startsWith("/") && !name.split("/").some((s) => s === "" || s === "." || s === ".." || s.toLowerCase() === ".git");
 
-function hunkText(h: PatchHunk): BStr {
-  const range = (start: number, n: number): string => (n === 1 ? String(start) : `${start},${n}`);
-  let out = `@@ -${range(h.oldStart, h.oldCount)} +${range(h.newStart, h.newCount)} @@\n`;
-  for (const l of h.lines) out += l.endsWith("\n") ? l : `${l}\n\\ No newline at end of file\n`;
-  return out;
+/** How far down in the input one of the lines of a hunk is; notes about missing newlines come in between. */
+function inputLines(h: PatchHunk, nr: number): number {
+  let at = 0;
+  for (const l of h.source.split("\n").slice(1)) {
+    at++;
+    if (l[0] !== "\\" && --nr === 0) break;
+  }
+  return at;
 }

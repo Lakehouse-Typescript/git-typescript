@@ -23,6 +23,14 @@ export class PatchFiles {
   lstat(path: BStr): Stat | null {
     return this.ctx.fs.lstat(this.abs(path));
   }
+  /** Why there is no such file. */
+  missing(path: BStr): "ENOENT" | "ENOTDIR" {
+    for (let s = path.lastIndexOf("/"); s > 0; s = path.lastIndexOf("/", s - 1)) {
+      const st = this.ctx.fs.stat(this.abs(path.slice(0, s)));
+      if (st) return isDir(st.mode) ? "ENOENT" : "ENOTDIR";
+    }
+    return "ENOENT";
+  }
   behindSymlink(path: BStr): boolean {
     for (let s = path.indexOf("/", 1); s >= 0; s = path.indexOf("/", s + 1)) {
       const st = this.lstat(path.slice(0, s));

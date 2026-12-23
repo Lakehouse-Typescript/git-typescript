@@ -123,14 +123,15 @@ export function apply(c: Invocation): number {
   if (!wsGiven && !o.apply) o.whitespace = "nowarn";
 
   const inputs = function* (): Generator<{ name: BStr; text: BStr }> {
-    for (const name of names.length ? names : ["-"]) {
-      if (name === "-") {
+    for (const given of names.length ? names : ["-"]) {
+      if (given === "-") {
         yield { name: "<stdin>", text: bin(ctx.stdin.readAll()) };
         continue;
       }
+      const name = given.startsWith("/") ? given : (repo?.prefix ?? "") + given;
       let text: BStr;
       try {
-        text = bin(ctx.fs.readFile(ctx.abs(name)));
+        text = bin(ctx.fs.readFile(ctx.abs(given)));
       } catch (e) {
         ctx.error(`can't open patch '${name}': ${strerror(e)}`);
         throw new ExitError(128);

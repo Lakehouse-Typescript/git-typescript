@@ -31,7 +31,7 @@ export interface Placed {
   trail: number;
   /** Lines of context had to be dropped. */
   reduced: boolean;
-  /** Number of the hunk line where new blank lines at the end of the file start, or 0. */
+  /** Which of the hunk's lines, from 1, is where new blank lines at the end of the file start; 0 for none. */
   blankTail: number;
 }
 
@@ -41,7 +41,10 @@ interface NewLine {
   from: number;
 }
 
-const squeezed = (l: BStr): BStr => l.replace(/[ \t\r\n]+$/, "").replace(/[ \t\r\n]+/g, " ");
+const squeezed = (l: BStr): BStr => l.replace(/\r?\n?$/, "").replace(/[ \t\r]+/g, " ");
+
+/** The end of a hunk without a newline goes with any line that has only whitespace after it. */
+const startsLine = (line: BStr, start: BStr): boolean => !start.endsWith("\n") && line.startsWith(start) && isBlankLine(line.slice(start.length));
 
 /** A text that takes one hunk after the other. */
 export class PatchedText {
@@ -77,7 +80,7 @@ export class PatchedText {
     if (!rules.allowOverlap) for (let i = 0; i < have; i++) if (taken[at + i]) return null;
     let i = 0;
     while (i < have && lines[at + i] === old[i]) i++;
-    if (i === old.length) return "exact";
+    if (i === old.length || (i === old.length - 1 && !atEnd && i < have && startsLine(lines[at + i]!, old[i]!))) return "exact";
     if (!rules.ignoreSpace && !rules.fix) return null;
     for (; i < have; i++) if (this.form(lines[at + i]!) !== this.form(old[i]!)) return null;
     if (have < old.length) {
@@ -92,9 +95,9 @@ export class PatchedText {
     let start = expected;
     if (atStart) start = 0;
     else if (atEnd) start = length - old.length;
-    start = Math.min(Math.max(start, 0), length);
+    if (start < 0 || start > length) start = length;
     for (let d = 0; start - d >= 0 || start + d <= length; d++) {
-      for (const at of d ? [start - d, start + d] : [start]) {
+      for (const at of d ? [start + d, start - d] : [start]) {
         if (at < 0 || at > length) continue;
         const how = this.fits(old, at, atStart, atEnd);
         if (how) return { at, how };
@@ -103,8 +106,8 @@ export class PatchedText {
     return null;
   }
 
-  /** Put a hunk in; null when there is no place for it. */
-  apply(h: PatchHunk): Placed | null {
+  /** Put a hunk in; without a place for it, the lines that were looked for. */
+  apply(h: PatchHunk): Placed | BStr {
     const { rules } = this;
     const old: BStr[] = [];
     let now: NewLine[] = [];
@@ -121,7 +124,7 @@ export class PatchedText {
       }
       if (rules.noAdd) return;
       now.push({ text: rules.fix && rules.mend ? fixLine(text, rules.fix) : text, from: -1 });
-      if (!empty) blank = 0;
+      if (!empty || !text.endsWith("\n")) blank = 0;
       else if (blank++ === 0) blankFrom = i + 1;
     });
     if (rules.inaccurateEof && old.length && now.length && old[old.length - 1]!.endsWith("\n") && now[now.length - 1]!.text.endsWith("\n")) {
@@ -129,14 +132,17 @@ export class PatchedText {
       now[now.length - 1]!.text = now[now.length - 1]!.text.slice(0, -1);
     }
 
+    const wanted = old.join("");
     let { lead, trail } = h;
     let atStart = h.oldStart === 0 || (h.oldStart === 1 && !rules.zeroContext);
     let atEnd = !rules.zeroContext && trail === 0;
+    // Hunks without context on either side may have to share the start with others.
+    if (rules.allowOverlap && atEnd) atStart = false;
     let expected = h.newStart ? h.newStart - 1 : 0;
     const least = rules.context ?? Infinity;
     let place = this.search(old, expected, atStart, atEnd);
     while (!place) {
-      if (lead <= least && trail <= least) return null;
+      if (lead <= least && trail <= least) return wanted;
       if (atStart || atEnd) atStart = atEnd = false;
       else {
         // The longer side loses a line, both when they are equal.

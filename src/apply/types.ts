@@ -6,6 +6,8 @@ export interface PatchHunk {
   oldCount: number;
   newStart: number;
   newCount: number;
+  /** The hunk as it stands in the input, header and all. */
+  source: BStr;
   /** Each with its first character; the last one of a file may lack its newline. */
   lines: BStr[];
   /** Unchanged lines at both ends. */

@@ -7,7 +7,8 @@ import { traditionalNames, type NameRules } from "./names.js";
 import { PatchError, type PatchText } from "./text.js";
 import type { BinaryChange, FilePatch, PatchHunk } from "./types.js";
 
-export interface ParseRules extends NameRules {
+export interface ParseRules {
+  names: NameRules;
   /** Do not believe the counts in hunk headers. */
   recount: boolean;
   /** Reads the patch backwards: removed lines are the new ones. */
@@ -16,6 +17,8 @@ export interface ParseRules extends NameRules {
   applying: boolean;
   /** What counts as an error in this file; null when nobody wants to know. */
   whitespace(patch: FilePatch): WsRule | null;
+  /** Look at unchanged lines too. */
+  context: boolean;
   /** A new line with whitespace errors. */
   onBadLine(at: number, problem: string, line: BStr): void;
 }
@@ -52,8 +55,7 @@ export class PatchReader {
     const p = this.header();
     if (!p) return null;
     const { text, rules } = this;
-    const rule = rules.whitespace(p);
-    while (text.startsWith("@@ -")) p.hunks.push(this.hunk(p, rule));
+    while (text.startsWith("@@ -")) p.hunks.push(this.hunk(p));
     if (p.hunks.length === 0) {
       if (text.startsWith("GIT binary patch\n")) {
         if (!this.binary(p)) return null;
@@ -66,8 +68,9 @@ export class PatchReader {
     const adds = p.hunks.some((h) => h.newCount > 0);
     if (removes || p.hunks.length !== 1) p.isNew ??= false;
     if (adds || p.hunks.length !== 1) p.isDelete ??= false;
-    if (p.isNew && removes) throw new PatchError(`new file ${p.newName} depends on old contents`);
-    if (p.isDelete && adds) throw new PatchError(`deleted file ${p.oldName} still has contents`);
+    const lead = (p.fromTop ? "" : rules.names.prefix) + rules.names.root;
+    if (p.isNew && removes) throw new PatchError(`new file ${lead}${p.newName} depends on old contents`);
+    if (p.isDelete && adds) throw new PatchError(`deleted file ${lead}${p.oldName} still has contents`);
     return p;
   }
 
@@ -77,12 +80,12 @@ export class PatchReader {
       if (text.startsWith("@@ -")) {
         const line = text.current();
         if (text.whole && HUNK.test(line)) throw new PatchError(`patch fragment without header at ${text.where()}: ${line}`);
-      } else if (text.startsWith("diff --git ")) return new GitHeader(text, rules.strip ?? 1).read();
+      } else if (text.startsWith("diff --git ")) return new GitHeader(text, rules.names.strip ?? 1).read();
       else if (text.startsWith("--- ") && text.startsWithAt(text.following(1), "+++ ") && text.startsWithAt(text.following(2), "@@ -")) {
         const where = text.where();
         const before = text.current().slice(4);
         text.next();
-        const names = traditionalNames(before, text.current().slice(4), rules);
+        const names = traditionalNames(before, text.current().slice(4), rules.names);
         text.next();
         if (!names) throw new PatchError(`unable to find filename in patch at ${where}`);
         return { ...emptyPatch(), ...names };
@@ -93,13 +96,14 @@ export class PatchReader {
 
   // ---- hunks
 
-  private hunk(p: FilePatch, rule: WsRule | null): PatchHunk {
+  private hunk(p: FilePatch): PatchHunk {
     const { text, rules } = this;
     const m = HUNK.exec(text.current());
     const corrupt = (): PatchError => new PatchError(`corrupt patch at ${text.where()}`);
     const counts = m && [m[1]!, m[2] ?? "1", m[3]!, m[4] ?? "1"].map(Number);
     if (!counts || counts.some((n) => n >= 2 ** 64)) throw corrupt();
-    const h: PatchHunk = { oldStart: counts[0]!, oldCount: counts[1]!, newStart: counts[2]!, newCount: counts[3]!, lines: [], lead: 0, trail: 0, at: text.number, rejected: false };
+    const h: PatchHunk = { oldStart: counts[0]!, oldCount: counts[1]!, newStart: counts[2]!, newCount: counts[3]!, source: "", lines: [], lead: 0, trail: 0, at: text.number, rejected: false };
+    const start = text.position;
     text.next();
     if (rules.recount) this.recount(h);
 
@@ -108,6 +112,7 @@ export class PatchReader {
     let added = 0;
     let deleted = 0;
     let trail = 0;
+    let rule = rules.whitespace(p);
     while (old !== 0 || now !== 0) {
       if (text.done || !text.whole) throw corrupt();
       const line = text.current();
@@ -140,8 +145,11 @@ export class PatchReader {
         default:
           throw corrupt();
       }
-      if (line.endsWith("\r") && line[0] !== (rules.reverse ? "-" : "+")) p.crlf = true;
-      if (rule && line[0] === (rules.reverse ? "-" : "+")) this.checkLine(line, rule);
+      if (line.endsWith("\r") && line[0] !== (rules.reverse ? "-" : "+") && !p.crlf && !text.startsWithAt(text.following(1), "\\ ")) {
+        p.crlf = true;
+        rule = rules.whitespace(p);
+      }
+      if (rule && (line[0] === (rules.reverse ? "-" : "+") || (rules.context && (line[0] ?? " ") === " "))) this.checkLine(line, rule);
       text.next();
     }
     if (added + deleted === 0 && !rules.recount) throw corrupt();
@@ -149,6 +157,7 @@ export class PatchReader {
       this.withoutNewline(h);
       text.next();
     }
+    h.source = text.since(start);
     h.trail = trail;
     p.added += added;
     p.deleted += deleted;
@@ -160,7 +169,8 @@ export class PatchReader {
     const incomplete = text.startsWithAt(text.following(1), "\\ ");
     const body = line.slice(1) + (incomplete ? "" : "\n");
     const bad = checkWs(body, rule);
-    if (bad.size) this.rules.onBadLine(text.number, describeWs(bad), line.slice(1));
+    // Without a newline the last character is not shown, unless that is the error.
+    if (bad.size) this.rules.onBadLine(text.number, describeWs(bad), line.slice(1, incomplete && !bad.has("incompleteLine") ? -1 : undefined));
   }
 
   private withoutNewline(h: PatchHunk): void {

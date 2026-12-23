@@ -13,7 +13,9 @@ const pathOf = (p: FilePatch): BStr => p.newName ?? p.oldName!;
 
 export function statText(patches: readonly FilePatch[]): BStr {
   const names = patches.map((p) => quotePath(pathOf(p)));
-  const width = Math.min(NAME_WIDTH, Math.max(0, ...names.map((n) => n.length)));
+  // Old names count for the width though they are not shown.
+  const all = patches.flatMap((p) => [p.oldName, p.newName]).filter((n) => n !== null);
+  const width = Math.min(NAME_WIDTH, Math.max(0, ...all.map((n) => quotePath(n).length)));
   const most = Math.max(0, ...patches.map((p) => p.added + p.deleted));
   const room = Math.min(most, LINE_WIDTH - width);
   let out = "";
@@ -69,14 +71,14 @@ export function summaryText(patches: readonly FilePatch[]): BStr {
       out += made("create", p.newMode, p.newName!);
       continue;
     }
-    if (p.newName === null) {
+    if (p.isDelete !== false) {
       out += made("delete", p.oldMode, p.oldName!);
       continue;
     }
     const moved = p.isRename || p.isCopy;
     if (moved) out += movedText(p, p.isRename ? "rename" : "copy");
     else if (p.score) out += ` rewrite ${p.newName} (${p.score}%)\n`;
-    if (p.oldMode && p.newMode && p.oldMode !== p.newMode) out += ` mode change ${modeStr(p.oldMode)} => ${modeStr(p.newMode)}${moved ? "" : ` ${p.newName}`}\n`;
+    if (p.oldMode && p.newMode && p.oldMode !== p.newMode) out += ` mode change ${modeStr(p.oldMode)} => ${modeStr(p.newMode)}${moved || p.score ? "" : ` ${p.newName}`}\n`;
   }
   return out;
 }

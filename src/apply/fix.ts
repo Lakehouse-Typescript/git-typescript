@@ -16,13 +16,13 @@ export function fixLine(line: BStr, rule: WsRule): BStr {
 
 function fixIndent(indent: BStr, rule: WsRule): BStr {
   const { tabWidth } = rule;
-  if (rule.tabInIndent) {
+  const spacesFirst = rule.spaceBeforeTab && indent.includes(" \t");
+  if (rule.tabInIndent && !spacesFirst) {
     if (!indent.includes("\t")) return indent;
     let out = "";
     for (const c of indent) out += c === " " ? " " : " ".repeat(tabWidth - (out.length % tabWidth));
     return out;
   }
-  const spacesFirst = rule.spaceBeforeTab && indent.includes(" \t");
   const tooMany = rule.indentWithNonTab && indent.includes(" ".repeat(tabWidth));
   if (!spacesFirst && !tooMany) return indent;
   const upTo = tooMany ? indent.length : indent.lastIndexOf("\t") + 1;

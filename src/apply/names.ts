@@ -14,7 +14,7 @@ export function strip(name: BStr, count: number): BStr | null {
 }
 
 /** Slashes in a row count as one. */
-const squeezed = (name: BStr): BStr => name.replace(/\/{2,}/g, "/");
+export const squeezed = (name: BStr): BStr => name.replace(/\/{2,}/g, "/");
 
 const unquoted = (text: BStr): BStr | null => (text[0] === '"' ? (unquoteC(text)?.value ?? null) : null);
 
@@ -46,7 +46,7 @@ export function saysMissing(rest: BStr): boolean {
 }
 
 export interface NameRules {
-  /** Directories to take off; null when the user did not say. */
+  /** Directories to take off; null when nobody said. A guess holds for all that follows. */
   strip: number | null;
   /** Current directory below the top, with a slash at its end. */
   prefix: BStr;
@@ -55,9 +55,9 @@ export interface NameRules {
 }
 
 /** How many directories a name seems to have too many, or null. */
-function guessStrip(rest: BStr, prefix: BStr): number | null {
+function guessStrip(rest: BStr, { prefix, root }: NameRules): number | null {
   if (isDevNull(rest)) return null;
-  const name = rawName(rest);
+  const name = root + rawName(rest);
   if (!name.includes("/")) return 0;
   if (prefix === "") return null;
   const depth = prefix.split("/").length - 1;
@@ -74,23 +74,27 @@ export interface NamePair {
 
 /** Names from two lines without a git header, after their "--- " and "+++ ". Null when there are none. */
 export function traditionalNames(before: BStr, after: BStr, rules: NameRules): NamePair | null {
-  let depth = rules.strip;
-  if (depth === null) {
-    const a = guessStrip(before, rules.prefix);
-    const b = guessStrip(after, rules.prefix);
-    depth = (a === null ? b : a === b ? a : null) ?? 1;
+  if (rules.strip === null) {
+    const a = guessStrip(before, rules);
+    const b = guessStrip(after, rules);
+    rules.strip = a === null ? b : a === b ? a : null;
   }
-  const take = (rest: BStr): BStr | null => quotedName(rest, depth) ?? strip(squeezed(rawName(rest)), depth);
+  const depth = rules.strip ?? 1;
+  const plain = (rest: BStr): BStr | null => strip(squeezed(rawName(rest)), depth);
+  const take = (rest: BStr): BStr | null => quotedName(rest, depth) ?? plain(rest);
   if (isDevNull(before)) {
     const name = take(after);
     return name === null ? null : { oldName: null, newName: name, isNew: true, isDelete: false };
   }
   const old = take(before);
   if (isDevNull(after)) return old === null ? null : { oldName: old, newName: null, isNew: false, isDelete: true };
-  const now = take(after);
-  // "file" and "file.orig" mean "file".
-  const name = now === null || (old !== null && now.length > old.length && now.startsWith(old)) ? old : now;
-  if (!name) return null;
+  let name = quotedName(after, depth);
+  if (name === null) {
+    const now = plain(after);
+    // "file" and "file.orig" mean "file".
+    name = now === null || (old !== null && now.length > old.length && now.startsWith(old)) ? old : now;
+  }
+  if (name === null) return null;
   if (saysMissing(before)) return { oldName: null, newName: name, isNew: true, isDelete: false };
   if (saysMissing(after)) return { oldName: name, newName: null, isNew: false, isDelete: true };
   return { oldName: name, newName: name, isNew: null, isDelete: null };
@@ -108,9 +112,8 @@ export function commonName(rest: BStr, depth: number): BStr | null {
     const first = unquoteC(rest);
     const a = first && strip(first.value, depth);
     if (!first || !a) return null;
-    const second = rest.slice(first.end).replace(/^[ \t]+/, "");
-    const b = second[0] === '"' ? unquoted(second) : second;
-    return b !== null && strip(b, depth) === a ? a : null;
+    const second = unquoted(rest.slice(first.end).replace(/^[ \t]+/, ""));
+    return second !== null && strip(second, depth) === a ? a : null;
   }
   const quote = rest.indexOf('"');
   if (quote > 0) {
