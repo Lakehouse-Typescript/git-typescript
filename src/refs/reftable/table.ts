@@ -1,8 +1,7 @@
 import { isNullOid, type HashAlgo, type Oid } from "../../objects/hash.js";
 import type { Zlib } from "../../platform/types.js";
 import { bin, ByteWriter, fromHex, toHex, u16, u32, u64, unbin, type BStr } from "../../util/bytes.js";
-import { GitError } from "../../util/errors.js";
-import { cleanReflogMessage, type RawRef, type ReflogEntry } from "../backend.js";
+import { cleanReflogMessage, StorageError, type RawRef, type ReflogEntry } from "../backend.js";
 import { Block, BlockWriter, damaged, type BlockReader, type BlockType, type Cursor, type SkipValue } from "./block.js";
 
 /** One reftable: an immutable file with some refs and logs, sorted by name. */
@@ -161,7 +160,7 @@ export class TableWriter {
     this.empty = false;
     if ((this.block ?? this.open(type)).add(key, kind, value)) return;
     this.flush();
-    if (!this.open(type).add(key, kind, value)) throw new GitError("INVALID_ARGUMENT", "entry too large");
+    if (!this.open(type).add(key, kind, value)) throw new StorageError("INVALID_ARGUMENT", "entry too large");
   }
 
   /** Write the block that was being filled. */
