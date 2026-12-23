@@ -1,8 +1,8 @@
 import type { FileSystem } from "../platform/types.js";
-import { isDir } from "../platform/types.js";
+import { isDir, isLnk } from "../platform/types.js";
 import { bin, unbin, type BStr } from "./bytes.js";
 import { isErrno, isMissing } from "./errors.js";
-import { dirname } from "./paths.js";
+import { dirname, join } from "./paths.js";
 
 export function readOrNull(fs: FileSystem, path: BStr): Uint8Array | null {
   try {
@@ -26,6 +26,15 @@ export function appendText(fs: FileSystem, path: BStr, text: BStr): void {
   fs.writeFile(path, unbin(text), { flag: "a" });
 }
 
+/** Where a file really is when the path is a symbolic link; null when the links go in circles. */
+export function followLinks(fs: FileSystem, path: BStr): BStr | null {
+  for (let i = 0; i < 40; i++) {
+    const st = fs.lstat(path);
+    if (!st || !isLnk(st.mode)) return path;
+    path = join(dirname(path), fs.readlink(path));
+  }
+  return null;
+}
 export function exists(fs: FileSystem, path: BStr): boolean {
   return fs.lstat(path) !== null;
 }

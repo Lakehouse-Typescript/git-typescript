@@ -257,7 +257,7 @@ export class UpdateStream {
 
   private name(): BStr | null {
     const f = this.field("");
-    return f === null || !f.given ? null : this.checkName(f.value);
+    return f === null || f.value === "" ? null : this.checkName(f.value);
   }
 
   private target(ref: BStr): BStr {
@@ -269,13 +269,13 @@ export class UpdateStream {
   private oldValue(ref: BStr): RawRef | null | undefined {
     const how = this.field(ref);
     if (how === null) return undefined;
-    if (!how.given) {
+    if (how.value === "") {
       if (this.o.nul) this.field(ref);
       return undefined;
     }
     const where = `${this.command} ${ref}`;
     const f = this.field(ref);
-    if (f === null || !f.given) throw fatal(`${where}: expected old value`);
+    if (f === null || f.value === "") throw fatal(`${where}: expected old value`);
     if (how.value === "oid") {
       const oid = this.parseOid(f.value);
       if (oid === null) throw fatal(`${where}: invalid oid: ${f.value}`);

@@ -32,7 +32,7 @@ export function symbolicRef(c: Invocation): number {
     let to: BStr | null = null;
     try {
       const raw = refs.readRaw(name);
-      const bad = raw === null ? !isValidRefName(name, { onelevel: true }) : false;
+      const bad = !isValidRefName(raw === null ? name : (raw.symref ?? "HEAD"), { onelevel: true });
       if (bad) throw fatal(`No such ref: ${name}`, "REF_NOT_FOUND");
       to = raw?.symref ?? null;
       if (to !== null && deep) to = refs.resolve(name)!.name;

@@ -45,7 +45,7 @@ export class RefStore {
     let cur = name;
     for (let i = 0; i < 6; i++) {
       const raw = this.readRaw(cur);
-      if (!raw) return i === 0 ? null : { name: cur, oid: null, chain };
+      if (!raw || (i > 0 && !isValidRefName(cur, { onelevel: true }))) return i === 0 ? null : { name: cur, oid: null, chain };
       if (raw.oid !== undefined) return { name: cur, oid: raw.oid, chain };
       chain.push(cur);
       cur = raw.symref!;
@@ -86,7 +86,7 @@ export class RefStore {
         } catch {
           // reported as broken below
         }
-        if (oid !== null && !isNullOid(oid)) out.push({ ...r, oid });
+        if (oid !== null && !isNullOid(oid) && isValidRefName(r.name)) out.push({ ...r, oid });
         else if (opts.broken) out.push({ ...r, broken: true });
         continue;
       }

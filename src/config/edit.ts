@@ -1,8 +1,7 @@
 import type { Context } from "../context.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { isLnk } from "../platform/types.js";
+import { followLinks } from "../util/fsutil.js";
 import { fatal, GitError, isMissing, strerror } from "../util/errors.js";
-import { dirname, join } from "../util/paths.js";
 import { LockFile } from "../util/lock.js";
 import { type Config, ConfigSyntaxError, parseConfig, splitKey } from "./config.js";
 
@@ -316,13 +315,8 @@ export class ConfigFile {
 
   /** The file itself, when the path is a symbolic link to it. */
   private target(): BStr {
-    const { fs } = this.ctx;
-    let path = this.path;
-    for (let i = 0; i < 40; i++) {
-      const st = fs.lstat(path);
-      if (!st || !isLnk(st.mode)) return path;
-      path = join(dirname(path), fs.readlink(path));
-    }
+    const path = followLinks(this.ctx.fs, this.path);
+    if (path !== null) return path;
     throw new GitError("CONFIG_INVALID", `file ${this.shown} unwritable: ${strerror({ code: "ELOOP" })}`, { exitCode: CANNOT_WRITE });
   }
 

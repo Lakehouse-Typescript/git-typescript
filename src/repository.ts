@@ -372,7 +372,7 @@ export class Repository {
         ctx.error(`${r.name} does not point to a valid object!`);
         return false;
       },
-      peel: (oid: Oid) => this.peelTag(oid),
+      peel: (oid: Oid) => this.peelTag(oid, "exact"),
       adjust: (p: BStr, d: boolean) => this.adjustShared(p, d),
       fsync: false,
       symlinks: () => this.config.bool("core.prefersymlinkrefs", false),
@@ -481,15 +481,20 @@ export class Repository {
     return this.odb.read(oid, "blob").data;
   }
 
-  /** Follow tags once per level; null when `oid` is not a tag. */
-  peelTag(oid: Oid): Oid | null {
+  /** Follow tags once per level; null when `oid` is not a tag. A tag may have the type of its target wrong: "exact" gives null for those. */
+  peelTag(oid: Oid, care?: "complain" | "exact"): Oid | null {
     let cur = oid;
-    let moved = false;
+    let said: BStr | null = null;
     for (;;) {
       const i = this.odb.tryInfo(cur);
-      if (!i || i.type !== "tag") return moved ? cur : null;
-      cur = parseTag(this.odb.read(cur, "tag").data, cur).object;
-      moved = true;
+      if (care && said !== null && said !== i?.type) {
+        if (i) this.ctx.error(`object ${cur} is a ${said}, not a ${i.type}`);
+        if (care === "exact") return null;
+      }
+      if (!i || i.type !== "tag") return said === null ? null : cur;
+      const tag = parseTag(this.odb.read(cur, "tag").data, cur);
+      cur = tag.object;
+      said = tag.type;
     }
   }
 

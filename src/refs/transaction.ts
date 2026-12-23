@@ -244,8 +244,10 @@ export class RefTransaction {
       if (u.keepLog) c.keepLog = true;
       out.push(c);
       if (!u.new || u.skipLog) {
-        if (u.new === null && !u.skipLog && s.sideLog && s.had !== null && this.refs.hasReflog("HEAD")) {
-          out.push({ name: "HEAD", log: { old: s.had, new: zero, ...(id ??= this.o.identity()), message: u.message ?? "" } });
+        if (u.new === null && !u.skipLog && s.had !== null) {
+          const log = { old: s.had, new: zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
+          for (const via of s.chain) out.push({ name: via.name, log });
+          if (s.sideLog) out.push({ name: "HEAD", log });
         }
         continue;
       }

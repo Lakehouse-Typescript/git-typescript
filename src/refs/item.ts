@@ -52,6 +52,10 @@ export class ObjectView {
     }
     return this.known;
   }
+  get exists(): boolean {
+    this.known ??= this.repo.odb.tryInfo(this.oid);
+    return this.known !== null;
+  }
   get type(): ObjectType {
     return this.info.type;
   }
@@ -142,11 +146,6 @@ export class ObjectView {
     }
     return v;
   }
-}
-
-/** The object behind any number of tags; complains and gives null when a tag lies about its target. */
-export function followTags(repo: Repository, oid: Oid): Oid | null {
-  return new ObjectView(repo, oid, oid).follow()?.oid ?? null;
 }
 
 /** The commit an object leads to; says what it is when there is none. */

@@ -3,7 +3,7 @@ import type { HashAlgo, Oid } from "../objects/hash.js";
 import { bin, cmp, trimEndBytes, type BStr } from "../util/bytes.js";
 import { formatTz, parseTz } from "../util/date.js";
 import { GitError, isErrno, isMissing } from "../util/errors.js";
-import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
+import { appendText, exists, followLinks, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
@@ -436,7 +436,7 @@ export class FilesBackend implements RefBackend {
     }
     lock.write(out.join(""));
     if (this.o.fsync) lock.sync();
-    lock.commit();
+    lock.commit(followLinks(this.fs, this.packedPath) ?? this.packedPath);
     this.o.adjust?.(this.packedPath, false);
     this.packed = null;
   }

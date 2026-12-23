@@ -1,7 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import type { Oid } from "../objects/hash.js";
-import { followTags } from "../refs/item.js";
 import { isValidRefName } from "../refs/names.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
@@ -74,8 +73,8 @@ export function showRef(c: Invocation): number {
     if (!repo.odb.has(oid)) throw fatal(`git show-ref: bad ref ${name} (${oid})`, "REF_INVALID");
     if (quiet) return;
     ctx.out(hashOnly ? `${short(oid)}\n` : `${short(oid)} ${name}\n`);
-    const target = peel ? followTags(repo, oid) : null;
-    if (target !== null && target !== oid) ctx.out(hashOnly ? `${short(target)}\n` : `${short(target)} ${name}^{}\n`);
+    const target = peel ? repo.peelTag(oid, "complain") : null;
+    if (target !== null) ctx.out(hashOnly ? `${short(target)}\n` : `${short(target)} ${name}^{}\n`);
   };
 
   if (verify) {

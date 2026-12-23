@@ -83,8 +83,8 @@ export function listRefs(repo: Repository, f: RefFilter): RefItem[] {
     for (const r of refs.list(prefix, { broken: true })) {
       if (after !== null && cmp(r.name, after) <= 0) continue;
       if (r.broken) {
-        if (r.symref !== undefined) continue;
-        ctx.warning(isValidRefName(r.name) ? `ignoring broken ref ${r.name}` : `ignoring ref with broken name ${r.name}`);
+        if (!isValidRefName(r.name)) ctx.warning(`ignoring ref with broken name ${r.name}`);
+        else if (r.symref === undefined) ctx.warning(`ignoring broken ref ${r.name}`);
       } else take(r.name, r.oid!, r.symref ?? null, refKind(r.name));
     }
   }
@@ -98,6 +98,7 @@ function pointsAt(x: RefItem, points: Set<Oid>): boolean {
   while (v.type === "tag") {
     v = v.target().view;
     if (points.has(v.oid)) return true;
+    if (!v.exists) return false;
   }
   return false;
 }
