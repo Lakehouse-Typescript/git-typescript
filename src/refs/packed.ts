@@ -1,7 +1,7 @@
 import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { unbin, type BStr } from "../util/bytes.js";
-import { GitError, strerror } from "../util/errors.js";
+import { GitError, isErrno, strerror } from "../util/errors.js";
 import { followLinks, readText, removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { locateRef } from "./names.js";
@@ -123,6 +123,8 @@ export class PackedEdit {
     try {
       fs.write(fd, unbin(out.join("")));
       if (this.o.fsync) this.o.ctx.sync(fd);
+    } catch (e) {
+      throw isErrno(e) ? new GitError("FATAL", `error closing file ${path}: ${strerror(e)}`, { cause: e }) : e;
     } finally {
       fs.close(fd);
     }

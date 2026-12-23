@@ -1,7 +1,7 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { cmp, type BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, GitError, isErrno } from "../util/errors.js";
 import { removeFile, removeTree } from "../util/fsutil.js";
 import { StorageError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type ReflogEntry, type RefRecord, type RefSession } from "./backend.js";
 import type { FilesBackendOptions } from "./files.js";
@@ -37,6 +37,7 @@ function unusable(e: unknown): unknown {
   return new StorageError(e.code, `reftable: transaction prepare: ${e.message}`, { cause: e });
 }
 function failed(e: unknown): unknown {
+  if (isErrno(e)) return new StorageError("FATAL", "reftable: transaction failure: I/O error", { cause: e });
   return e instanceof GitError ? new StorageError(e.code, `reftable: transaction failure: ${e.message}`, { cause: e }) : e;
 }
 
@@ -220,7 +221,7 @@ class ReftableBackend implements RefBackend {
       if (!data) return;
       stack.append(data, edit.min, edit.max);
     } catch (e) {
-      throw e instanceof StorageError ? failed(e) : e;
+      throw e instanceof StorageError || isErrno(e) ? failed(e) : e;
     } finally {
       stack.release();
     }

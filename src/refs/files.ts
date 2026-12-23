@@ -7,7 +7,7 @@ import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, re
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { askHook, cleanReflogMessage, parseRef, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { askHook, cleanReflogMessage, parseRef, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions, StorageError } from "./backend.js";
 import { PackedRefs, type PackedEdit, type PackedRef } from "./packed.js";
 import { isPseudoRef, isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
@@ -256,7 +256,7 @@ export class FilesBackend implements RefBackend {
       unlock,
       prepare: (list) => {
         changes = list;
-        for (const c of list) if (c.value && fresh(c)) this.fillLock(c.value, locks.get(c.name)!.lock);
+        for (const c of list) if (c.value && fresh(c)) this.fillLock(c.name, c.value, locks.get(c.name)!.lock);
         const shared = list.filter((c) => c.value === null && locateRef(c.name).kind === "shared");
         const drop = shared.filter((c) => this.packed.has(c.name));
         // Removing packed refs counts as a transaction of its own for the hook.
@@ -309,10 +309,15 @@ export class FilesBackend implements RefBackend {
   }
 
   /** Put the new value into the lock file, so that a full disk is noticed before any ref changes. */
-  private fillLock(value: RawRef, lock: LockFile): void {
-    lock.write(value.symref !== undefined ? `ref: ${value.symref}\n` : `${value.oid}\n`);
-    if (this.o.fsync) lock.sync();
-    lock.closeFile();
+  private fillLock(name: BStr, value: RawRef, lock: LockFile): void {
+    try {
+      lock.write(value.symref !== undefined ? `ref: ${value.symref}\n` : `${value.oid}\n`);
+      if (this.o.fsync) lock.sync();
+      lock.closeFile();
+    } catch (e) {
+      if (!isErrno(e)) throw e;
+      throw new StorageError("FATAL", `cannot update ref '${name}': couldn't write '${lock.lockPath}'`, { cause: e });
+    }
   }
 
   private writeLoose(name: BStr, value: RawRef, lock: LockFile): void {
