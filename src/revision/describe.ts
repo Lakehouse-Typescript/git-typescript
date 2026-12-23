@@ -30,6 +30,8 @@ export interface DescribeOptions {
   quiet?: boolean;
 }
 
+const MAX_CANDIDATES = 28;
+
 const enum Rank {
   Ref,
   Light,
@@ -61,12 +63,13 @@ export class Undescribable extends GitError {
 export class Describer {
   private readonly names = new Map<Oid, Name>();
   private readonly max: number;
+  private readonly warned = new Set<Name>();
 
   constructor(
     readonly repo: Repository,
     readonly o: DescribeOptions = {},
   ) {
-    this.max = Math.max(0, o.candidates ?? 10);
+    this.max = Math.min(MAX_CANDIDATES, Math.max(0, o.candidates ?? 10));
     this.collect();
   }
 
@@ -115,7 +118,8 @@ export class Describer {
       const t = parseTag(this.repo.odb.read(n.tag, "tag").data, n.tag);
       const lead = this.o.all ? "tags/" : "";
       if (lead + t.tag !== n.path && n.rank === Rank.Annotated) {
-        if (!this.o.quiet) this.repo.ctx.warning(`tag '${n.path.slice(lead.length)}' is externally known as '${t.tag}'`);
+        if (!this.o.quiet && !this.warned.has(n)) this.repo.ctx.warning(`tag '${n.path}' is externally known as '${t.tag}'`);
+        this.warned.add(n);
         return { text: lead + t.tag, renamed: true };
       }
     }
@@ -144,14 +148,15 @@ export class Describer {
       if (best > 0) throw new Undescribable(`No annotated tags can describe '${oid}'.\nHowever, there were unannotated tags: try --tags.`);
       throw new Undescribable(`No tags can describe '${oid}'.\nTry --always, or create some tags.`);
     }
-    const { text } = this.show(best.name);
-    return o.abbrev === 0 ? text : text + this.suffix(best.depth, oid);
+    const { text, renamed } = this.show(best.name);
+    return o.abbrev === 0 && !renamed ? text : text + this.suffix(best.depth, oid);
   }
 
   /** The best tag, or how many unusable tags were seen when there is none. */
   private search(start: CommitNode): Candidate | number {
     const { o, repo } = this;
     const found: Candidate[] = [];
+    const limit = Math.min(this.max, this.names.size);
     // One bit per candidate that reaches the commit.
     const reach = new Map<Oid, bigint>([[start.oid, 0n]]);
     const queue = new CommitQueue();
@@ -169,12 +174,12 @@ export class Describer {
       }
     };
     for (let c = queue.pop(); c; c = queue.pop()) {
-      seen++;
-      if (found.length === this.max) {
+      if (found.length === limit) {
         gaveUp = c.oid;
         queue.push(c);
         break;
       }
+      seen++;
       const n = this.names.get(c.oid);
       if (n) {
         if (this.usable(n)) {
@@ -186,8 +191,12 @@ export class Describer {
       const flags = reach.get(c.oid)!;
       for (const t of found) if (!(flags & (1n << BigInt(t.bit)))) t.depth++;
       if (annotated && !queue.size) {
-        o.debug?.(`finished search at ${c.oid}`);
-        break;
+        // What is left is reachable from here, so it cannot change who is best if the best ones reach this.
+        const least = Math.min(...found.map((t) => t.depth));
+        if (found.every((t) => t.depth > least || flags & (1n << BigInt(t.bit)))) {
+          o.debug?.(`finished search at ${c.oid}`);
+          break;
+        }
       }
       advance(c);
     }
@@ -196,29 +205,26 @@ export class Describer {
     const best = found[0]!;
     // Its depth is only known once everything left is reachable from it.
     const mine = 1n << BigInt(best.bit);
-    let open = 0;
-    for (const c of queue) if (!(reach.get(c.oid)! & mine)) open++;
-    while (open > 0) {
-      const c = queue.pop()!;
+    const open = new Set<Oid>();
+    for (const c of queue) if (!(reach.get(c.oid)! & mine)) open.add(c.oid);
+    for (let c = queue.pop(); c; c = queue.pop()) {
       seen++;
       const flags = reach.get(c.oid)!;
-      if (!(flags & mine)) {
-        best.depth++;
-        open--;
-      }
+      if (open.delete(c.oid)) best.depth++;
+      else if (!open.size) break;
       for (const p of o.firstParent ? c.parents.slice(0, 1) : c.parents) {
         const f = reach.get(p);
         if (f === undefined) {
           queue.push(repo.node(p));
-          if (!(flags & mine)) open++;
-        }
+          if (!(flags & mine)) open.add(p);
+        } else if (flags & mine) open.delete(p);
         reach.set(p, (f ?? 0n) | flags);
       }
     }
     if (o.debug) {
       for (const t of found) o.debug(` ${RANK_NAMES[t.name.rank]!.padEnd(11)} ${String(t.depth).padStart(8)} ${t.name.path}`);
       o.debug(`traversed ${seen} commits`);
-      if (gaveUp) o.debug(`found ${found.length} tags; gave up search at ${gaveUp}`);
+      if (gaveUp) o.debug(`found ${this.max} tags; gave up search at ${gaveUp}`);
     }
     return best;
   }
