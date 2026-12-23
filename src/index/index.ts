@@ -676,7 +676,7 @@ export class Index {
     const ext = (sig: string, body: Uint8Array): void => void w.str(sig).u32(body.length).bytes(body);
     const link = this.extra.get("link");
     if (link) ext("link", link);
-    if (this.cacheTree && this.cacheTree.count !== undefined && (this.cacheTree.count >= 0 || this.cacheTree.children.size)) ext("TREE", this.cacheTree.encode());
+    if (this.cacheTree) ext("TREE", this.cacheTree.encode());
     if (this.resolveUndo?.size) ext("REUC", this.encodeUndo());
     const untracked = this.encodeUntracked();
     if (untracked) ext("UNTR", untracked);

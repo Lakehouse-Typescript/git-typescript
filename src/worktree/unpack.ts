@@ -224,7 +224,8 @@ class Unpacker {
         const ok = this.settled(ids, old, i, end) ? this.keepAll(i, end, old!, kid) : this.walk(path, ids, i, end, old, kid);
         if (kid.count >= 0 || kid.children.size) node.children.set(name, kid);
         if (this.out.length > mark) this.uncover(dir + name, mark);
-        if (!ok || typeof ids[n - 1] !== "string") exact = false;
+        // A directory that is gone from the last tree must have left nothing behind.
+        if (ids[n - 1] === null ? this.out.length !== mark : !ok) exact = false;
       } else {
         if (!this.decide(path, slots, i, end)) exact = false;
       }
