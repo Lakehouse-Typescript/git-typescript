@@ -4,8 +4,9 @@ import { createCommit } from "../commit/create.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
 import { treePatch } from "../diff/tree-patch.js";
-import { Index, makeEntry } from "../index/index.js";
+import { Index, makeEntry, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
+import { isDir, isGitlink } from "../platform/types.js";
 import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
@@ -194,15 +195,13 @@ export class Saver {
     const how = o.untracked ?? "none";
     if (how === "none") return [];
     const r = listUntracked(repo, ix, { pathspec: this.spec, overFiles: true, ignored: how === "all" ? "traditional" : "no" });
-    return [...r.untracked, ...r.ignored].sort((a, b) => (a < b ? -1 : 1)).filter((p) => {
-      if (!p.endsWith("/")) return true;
-      repo.ctx.err(`Ignoring path ${p}\n`);
-      return false;
-    });
+    return [...r.untracked, ...r.ignored].sort((a, b) => (a < b ? -1 : 1));
   }
+  /** Repositories inside of this one cannot be saved. */
   private straysTree(paths: readonly BStr[], wt: WorkTree): Oid {
-    const ix = new Index(this.repo, "");
-    return this.withFiles(ix, wt, paths).writeTree();
+    const files = paths.filter((p) => !p.endsWith("/"));
+    for (const p of paths) if (p.endsWith("/")) this.repo.ctx.err(`Ignoring path ${p}\n`);
+    return this.withFiles(new Index(this.repo, ""), wt, files).writeTree();
   }
 
   /** The index with the files in place of its entries where they differ from HEAD. */
@@ -229,6 +228,11 @@ export class Saver {
     const gone: BStr[] = [];
     const found = [];
     for (const p of paths) {
+      if (wt.beyondLink(p)) {
+        this.repo.ctx.error(`'${p}' is beyond a symbolic link`);
+        this.repo.ctx.err(`fatal: Unable to process path ${p}\n`);
+        throw this.refuse("Cannot save the current worktree state");
+      }
       const st = wt.behindSymlink(p) ? null : wt.lstat(p);
       if (!st && ix.get(p)?.skipWorktree) continue;
       if (st && !wt.isRealDir(p)) found.push(wt.entryFor(ix, p, st, { write: true, quiet: true }));
@@ -246,7 +250,23 @@ export class Saver {
     const how = o.untracked ?? "none";
     if (how === "none") return;
     const cleaner = new Cleaner(repo, { quiet: true });
-    for (const p of findCleanable(repo, repo.readIndex(), { dirs: true, ignored: how === "all" ? "too" : "keep", spec: this.spec })) cleaner.remove(p);
+    const ix = repo.readIndex();
+    if (this.spec) {
+      const wt = new WorkTree(repo, () => ix);
+      this.yieldToDirectories(ix, wt, diffFiles(repo, ix, wt, this.options()).map((p) => p.one.path));
+    }
+    for (const p of findCleanable(repo, ix, { dirs: true, ignored: how === "all" ? "too" : "keep", spec: this.spec })) cleaner.remove(p);
+  }
+
+  /** Take what is a directory by now out of an index, or replace it by the repository there. */
+  private yieldToDirectories(ix: Index, wt: WorkTree, paths: readonly BStr[]): void {
+    for (const p of paths) {
+      const e = ix.get(p);
+      const st = e && !isGitlink(e.mode) ? wt.lstat(p) : null;
+      if (!st || !isDir(st.mode)) continue;
+      if (wt.nested(p) !== null) ix.add(wt.entryFor(ix, p, st, { quiet: true }), { replace: true });
+      else ix.remove(p);
+    }
   }
 
   private withIndex<T>(f: (ix: Index) => T): T {
@@ -272,17 +292,51 @@ export class Saver {
   /** Bring the selected paths back to what HEAD has. */
   private restoreSome(): void {
     const { repo, headTree, spec } = this;
-    this.withIndex((ix) => {
+    const good = this.withIndex((ix) => {
       const wt = new WorkTree(repo, () => ix);
       const changed = new Set(this.staged(ix));
       for (const p of diffTreeIndex(repo, headTree, ix, wt, this.options())) changed.add(p.two.mode ? p.two.path : p.one.path);
+      const before = ix.clone();
       resetEntries(repo, ix, headTree, { spec: spec! });
-      for (const p of changed) {
-        const e = ix.get(p);
-        if (e) wt.checkout(e, { force: true });
-        else wt.remove(p);
+      const back = [...changed].map((p) => ix.get(p)).filter((e) => e !== null);
+      const leaving = new Set([...changed].filter((p) => !ix.has(p)));
+      if (this.obstructed(wt, back, leaving)) {
+        // The changes stay in the index, as they are in the files.
+        this.withFiles(before, wt, [...changed]);
+        this.yieldToDirectories(before, wt, [...changed]);
+        ix.replaceAll(before.entries);
+        return false;
       }
+      for (const p of leaving) wt.remove(p);
+      for (const e of back) wt.checkout(e, { force: true });
+      return true;
     });
+    if (!good) throw new ExitError(this.status);
+  }
+  /** Tell of the first file that cannot come back because of something untracked. */
+  private obstructed(wt: WorkTree, back: readonly IndexEntry[], leaving: ReadonlySet<BStr>): boolean {
+    const { ctx } = this.repo;
+    const emptied = (dir: BStr): boolean => {
+      const inside = ctx.fs.readdir(wt.abs(dir));
+      return inside.length > 0 && inside.every((e) => (e.kind === "dir" ? emptied(`${dir}/${e.name}`) : leaving.has(`${dir}/${e.name}`)));
+    };
+    const inTheWay = (path: BStr): string | null => {
+      for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
+        const up = path.slice(0, s);
+        const st = ctx.fs.lstat(wt.abs(up));
+        if (!st) return null;
+        if (!isDir(st.mode)) return leaving.has(up) ? null : "Not a directory";
+      }
+      const st = ctx.fs.lstat(wt.abs(path));
+      return st && isDir(st.mode) && ctx.fs.readdir(wt.abs(path)).length > 0 && !emptied(path) ? "Directory not empty" : null;
+    };
+    for (const e of back) {
+      const why = isGitlink(e.mode) ? null : inTheWay(e.path);
+      if (why === null) continue;
+      ctx.error(`unable to write file '${e.path}' mode ${e.mode.toString(8)}: ${why}`);
+      return true;
+    }
+    return false;
   }
 
   /** Undo in the files what was saved, and in the index too as far as it was selected. */

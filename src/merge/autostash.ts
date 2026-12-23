@@ -59,7 +59,7 @@ export async function createAutostash(repo: Repository, keep?: (oid: Oid) => voi
   ctx.out(`Created autostash: ${revisions(repo).abbrev(oid)}\n`);
   ctx.stdout.flush();
   keep?.(oid);
-  resetHard(repo, keep ? "could not reset --hard" : undefined);
+  resetHard(repo, "could not reset --hard");
   return oid;
 }
 
