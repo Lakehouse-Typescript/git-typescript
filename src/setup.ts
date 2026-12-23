@@ -1,6 +1,7 @@
 import type { ConfigEntry, ConfigSource, IncludeContext } from "./config/config.js";
 import { Config, expandUser } from "./config/config.js";
 import type { Context } from "./context.js";
+import { isDir, isReg } from "./platform/types.js";
 import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
 import type { HashAlgo } from "./objects/hash.js";
 import { trimBytes, type BStr } from "./util/bytes.js";
@@ -311,7 +312,8 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
     const dot = join(dir, ".git");
     const st = ctx.fs.stat(dot);
     if (st) {
-      const isFile = (st.mode & 0o170000) === 0o100000;
+      const isFile = isReg(st.mode);
+      if (!isFile && !isDir(st.mode)) throw fatal(`not a regular file: '${dot}'`, "INVALID_ARGUMENT");
       const target = isFile ? readGitFile(ctx, dot) : isDirectory(ctx.fs, dot) && isGitDir(ctx, dot) ? dot : null;
       if (target !== null) {
         checkOwner(ctx, target, dir, isFile ? dot : null);

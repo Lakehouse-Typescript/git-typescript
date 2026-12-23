@@ -62,6 +62,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     const completion = args.length === 1 && args[0]!.startsWith("--git-completion-helper");
     let repo: Repository | null = opts.repo ?? null;
     if (!repo && spec.setup !== "none") repo = Repository.discover(ctx, { gently: help || completion || spec.setup === "maybe" });
+    ctx.signLocks = () => repo?.config.bool("core.lockfilepid", false) ?? false;
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
     if (repo?.workTree) ctx.trace.repo(repo.workTree);

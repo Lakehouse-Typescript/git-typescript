@@ -1,5 +1,5 @@
 import type { FileSystem } from "../platform/types.js";
-import { isDir, isLnk } from "../platform/types.js";
+import { isDir, isLnk, isReg } from "../platform/types.js";
 import { bin, unbin, type BStr } from "./bytes.js";
 import { isErrno, isMissing } from "./errors.js";
 import { dirname, join } from "./paths.js";
@@ -39,6 +39,15 @@ export function exists(fs: FileSystem, path: BStr): boolean {
   return fs.lstat(path) !== null;
 }
 
+/** Whether this is a file that we may run. */
+export function isProgram(fs: FileSystem, path: BStr): boolean {
+  try {
+    const st = fs.stat(path);
+    return st !== null && isReg(st.mode) && fs.access(path, 1);
+  } catch {
+    return false;
+  }
+}
 export function isDirectory(fs: FileSystem, path: BStr): boolean {
   const s = fs.stat(path);
   return s !== null && isDir(s.mode);

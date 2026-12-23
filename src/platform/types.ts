@@ -267,6 +267,8 @@ export interface Platform {
   /** Minutes east of UTC in the zone named by TZ (or the system's) at that moment. */
   tzOffset(epochSec: number, tz?: string): number;
   pid(): number;
+  /** Whether a process with this number exists; absent when we cannot know. */
+  isRunning?(pid: number): boolean;
   uid(): number;
   umask(): number;
   hostname(): string;

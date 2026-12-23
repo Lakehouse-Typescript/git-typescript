@@ -1,12 +1,21 @@
 import type { Context } from "../context.js";
 import { unbin, type BStr } from "./bytes.js";
 import { GitError, isErrno, strerror } from "./errors.js";
-import { removeFile } from "./fsutil.js";
+import { readText, removeFile, writeText } from "./fsutil.js";
 
-/** Text git shows when it cannot take a lock. */
-export function lockMessage(path: BStr, e: unknown): string {
-  const msg = `Unable to create '${path}.lock': ${strerror(e)}`;
-  return isErrno(e, "EEXIST") ? `${msg}.\n\nAnother git process seems to be running in this repository, or the lock file may be stale` : msg;
+/** Holds "pid <number>" of the process that has the lock, if that wants to be known. */
+const signature = (path: BStr): BStr => `${path}~pid.lock`;
+
+/** What we know about the process that is in our way. */
+function holder(ctx: Context, path: BStr, shown: BStr): string {
+  const { platform } = ctx;
+  const text = readText(ctx.fs, signature(path)) || null;
+  const pid = Number(/^pid ([1-9]\d*)\n*$/.exec(text ?? "")?.[1] ?? 0);
+  if (text !== null && !pid) ctx.warning(`malformed lock pid file '${signature(shown)}'`);
+  if (!pid || !platform.isRunning) return "Another git process seems to be running in this repository, or the lock file may be stale";
+  return platform.isRunning(pid)
+    ? `Lock may be held by process ${pid}; if no git process is running, the lock file may be stale (PIDs can be reused)`
+    : `Lock was held by process ${pid}, which is no longer running; the lock file appears to be stale`;
 }
 
 /** `<path>.lock`, which becomes `path` on commit and disappears on rollback. */
@@ -18,25 +27,31 @@ export class LockFile {
     private readonly ctx: Context,
     readonly path: BStr,
     private fd: number,
+    /** Comes with a file that names our process. */
+    private readonly signed: boolean,
   ) {
     this.lockPath = path + ".lock";
     this.forget = ctx.onExit(() => this.rollback());
+    if (signed) writeText(ctx.fs, signature(path), `pid ${ctx.platform.pid()}\n`);
   }
 
   /** Take the lock, waiting up to `timeoutMs` for another holder. */
   static take(ctx: Context, path: BStr, opts: { timeoutMs?: number; shown?: BStr; mode?: number } = {}): LockFile {
+    const signed = ctx.signLocks?.() ?? false;
     const until = ctx.platform.now() + (opts.timeoutMs ?? 0);
     let wait = 1;
     for (;;) {
       try {
-        return new LockFile(ctx, path, ctx.fs.open(path + ".lock", "wx", opts.mode ?? 0o666));
+        return new LockFile(ctx, path, ctx.fs.open(path + ".lock", "wx", opts.mode ?? 0o666), signed);
       } catch (e) {
         if (isErrno(e, "EEXIST") && ctx.platform.now() < until) {
           ctx.platform.sleep(Math.min(wait, 100));
           wait *= 2;
           continue;
         }
-        throw new GitError("LOCKED", lockMessage(opts.shown ?? path, e), { cause: e });
+        const shown = opts.shown ?? path;
+        const why = `Unable to create '${shown}.lock': ${strerror(e)}`;
+        throw new GitError("LOCKED", isErrno(e, "EEXIST") ? `${why}.\n\n${holder(ctx, path, shown)}` : why, { cause: e });
       }
     }
   }
@@ -56,15 +71,18 @@ export class LockFile {
     if (this.done) return;
     this.closeFile();
     this.ctx.fs.rename(this.lockPath, path);
+    this.release();
+  }
+  private release(): void {
     this.done = true;
+    if (this.signed) removeFile(this.ctx.fs, signature(this.path));
     this.forget();
   }
   rollback(): void {
     if (this.done) return;
-    this.done = true;
     this.closeFile();
     removeFile(this.ctx.fs, this.lockPath);
-    this.forget();
+    this.release();
   }
   [Symbol.dispose](): void {
     this.rollback();

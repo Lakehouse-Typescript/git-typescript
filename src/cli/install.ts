@@ -10,10 +10,8 @@ export function execPath(ctx: Context): BStr {
 }
 
 /** Files every new repository starts with; null when the package is not on disk. */
-export function defaultTemplateDir(ctx: Context): BStr | null {
-  if (install.execPath === "") return null;
-  void ctx;
-  return `${dirname(install.execPath)}/templates`;
+export function defaultTemplateDir(): BStr | null {
+  return install.execPath === "" ? null : `${dirname(install.execPath)}/templates`;
 }
 
 /** Manuals come from the system or from the web; the package brings none. */

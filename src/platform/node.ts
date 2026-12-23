@@ -6,6 +6,7 @@ import * as cp from "node:child_process";
 import * as tty from "node:tty";
 import type { Readable, Writable } from "node:stream";
 import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.js";
+import { shellArgv } from "../util/quote.js";
 import { offsetFor } from "./timezone.js";
 import { inflateRaw } from "./zlib/inflate.js";
 import { nodeNetwork } from "./node-net.js";
@@ -181,12 +182,6 @@ function stdioFor(spec: StdioSpec | undefined, dflt: "inherit" | "pipe" | "ignor
   return spec.fd;
 }
 
-function shellWrap(argv: readonly BStr[], opts: SpawnOptions): BStr[] {
-  if (!opts.shell || !/[|&;<>()$`\\"' \t\n*?[#~=%]/.test(argv[0]!)) return [...argv];
-  const cmd = argv.length > 1 ? `${argv[0]} "$@"` : argv[0]!;
-  return ["/bin/sh", "-c", cmd, argv[0]!, ...argv.slice(1)];
-}
-
 export function sourceOf(stream: Readable): ByteSource {
   let ended = false;
   let failure: Error | null = null;
@@ -243,7 +238,7 @@ export function sinkOf(stream: Writable): ByteSink {
 
 export const nodeProcesses: Processes = {
   openPipe(argv0, opts): SyncPipe {
-    const argv = shellWrap(argv0, opts);
+    const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
@@ -289,7 +284,7 @@ export const nodeProcesses: Processes = {
     };
   },
   runSync(argv0, opts): SpawnResult {
-    const argv = shellWrap(argv0, opts);
+    const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const input = opts.stdin instanceof Uint8Array ? opts.stdin : undefined;
     const r = cp.spawnSync(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
@@ -315,7 +310,7 @@ export const nodeProcesses: Processes = {
     };
   },
   spawn(argv0, opts): ChildProcess {
-    const argv = shellWrap(argv0, opts);
+    const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
@@ -400,6 +395,13 @@ export const nodePlatform: Platform = {
     return offsetFor(epochSec, tz, system);
   },
   pid: () => process.pid,
+  isRunning(pid) {
+    try {
+      return process.kill(pid, 0);
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
   uid: () => process.geteuid?.() ?? 0,
   umask: () => process.umask(),
   hostname: () => os.hostname(),

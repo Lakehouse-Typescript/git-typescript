@@ -4,8 +4,9 @@ import { globalSources, loadSources, protectedConfig } from "../setup.js";
 import { badLine, Config } from "../config/config.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
+import { isProgram } from "../util/fsutil.js";
 import { basename, isAbs } from "../util/paths.js";
-import { shQuote } from "../util/quote.js";
+import { shQuote, shQuotePretty } from "../util/quote.js";
 import { GIT_VERSION, VERSION_LINE } from "../version.js";
 import { COMMANDS } from "./registry.js";
 import { execPath, HTML_PATH, INFO_PATH, install, MAN_PATH } from "./install.js";
@@ -113,6 +114,8 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
       setDir("GIT_WORK_TREE", v ?? next("no directory given for '--work-tree' option"));
     } else if (a === "--attr-source" || (v = val("--attr-source")) !== null) {
       ctx.env["GIT_ATTR_SOURCE"] = v ?? next("no attribute source given for --attr-source");
+    } else if (a === "--shallow-file") {
+      ctx.env["GIT_SHALLOW_FILE"] = next("no file given for '--shallow-file' option");
     } else if (a === "--bare") {
       ctx.env["GIT_IMPLICIT_WORK_TREE"] = "0";
       ctx.env["GIT_DIR"] ??= ctx.cwd;
@@ -150,7 +153,6 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
   return i;
 }
 
-
 /** Program `git-<name>` in the exec path or on PATH. */
 export function findExternal(ctx: Context, name: BStr): BStr | null {
   if (name === "" || name.includes("/")) return null;
@@ -158,8 +160,7 @@ export function findExternal(ctx: Context, name: BStr): BStr | null {
   for (const d of dirs) {
     if (d === "") continue;
     const p = `${isAbs(d) ? d : ctx.abs(d)}/git-${name}`;
-    const st = ctx.fs.stat(p);
-    if (st && (st.mode & 0o170000) === 0o100000 && ctx.fs.access(p, 1)) return p;
+    if (isProgram(ctx.fs, p)) return p;
   }
   return null;
 }
@@ -200,12 +201,17 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
   for (;;) {
     // `git foo --help` opens the manual page.
     if (args[0] === "--help" && (COMMANDS[name] || !done.length)) [name, args] = ["help", ["--exclude-guides", name, ...args.slice(1)]];
-    if (COMMANDS[name] && !(DEPRECATED.includes(name) && findAlias(userConfig(ctx).config, name))) {
-      ctx.trace.argv("", "built-in", ["git", name, ...args]);
-      return runBuiltin(ctx, name, args, { pager: g.pager });
+    // Only commands that are about to go may be replaced.
+    if (!DEPRECATED.includes(name) || !findAlias(userConfig(ctx).config, name)) {
+      if (COMMANDS[name]) {
+        ctx.trace.argv("", "built-in", ["git", name, ...args]);
+        return runBuiltin(ctx, name, args, { pager: g.pager });
+      }
+      const ext = findExternal(ctx, name);
+      if (ext) return runExternal(ctx, ext, name, args, g);
+      ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
+      ctx.trace.argv("", "run_command", [`git-${name}`, ...args]);
     }
-    const ext = findExternal(ctx, name);
-    if (ext) return runExternal(ctx, ext, name, args, g);
 
     const { config, repo } = userConfig(ctx);
     const setting = findAlias(config, name);
@@ -219,6 +225,10 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
       name = fixed;
       corrected = true;
       continue;
+    }
+    if (done.includes(name)) {
+      const shown = done.map((n, i) => `  ${n}${n === name ? " <==" : i === done.length - 1 ? " ==>" : ""}`);
+      throw fatal(`alias loop detected: expansion of '${done[0]}' does not terminate:\n${shown.join("\n")}`);
     }
     if (setting.value === null) throw badLine(setting, `missing value for '${setting.key}'`);
     const alias = setting.value;
@@ -234,10 +244,6 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
       const r = ctx.run([cmd, ...args], { shell: true, env, cwd: top !== null && repo?.layout.prefix !== null ? top : ctx.cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
       if (r.error) throw fatal(`while expanding alias '${name}': '${cmd}': ${strerror({ code: r.error })}`);
       return r.status;
-    }
-    if (done.includes(name)) {
-      const shown = done.map((n, i) => `  ${n}${n === name ? " <==" : i === done.length - 1 ? " ==>" : ""}`);
-      throw fatal(`alias loop detected: expansion of '${done[0]}' does not terminate:\n${shown.join("\n")}`);
     }
     done.push(name);
     const words = aliasWords(name, alias);
@@ -255,7 +261,7 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     if (rest[0] === name) throw fatal(`recursive alias: ${name}`);
     ctx.trace.alias(name, rest);
     ctx.trace.command("_run_git_alias_");
-    ctx.trace.argv("", "alias expansion: " + name + " =>", rest);
+    ctx.trace.log("", `trace: alias expansion: ${name} => ${rest.map(shQuotePretty).join(" ")}`);
     args = [...rest.slice(1), ...args];
     name = rest[0]!;
   }

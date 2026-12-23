@@ -141,3 +141,10 @@ export function tclQuote(s: BStr): BStr {
   const m: Record<string, string> = { "\f": "\\f", "\r": "\\r", "\n": "\\n", "\t": "\\t", "\v": "\\v" };
   return '"' + s.replace(/[[\]{}$\\"]/g, (c) => "\\" + c).replace(/[\f\r\n\t\v]/g, (c) => m[c]!) + '"';
 }
+
+/** What to start for a command that may hold shell syntax. */
+export function shellArgv(argv: readonly BStr[]): BStr[] {
+  if (!/[|&;<>()$`\\"' \t\n*?[#~=%]/.test(argv[0]!)) return [...argv];
+  const cmd = argv.length > 1 ? `${argv[0]} "$@"` : argv[0]!;
+  return ["/bin/sh", "-c", cmd, argv[0]!, ...argv.slice(1)];
+}

@@ -1,6 +1,6 @@
 import { parseBool, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
-import { encodeTree, MODE_TREE, modeType, type TreeEntry } from "../objects/tree.js";
+import { encodeTree, MODE_TREE, modeStr, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
 import { S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
 import { bin, ByteWriter, toHex, u16, u32, type BStr } from "../util/bytes.js";
@@ -599,7 +599,7 @@ export class Index {
         }
         if (e.intentToAdd) continue;
         if (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid)) {
-          throw new GitError("OBJECT_NOT_FOUND", `invalid object ${e.mode.toString(8).padStart(6, "0")} ${e.oid} for '${e.path}'\nfatal: git-write-tree: error building trees`.replace("\nfatal: git-write-tree: error building trees", ""));
+          throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
         }
         list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
       }
@@ -613,7 +613,7 @@ export class Index {
     };
     const root = (this.cacheTree ??= new CacheTree());
     const before = root.count;
-    build(0, "", root);
+    repo.odb.transaction(() => build(0, "", root));
     if (before !== root.count) this.cacheChanged = true;
     const top = root.oid!;
     if (!opts.prefix) return top;

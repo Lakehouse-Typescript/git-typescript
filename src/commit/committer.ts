@@ -326,7 +326,7 @@ export class Committer {
     try {
       return staging.ix.writeTree();
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!(e instanceof GitError) || e.code === "FATAL") throw e;
       this.repo.ctx.error(e.message);
       this.repo.ctx.error("Error building trees");
       throw new ExitError(1);

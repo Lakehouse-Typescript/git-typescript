@@ -344,7 +344,8 @@ export class WorkTree {
 
   hashFile(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; write?: boolean; check?: boolean } = {}): Oid {
     const data = this.readBlob(path, st, opts);
-    return opts.write ? this.repo.odb.write("blob", data) : this.repo.odb.hash("blob", data);
+    const { odb } = this.repo;
+    return opts.write ? odb.transaction(() => odb.write("blob", data)) : odb.hash("blob", data);
   }
 
   /** Build the entry for the current state of a file, storing its blob. */

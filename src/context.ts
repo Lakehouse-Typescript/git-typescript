@@ -1,3 +1,4 @@
+import { execPath } from "./cli/install.js";
 import type { ConfigEnvironment } from "./config/config.js";
 import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
 import { fromText, type BStr } from "./util/bytes.js";
@@ -5,7 +6,8 @@ import { clockFor, type Clock } from "./util/date.js";
 import { fatal, strerror } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
 import { resolve } from "./util/paths.js";
-import { shQuotePretty } from "./util/quote.js";
+import { isProgram } from "./util/fsutil.js";
+import { shellArgv, shQuotePretty } from "./util/quote.js";
 import { Trace, type ChildTrace } from "./util/trace.js";
 
 export type Env = Record<string, BStr>;
@@ -140,6 +142,8 @@ export class Context implements ConfigEnvironment {
     if (program.includes("/")) this.report("fatal: ", `cannot exec '${program}': ${why}`);
     else this.error(`cannot run ${program}: ${why}`);
   }
+  /** Whether locks come with a file that names our process: core.lockfilePid. */
+  signLocks: (() => boolean) | null = null;
   /** Colors for hints, when the configuration asks for them. */
   hintColor: (() => BStr) | null = null;
   hint(msg: BStr): void {
@@ -156,7 +160,7 @@ export class Context implements ConfigEnvironment {
     if (!p) throw fatal(`cannot run ${argv[0]}: this platform has no processes`, "UNSUPPORTED");
     this.stdout.flush();
     this.stderr.flush();
-    const t = this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
+    const t = this.traceChild(argv, { shell: opts.shell, name: opts.argv0, ...opts.traceAs });
     const out = opts.stdout ?? "pipe";
     const err = opts.stderr ?? "inherit";
     const r = p.runSync(argv, {
@@ -181,7 +185,7 @@ export class Context implements ConfigEnvironment {
     }
     this.stdout.flush();
     this.stderr.flush();
-    const t = this.traceChild(argv, opts.traceAs);
+    const t = this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
     const undo = platform.onDeath(() => this.runExitHandlers());
     try {
       const child = platform.processes!.spawn(argv, {
@@ -209,9 +213,24 @@ export class Context implements ConfigEnvironment {
   }
 
   /** Announce a child process in the traces. */
-  traceChild(argv: readonly BStr[], o: { cls?: string; shell?: boolean; hook?: string; env?: EnvChange } = {}): ChildTrace {
-    this.trace.argv("", "run_command", argv, this.shownChange(o.env ?? {}));
-    return this.trace.child(argv, o);
+  traceChild(argv: readonly BStr[], o: { cls?: string; name?: BStr; shell?: boolean; hook?: string; env?: EnvChange } = {}): ChildTrace {
+    const [program, ...args] = argv as [BStr, ...BStr[]];
+    const shown = [o.name ?? program, ...args];
+    if (this.trace.enabled("")) {
+      this.trace.argv("", "run_command", shown, this.shownChange(o.env ?? {}));
+      const started = o.shell ? shellArgv(argv) : argv;
+      const path = this.programPath(started[0]!);
+      if (path !== null) this.trace.argv("", "start_command", [path, ...started.slice(1)]);
+    }
+    return this.trace.child(shown, o);
+  }
+
+  /** The file that runs when a program is called by this name. */
+  programPath(name: BStr): BStr | null {
+    if (name.includes("/")) return name;
+    if (name === "git") return `${execPath(this)}/git`;
+    const dirs = (this.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin").split(":");
+    return dirs.map((d) => `${d || "."}/${name}`).find((p) => isProgram(this.fs, this.abs(p))) ?? null;
   }
 
   /** What differs from our own environment, for the traces. */

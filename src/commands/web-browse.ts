@@ -3,6 +3,7 @@ import { userConfig } from "../cli/run.js";
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { BStr } from "../util/bytes.js";
+import { isProgram } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 
 /** Opens pages in whatever browser there is. */
@@ -17,10 +18,7 @@ const TABS = new Set(["firefox", "iceweasel", "seamonkey", "iceape"]);
 
 function onPath(ctx: Context, program: BStr): boolean {
   const dirs = program.includes("/") ? [""] : (ctx.env["PATH"] ?? "").split(":").map((d) => `${d || "."}/`);
-  return dirs.some((d) => {
-    const st = ctx.fs.stat(ctx.abs(d + program));
-    return st !== null && (st.mode & 0o170000) === 0o100000 && ctx.fs.access(ctx.abs(d + program), 1);
-  });
+  return dirs.some((d) => isProgram(ctx.fs, ctx.abs(d + program)));
 }
 
 function programFor(ctx: Context, config: Config, tool: string): BStr {

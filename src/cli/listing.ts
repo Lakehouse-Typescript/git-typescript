@@ -72,13 +72,13 @@ export function otherCommands(ctx: Context): BStr[] {
 
 /** What a setting is an alias for: `alias.<name>` or `alias.<name>.command`; null for other settings. */
 export function aliasName(key: BStr): BStr | null {
-  return /^alias\.([^]+?)(?:\.command)?$/.exec(key)?.[1] ?? null;
+  return /^alias\.(?:\.(?![^]*\.))?([^]+?)(?:\.command)?$/.exec(key)?.[1] ?? null;
 }
 
 /** The setting that makes `name` an alias; case matters only in the `alias.<name>.command` form. */
 export function findAlias(config: Config, name: BStr): ConfigEntry | undefined {
-  const plain = canonicalKey(`alias.${name}`);
-  return config.entries.findLast((e) => e.key === plain || e.key === `alias.${name}.command`);
+  const plain = [`alias.${name}`.toLowerCase(), `alias..${name}`.toLowerCase()];
+  return config.entries.findLast((e) => e.key === `alias.${name}.command` || (!e.key.endsWith(".command") && plain.includes(e.key.toLowerCase())));
 }
 
 /** The words an alias stands for. */

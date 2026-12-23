@@ -1,6 +1,6 @@
 import type { FileSystem, Platform, Zlib } from "../platform/types.js";
 import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
-import { fatal, GitError, isErrno, isMissing } from "../util/errors.js";
+import { fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { join } from "../util/paths.js";
 import { findAlternates } from "./alternates.js";
@@ -181,7 +181,7 @@ export class ObjectDatabase implements PackHome {
   }
   shown(path: BStr): BStr {
     const { shownDir } = this.options;
-    return shownDir !== undefined && path.startsWith(this.dir + "/") ? shownDir + path.slice(this.dir.length) : path;
+    return shownDir !== undefined && (path === this.dir || path.startsWith(this.dir + "/")) ? shownDir + path.slice(this.dir.length) : path;
   }
   spare(oid: Oid): RawObject | null {
     if (!this.inPacks(oid) && !this.inLoose(oid)) return null;
@@ -629,9 +629,22 @@ export class ObjectDatabase implements PackHome {
     this.all()[0]!.noteLoose(oid);
   }
 
+  private together = false;
+  /** Write many objects: where that is not allowed, the group as a whole fails. */
+  transaction<T>(f: () => T): T {
+    const before = this.together;
+    this.together = true;
+    try {
+      return f();
+    } finally {
+      this.together = before;
+    }
+  }
   private writeFailure(e: unknown): GitError {
     if (isErrno(e, "EACCES", "EPERM", "EROFS")) {
-      return new GitError("FATAL", `insufficient permission for adding an object to repository database ${this.dir}`, { cause: e });
+      const dir = this.shown(this.dir);
+      if (this.together) return new GitError("FATAL", "failed to start object transaction", { cause: e, detail: `unable to create temporary object directory in ${dir}: ${strerror(e)}` });
+      return new GitError("FATAL", `insufficient permission for adding an object to repository database ${dir}`, { cause: e });
     }
     return new GitError("FATAL", `unable to create temporary file: ${(e as Error).message}`, { cause: e });
   }
