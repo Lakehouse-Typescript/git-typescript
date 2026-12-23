@@ -43,15 +43,11 @@ interface Plan extends PlanOptions {
 interface Planned {
   c: WalkedCommit;
   empty: boolean;
+  /** Not to be done again, but others may stand on it. */
+  skip: boolean;
   /** What the list says about it. */
   title: BStr;
   subject: BStr;
-}
-
-interface Selection {
-  commits: Planned[];
-  /** Commits that are left out, and what their children stand on instead. */
-  gone: Map<Oid, Oid | undefined>;
 }
 
 /** Writes what a line says about a commit, in the format the user wants. */
@@ -68,8 +64,9 @@ class Titles {
 
 export function planRebase(repo: Repository, options: PlanOptions): TodoItem[] {
   const p: Plan = { ...options, prefix: commentPrefix(repo) };
-  const { commits, gone } = selectCommits(repo, p);
-  let list = p.merges ? new MergePlan(repo, p, commits, gone).list() : commits.map((x) => pickItem(p, x));
+  const all = selectCommits(repo, p);
+  const commits = all.filter((x) => !x.skip);
+  let list = p.merges ? new MergePlan(repo, p, all).list() : commits.map((x) => pickItem(p, x));
   if (p.updateRefs) list = addUpdateRefs(repo, list, p.branch, p.prefix);
   if (p.autosquash) list = moveFixups(repo, list, new Map(commits.map((x) => [x.c.oid, x.subject])));
   if (p.execs.length) list = addExecs(list, p.execs);
@@ -80,7 +77,7 @@ export function planRebase(repo: Repository, options: PlanOptions): TodoItem[] {
 const pickItem = (p: Plan, x: Planned): TodoItem => item("pick", x.c.oid, note(p, x));
 const note = (p: Plan, x: Planned): BStr => `# ${x.title}${x.empty ? ` ${p.prefix} empty` : ""}`;
 
-function selectCommits(repo: Repository, p: Plan): Selection {
+function selectCommits(repo: Repository, p: Plan): Planned[] {
   const from = p.upstream ?? (p.rootOnto ? p.onto : null);
   const args: BStr[] = ["--reverse", "--topo-order", ...(p.merges ? [] : ["--no-merges"])];
   if (from === null) args.push(p.head);
@@ -88,21 +85,19 @@ function selectCommits(repo: Repository, p: Plan): Selection {
   else args.push("--cherry-mark", "--right-only", `${from}...${p.head}`);
   if (p.restrict !== null) args.push(`^${p.restrict}`);
   const out: Planned[] = [];
-  const gone = new Map<Oid, Oid | undefined>();
+  let known = false;
   const titles = new Titles(repo);
   for (const c of RevisionQuery.parse(repo, args).walk()) {
     const [first] = c.parents;
-    const empty = c.parents.length < 2 && c.tree === (first === undefined ? repo.algo.emptyTree : repo.node(first).tree);
-    if (c.mark === "=" && !empty) {
-      if (!p.quiet) repo.ctx.warning(`skipped previously applied commit ${revisions(repo).abbrev(c.oid)}`);
-      gone.set(c.oid, first !== undefined && gone.has(first) ? gone.get(first) : first);
-      continue;
-    }
-    if (empty && !p.keepEmpty) continue;
-    out.push({ c, empty, title: titles.of(c.oid), subject: titles.of(c.oid, "%s") });
+    const same = c.tree === (first === undefined ? repo.algo.emptyTree : repo.node(first).tree);
+    const empty = same && c.parents.length < 2;
+    const applied = c.mark === "=" && !empty;
+    if (applied && !p.quiet) repo.ctx.warning(`skipped previously applied commit ${revisions(repo).abbrev(c.oid)}`);
+    known ||= applied;
+    out.push({ c, empty, skip: applied || (same && !p.keepEmpty), title: titles.of(c.oid), subject: titles.of(c.oid, "%s") });
   }
-  if (gone.size && !p.quiet) advise(repo.ctx, repo.config, "skippedCherryPicks", "use --reapply-cherry-picks to include skipped commits");
-  return { commits: out, gone };
+  if (known && !p.quiet) advise(repo.ctx, repo.config, "skippedCherryPicks", "use --reapply-cherry-picks to include skipped commits");
+  return out;
 }
 
 // ---- other branches
@@ -214,6 +209,8 @@ class MergePlan {
   private readonly known = new Map<Oid, Planned>();
   private readonly labels = new Map<Oid, BStr>();
   private readonly taken = new Set<BStr>();
+  /** Commits that are merged but not part of the rebase. */
+  private readonly outside = new Set<Oid>();
   private readonly branches = new Map<Oid, BStr>();
   private readonly limit: number;
 
@@ -221,16 +218,10 @@ class MergePlan {
     private readonly repo: Repository,
     private readonly p: Plan,
     private readonly commits: readonly Planned[],
-    private readonly gone: ReadonlyMap<Oid, Oid | undefined>,
   ) {
     for (const x of commits) this.known.set(x.c.oid, x);
     for (const r of repo.refs.list("refs/heads/")) if (r.oid !== null) this.branches.set(r.oid, r.name.slice("refs/heads/".length));
     this.limit = repo.config.int("rebase.maxlabellength") ?? 234;
-  }
-
-  /** What stands in for a parent that is left out. */
-  private real(parent: Oid): Oid | undefined {
-    return this.gone.has(parent) ? this.gone.get(parent) : parent;
   }
 
   list(): TodoItem[] {
@@ -241,20 +232,23 @@ class MergePlan {
     const left = p.upstream === null && !p.rootOnto ? undefined : mergeBases(repo, from, p.head)[0];
     this.labels.set(left ?? from, "onto");
     const tips: Oid[] = [];
-    const ends = new Map<Oid, Oid[]>();
-    for (const { c, title } of this.commits) {
+    const others: Oid[] = [];
+    for (const { c, skip, title } of this.commits) {
       for (const parent of c.parents.slice(1)) {
-        const tip = this.real(parent);
-        if (tip === undefined || !this.known.has(tip)) continue;
-        if (!this.labels.has(parent)) {
-          this.labelFor(parent, mergedName(title));
-          if (tip !== parent) ends.set(tip, [...(ends.get(tip) ?? []), parent]);
+        if (!this.known.has(parent)) {
+          if (!skip) this.outside.add(parent);
+          continue;
         }
-        if (!tips.includes(tip)) tips.push(tip);
+        if (skip) {
+          others.push(parent);
+          continue;
+        }
+        this.labelFor(parent, mergedName(title));
+        if (!tips.includes(parent)) tips.push(parent);
       }
     }
     const last = this.commits[this.commits.length - 1]?.c.oid ?? null;
-    this.nameForks([last, ...tips]);
+    this.nameForks([last, ...tips, ...others]);
     const done = new Set<Oid>();
     const segments = [...tips.filter((t) => t !== last), last].flatMap((tip) => {
       const s = this.segment(tip, done);
@@ -268,11 +262,9 @@ class MergePlan {
       if (s.tip !== null) out.push({ ...blank, line: `${p.prefix} Branch ${this.labels.get(s.tip) ?? repo.algo.nullOid}` });
       out.push(start);
       for (const x of s.commits) {
-        out.push(x.c.parents.length > 1 ? this.merge(x) : pickItem(p, x));
-        for (const oid of [x.c.oid, ...(ends.get(x.c.oid) ?? [])]) {
-          const own = this.labels.get(oid);
-          if (own !== undefined) out.push(item("label", null, own));
-        }
+        if (!x.skip) out.push(x.c.parents.length > 1 ? this.merge(x) : pickItem(p, x));
+        const own = this.labels.get(x.c.oid);
+        if (own !== undefined) out.push(item("label", null, own));
       }
     }
     return out;
@@ -282,8 +274,8 @@ class MergePlan {
   private nameForks(tips: readonly (Oid | null)[]): void {
     const seen = new Set<Oid>();
     for (const tip of tips) {
-      const { commits, base } = this.descend(tip, seen);
-      if (commits.length && base !== null && seen.has(base)) this.labelFor(base, "branch-point", false);
+      const { base } = this.descend(tip, seen);
+      if (base !== null && seen.has(base)) this.labelFor(base, "branch-point", false);
     }
   }
 
@@ -295,8 +287,7 @@ class MergePlan {
       if (!x) break;
       commits.push(x);
       done.add(at);
-      const parent = x.c.parents[0];
-      at = parent === undefined ? null : (this.real(parent) ?? null);
+      at = x.c.parents[0] ?? null;
     }
     return { commits: commits.reverse(), base: at };
   }
@@ -312,15 +303,12 @@ class MergePlan {
     const { p, repo } = this;
     if (s.base === null) return item("reset", null, p.merges === "cousins" || p.rootOnto ? "onto" : "[new root]");
     const label = this.labels.get(s.base);
-    if (label === "onto" || (label === undefined && p.merges === "cousins")) return item("reset", null, "onto");
+    if (label === "onto" || (label === undefined && p.merges === "cousins" && !this.outside.has(s.base))) return item("reset", null, "onto");
     return item("reset", null, `${label ?? revisions(repo).abbrev(s.base)} # ${this.known.get(s.base)?.title ?? new Titles(repo).of(s.base)}`);
   }
 
   private merge(x: Planned): TodoItem {
-    const heads = x.c.parents.slice(1).map((h) => {
-      const real = this.real(h) ?? h;
-      return this.labels.get(h) ?? this.labels.get(real) ?? revisions(this.repo).abbrev(real);
-    });
+    const heads = x.c.parents.slice(1).map((h) => this.labels.get(h) ?? revisions(this.repo).abbrev(h));
     return item("merge", x.c.oid, `${heads.join(" ")} ${note(this.p, x)}`, "-C");
   }
 
