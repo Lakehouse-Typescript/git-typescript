@@ -120,6 +120,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
     return status;
   };
   if (!r.autostash) refuseLocalChanges(repo, "cannot rebase");
+  if (!r.interactive) repo.refs.setNote("AUTO_MERGE", null);
 
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
     const name = r.branch ?? own.branch?.replace(/^refs\/heads\//, "");

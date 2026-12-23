@@ -92,8 +92,6 @@ export class Merge {
   /** Take over the other history as it is. */
   async start(): Promise<number> {
     const { repo, r, sources } = this;
-    if (r.squash) throw fatal("Squash commit into empty head not supported yet");
-    if (r.fastForward === "never") throw fatal("Non-fast-forward commit does not make sense into an empty head");
     const [source] = sources;
     if (!source || sources.length > 1) throw fatal("Can merge only exactly one commit into empty head");
     if (r.verifySignatures) requireSignature(repo, source.commit, r.verbosity);
@@ -184,6 +182,7 @@ export class Merge {
   private async upToDate(): Promise<number> {
     this.say(this.r.squash ? "Already up to date. (nothing to squash)\n" : "Already up to date.\n");
     clearMergeState(this.repo);
+    await mergeAutostash.finish(this.repo);
     return 0;
   }
 

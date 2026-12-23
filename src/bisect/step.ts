@@ -112,7 +112,7 @@ export class BisectStep {
     if (state.head !== null) state.head = oid;
     else {
       this.out.flush();
-      const { status } = await runGit(this.repo.ctx, ["checkout", "-q", oid, "--"], { cwd: this.repo.top });
+      const { status } = await runGit(this.repo.ctx, ["checkout", "-q", oid, "--"], { cwd: this.repo.top, stdout: this.out });
       if (status) return status;
     }
     this.say(`[${oid}] ${state.subject(oid)}\n`);
@@ -143,7 +143,7 @@ export class BisectStep {
 export async function leave(state: BisectState, where: BStr | null, quiet = false): Promise<boolean> {
   const { ctx, top } = state.repo;
   if (where !== null && state.head === null) {
-    const { status } = await runGit(ctx, ["checkout", "--ignore-other-worktrees", ...(quiet ? ["--quiet"] : []), where, "--"], { cwd: top });
+    const { status } = await runGit(ctx, ["checkout", "--ignore-other-worktrees", ...(quiet ? ["--quiet"] : []), where, "--"], { cwd: top, stdout: "inherit" });
     if (status) {
       ctx.error(`could not check out original HEAD '${where}'. Try 'git bisect reset <commit>'.`);
       return false;

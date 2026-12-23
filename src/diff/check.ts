@@ -1,10 +1,9 @@
 import { bin, splitLines, type BStr } from "../util/bytes.js";
-import { quotePath } from "../util/quote.js";
 import type { Attributes } from "../worktree/attributes.js";
 import type { DiffColors } from "./colors.js";
 import { sideBytes } from "./content.js";
 import { DriverSet } from "./driver.js";
-import { quotesHigh, shownPath } from "./names.js";
+import { shownPath } from "./names.js";
 import type { DiffOptions } from "./options.js";
 import type { ShowContext } from "./output.js";
 import { highlight } from "./painter.js";
@@ -29,7 +28,7 @@ export function checkPair(p: DiffPair, opts: DiffOptions, cx: ShowContext, c: Di
   const marker = conflictMarker(drivers.attributes, two.path);
   const b = splitLines(bin(sideBytes(two, repo, cx)));
   const a = splitLines(bin(sideBytes(one, repo, cx)));
-  const name = quotePath(shownPath(two.path, opts), quotesHigh(repo));
+  const name = shownPath(two.path, opts);
   const lead = opts.linePrefix;
   let out: BStr = "";
   for (const ch of diffLines(a, b)) {

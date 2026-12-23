@@ -107,7 +107,7 @@ export class BisectSession {
     const head = repo.refs.resolve("HEAD");
     if (name !== null) {
       if (!noCheckout) {
-        const { status } = await runGit(ctx, ["checkout", name, "--"], { cwd: repo.top });
+        const { status } = await runGit(ctx, ["checkout", name, "--"], { cwd: repo.top, stdout: "inherit" });
         if (status) {
           ctx.error(`checking out '${name}' failed. Try 'git bisect start <valid-branch>'.`);
           return null;
