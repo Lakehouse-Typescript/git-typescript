@@ -6,7 +6,7 @@ import { TASKS, type Task } from "./tasks.js";
 /** Which tasks run when nobody names any. */
 
 /** From rare to frequent. */
-export const FREQUENCIES = ["weekly", "daily", "hourly"] as const;
+const FREQUENCIES = ["weekly", "daily", "hourly"] as const;
 export type Frequency = (typeof FREQUENCIES)[number];
 
 export function parseFrequency(text: BStr): Frequency | null {

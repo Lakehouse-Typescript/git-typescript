@@ -215,11 +215,11 @@ export function disorder(fan: Uint8Array): string | null {
 }
 
 /** Checksums of the layers of a chain, the lowest first. */
-export function readChain(home: MidxHome, dir: BStr): Oid[] {
+function readChain(home: MidxHome, dir: BStr): Oid[] {
   const b = readOrNull(home.fs, `${dir}/${MIDX_CHAIN}`);
   if (!b || b.length === 0) return [];
   const { hexsz } = home.algo;
-  if (b.length < hexsz + 1) {
+  if (b.length < hexsz) {
     home.warning("multi-pack-index chain file too small");
     return [];
   }

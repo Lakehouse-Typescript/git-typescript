@@ -152,11 +152,12 @@ export class MidxSource implements PackedSource {
     order: (layer: MultiPackIndex) => Uint32Array | null = storedOrder,
   ) {
     this.count = midx.total;
-    this.layers = midx.layers().map((m) => {
+    const fromTop = midx.layers().reverse().map((m) => {
       const rows = order(m);
       if (!rows) throw new MissingOrder(m);
       return { midx: m, first: m.below, rows, bits: null, packs: m.packs.map(find) };
     });
+    this.layers = fromTop.reverse();
     for (const l of this.layers) this.addSpans(l);
   }
   private addSpans(l: { midx: MultiPackIndex; first: number; rows: Uint32Array; packs: Pack[] }): void {

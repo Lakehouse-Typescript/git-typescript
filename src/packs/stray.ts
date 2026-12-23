@@ -35,7 +35,7 @@ export function objectTimes(repo: Repository, skip: (p: Pack) => boolean = () =>
 }
 
 /** Objects that `gc.recentObjectsHook` commands ask to keep whatever their age. */
-export function hookedObjects(repo: Repository): Oid[] {
+function hookedObjects(repo: Repository): Oid[] {
   const out: Oid[] = [];
   for (const cmd of repo.config.list("gc.recentobjectshook")) {
     const r = repo.ctx.run([cmd], { shell: true, stdout: "pipe", stderr: "inherit", stdin: "ignore", cwd: repo.workTree ?? repo.gitDir });

@@ -73,8 +73,8 @@ export interface PlanOptions {
   onError?: (message: string) => void;
 }
 
-export const DEFAULT_WINDOW = 10;
-export const DEFAULT_DEPTH = 50;
+const DEFAULT_WINDOW = 10;
+const DEFAULT_DEPTH = 50;
 /** Smaller objects do not pay for a delta. */
 const MIN_DELTA_TARGET = 50;
 

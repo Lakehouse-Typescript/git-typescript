@@ -43,8 +43,8 @@ export function isFsckId(name: string): boolean {
   return BY_LOWER.has(name.toLowerCase());
 }
 
-export const ATTR_MAX_LINE = 2048;
-export const ATTR_MAX_FILE = 100 << 20;
+const ATTR_MAX_LINE = 2048;
+const ATTR_MAX_FILE = 100 << 20;
 
 export class FsckOptions {
   /** Warnings count as errors. */

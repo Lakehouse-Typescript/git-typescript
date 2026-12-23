@@ -1,12 +1,11 @@
-import { OBJ_OFS_DELTA, OBJ_REF_DELTA } from "../objects/pack.js";
-import type { ObjectType, Oid } from "../objects/hash.js";
+import { OBJ_COMMIT, OBJ_OFS_DELTA, OBJ_REF_DELTA, OBJ_TAG, OBJ_TREE } from "../objects/pack.js";
+import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import { fromHex, putU32, type BStr } from "../util/bytes.js";
+import { fromHex, putU32 } from "../util/bytes.js";
 import { DeltaIndex } from "../objects/delta.js";
 import { readItem } from "./delta-search.js";
-import { Outsiders } from "./outsiders.js";
 import { entryHeader, offsetBytes } from "./entry.js";
-import { PackPlan, type PackItem, type PlanOptions } from "./plan.js";
+import type { PackItem } from "./plan.js";
 
 /** Output is handed on in blocks of about this size. */
 const BLOCK = 1 << 17;
@@ -170,58 +169,11 @@ export class PackWriter {
   }
 }
 
-const TAG = 4;
-const COMMIT = 1;
-const TREE = 2;
-
 /** Commits and tags in the order given, which is newest first, then trees, then blobs with their deltas. */
 export function writingOrder(items: readonly PackItem[]): PackItem[] {
   const history: PackItem[] = [];
   const trees: PackItem[] = [];
   const blobs: PackItem[] = [];
-  for (const i of items) (i.type === COMMIT || i.type === TAG ? history : i.type === TREE ? trees : blobs).push(i);
+  for (const i of items) (i.type === OBJ_COMMIT || i.type === OBJ_TAG ? history : i.type === OBJ_TREE ? trees : blobs).push(i);
   return [...history, ...trees, ...blobs];
-}
-
-export interface PackInput {
-  oid: Oid;
-  type?: ObjectType;
-  /** Path, used to line up likely delta partners. */
-  path?: BStr;
-}
-export interface PackWriteOptions extends WriteOptions, Pick<PlanOptions, "window" | "windowMemory" | "depth"> {
-  thin?: boolean;
-  /** Objects the receiver has (commits or trees), usable as delta bases of a thin pack. */
-  have?: readonly Oid[];
-  reuse?: boolean;
-  onProgress?: (stage: "Counting" | "Compressing" | "Writing", done: number, total: number) => void;
-}
-
-/** Send a pack of the given objects to `emit`; returns its checksum. */
-export function writePack(repo: Repository, objects: Iterable<PackInput>, emit: (chunk: Uint8Array) => void, o: PackWriteOptions = {}): Oid {
-  const plan = new PackPlan(repo, {
-    window: o.window,
-    windowMemory: o.windowMemory,
-    depth: o.depth,
-    reuseDelta: o.reuse,
-    onProgress: (done, total) => o.onProgress?.("Compressing", done, total),
-  });
-  const known = o.thin && o.have?.length ? new Outsiders(repo, plan) : null;
-  for (const oid of known ? o.have! : []) known!.root(oid);
-  let n = 0;
-  for (const i of objects) {
-    known?.near(i.path ?? "");
-    plan.add(i.oid, i.type ?? null, i.path);
-    o.onProgress?.("Counting", ++n, 0);
-  }
-  plan.examine();
-  plan.compress();
-  const w = new PackWriter(repo, o);
-  const out = new PackOutput(repo, emit);
-  out.header(plan.items.length);
-  for (const it of writingOrder(plan.items)) {
-    for (const i of w.family(it)) w.put(out, i);
-    o.onProgress?.("Writing", w.written, plan.items.length);
-  }
-  return out.finish();
 }

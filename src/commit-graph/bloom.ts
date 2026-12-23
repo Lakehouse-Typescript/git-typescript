@@ -41,7 +41,7 @@ const mix = (k: number): number => {
 };
 
 /** Murmur3 with 32 bits. */
-export function murmur3(b: Uint8Array | Int8Array, seed: number): number {
+function murmur3(b: Uint8Array | Int8Array, seed: number): number {
   const n = b.length;
   const whole = n & ~3;
   let h = seed;

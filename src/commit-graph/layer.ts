@@ -17,7 +17,7 @@ export const NO_PARENT = 0x70000000;
 export const MORE_PARENTS = 0x80000000;
 /** Set on a date offset that is a row of the overflow chunk. */
 export const OVERFLOW = 0x80000000;
-export const BLOOM_HEADER = 12;
+const BLOOM_HEADER = 12;
 
 export interface GraphHome {
   readonly fs: FileSystem;
