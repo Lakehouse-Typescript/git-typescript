@@ -15,7 +15,7 @@ import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
 import { openReftable } from "./refs/reftable.js";
 import type { RefBackend, RefHook } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
-import { globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
+import { absentLayout, globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { adviceOn } from "./util/advice.js";
 import { toHex, trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
@@ -71,6 +71,11 @@ export class Repository {
   static discover(ctx: Context, opts: SetupOptions = {}): Repository | null {
     const l = setup(ctx, opts);
     return l ? new Repository(ctx, l) : null;
+  }
+
+  /** Stands in where there is no repository, for commands that only show how they are used. */
+  static absent(ctx: Context): Repository {
+    return new Repository(ctx, absentLayout(ctx));
   }
 
   /** The same repository in another context. */

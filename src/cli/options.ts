@@ -8,8 +8,8 @@ export interface OptTraits {
   noNeg?: boolean;
   /** Listed only by --help-all. */
   hidden?: boolean;
-  /** Left out of completion. */
-  noComplete?: boolean;
+  /** Left out of completion, or completed as if it had no value. */
+  complete?: "never" | "bare";
   /** Group of options that exclude each other. */
   mode?: string;
   /** Matches an argument without dashes, such as "+". */
@@ -272,18 +272,19 @@ export class Options {
   private completion(all: boolean): string {
     const yes: string[] = [];
     const no: string[] = [];
-    const subs: string[] = [];
+    const tail: string[] = [];
     for (const o of this.opts) {
-      if (o.kind === "sub") subs.push(o.long!);
-      if (!o.long || o.kind === "sub" || (o.hidden && !all) || o.noComplete) continue;
-      yes.push(`--${o.long}${o.kind === "required" ? "=" : ""}`);
-      if (!o.noNeg) no.push(o.long.startsWith("no-") ? `--${o.long.slice(3)}` : `--no-${o.long}`);
+      if (o.kind === "sub") yes.push(o.long!);
+      if (!o.long || o.kind === "sub" || (o.hidden && !all) || o.complete === "never") continue;
+      const bare = o.kind !== "required" || o.whenLast !== undefined || o.complete === "bare";
+      if (!o.aliasOf) yes.push(`--${o.long}${bare ? "" : "="}`);
+      if (o.noNeg) continue;
+      if (o.long.startsWith("no-")) tail.push(`--${o.long.slice(3)}`);
+      else no.push(`--no-${o.long}`);
     }
-    const tail = no.filter((x) => !x.startsWith("--no-"));
-    const neg = no.filter((x) => x.startsWith("--no-"));
     // Something always stands before the "--", so that a user can see there is more.
-    if (!tail.length) tail.push(...neg.splice(0, 1));
-    return [...subs, ...yes, ...tail, ...(neg.length ? ["--", ...neg] : [])].join(" ") + "\n";
+    if (!yes.some((x) => x.startsWith("--no-"))) tail.push(...no.splice(0, 1));
+    return [...yes, ...tail, ...(no.length ? ["--", ...no] : [])].join(" ") + "\n";
   }
 
   // ---- parsing
@@ -321,8 +322,8 @@ export class Options {
     };
     if (args.length === 1 && !f.noHelp) {
       if (isUsageRequest(args)) throw help(args[0] === "--help-all");
-      if (args[0] === "--git-completion-helper" || args[0] === "--git-completion-helper-all") {
-        this.ctx.out(this.completion(args[0].endsWith("all")));
+      if (isCompletionRequest(args)) {
+        this.ctx.out(this.completion(args[0]!.endsWith("all")));
         throw new ExitError(0);
       }
     }
@@ -516,6 +517,11 @@ const shownArg = (arg: string): string => (/[()<>[\]|]/.test(arg) ? arg : `<${ar
 /** Only the usage is wanted, which works even when the configuration is broken. */
 export function isUsageRequest(args: readonly BStr[]): boolean {
   return args.length === 1 && (args[0] === "-h" || args[0] === "--help-all");
+}
+
+/** Shell completion wants to know the options. */
+export function isCompletionRequest(args: readonly BStr[]): boolean {
+  return args.length === 1 && args[0]!.startsWith("--git-completion-helper");
 }
 
 export { ExitError, GitError };

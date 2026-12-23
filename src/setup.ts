@@ -105,6 +105,11 @@ function prefixFor(workTree: BStr, cwd: BStr): BStr | null {
   return cwd.slice(workTree === "/" ? 1 : workTree.length + 1) + "/";
 }
 
+/** What a repository in the current directory would look like if there were one. */
+export function absentLayout(ctx: Context): Layout {
+  return build(ctx, join(ctx.cwd, ".git"), ".git", { explicit: false, found: ctx.cwd, ignoreFormat: true });
+}
+
 function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean; found: BStr | null } & SetupOptions): Layout {
   const commonDir = commonDirOf(ctx, gitDir);
   const f = readFormat(ctx, commonDir, gitDir, shownIn(ctx, commonDir + "/config"));

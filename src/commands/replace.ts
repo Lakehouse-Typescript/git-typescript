@@ -34,7 +34,7 @@ export async function replace(c: Invocation): Promise<number> {
   p.mode("e,edit", "edit existing object", () => (mode = "edit"));
   p.mode("g,graft", "change a commit's parents", () => (mode = "graft"));
   p.mode("convert-graft-file", "convert existing graft file", () => (mode = "convert"));
-  p.bool("f,force", "replace the ref if it exists", (v) => (force = v));
+  p.bool("f,force", "replace the ref if it exists", (v) => (force = v), { complete: "never" });
   p.bool("raw", "do not pretty-print contents for --edit", (v) => (raw = v));
   p.str("format", "format", "use this format", (v) => (format = v));
   const args = p.parse(c.args);

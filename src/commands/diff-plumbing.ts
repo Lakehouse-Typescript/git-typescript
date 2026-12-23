@@ -19,7 +19,7 @@ import { parsePretty } from "../revision/pretty.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
-import { COMMON_DIFF_HELP } from "./diff-usage.js";
+import { COMMON_DIFF_HELP, completeDiffOptions } from "./diff-usage.js";
 
 const FILES_USAGE = `usage: git diff-files [-q] [-0 | -1 | -2 | -3 | -c | --cc] [<common-diff-options>] [<path>...]
 ${COMMON_DIFF_HELP}
@@ -52,6 +52,7 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
     ctx.out(text);
     throw new ExitError(0);
   }
+  completeDiffOptions(c);
   d.loadBasicConfig(repo.config);
   const q = new RevisionQuery(repo, {
     diff: d,

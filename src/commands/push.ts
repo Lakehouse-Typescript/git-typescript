@@ -40,7 +40,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
     .opt("force-with-lease", "<refname>:<expect>", "require old value of ref to be at this value", (v, off) => (off ? (o.leases = []) : o.leases.push(parseLease(c.repo, v))), { hint: "<refname>:<expect>" })
     .bool("force-if-includes", "require remote updates to be integrated locally", (v) => (o.ifIncludes = v))
     .call("recurse-submodules", "(check|on-demand|no)", "control recursive pushing of submodules", (v, off) => (o.recurse = off ? "no" : recursion(ctx, config, v, "recurse-submodules argument")), { hint: "(check|on-demand|no)" })
-    .bool("thin", "use thin pack", (v) => (o.thin = v))
+    .bool("thin", "use thin pack", (v) => (o.thin = v), { complete: "never" })
     .str("receive-pack", "receive-pack", "receive pack program", (v) => (o.receivePack = v))
     .str("exec", "receive-pack", "receive pack program", (v) => (o.receivePack = v))
     .bool("u,set-upstream", "set upstream for git pull/status", (v) => (o.setUpstream = v))

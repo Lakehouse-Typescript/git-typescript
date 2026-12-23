@@ -37,7 +37,7 @@ export async function lsRemote(c: Invocation): Promise<number> {
     .bool("refs", "do not show peeled tags", (v) => (o.refs = v))
     .bool("get-url", "take url.<base>.insteadOf into account", (v) => (o.getUrl = v))
     .str("sort", "key", "field name to sort on", (v) => (v === null ? (sort.length = 0) : sort.push(v)))
-    .bool("exit-code", "exit with exit code 2 if no matching refs are found", (v) => (o.exitCode = v))
+    .bool("exit-code", "exit with exit code 2 if no matching refs are found", (v) => (o.exitCode = v), { complete: "never" })
     .bool("symref", "show underlying ref in addition to the object pointed by it", (v) => (o.symref = v))
     .bool("show-object-format", "show the object format used by the remote repository", (v) => (o.format = v))
     .str("o,server-option", "server-specific", "option to transmit", (v) => (v === null ? (o.server = []) : o.server.push(v)))

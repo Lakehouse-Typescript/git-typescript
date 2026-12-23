@@ -1,3 +1,15 @@
+import type { Invocation } from "../cli/command.js";
+import { isCompletionRequest, Options } from "../cli/options.js";
+import { addDiffOptions, DiffOptions } from "../diff/options.js";
+
+/** Names of the diff options for shell completion, when only they are asked for. */
+export function completeDiffOptions(c: Invocation): void {
+  if (!isCompletionRequest(c.args)) return;
+  const p = new Options(c.ctx, []);
+  addDiffOptions(p, new DiffOptions(c.repo));
+  p.parse(c.args);
+}
+
 /** The short option list the older diff commands print. */
 export const COMMON_DIFF_HELP = `
 common diff options:

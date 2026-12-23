@@ -18,7 +18,7 @@ export function clean(c: Invocation): number {
   const o = new Options(c.ctx, ["git clean [-d] [-f] [-i] [-n] [-q] [-e <pattern>] [-x | -X] [--] [<pathspec>...]"])
     .bool("q,quiet", "do not print names of files removed", (v) => (quiet = v))
     .bool("n,dry-run", "dry run", (v) => (dryRun = v))
-    .count("f,force", "force", () => force, (n) => (force = n))
+    .count("f,force", "force", () => force, (n) => (force = n), { complete: "never" })
     .bool("i,interactive", "interactive cleaning", (v) => (interactive = v))
     .flag("d", "remove whole directories", () => (dirs = true))
     .call("e,exclude", "pattern", "add <pattern> to ignore rules", (v) => exclude.push(v!), { noNeg: true })

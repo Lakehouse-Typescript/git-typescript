@@ -53,7 +53,7 @@ function declare(c: Invocation, r: MergeRequest, x: Extra): Options {
     if (v !== null) r.message = r.message ? `${r.message}\n\n${v}` : v;
     else if (r.message !== null) r.message = "";
   });
-  p.str("F,file", "path", "read message from file", (v) => (r.message = readMessage(c, r.message, v ?? "")), { noNeg: true });
+  p.str("F,file", "path", "read message from file", (v) => (r.message = readMessage(c, r.message, v ?? "")), { noNeg: true, complete: "bare" });
   p.str("into-name", "name", "use <name> instead of the real target", (v) => (r.into = v));
   p.verbosity(() => r.verbosity, (n) => (r.verbosity = n));
   p.bool("abort", "abort the current in-progress merge", (v) => (x.abort = v));

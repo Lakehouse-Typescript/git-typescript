@@ -125,9 +125,9 @@ class Request {
       else if (v === "inherit") this.track = "inherit";
       else throw o.fail('option `--track\' expects "direct" or "inherit"');
     });
-    o.bool("f,force", "force checkout (throw away local modifications)", (v) => (this.force = v));
+    o.bool("f,force", "force checkout (throw away local modifications)", (v) => (this.force = v), { complete: "never" });
     o.str("orphan", "new-branch", "new unborn branch", (v) => (this.orphan = v));
-    o.bool("overwrite-ignore", "update ignored files (default)", (v) => (this.overwriteIgnored = v));
+    o.bool("overwrite-ignore", "update ignored files (default)", (v) => (this.overwriteIgnored = v), { complete: "never" });
     o.bool("ignore-other-worktrees", "do not check if another worktree is using this branch", (v) => (this.otherWorktrees = v));
   }
 

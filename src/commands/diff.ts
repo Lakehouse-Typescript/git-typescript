@@ -20,7 +20,7 @@ import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
-import { COMMON_DIFF_HELP } from "./diff-usage.js";
+import { COMMON_DIFF_HELP, completeDiffOptions } from "./diff-usage.js";
 
 const DIFF_USAGE = `usage: git diff [<options>] [<commit>] [--] [<path>...]
    or: git diff [<options>] --cached [--merge-base] [<commit>] [--] [<path>...]
@@ -134,6 +134,7 @@ class RepositoryDiff {
   run(): number {
     const { c, d, q, repo } = this;
     if (isUsageRequest(c.args)) throw this.usage();
+    completeDiffOptions(c);
     q.parse(c.args);
     const merges = q.log.mergeDiff;
     if (q.log.combinedAllPaths && merges !== "combined" && merges !== "dense") throw fatal("--combined-all-paths makes no sense without -c or --cc");

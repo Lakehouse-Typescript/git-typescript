@@ -1,6 +1,6 @@
 import { Invocation } from "../cli/command.js";
 import { runGit } from "../cli/nested.js";
-import { Options } from "../cli/options.js";
+import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { diffTrees, listTree } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus } from "../diff/output.js";
@@ -44,7 +44,8 @@ const SUBCOMMANDS: Record<string, Sub> = { apply, clear, drop, pop, branch, list
 export function stash(c: Invocation): number | Promise<number> {
   const [first, ...rest] = c.args;
   const p = new Options(c.ctx, ALL);
-  if (first === "-h" || first === "--help-all") p.parse([first]);
+  for (const name of Object.keys(SUBCOMMANDS)) if (name !== "save") p.sub(name, () => {});
+  if (isUsageRequest(c.args) || isCompletionRequest(c.args)) p.parse(c.args);
   if (first === undefined || first.startsWith("-")) return push(c, c.args, true);
   const run = Object.hasOwn(SUBCOMMANDS, first) ? SUBCOMMANDS[first]! : null;
   if (!run) throw unknownWord(first);

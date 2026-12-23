@@ -1,7 +1,8 @@
 import type { Context } from "../context.js";
-import type { Repository } from "../repository.js";
+import { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { isCompletionRequest, isUsageRequest } from "./options.js";
 
 /** One call of one command. */
 export class Invocation {
@@ -22,8 +23,9 @@ export class Invocation {
 
   /** The repository; fails the way git does when there is none. */
   get repo(): Repository {
-    if (!this.maybeRepo) throw fatal("not a git repository (or any of the parent directories): .git", "NOT_A_REPOSITORY");
-    return this.maybeRepo;
+    if (this.maybeRepo) return this.maybeRepo;
+    if (isUsageRequest(this.args) || isCompletionRequest(this.args)) return Repository.absent(this.ctx);
+    throw fatal("not a git repository (or any of the parent directories): .git", "NOT_A_REPOSITORY");
   }
   /** Directory of the user below the work tree, with a trailing slash, or "". */
   get prefix(): BStr {

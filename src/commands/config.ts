@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { Options, USAGE } from "../cli/options.js";
+import { isCompletionRequest, isUsageRequest, Options, USAGE } from "../cli/options.js";
 import { EditorError, runEditor } from "../commit/editor.js";
 import { canonicalKey, Config, keyProblem, parseBool, type ConfigEntry, type ConfigScope, type IncludeContext } from "../config/config.js";
 import { commentText, ConfigFile, type EditOptions } from "../config/edit.js";
@@ -744,6 +744,6 @@ export function config(c: Invocation): number | Promise<number> {
   const usage = [LIST, GET, SET, UNSET, RENAME, REMOVE, EDIT, COLORBOOL];
   const names = new Options(c.ctx, usage);
   for (const name of Object.keys(SUBCOMMANDS)) names.sub(name, () => {});
-  if (c.args.length === 1 && /^-(h|-help-all|-git-completion-helper.*)$/.test(c.args[0]!)) names.parse(c.args);
+  if (isUsageRequest(c.args) || isCompletionRequest(c.args)) names.parse(c.args);
   return oldStyle(new Call(c, new Options(c.ctx, usage)));
 }

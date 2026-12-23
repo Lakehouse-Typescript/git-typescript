@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { Options } from "../cli/options.js";
+import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { makeEntry, newUntrackedCache, untrackedPlace, untrackedSetting, type Index, type IndexEntry } from "../index/index.js";
 import { modeType, canonMode } from "../objects/tree.js";
 import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
@@ -75,7 +75,7 @@ class Updater {
       .bool("unmerged", "refresh even if index contains unmerged entries", (v) => (this.unmerged = v))
       .flag("refresh", "refresh stat information", () => this.refresh(false))
       .flag("really-refresh", "like --refresh, but ignore assume-unchanged setting", () => this.refresh(true))
-      .str("cacheinfo", "<mode>,<object>,<path>", "add the specified entry to the index", () => {}, { noNeg: true })
+      .str("cacheinfo", "<mode>,<object>,<path>", "add the specified entry to the index", () => {}, { noNeg: true, complete: "bare" })
       .str("chmod", "(+|-)x", "override the executable bit of the listed files", (v) => {
         if (v !== "+x" && v !== "-x") throw o.fail(`option 'chmod' expects "+x" or "-x"`);
         this.chmod = v[0] as "+" | "-";
@@ -113,7 +113,7 @@ class Updater {
     const { ctx, repo } = c;
     const { args } = c;
     const o = this.options();
-    if (args.length === 1) o.parse(args.filter((a) => a === "-h" || a.startsWith("--git-completion-helper") || a === "--help-all"));
+    if (isUsageRequest(args) || isCompletionRequest(args)) o.parse(args);
     let lock: LockFile | null = null;
     let lockError: unknown = null;
     try {

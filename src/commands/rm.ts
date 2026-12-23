@@ -27,7 +27,7 @@ export async function rm(c: Invocation): Promise<number> {
     .bool("n,dry-run", "dry run", (v) => (o.dryRun = v))
     .bool("q,quiet", "do not list removed files", (v) => (o.quiet = v))
     .bool("cached", "only remove from the index", (v) => (o.cached = v))
-    .bool("f,force", "override the up-to-date check", (v) => (o.force = v))
+    .bool("f,force", "override the up-to-date check", (v) => (o.force = v), { complete: "never" })
     .flag("r", "allow recursive removal", () => (o.recursive = true))
     .bool("ignore-unmatch", "exit with a zero status even if nothing matched", (v) => (o.unmatched = v))
     .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v));

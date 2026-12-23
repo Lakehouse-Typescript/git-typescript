@@ -79,7 +79,7 @@ export function branch(c: Invocation): number | void | Promise<number> {
   p.bool("edit-description", "edit the description for the branch", (v) => (describe = v));
   p.str("delete-merged", "pattern", "delete merged branches whose upstream matches <pattern> (repeatable)", (v) => merged.push(v!), { noNeg: true });
   p.bool("dry-run", "with --delete-merged, only print which branches would be deleted", (v) => (dryRun = v));
-  p.bool("f,force", "force creation, move/rename, deletion", (v) => (force = v));
+  p.bool("f,force", "force creation, move/rename, deletion", (v) => (force = v), { complete: "never" });
   mergedOption(p, c, f, "print only branches that are merged", "print only branches that are not merged");
   p.str("forked", "branch", "print only branches whose upstream matches <branch> (repeatable)", (v) => r.forked.push(v!), { noNeg: true });
   p.opt("column", "style", "list branches in columns", (v, off) => (column = off ? "never" : v), { hint: "<style>" });

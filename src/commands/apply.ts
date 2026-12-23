@@ -76,7 +76,7 @@ export function apply(c: Invocation): number {
     .bool("index", "make sure the patch is applicable to the current index", (v) => (o.index = v))
     .bool("N,intent-to-add", "mark new files with `git add --intent-to-add`", (v) => (o.intentToAdd = v))
     .bool("cached", "apply a patch without touching the working tree", (v) => (o.cached = v))
-    .bool("unsafe-paths", "accept a patch that touches outside the working area", (v) => (o.unsafePaths = v))
+    .bool("unsafe-paths", "accept a patch that touches outside the working area", (v) => (o.unsafePaths = v), { complete: "never" })
     .bool("apply", "also apply the patch (use with --stat/--summary/--check)", (v) => (force = v))
     .bool("3,3way", "attempt three-way merge, fall back on normal patch if that fails", (v) => (o.threeWay = v))
     .flag("ours", "for conflicts, use our version", favor("ours"))

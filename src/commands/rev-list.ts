@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { USAGE } from "../cli/options.js";
+import { isUsageRequest, USAGE } from "../cli/options.js";
 import { openBitmaps } from "../bitmap/open.js";
 import { testBitmap } from "../bitmap/test.js";
 import { BitmapWalk } from "../bitmap/walk.js";
@@ -23,6 +23,7 @@ import { ExitError, fatal, GitError } from "../util/errors.js";
 import { humanBytes } from "../util/human.js";
 import { Progress } from "../util/progress.js";
 import { cEscape, quotePath } from "../util/quote.js";
+import { completeDiffOptions } from "./diff-usage.js";
 
 const HELP = `usage: git rev-list [<options>] <commit>... [--] [<path>...]
 
@@ -71,10 +72,11 @@ type Missing = "error" | "allow-any" | "allow-promisor" | "print" | "print-info"
 const MISSING: readonly string[] = ["error", "allow-any", "allow-promisor", "print", "print-info"];
 
 export function revList(c: Invocation): number {
-  if (c.args.length === 1 && c.args[0] === "-h") {
+  if (isUsageRequest(c.args)) {
     c.ctx.out(HELP);
     return 0;
   }
+  completeDiffOptions(c);
   return new RevList(c).run();
 }
 

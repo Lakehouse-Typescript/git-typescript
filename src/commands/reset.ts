@@ -34,8 +34,7 @@ export async function reset(c: Invocation): Promise<number> {
     "git reset --patch [<tree-ish>] [--] [<pathspec>...]",
   ])
     .bool("q,quiet", "be quiet, only report errors", (v) => (quiet = v))
-    .flag("no-refresh", "skip refreshing the index after reset", () => (refresh = false))
-    .flag("refresh", "opposite of --no-refresh", () => (refresh = true))
+    .bool("no-refresh", "skip refreshing the index after reset", (v) => (refresh = !v))
     .flag("mixed", "reset HEAD and index", () => (mode = "mixed"))
     .flag("soft", "reset only HEAD", () => (mode = "soft"))
     .flag("hard", "reset HEAD, index and working tree", () => (mode = "hard"))

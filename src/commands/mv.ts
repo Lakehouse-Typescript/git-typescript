@@ -35,7 +35,7 @@ export function mv(c: Invocation): number {
   const opts = new Options(ctx, ["git mv [-v] [-f] [-n] [-k] <source> <destination>", "git mv [-v] [-f] [-n] [-k] <source>... <destination-directory>"])
     .bool("v,verbose", "be verbose", (v) => (o.verbose = v))
     .bool("n,dry-run", "dry run", (v) => (o.dryRun = v))
-    .bool("f,force", "force move/rename even if target exists", (v) => (o.force = v))
+    .bool("f,force", "force move/rename even if target exists", (v) => (o.force = v), { complete: "never" })
     .flag("k", "skip move/rename errors", () => (o.skip = true))
     .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v));
   const args = opts.parse(c.args);

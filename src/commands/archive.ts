@@ -4,7 +4,7 @@ import { fetchArchive, serveArchive, writeForClient } from "../archive/remote.js
 import { commitOfTar } from "../archive/tar.js";
 import { writeArchive } from "../archive/write.js";
 import type { Invocation } from "../cli/command.js";
-import { isUsageRequest, Options } from "../cli/options.js";
+import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { protectedConfig } from "../setup.js";
 import { Remotes } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
@@ -21,7 +21,7 @@ export async function archive(c: Invocation): Promise<number> {
   o.str("remote", "repo", "retrieve the archive from remote repository <repo>", (v) => (elsewhere = v));
   o.str("exec", "command", "path to the remote git-upload-archive command", (v) => (program = v ?? "git-upload-archive"));
   // A lone question about the options is for these few; -h is answered in full further on.
-  let args = o.parse(c.args, { keepUnknown: true, keepDashDash: true, noHelp: !/^--git-completion-helper/.test(c.args[0] ?? "") });
+  let args = o.parse(c.args, { keepUnknown: true, keepDashDash: true, noHelp: !isCompletionRequest(c.args) });
   const config = c.maybeRepo?.config ?? protectedConfig(ctx);
   if (output === null) return run(ctx.stdout);
   const fd = create(output);
