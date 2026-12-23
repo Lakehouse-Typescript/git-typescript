@@ -147,7 +147,7 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
     const action = ctx.env["GIT_REFLOG_ACTION"];
     const old = repo.head();
     const message = action ? `${action}: updating ` : null;
-    if (old !== null) refs.update("ORIG_HEAD", old, refs.oid("ORIG_HEAD"), { noDeref: true, message: message === null ? "" : `${message}ORIG_HEAD` });
+    if (old !== null) refs.rememberHead(old, { old: refs.note("ORIG_HEAD"), message: message === null ? "" : `${message}ORIG_HEAD` });
     try {
       refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
     } catch (e) {

@@ -259,7 +259,7 @@ class Switch {
   private endOperations(): void {
     const { repo, o } = this;
     for (const [ref, what] of [["CHERRY_PICK_HEAD", "cherry picking"], ["REVERT_HEAD", "revert"]] as const) {
-      if (!o.quiet && repo.refs.readRaw(ref)) repo.ctx.warning(`cancelling a ${what} in progress`);
+      if (!o.quiet && repo.refs.note(ref)) repo.ctx.warning(`cancelling a ${what} in progress`);
     }
     clearOperationState(repo);
     mergeAutostash.setAside(repo);

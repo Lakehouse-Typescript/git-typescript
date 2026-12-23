@@ -86,6 +86,7 @@ function merge(am: Am, base: string, theirs: string): boolean {
     const ix = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
     const ours = ix.writeTree();
+    // The base has only the files of the patch, so directories would seem to be renamed that are not.
     const r = mergeTrees(repo, base, ours, theirs, { ...mergeOptions(repo, labels), directoryRenames: "none" });
     if (!applyTreeMerge(repo, ix, wt, ours, r, "merge")) return false;
     repo.refs.setNote("AUTO_MERGE", r.tree);

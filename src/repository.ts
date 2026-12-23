@@ -457,6 +457,7 @@ export class Repository {
       quarantined: this.ctx.env["GIT_QUARANTINE_PATH"] !== undefined,
       hook: this.refHook,
       hooked: () => this.hasHook("reference-transaction"),
+      complain: (message) => this.ctx.error(message),
     });
   }
 

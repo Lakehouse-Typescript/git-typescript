@@ -87,9 +87,13 @@ function moveBranches({ repo, state, o }: Rebase): boolean {
   return bad.length === 0;
 }
 
-/** Remove everything a rebase keeps for itself; with `all` also what points to the commit it was working on. */
-export function clearRebase(repo: Repository, state: RebaseState, all = true): void {
+/** Notes about an earlier commit that did not apply. */
+export function forgetStops(repo: Repository): void {
+  for (const ref of ["REBASE_HEAD", "AUTO_MERGE"]) repo.refs.setNote(ref, null);
+}
+
+/** Remove everything a rebase keeps for itself. */
+export function clearRebase(repo: Repository, state: RebaseState): void {
   for (const ref of (state.read("refs-to-delete") ?? "").split("\n")) if (ref !== "" && repo.refs.readRaw(ref)) repo.refs.delete(ref, undefined, { noDeref: true });
-  if (all) for (const ref of ["REBASE_HEAD", "CHERRY_PICK_HEAD"]) repo.refs.setNote(ref, null);
   state.clear();
 }

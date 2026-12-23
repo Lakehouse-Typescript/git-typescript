@@ -18,9 +18,11 @@ import { TodoEditor } from "./todo-edit.js";
 
 export type RebaseAction = "continue" | "skip" | "abort" | "quit" | "edit-todo" | "show-current-patch";
 
-function forgetMerge(repo: Repository): void {
-  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "SQUASH_MSG"]) removeFile(repo.ctx.fs, repo.gitPath(f));
-  repo.refs.setNote("AUTO_MERGE", null);
+/** Whatever was going on here is over. */
+function forgetEverything(repo: Repository): void {
+  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "MERGE_RR", "SQUASH_MSG"]) removeFile(repo.ctx.fs, repo.gitPath(f));
+  for (const ref of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) if (repo.refs.note(ref) !== null) repo.refs.setNote(ref, null);
+  for (const ref of ["AUTO_MERGE", "REBASE_HEAD"]) repo.refs.setNote(ref, null);
 }
 
 export async function resumeRebase(repo: Repository, action: RebaseAction): Promise<number> {
@@ -39,7 +41,7 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
   }
   if (action === "quit") {
     await restoreAutostash(repo, state, true);
-    clearRebase(repo, state, false);
+    clearRebase(repo, state);
     return 0;
   }
   if (action === "continue") {
@@ -53,7 +55,7 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
       throw fatal("could not discard worktree changes");
     }
     resetHard(repo);
-    forgetMerge(repo);
+    forgetEverything(repo);
   }
   const { before, branch } = basics(repo, state);
   if (action === "abort") return abort(repo, state, before, branch);
@@ -101,7 +103,7 @@ async function abort(repo: Repository, state: RebaseState, before: Oid, branch: 
     repo.ctx.error(e.message);
     throw stay();
   }
-  forgetMerge(repo);
+  forgetEverything(repo);
   await restoreAutostash(repo, state);
   clearRebase(repo, state);
   return 0;

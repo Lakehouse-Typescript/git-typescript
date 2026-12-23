@@ -233,7 +233,7 @@ export class Committer {
   }
 
   private pickedCommit(): { oid: Oid; shown: BStr } | null {
-    const oid = this.repo.refs.oid("CHERRY_PICK_HEAD");
+    const oid = this.repo.refs.note("CHERRY_PICK_HEAD");
     return oid === null ? null : { oid, shown: "CHERRY_PICK_HEAD" };
   }
 

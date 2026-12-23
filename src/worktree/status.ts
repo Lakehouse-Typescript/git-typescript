@@ -142,9 +142,10 @@ export interface RepoState {
 export function commitReason(repo: Repository): "commit" | "merge" | "cherry-pick" | "rebase" {
   const has = (p: BStr): boolean => exists(repo.ctx.fs, repo.gitPath(p));
   if (has("MERGE_HEAD")) return "merge";
-  if (!has("CHERRY_PICK_HEAD")) return "commit";
+  const pick = repo.refs.note("CHERRY_PICK_HEAD");
+  if (pick === null) return "commit";
   // A command run by a rebase may pick commits of its own.
-  const own = isDirectory(repo.ctx.fs, repo.gitPath("rebase-merge")) && repo.refs.oid("REBASE_HEAD") === repo.refs.oid("CHERRY_PICK_HEAD");
+  const own = isDirectory(repo.ctx.fs, repo.gitPath("rebase-merge")) && repo.refs.note("REBASE_HEAD") === pick;
   return own ? "rebase" : "cherry-pick";
 }
 
@@ -179,17 +180,17 @@ export function repoState(repo: Repository): RepoState {
     rebaseState();
     s.merging = true;
   } else if (!rebaseState()) {
-    const pick = repo.refs.oid("CHERRY_PICK_HEAD");
+    const pick = repo.refs.note("CHERRY_PICK_HEAD");
     if (pick) s.cherryPick = pick;
   } else if (s.interactiveRebase || s.rebasing) {
-    const pick = repo.refs.oid("CHERRY_PICK_HEAD");
+    const pick = repo.refs.note("CHERRY_PICK_HEAD");
     if (pick) s.cherryPick = pick;
   }
   if (has("BISECT_LOG")) {
     s.bisecting = true;
     s.bisectFrom = headName(repo, "BISECT_START");
   }
-  const rev = repo.refs.oid("REVERT_HEAD");
+  const rev = repo.refs.note("REVERT_HEAD");
   if (rev) s.revert = rev;
   // Between two commits of a sequence only its to-do list tells what is going on.
   if (s.cherryPick === null || s.revert === null) {

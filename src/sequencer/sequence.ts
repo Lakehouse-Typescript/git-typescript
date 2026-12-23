@@ -54,7 +54,7 @@ export class Sequence {
   }
   private pending(): PickKind | null {
     const { refs } = this.repo;
-    return refs.readRaw("CHERRY_PICK_HEAD") ? "pick" : refs.readRaw("REVERT_HEAD") ? "revert" : null;
+    return refs.note("CHERRY_PICK_HEAD") ? "pick" : refs.note("REVERT_HEAD") ? "revert" : null;
   }
   private headOrNull(): Oid {
     return this.repo.head() ?? this.repo.algo.nullOid;

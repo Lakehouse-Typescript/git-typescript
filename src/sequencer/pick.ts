@@ -27,7 +27,7 @@ export const failed = (verb: BStr): GitError => fatal(`${verb} failed`);
 const PENDING = { pick: "CHERRY_PICK_HEAD", revert: "REVERT_HEAD" } as const;
 
 export function clearPicked(repo: Repository): void {
-  for (const r of Object.values(PENDING)) if (repo.refs.readRaw(r)) repo.refs.delete(r, undefined, { noDeref: true, skipLog: true });
+  for (const r of Object.values(PENDING)) if (repo.refs.note(r) !== null) repo.refs.setNote(r, null);
   removeFile(repo.ctx.fs, repo.gitPath("MERGE_MSG"));
 }
 

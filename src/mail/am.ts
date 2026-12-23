@@ -84,6 +84,7 @@ export class Am {
     session.save(o);
     session.write(input.rebasing ? "rebasing" : "applying", "");
     const head = repo.head();
+    repo.refs.setNote("REBASE_HEAD", null);
     if (!input.rebasing) {
       if (head !== null) repo.refs.update("ORIG_HEAD", head, undefined, { noDeref: true, message: "am", skipLog: true });
       else if (repo.refs.readRaw("ORIG_HEAD")) repo.refs.delete("ORIG_HEAD", undefined, { noDeref: true, skipLog: true });
@@ -174,7 +175,7 @@ export class Am {
   private advance(): void {
     const { repo, session } = this;
     session.remove("author-script", "final-commit", "original-commit");
-    if (session.rebasing && repo.refs.readRaw("REBASE_HEAD")) repo.refs.delete("REBASE_HEAD", undefined, { noDeref: true, skipLog: true });
+    repo.refs.setNote("REBASE_HEAD", null);
     this.noteHead(repo.head());
     session.next += 1;
   }

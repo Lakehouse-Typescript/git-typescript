@@ -30,6 +30,8 @@ export interface RefStoreOptions {
   hooked?: () => boolean;
   /** Objects are only here on trial, so no ref may point to them yet. */
   quarantined?: boolean;
+  /** Takes what goes wrong where that is no reason to stop. */
+  complain?: (message: BStr) => void;
 }
 
 /** All refs of one worktree, on top of whichever storage the repository uses. */
@@ -137,11 +139,34 @@ export class RefStore {
     t.delete(name, old, opts);
     t.commit();
   }
-  /** Set or remove a note to ourselves such as AUTO_MERGE: no log, and nothing happens when there is nothing to remove. */
+  /** What a note to ourselves such as AUTO_MERGE names. Null too when it cannot be read, as after a crash. */
+  note(name: BStr): Oid | null {
+    try {
+      return this.readRaw(name)?.oid ?? null;
+    } catch (e) {
+      if (e instanceof GitError) return null;
+      throw e;
+    }
+  }
+  /** Let ORIG_HEAD name where HEAD was. That it does not work is no reason to stop. */
+  rememberHead(oid: Oid, o: { old?: Oid | null; message?: BStr } = {}): void {
+    try {
+      this.update("ORIG_HEAD", oid, o.old ?? undefined, { noDeref: true, ...(o.message === undefined ? { skipLog: true } : { message: o.message }) });
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      this.o.complain?.(`update_ref failed for ref 'ORIG_HEAD': ${e.message}`);
+    }
+  }
+  /** Set or remove such a note: no log, and nothing happens when there is nothing to remove. */
   setNote(name: BStr, value: Oid | null): void {
     const opts = { noDeref: true, skipLog: true };
-    if (value !== null) this.update(name, value, undefined, opts);
-    else if (this.o.hooked?.() || this.readRaw(name)) this.delete(name, undefined, opts);
+    if (value !== null) return this.update(name, value, undefined, opts);
+    try {
+      if (this.o.hooked?.() || this.readRaw(name)) this.delete(name, undefined, opts);
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      this.o.complain?.(e.message.startsWith("reference broken") ? `cannot lock ref '${name}': unable to resolve reference '${name}': reference broken` : e.message);
+    }
   }
   setSymref(name: BStr, target: BStr, opts: { message?: BStr } = {}): void {
     const t = this.transaction();

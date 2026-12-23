@@ -100,8 +100,8 @@ export function clearOperationState(repo: Repository): void {
   const { fs } = repo.ctx;
   let picking = false;
   for (const r of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-    if (!repo.refs.readRaw(r)) continue;
-    repo.refs.delete(r, undefined, { noDeref: true, skipLog: true });
+    if (repo.refs.note(r) === null) continue;
+    repo.refs.setNote(r, null);
     picking = true;
   }
   if (picking && isLastPick(repo)) removeTree(fs, repo.gitPath("sequencer"));

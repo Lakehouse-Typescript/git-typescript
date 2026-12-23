@@ -25,8 +25,8 @@ export interface DirectCommit extends NewCommit {
 export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   const { ctx } = repo;
   let { message } = c;
-  const mark = c.picked && (repo.hasHook("prepare-commit-msg") || repo.hasHook("post-commit"));
-  if (mark) repo.refs.setNote("CHERRY_PICK_HEAD", c.picked!);
+  const watched = ["prepare-commit-msg", "post-commit", "reference-transaction"].some((h) => repo.hasHook(h));
+  if (c.picked && watched) repo.refs.setNote("CHERRY_PICK_HEAD", c.picked!);
   if (c.hooks !== false && repo.hasHook("prepare-commit-msg")) {
     const file = repo.gitPath("COMMIT_EDITMSG");
     writeText(ctx.fs, file, message);
@@ -40,7 +40,7 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   const oid = createCommit(repo, { ...c, message });
   advanceHead(repo, oid, c.old, `${c.action}: ${firstLine(message)}`);
   if (c.hooks !== false) commitHook(repo, "post-commit", [], { noEditor: true });
-  if (mark) repo.refs.setNote("CHERRY_PICK_HEAD", null);
+  repo.refs.setNote("CHERRY_PICK_HEAD", null);
   return oid;
 }
 

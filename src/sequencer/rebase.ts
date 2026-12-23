@@ -130,13 +130,12 @@ export class Rebase {
       if (t.kind === "comment") continue;
       if (!o.quiet) repo.ctx.err(`Rebasing (${this.done}/${this.total})${o.verbose ? "\n" : "\r"}`);
       for (const f of ["message", "author-script", "stopped-sha", "amend", "patch"]) state.remove(f);
-      this.setCurrent(null);
+      if (t.kind !== "noop") removeFile(repo.ctx.fs, repo.gitPath("MERGE_HEAD"));
       const r = await this.step(t);
       if (r === null) continue;
       if (r.again) this.reschedule(t);
       return r.stop;
     }
-    this.setCurrent(null);
     return finishRebase(this);
   }
 
@@ -564,11 +563,11 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     site.refresh();
     const again = await this.settle(skipping);
     if (again !== null) return again;
-    repo.refs.setNote("AUTO_MERGE", null);
+    for (const ref of ["AUTO_MERGE", "REBASE_HEAD"]) repo.refs.setNote(ref, null);
     const stopped = state.line("stopped-sha");
     if (stopped !== null) this.record(stopped);
     state.remove("stopped-sha");
-    repo.refs.setNote("CHERRY_PICK_HEAD", null);
+    if (repo.refs.note("CHERRY_PICK_HEAD") !== null) repo.refs.setNote("CHERRY_PICK_HEAD", null);
     return this.run();
   }
 
@@ -582,7 +581,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const melding = chain.length > 0;
     if (amend !== null && head === amend && !changed && melding) return (await this.leaveOut(head)) ? null : 1;
     if (skipping || !changed) {
-      if (!repo.refs.readRaw("MERGE_HEAD") || !state.has("message")) {
+      if (!repo.refs.note("MERGE_HEAD") || !state.has("message")) {
         for (const f of ["MERGE_MSG", "MERGE_LABELS"]) removeFile(ctx.fs, repo.gitPath(f));
         if (melding) chain.forget();
         return null;

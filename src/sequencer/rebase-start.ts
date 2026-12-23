@@ -8,10 +8,11 @@ import { mergeBases } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
+import { removeFile } from "../util/fsutil.js";
 import { refuseIfUsed } from "../worktree/linked.js";
 import { planRebase, type PlanOptions } from "./plan.js";
 import { applyPatches } from "./rebase-apply.js";
-import { clearRebase, restoreAutostash } from "./rebase-finish.js";
+import { clearRebase, forgetStops, restoreAutostash } from "./rebase-finish.js";
 import { RebaseState, type RebaseOptions } from "./rebase-state.js";
 import { newRoot, Rebase } from "./rebase.js";
 import { moveHead, Site } from "./site.js";
@@ -132,6 +133,8 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
     if (!r.force) {
       if (r.branch !== null && !switchTo(repo, own, r.branch)) return giveUp(1);
       if (!o.quiet) ctx.out(`${what} is up to date.\n`);
+      ctx.stdout.flush();
+      forgetStops(repo);
       return giveUp(0);
     }
     if (!o.quiet) ctx.out(`${what} is up to date, rebase forced.\n`);
@@ -251,12 +254,14 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
   const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
   if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));
   if (ok) state.write(TODO, formatTodo(repo, list));
+  repo.refs.rememberHead(p.head);
   if (!moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`)) {
     await giveUp(1);
     ctx.error("could not detach HEAD");
     return 1;
   }
-  repo.refs.setNote("ORIG_HEAD", p.head);
+  for (const ref of ["AUTO_MERGE", "REBASE_HEAD"]) repo.refs.setNote(ref, null);
+  removeFile(ctx.fs, repo.gitPath("MERGE_LABELS"));
   if (!ok) return 1;
   const run = new Rebase(repo, state, state.loadOptions());
   if (r.force) run.o.fastForward = false;

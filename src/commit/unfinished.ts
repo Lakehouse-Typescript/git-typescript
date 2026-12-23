@@ -20,8 +20,7 @@ export function refuseUnmerged(repo: Repository, doing: string, paths: readonly 
 
 /** Fail when a merge or a cherry-pick waits for its commit. */
 export function refuseUnfinished(repo: Repository): void {
-  const pending = (file: BStr): boolean => exists(repo.ctx.fs, repo.gitPath(file));
-  const what = pending("MERGE_HEAD") ? "merge (MERGE_HEAD" : pending("CHERRY_PICK_HEAD") ? "cherry-pick (CHERRY_PICK_HEAD" : null;
+  const what = exists(repo.ctx.fs, repo.gitPath("MERGE_HEAD")) ? "merge (MERGE_HEAD" : repo.refs.note("CHERRY_PICK_HEAD") ? "cherry-pick (CHERRY_PICK_HEAD" : null;
   if (what === null) return;
   const next = adviceOn(repo.ctx, repo.config, "resolveConflict") ? "\nPlease, commit your changes before you merge." : "";
   throw fatal(`You have not concluded your ${what} exists).${next}`);

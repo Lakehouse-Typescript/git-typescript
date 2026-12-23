@@ -7,7 +7,7 @@ import type { BStr } from "../util/bytes.js";
 import { strerror } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { MemoryOutput } from "../util/io.js";
-import { moveBranch, restoreAutostash } from "./rebase-finish.js";
+import { forgetStops, moveBranch, restoreAutostash } from "./rebase-finish.js";
 import type { RebasePoints, RebaseRequest } from "./rebase-start.js";
 import type { RebaseState } from "./rebase-state.js";
 import { RESOLVE } from "./rebase.js";
@@ -21,7 +21,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
   const action = reflogAction(repo, "rebase");
   const branch = p.branch ?? "detached HEAD";
   if (!o.quiet) ctx.out("First, rewinding head to replay your work on top of it...\n");
-  repo.refs.setNote("ORIG_HEAD", p.head);
+  repo.refs.rememberHead(p.head);
   if (!moveHead(repo, p.onto, null, `${action} (start): checkout ${p.ontoName}`)) {
     ctx.error("Could not detach HEAD");
     return giveUp(1);
@@ -82,6 +82,7 @@ async function am(repo: Repository, args: readonly BStr[], stdin: Uint8Array | "
 
 async function finishPatches(repo: Repository, state: RebaseState, quiet: boolean): Promise<number> {
   if (!moveBranch(repo, state, `${reflogAction(repo, "rebase")} (finish)`, false)) return 1;
+  forgetStops(repo);
   await restoreAutostash(repo, state);
   state.clear();
   await autoMaintenance(repo, quiet);

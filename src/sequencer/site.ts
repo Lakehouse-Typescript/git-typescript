@@ -149,7 +149,7 @@ export function moveHead(repo: Repository, to: Oid, branch: BStr | null, message
   const site = new Site(repo);
   if (!site.move(from === null ? repo.algo.emptyTree : repo.node(from).tree, repo.node(to).tree, "checkout", { ...(branch === null ? {} : { ref: branch }), treeish: to })) return false;
   if (branch !== null) repo.refs.setSymref("HEAD", branch, { message });
-  else repo.refs.update("HEAD", to, undefined, { noDeref: true, message });
+  else repo.refs.update("HEAD", to, from ?? undefined, { noDeref: true, message });
   repo.hook("post-checkout", [from ?? repo.algo.nullOid, to, "1"]);
   return true;
 }
