@@ -33,15 +33,22 @@ export interface StatusResult {
   unmerged: Map<BStr, number>;
   untracked: BStr[];
   ignored: BStr[];
+  /** Percentage of tracked files present in a sparse checkout; "index" when the index itself is sparse; null otherwise. */
+  sparse: number | "index" | null;
+  /** Milliseconds spent looking for untracked files. */
+  untrackedMs: number;
 }
 
 /** Everything `git status` knows. `ix` should be refreshed first; it is not changed. */
 export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: StatusOptions = {}): StatusResult {
   const base = statusDiffOptions(repo, o);
   const unmerged = new Map<BStr, number>();
-  for (const e of ix.entries) if (e.stage !== 0) unmerged.set(e.path, (unmerged.get(e.path) ?? 0) | (1 << (e.stage - 1)));
+  const all = new Map<BStr, number>();
+  for (const e of ix.entries) if (e.stage !== 0) all.set(e.path, (all.get(e.path) ?? 0) | (1 << (e.stage - 1)));
+  const spec = o.pathspec && !o.pathspec.empty ? o.pathspec : null;
+  for (const [path, stages] of all) if (!spec || spec.matches(path)) unmerged.set(path, stages);
   const finish = (pairs: DiffPair[], opts: DiffOptions): DiffPair[] => {
-    const list = pairs.filter((p) => p.status !== "U" && !p.unmodified && !unmerged.has(p.two.path));
+    const list = pairs.filter((p) => p.status !== "U" && !p.unmodified && !all.has(p.two.path));
     if (opts.detectRename === "none" || !list.some((p) => p.one.mode === 0) || !(opts.detectRename === "copy" || list.some((p) => p.two.mode === 0))) return list;
     return diffcore(list, opts, { wt });
   };
@@ -56,12 +63,26 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const mode = o.untracked ?? "normal";
   let untracked: BStr[] = [];
   let ignored: BStr[] = [];
+  let untrackedMs = 0;
   if (mode !== "no") {
+    const start = repo.ctx.platform.now();
     const r = listUntracked(repo, ix, { collapse: mode === "normal", ignored: o.ignored ?? "no", pathspec: o.pathspec ?? null });
     untracked = r.untracked;
     ignored = r.ignored;
+    untrackedMs = repo.ctx.platform.now() - start;
   }
-  return { staged, unstaged, unmerged, untracked, ignored };
+  return { staged, unstaged, unmerged, untracked, ignored, sparse: sparseness(repo, ix), untrackedMs };
+}
+
+function sparseness(repo: Repository, ix: Index): number | "index" | null {
+  const { entries } = ix;
+  if (entries.length === 0 || !repo.config.bool("core.sparsecheckout", false)) return null;
+  let skipped = 0;
+  for (const e of entries) {
+    if (e.path.endsWith("/")) return "index";
+    if (e.skipWorktree) skipped++;
+  }
+  return 100 - Math.trunc((100 * skipped) / entries.length);
 }
 
 function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
@@ -74,6 +95,7 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   if (o.ignoreSubmodules) d.ignoreSubmodules = o.ignoreSubmodules;
   const ig = c.get("diff.ignoresubmodules");
   d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig, "diff.ignoresubmodules");
+  if (o.untracked === "no" && d.submoduleDefault === "none") d.submoduleDefault = "untracked";
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;
   const ren = c.entry("status.renames") ?? c.entry("diff.renames");
@@ -100,6 +122,14 @@ export interface RepoState {
   onto: BStr | null;
   /** Where `git bisect` started. */
   bisectFrom: BStr | null;
+}
+
+/** Why the next commit would be made. */
+export function commitReason(repo: Repository): "commit" | "merge" | "cherry-pick" | "rebase" {
+  const has = (p: BStr): boolean => exists(repo.ctx.fs, repo.gitPath(p));
+  if (has("MERGE_HEAD")) return "merge";
+  if (!has("CHERRY_PICK_HEAD")) return "commit";
+  return isDirectory(repo.ctx.fs, repo.gitPath("rebase-merge")) ? "rebase" : "cherry-pick";
 }
 
 export function repoState(repo: Repository): RepoState {

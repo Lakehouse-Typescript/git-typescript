@@ -101,6 +101,10 @@ export class Revisions {
     const b = this.branchOf(short);
     if (b === null) throw fatal("HEAD does not point to a branch", "REF_NOT_FOUND");
     if (!this.repo.refs.exists("refs/heads/" + b)) throw fatal(`no such branch: '${b}'`, "REF_NOT_FOUND");
+    return this.configuredUpstream(b);
+  }
+  /** The same for a branch that need not exist yet. */
+  configuredUpstream(b: BStr): BStr {
     const r = this.repo.config.get(`branch.${b}.remote`);
     const merge = this.repo.config.get(`branch.${b}.merge`);
     if (merge === null || r === null) throw fatal(`no upstream configured for branch '${b}'`, "REF_NOT_FOUND");

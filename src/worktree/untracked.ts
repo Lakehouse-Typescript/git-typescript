@@ -1,7 +1,7 @@
 import { modeType } from "../objects/tree.js";
 import type { Index } from "../index/index.js";
 import type { Repository } from "../repository.js";
-import { isDir, S_IFMT, type DirEntry, type EntryKind } from "../platform/types.js";
+import { isDir, S_IFLNK, S_IFMT, type DirEntry, type EntryKind } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { isErrno, isMissing, strerror } from "../util/errors.js";
 import { Ignore } from "./ignore.js";
@@ -40,8 +40,7 @@ const UNTRACKED = 2;
 
 export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions = {}): UntrackedResult {
   const w = new Walker(repo, ix, o);
-  const base = o.base ?? "";
-  w.walk(base, 0, ix.entries.length, false);
+  w.start(o.base ?? "");
   const sort = (l: BStr[]): BStr[] => l.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { untracked: sort(w.untracked), ignored: sort(w.ignored) };
 }
@@ -106,6 +105,37 @@ class Walker {
     if (!st) return false;
     if (!isDir(st.mode)) return (st.mode & S_IFMT) === 0o100000;
     return fs.lstat(dot + "/HEAD") !== null && fs.lstat(dot + "/objects") !== null;
+  }
+
+  /** Go straight to the directory that all pathspecs share, then look around there. */
+  start(base: BStr): void {
+    const all = this.ix.entries.length;
+    const lead = base === "" ? (this.spec?.commonDir() ?? "") : "";
+    if (lead === "") {
+      this.walk(base, 0, all, false);
+      return;
+    }
+    const { ctx } = this.repo;
+    let from = 0;
+    let to = all;
+    for (let at = lead.indexOf("/"), first = true; ; at = lead.indexOf("/", at + 1), first = false) {
+      const dir = at < 0 ? lead : lead.slice(0, at);
+      const st = ctx.fs.lstat(this.root + dir);
+      if (!st || !isDir(st.mode)) {
+        if (!first && ((st?.mode ?? 0) & S_IFMT) !== S_IFLNK) ctx.warning(`could not open directory '${lead}/': ${st ? "Not a directory" : "No such file or directory"}`);
+        return;
+      }
+      from = this.seek(dir, from, to);
+      if (this.ix.entries[from]?.path === dir) return;
+      from = this.seek(dir + "/", from, to);
+      to = this.seek(dir + "0", from, to);
+      if (from === to) {
+        this.directory(dir, false);
+        return;
+      }
+      if (at < 0) break;
+    }
+    this.walk(lead + "/", from, to, false);
   }
 
   /** Visit a directory; the entries of the index in [from, to) include all that lie below it. */

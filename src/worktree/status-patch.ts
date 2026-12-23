@@ -1,0 +1,42 @@
+import { diffcore } from "../diff/diffcore.js";
+import { diffFiles, diffTreeIndex } from "../diff/compare.js";
+import { DiffOptions } from "../diff/options.js";
+import { showDiff } from "../diff/output.js";
+import type { Index } from "../index/index.js";
+import type { Repository } from "../repository.js";
+import type { Pathspec } from "./pathspec.js";
+import type { StatusLook } from "./status-look.js";
+import type { WorkTree } from "./worktree.js";
+
+const DIVIDER = "--------------------------------------------------\n";
+
+/** The patches of `git status -v` and `git commit -v`: what is staged and, given twice, what is not. */
+export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt: WorkTree, pathspec: Pathspec | null, o: { color?: "never" } = {}): void {
+  const { out } = look;
+  const both = look.verbose > 1;
+  const options = (src: string, dst: string): DiffOptions => {
+    const d = new DiffOptions(repo);
+    d.loadUiConfig(repo.config);
+    d.itaInvisible = true;
+    d.pathspec = pathspec && !pathspec.empty ? pathspec : null;
+    d.formats.add("patch");
+    if (o.color) d.color = o.color;
+    if (look.ignoreSubmodules) d.ignoreSubmodules = look.ignoreSubmodules;
+    if (both) {
+      d.srcPrefix = src;
+      d.dstPrefix = dst;
+    }
+    d.finish();
+    return d;
+  };
+  let head = repo.head();
+  if (look.amend && head !== null) head = repo.node(head).parents[0] ?? null;
+  const tree = head === null ? null : repo.peelTo(head, "tree");
+  const cached = options("c/", "i/");
+  if (both && look.result.staged.length) out.write("Changes to be committed:\n");
+  showDiff(diffcore(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached, { wt }), cached, { wt, out });
+  if (!both || (look.result.unstaged.length === 0 && look.result.unmerged.size === 0)) return;
+  out.write(DIVIDER + "Changes not staged for commit:\n");
+  const files = options("i/", "w/");
+  showDiff(diffcore(diffFiles(repo, ix, wt, files), files, { wt }), files, { wt, out });
+}
