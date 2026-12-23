@@ -1,7 +1,10 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
-import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
-import { pending } from "../util/pending.js";
+import type { CommitNode, Repository } from "../repository.js";
+import { parseTag } from "../objects/commit.js";
+import { bin, toHex, type BStr } from "../util/bytes.js";
+import { fatal, GitError } from "../util/errors.js";
+import { makeFilter, parseFilter, SETTLED, SHOW, SKIP, type Filter, type FilterSpec } from "./filter.js";
+import { walkCommits } from "./graph.js";
 
 export interface ListedObject {
   oid: Oid;
@@ -9,15 +12,332 @@ export interface ListedObject {
   /** Path it was found at, "" for commits, tags and root trees. */
   path: BStr;
 }
-export interface ObjectListOptions {
-  include: readonly Oid[];
-  exclude?: readonly Oid[];
-  /** A `--filter` specification. */
-  filter?: BStr | null;
-  /** Skip objects the repository does not have instead of failing. */
-  missing?: (oid: Oid) => boolean;
+
+export interface NamedObject {
+  oid: Oid;
+  /** Name shown with it, such as "v1.0" for a tag or "sub/file" for `HEAD:sub/file`. */
+  name?: BStr;
 }
+
+export interface ObjectWalkOptions {
+  /** A `--filter` specification. */
+  filter?: BStr | FilterSpec | null;
+  /** Filter objects named directly too. */
+  filterProvided?: boolean;
+  /** Note what the filter leaves out, in `omitted`. */
+  collectOmitted?: boolean;
+  /** Called for objects the repository does not have; true to go on without them. */
+  missing?: (oid: Oid, type: ObjectType | null, path: BStr) => boolean;
+  /** Do not look into, or list, objects this says no to. */
+  want?: (oid: Oid) => boolean;
+  /** Blobs are taken on trust unless this asks for a check that they exist. */
+  checkBlobs?: boolean;
+  /** List only commits and tags. */
+  commitsOnly?: boolean;
+}
+
+export interface ObjectListOptions extends ObjectWalkOptions {
+  include: readonly (Oid | NamedObject)[];
+  exclude?: readonly Oid[];
+  /** Called with every excluded commit that borders on the listed ones. */
+  edge?: (commit: Oid) => void;
+}
+
+/**
+ * Finds the trees, blobs and tags that a set of commits needs. Commits come from
+ * the caller, one by one or all at once; `objects` then yields what they hold and
+ * no earlier commit held.
+ */
+export class ObjectWalk {
+  private readonly done = new Set<Oid>();
+  private readonly hiddenTrees = new Set<Oid>();
+  private readonly filter: Filter | null;
+  private queue: { oid: Oid; type: ObjectType | null; name: BStr; given: boolean }[] = [];
+  /** Root trees of walked commits, which count as found rather than named. */
+  private readonly roots = new Set<Oid>();
+
+  constructor(
+    readonly repo: Repository,
+    readonly o: ObjectWalkOptions = {},
+  ) {
+    const f = typeof o.filter === "string" ? parseFilter(o.filter) : o.filter;
+    this.filter = f ? makeFilter(repo, f) : null;
+    if (this.filter && o.collectOmitted) this.filter.collect = true;
+  }
+
+  get omitted(): Set<Oid> {
+    return this.filter?.omitted ?? new Set();
+  }
+  /** Whether an object was hidden or listed already. */
+  knows(oid: Oid): boolean {
+    return this.done.has(oid);
+  }
+
+  // ---- hiding
+
+  hideOne(oid: Oid): void {
+    this.done.add(oid);
+  }
+
+  /** Leave out an object and everything it leads to, except the history of commits. */
+  hide(oid: Oid): void {
+    const { odb } = this.repo;
+    for (;;) {
+      if (this.done.has(oid) && !this.isTree(oid)) return;
+      const i = odb.tryInfo(oid);
+      if (!i) return;
+      this.done.add(oid);
+      if (i.type === "tag") oid = parseTag(odb.read(oid, "tag").data, oid).object;
+      else if (i.type === "commit") {
+        const n = this.repo.tryNode(oid);
+        if (n) this.hideTree(n.tree);
+        return;
+      } else {
+        if (i.type === "tree") this.hideTree(oid);
+        return;
+      }
+    }
+  }
+  private isTree(oid: Oid): boolean {
+    return !this.hiddenTrees.has(oid) && this.repo.odb.tryInfo(oid)?.type === "tree";
+  }
+
+  hideTree(tree: Oid): void {
+    if (this.o.commitsOnly) return;
+    const todo = [tree];
+    while (todo.length) {
+      const oid = todo.pop()!;
+      if (this.hiddenTrees.has(oid)) continue;
+      this.hiddenTrees.add(oid);
+      this.done.add(oid);
+      // Whoever has the commit is taken to have its trees, even when we lack them.
+      const o = this.repo.odb.tryRead(oid);
+      if (!o || o.type !== "tree") continue;
+      this.eachEntry(o.data, oid, (kind, child) => {
+        if (kind === "tree") todo.push(child);
+        else if (kind === "blob") this.done.add(child);
+      });
+    }
+  }
+
+  // ---- listing
+
+  /** Queue an object named directly. */
+  add(o: NamedObject, type: ObjectType | null = null): void {
+    this.queue.push({ oid: o.oid, type, name: o.name ?? "", given: true });
+  }
+
+  /** Queue what a commit holds. Returns whether the commit itself passes the filter. */
+  commit(c: { oid: Oid; tree: Oid }, given = false): boolean {
+    if (!this.o.commitsOnly) {
+      this.roots.add(c.tree);
+      this.queue.push({ oid: c.tree, type: "tree", name: "", given: false });
+    }
+    if (!this.filter || (given && !this.o.filterProvided)) return true;
+    return (this.filter.plain("commit", c.oid) & SHOW) !== 0;
+  }
+
+  /** Everything queued so far that was not listed before. */
+  *objects(): Generator<ListedObject> {
+    const { odb } = this.repo;
+    const list = this.queue;
+    this.queue = [];
+    for (const q of list) {
+      if (this.done.has(q.oid)) continue;
+      if (this.o.want && !this.o.want(q.oid)) continue;
+      const type = q.type ?? odb.tryInfo(q.oid)?.type ?? null;
+      if (type === null) {
+        this.lost(q.oid, null, q.name);
+        continue;
+      }
+      const given = q.given && !this.o.filterProvided && !this.roots.has(q.oid);
+      if (type === "tag") {
+        this.done.add(q.oid);
+        if (given || !this.filter || this.filter.plain("tag", q.oid) & SHOW) yield { oid: q.oid, type, path: q.name };
+      } else if (this.o.commitsOnly) {
+        this.done.add(q.oid);
+      } else if (type === "tree") {
+        if (this.filter) yield* this.filtered(q.oid, q.name, given);
+        else yield* this.tree(q.oid, q.name);
+      } else if (type === "blob") {
+        const v = this.filter && !given ? this.filter.blob(q.oid, q.name) : SHOW | SETTLED;
+        if (v & SETTLED) this.done.add(q.oid);
+        if (v & SHOW) yield { oid: q.oid, type, path: q.name };
+      }
+    }
+  }
+
+  private lost(oid: Oid, type: ObjectType | null, path: BStr): void {
+    if (this.o.missing?.(oid, type, path)) {
+      this.done.add(oid);
+      return;
+    }
+    if (type === "tree") throw new GitError("OBJECT_NOT_FOUND", `bad tree object ${oid}`);
+    throw new GitError("OBJECT_NOT_FOUND", `missing ${type ?? "object"} object '${oid}'`);
+  }
+
+  private readTree(oid: Oid, path: BStr): Uint8Array | null {
+    const o = this.repo.odb.tryRead(oid);
+    if (!o) {
+      this.lost(oid, "tree", path);
+      return null;
+    }
+    if (o.type !== "tree") throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a tree`);
+    return o.data;
+  }
+
+  /** Calls `f` for each entry without building a list. */
+  private eachEntry(b: Uint8Array, tree: Oid, f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void): void {
+    const raw = this.repo.algo.rawsz;
+    const n = b.length;
+    let at = 0;
+    while (at < n) {
+      const first = b[at]!;
+      const kind = first === 52 ? "tree" : first === 49 && b[at + 1] === 54 ? "commit" : "blob";
+      const sp = b.indexOf(32, at);
+      const nul = b.indexOf(0, sp + 1);
+      const next = nul + 1 + raw;
+      if (sp < 0 || nul < 0 || next > n) throw fatal(`bad tree object ${tree}`, "OBJECT_CORRUPT");
+      f(kind, toHex(b, nul + 1, next), sp + 1, nul);
+      at = next;
+    }
+  }
+
+  private *tree(root: Oid, name: BStr): Generator<ListedObject> {
+    const { done, o } = this;
+    // A stack of open trees keeps deep nesting off the call stack and generators flat.
+    type Item = { oid: Oid; kind: "tree" | "blob"; path: BStr };
+    const stack: Item[] = [{ oid: root, kind: "tree", path: name }];
+    const block: Item[] = [];
+    while (stack.length) {
+      const it = stack.pop()!;
+      if (done.has(it.oid)) continue;
+      if (o.want && !o.want(it.oid)) continue;
+      if (it.kind === "blob") {
+        done.add(it.oid);
+        if (o.checkBlobs && !this.repo.odb.has(it.oid)) {
+          this.lost(it.oid, "blob", it.path);
+          continue;
+        }
+        yield { oid: it.oid, type: "blob", path: it.path };
+        continue;
+      }
+      const data = this.readTree(it.oid, it.path);
+      if (!data) continue;
+      done.add(it.oid);
+      yield { oid: it.oid, type: "tree", path: it.path };
+      const lead = it.path === "" ? "" : it.path + "/";
+      this.eachEntry(data, it.oid, (kind, oid, from, to) => {
+        if (kind === "commit" || done.has(oid)) return;
+        block.push({ oid, kind, path: lead + bin(data, from, to) });
+      });
+      while (block.length) stack.push(block.pop()!);
+    }
+  }
+
+  private *filtered(oid: Oid, path: BStr, given: boolean, shown: Set<Oid> = this.shownTrees): Generator<ListedObject> {
+    const { done, o } = this;
+    const filter = this.filter!;
+    if (done.has(oid)) return;
+    if (o.want && !o.want(oid)) return;
+    const v = given ? SHOW : filter.enter(oid, path);
+    if (v & SHOW && !shown.has(oid)) {
+      const data = this.readTree(oid, path);
+      if (!data) {
+        if (!given) filter.leave();
+        return;
+      }
+      shown.add(oid);
+      yield { oid, type: "tree", path };
+    }
+    if (v & SETTLED) done.add(oid);
+    if (v & SKIP) {
+      this.repo.ctx.trace.log("", `Skipping contents of tree ${path === "" ? "" : path + "/"}...`);
+    } else {
+      const data = this.readTree(oid, path);
+      const lead = path === "" ? "" : path + "/";
+      const items: { kind: "tree" | "blob"; oid: Oid; path: BStr }[] = [];
+      if (data) {
+        this.eachEntry(data, oid, (kind, child, from, to) => {
+          if (kind !== "commit") items.push({ kind, oid: child, path: lead + bin(data, from, to) });
+        });
+      }
+      for (const i of items) {
+        if (i.kind === "tree") {
+          yield* this.filtered(i.oid, i.path, false, shown);
+          continue;
+        }
+        if (done.has(i.oid) || (o.want && !o.want(i.oid))) continue;
+        const b = filter.blob(i.oid, i.path);
+        if (b & SETTLED) done.add(i.oid);
+        if (!(b & SHOW)) continue;
+        done.add(i.oid);
+        if (o.checkBlobs && !this.repo.odb.has(i.oid)) {
+          this.lost(i.oid, "blob", i.path);
+          continue;
+        }
+        yield { oid: i.oid, type: "blob", path: i.path };
+      }
+    }
+    if (!given) filter.leave();
+  }
+  private readonly shownTrees = new Set<Oid>();
+}
+
+/** Follow tags to what they stand for; `tags` are the tag objects on the way. */
+export function unwrapTags(repo: Repository, oid: Oid): { oid: Oid; type: ObjectType | null; tags: { oid: Oid; tag: BStr }[] } {
+  const tags: { oid: Oid; tag: BStr }[] = [];
+  for (;;) {
+    const type = repo.odb.tryInfo(oid)?.type ?? null;
+    if (type !== "tag") return { oid, type, tags };
+    const t = parseTag(repo.odb.read(oid, "tag").data, oid);
+    tags.push({ oid, tag: t.tag });
+    oid = t.object;
+  }
+}
+
 /** Objects reachable from `include` and not from `exclude`: commits first, then what they hold. */
-export function listObjects(_repo: Repository, _o: ObjectListOptions): Generator<ListedObject> {
-  return pending("object listing");
+export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<ListedObject> {
+  const walk = new ObjectWalk(repo, o);
+  const commits: Oid[] = [];
+  const named = new Set<Oid>();
+  for (const x of o.include) {
+    const from: NamedObject = typeof x === "string" ? { oid: x } : x;
+    const end = unwrapTags(repo, from.oid);
+    end.tags.forEach((t, i) => walk.add({ oid: t.oid, name: i === 0 && from.name ? from.name : t.tag }, "tag"));
+    if (end.type === "commit") {
+      commits.push(end.oid);
+      named.add(end.oid);
+    } else walk.add({ oid: end.oid, name: end.tags.length ? "" : from.name }, end.type);
+  }
+  const hidden: Oid[] = [];
+  for (const x of o.exclude ?? []) {
+    const end = unwrapTags(repo, x);
+    for (const t of end.tags) walk.hideOne(t.oid);
+    if (end.type === "commit") hidden.push(end.oid);
+    else if (end.type !== null) walk.hide(end.oid);
+  }
+  const list: CommitNode[] = [];
+  for (const c of commits.length ? walkCommits(repo, { include: commits, exclude: hidden }) : []) list.push(c);
+  if (hidden.length) hideEdges(repo, walk, list, o.edge);
+  for (const c of list) {
+    if (walk.commit(c, named.has(c.oid))) yield { oid: c.oid, type: "commit", path: "" };
+  }
+  yield* walk.objects();
+}
+
+/** Hide the trees of the excluded commits that listed ones build on. */
+export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly CommitNode[], edge?: (commit: Oid) => void): void {
+  const inside = new Set(list.map((c) => c.oid));
+  const seen = new Set<Oid>();
+  for (const c of list) {
+    for (const p of c.parents) {
+      if (inside.has(p) || seen.has(p)) continue;
+      seen.add(p);
+      const n = repo.tryNode(p);
+      if (!n) continue;
+      walk.hideTree(n.tree);
+      edge?.(p);
+    }
+  }
 }
