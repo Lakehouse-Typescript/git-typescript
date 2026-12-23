@@ -7,7 +7,7 @@ import { bin, bytesEqual, splitLines, type BStr } from "../util/bytes.js";
 import { needsQuote, cEscape } from "../util/quote.js";
 import { binaryPatch } from "./binary.js";
 import { sideBytes, sideId } from "./content.js";
-import { DriverSet, wordRegExp, type DiffDriver } from "./driver.js";
+import { DriverSet, wordPattern, type DiffDriver } from "./driver.js";
 import { externalDiff, externalFor, type ExternalProgram } from "./external.js";
 import { hunkRange, type Hunk } from "./hunks.js";
 import { quotesHigh, shownPath } from "./names.js";
@@ -20,6 +20,7 @@ import { convertedText } from "./textconv.js";
 import { lineOptions } from "./pickaxe.js";
 import type { DiffPair, DiffSide } from "./types.js";
 import { blankAtEof, isBlankLine } from "./whitespace.js";
+import { byBlanks, type Splitter } from "./tokens.js";
 import { WordDiff } from "./words.js";
 
 /** Writing the patch of one changed path. */
@@ -228,13 +229,13 @@ function eofMarker(a: readonly BStr[], b: readonly BStr[], rule: Rule): (old: nu
   return (old, index, text) => start !== null && old >= start.before && index + 2 >= start.now && isBlankLine(text);
 }
 
-/** What counts as a word: the option, the language of the file, or the setting; null for anything between blanks. */
-function wordsFor(opts: DiffOptions, own: DiffDriver, other: DiffDriver): RegExp | null {
-  const set = opts.wordRegex === null ? null : wordRegExp(opts.wordRegex);
-  return opts.wordRegexSet ? set : (own.words ?? other.words ?? set);
+/** What counts as a word: the option, the language of the file, or the setting. */
+function wordsFor(opts: DiffOptions, own: DiffDriver, other: DiffDriver): Splitter {
+  const set = opts.wordRegex === null ? null : wordPattern(opts.wordRegex);
+  return (opts.wordRegexSet ? set : (own.words ?? other.words ?? set)) ?? byBlanks;
 }
 
-function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, words: RegExp | null): void {
+function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, words: Splitter): void {
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
     const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, { algorithm: "myers", anchors: [], indentHeuristic: false });

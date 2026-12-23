@@ -2,6 +2,7 @@ import { type BStr } from "../util/bytes.js";
 import type { DiffColors } from "./colors.js";
 import type { DiffOptions } from "./options.js";
 import { paintLine } from "./painter.js";
+import type { Splitter, Word } from "./tokens.js";
 import { diffLines, type XdiffOptions } from "./xdiff.js";
 
 /** Word-by-word differences inside the changed parts of a hunk. */
@@ -36,11 +37,6 @@ function stylesFor(mode: "plain" | "color" | "porcelain", c: DiffColors): Styles
   };
 }
 
-interface Word {
-  from: number;
-  to: number;
-}
-
 const whole = (line: BStr): BStr => (line.endsWith("\n") ? line : line + "\n");
 
 /** Collects removed and added lines, and prints them mixed once the next unchanged line comes. */
@@ -54,7 +50,7 @@ export class WordDiff {
     private readonly write: (s: BStr) => void,
     private readonly opts: DiffOptions,
     private readonly colors: DiffColors,
-    private readonly words: RegExp | null,
+    private readonly split: Splitter,
     private readonly line: XdiffOptions,
   ) {
     this.styles = stylesFor(opts.wordDiff as "plain", colors);
@@ -93,31 +89,6 @@ export class WordDiff {
     }
     // Text that follows a line end printed by another piece gets no prefix.
     this.lineStart = false;
-  }
-
-  private split(text: BStr): Word[] {
-    const out: Word[] = [];
-    const re = this.words;
-    if (!re) {
-      const w = /[^\t\n\r ]+/g;
-      for (let m = w.exec(text); m; m = w.exec(text)) out.push({ from: m.index, to: m.index + m[0].length });
-      return out;
-    }
-    let at = 0;
-    while (at < text.length) {
-      re.lastIndex = at;
-      const m = re.exec(text);
-      if (!m) break;
-      if (m[0] === "") {
-        at = m.index + 1;
-        continue;
-      }
-      const nl = m[0].indexOf("\n");
-      const to = m.index + (nl < 0 ? m[0].length : nl);
-      if (to > m.index) out.push({ from: m.index, to });
-      at = Math.max(to, m.index + 1);
-    }
-    return out;
   }
 
   flush(): void {

@@ -9,6 +9,7 @@ import { isBinary } from "../worktree/convert.js";
 import { sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { LANGUAGES } from "./languages.js";
+import { byPattern, type Splitter } from "./tokens.js";
 import { algorithmName } from "./options.js";
 import type { DiffPair, DiffSide } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
@@ -26,7 +27,7 @@ export interface DiffDriver {
   trustExitCode: boolean;
   algorithm: DiffAlgorithm | null;
   func: FuncMatcher | null;
-  words: RegExp | null;
+  words: Splitter | null;
   textconv: BStr | null;
   cacheTextconv: boolean;
 }
@@ -48,6 +49,10 @@ export function funcMatcher(patterns: BStr, extended: boolean, ignoreCase = fals
       throw e;
     }
   });
+  return firstRule(rules);
+}
+
+function firstRule(rules: readonly { not: boolean; re: RegExp }[]): FuncMatcher {
   return (line) => {
     for (const { not, re } of rules) {
       const m = re.exec(line);
@@ -57,10 +62,9 @@ export function funcMatcher(patterns: BStr, extended: boolean, ignoreCase = fals
   };
 }
 
-/** Word pattern: what matches is a word, and so is any other visible character. */
-export function wordRegExp(p: BStr): RegExp {
+export function wordPattern(p: BStr): Splitter {
   if (regexProblem(p, { extended: true }) !== null) throw fatal(`invalid regular expression: ${p}`);
-  return posixRegExp(p, { extended: true, global: true });
+  return byPattern(posixRegExp(p, { extended: true, global: true }));
 }
 
 export class DriverSet {
@@ -90,7 +94,7 @@ export class DriverSet {
   private named(name: BStr): DiffDriver | null {
     let d = this.byName.get(name);
     if (d !== undefined) return d;
-    const lang = LANGUAGES[name];
+    const lang = Object.hasOwn(LANGUAGES, name) ? LANGUAGES[name] : undefined;
     const key = `diff.${name}.`;
     const c = this.config;
     const own = c?.entries.some((e) => e.key.startsWith(key)) ?? false;
@@ -100,7 +104,8 @@ export class DriverSet {
     }
     d = bare(name);
     if (lang) {
-      d.func = lang.func ?? null;
+      const rules = (l: readonly RegExp[], not: boolean): { not: boolean; re: RegExp }[] => l.map((re) => ({ not, re }));
+      d.func = firstRule([...rules(lang.not ?? [], true), ...rules(lang.heads, false)]);
       d.words = lang.words ?? null;
     }
     if (c && own) {
@@ -117,7 +122,7 @@ export class DriverSet {
       d.textconv = c.get(key + "textconv");
       d.cacheTextconv = c.bool(key + "cachetextconv", false);
       const w = c.get(key + "wordregex");
-      if (w !== null) d.words = wordRegExp(w);
+      if (w !== null) d.words = wordPattern(w);
       const a = c.get(key + "algorithm");
       if (a !== null) {
         d.algorithm = algorithmName(a);
