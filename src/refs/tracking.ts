@@ -65,7 +65,7 @@ export function setUpTracking(repo: Repository, branch: BStr, ref: BStr, track: 
     const { remote, merge } = remotesOf(repo).branch(from);
     if (remote === null) ctx.warning(`asked to inherit tracking from '${from}', but no remote is set`);
     else if (merge.length === 0) ctx.warning(`asked to inherit tracking from '${from}', but no merge configuration is set`);
-    else return follow(repo, branch, remote, merge, quiet);
+    else return follow(repo, branch, remote, merge, quiet, true);
     return true;
   }
   const from = sourcesOf(repo, ref);
@@ -91,8 +91,8 @@ tracking namespaces.`);
   return (track !== "always" && track !== "direct") || follow(repo, branch, ".", [ref], quiet);
 }
 
-/** Write the settings down and say so. False, after a complaint, when that fails. */
-export function follow(repo: Repository, branch: BStr, remote: BStr, merge: readonly BStr[], quiet = false): boolean {
+/** Write the settings down and say so. False, after a complaint, when that fails. `named`: also name the remote when it is this repository. */
+export function follow(repo: Repository, branch: BStr, remote: BStr, merge: readonly BStr[], quiet = false, named = false): boolean {
   const { ctx, config } = repo;
   if (remote === "." && merge.length === 1 && merge[0] === `refs/heads/${branch}`) {
     ctx.warning(`not setting branch '${branch}' as its own upstream`);
@@ -116,7 +116,7 @@ export function follow(repo: Repository, branch: BStr, remote: BStr, merge: read
     repo.reloadConfig();
   }
   if (quiet) return true;
-  const names = merge.map((m) => (remote === "." && merge.length === 1 ? shortBranch(m) : `${remote}/${shortBranch(m)}`));
+  const names = merge.map((m) => (remote === "." && merge.length === 1 && !named ? shortBranch(m) : `${remote}/${shortBranch(m)}`));
   if (names.length > 1) ctx.out(`branch '${branch}' set up to track:\n${names.map((n) => `  ${n}\n`).join("")}`);
   else ctx.out(`branch '${branch}' set up to track '${names[0]}'${rebase ? " by rebasing" : ""}.\n`);
   return true;
