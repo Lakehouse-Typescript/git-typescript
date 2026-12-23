@@ -8,16 +8,15 @@ import { bin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 
 export function commitTree(c: Invocation): number {
-  const { ctx, repo } = c;
-  const revs = revisions(repo);
+  const { ctx } = c;
   const parents: Oid[] = [];
   let message: BStr | null = null;
   let sign: BStr | false = false;
 
   const lookUp = (name: BStr, type: ObjectType): Oid => {
-    const oid = revs.find(name)?.oid;
+    const oid = revisions(c.repo).find(name)?.oid;
     if (oid === undefined) throw fatal(`not a valid object name ${name}`, "REVISION_NOT_FOUND");
-    if (repo.odb.typeOf(oid) !== type) throw fatal(`${oid} is not a valid '${type}' object`, "OBJECT_TYPE_MISMATCH");
+    if (c.repo.odb.typeOf(oid) !== type) throw fatal(`${oid} is not a valid '${type}' object`, "OBJECT_TYPE_MISMATCH");
     return oid;
   };
   const addText = (t: BStr): void => {
@@ -46,7 +45,7 @@ export function commitTree(c: Invocation): number {
   const tree = lookUp(rest[0]!, "tree");
   message ??= bin(ctx.stdin.readAll());
   try {
-    ctx.out(createCommit(repo, { tree, parents, message, sign }) + "\n");
+    ctx.out(createCommit(c.repo, { tree, parents, message, sign }) + "\n");
   } catch (e) {
     if (e instanceof SigningError) return 1;
     throw e;

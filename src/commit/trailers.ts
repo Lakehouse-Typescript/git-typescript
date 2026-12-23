@@ -2,7 +2,7 @@ import type { Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { Context } from "../context.js";
 import { isSpaceCode, trimBytes, trimEndBytes, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 
 /** Trailers: the "Signed-off-by: ..." lines at the end of a message. */
 
@@ -340,6 +340,10 @@ export function editTrailers(repo: Repository | null, ctx: Context, input: BStr,
       continue;
     }
     if (o.trimEmpty && it.value === "") continue;
+    if (it.key === "") {
+      out += "\n";
+      continue;
+    }
     const last = trimEndBytes(it.key).slice(-1);
     out += (last !== "" && cfg.separators.includes(last) ? it.key : `${it.key}${cfg.separators[0] ?? ""} `) + it.value + "\n";
   }
@@ -355,9 +359,8 @@ function newItems(cfg: TrailerConfig, ctx: Context, add: readonly NewTrailer[], 
     out.push({ key: a.key ?? a.name, value: "", alias: a, where: a.where, ifExists: a.ifExists, ifMissing: a.ifMissing });
   }
   for (const n of add) {
-    const seps = "=" + cfg.separators;
-    let at = 0;
-    while (at < n.text.length && !seps.includes(n.text[at]!)) at++;
+    let at = separatorAt(n.text, "=" + cfg.separators);
+    if (at < 0) at = n.text.length;
     if (at === 0) {
       ctx.error(`empty trailer token in trailer '${trimBytes(n.text)}'`);
       continue;
@@ -437,6 +440,12 @@ function computed(n: Item, old: Item | null, repo: Repository | null, ctx: Conte
 
 /** Append `--trailer` arguments to a commit or tag message. */
 export function addTrailers(repo: Repository, message: BStr, trailers: readonly BStr[]): BStr {
+  const marks = trailers.length ? new TrailerConfig(repo.config, repo.ctx).separators + "=" : "";
+  for (const t of trailers) {
+    if (t !== "" && !marks.includes(t[0]!)) continue;
+    const detail = t === "" ? "empty --trailer argument" : `invalid trailer '${t}': missing key before separator`;
+    throw new GitError("INVALID_ARGUMENT", "unable to pass trailers to --trailers", { detail });
+  }
   return trailers.length ? editTrailers(repo, repo.ctx, message, { add: trailers.map((text) => ({ text })), divider: false }) : message;
 }
 

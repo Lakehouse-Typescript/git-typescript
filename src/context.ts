@@ -2,7 +2,7 @@ import type { ConfigEnvironment } from "./config/config.js";
 import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
 import { fromText, type BStr } from "./util/bytes.js";
 import { clockFor, type Clock } from "./util/date.js";
-import { fatal } from "./util/errors.js";
+import { fatal, strerror } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
 import { resolve } from "./util/paths.js";
 import { shQuotePretty } from "./util/quote.js";
@@ -120,6 +120,12 @@ export class Context implements ConfigEnvironment {
   error(msg: BStr): void {
     this.trace.error(msg);
     this.report("error: ", msg);
+  }
+  /** Say why a program could not be started. */
+  cannotRun(program: BStr, code: string): void {
+    const why = strerror({ code });
+    if (program.includes("/")) this.report("fatal: ", `cannot exec '${program}': ${why}`);
+    else this.error(`cannot run ${program}: ${why}`);
   }
   /** Colors for hints, when the configuration asks for them. */
   hintColor: (() => BStr) | null = null;

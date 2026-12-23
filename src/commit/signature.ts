@@ -62,6 +62,15 @@ export function splitSignature(text: BStr): { payload: BStr; signature: BStr } {
   return { payload: text.slice(0, start), signature: text.slice(start) };
 }
 
+/** The same for a whole tag object. Signatures made for the other hash sit in its header and are not covered. */
+export function splitTagSignature(tag: BStr): { payload: BStr; signature: BStr } {
+  const { payload, signature } = splitSignature(tag);
+  const end = payload.indexOf("\n\n") + 1;
+  const header = payload.slice(0, end);
+  if (!/^gpgsig(-sha256)? /m.test(header)) return { payload, signature };
+  return { payload: header.replace(/^gpgsig(-sha256)? .*\n(?: .*\n)*/gm, "") + payload.slice(end), signature };
+}
+
 /** Header that holds the signature of a commit. */
 export const signatureHeader = (algo: HashAlgo): BStr => (algo.name === "sha1" ? "gpgsig" : "gpgsig-sha256");
 
@@ -147,11 +156,7 @@ function collect(repo: Repository, argv: BStr[], stdin?: BStr, o: SpawnOptions =
     return { status: -1, signal: null, stdout: EMPTY, stderr: EMPTY, error: "ENOENT" };
   }
   const r = ctx.run(argv, { cwd: repo.workTree ?? ctx.cwd, stdin: stdin === undefined ? "ignore" : unbin(stdin), stdout: "pipe", stderr: "pipe", ...o });
-  if (r.error !== undefined) {
-    const why = strerror({ code: r.error });
-    if (argv[0]!.includes("/")) ctx.err(`fatal: cannot exec '${argv[0]}': ${why}\n`);
-    else ctx.error(`cannot run ${argv[0]}: ${why}`);
-  }
+  if (r.error !== undefined) ctx.cannotRun(argv[0]!, r.error);
   return r;
 }
 

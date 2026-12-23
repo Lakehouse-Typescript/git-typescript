@@ -47,7 +47,7 @@ export function runEditor(repo: EditorHost, path: BStr, o: { which?: Which; env?
   if (wait) ctx.err(`hint: Waiting for your editor to close the file...${dumb ? "\n" : " "}`);
   const r = ctx.run([editor, path], { shell: true, cwd: repo.workTree ?? ctx.cwd, env: { ...ctx.env, ...o.env }, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "editor" } });
   if (r.error !== undefined) {
-    ctx.error(`cannot run ${editor}: ${r.error === "ENOENT" ? "No such file or directory" : r.error}`);
+    ctx.cannotRun(editor, r.error);
     throw editorFailed(`unable to start editor '${editor}'`);
   }
   if (r.status !== 0) throw editorFailed(`there was a problem with the editor '${editor}'`);

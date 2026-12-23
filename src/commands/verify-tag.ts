@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { checkCommitSignature, checkSignature, reportSignature, splitSignature } from "../commit/signature.js";
+import { checkCommitSignature, checkSignature, reportSignature, splitTagSignature } from "../commit/signature.js";
 import type { Oid } from "../objects/hash.js";
 import { AtomScope } from "../refs/atoms.js";
 import { RefFormat } from "../refs/format.js";
@@ -24,7 +24,7 @@ export function checkTag(repo: Repository, oid: Oid, name: BStr, o: VerifyFlags)
     ctx.error(`${name}: cannot verify a non-tag object of type ${type}.`);
     return false;
   }
-  const { payload, signature } = splitSignature(bin(repo.odb.read(oid, "tag").data));
+  const { payload, signature } = splitTagSignature(bin(repo.odb.read(oid, "tag").data));
   if (signature === "") {
     if (o.verbose) ctx.out(payload);
     ctx.stdout.flush();
@@ -37,7 +37,7 @@ export function checkTag(repo: Repository, oid: Oid, name: BStr, o: VerifyFlags)
 }
 
 export function verifyTag(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   const o: VerifyFlags = {};
   let format: BStr | null = null;
   const p = new Options(ctx, ["git verify-tag [-v | --verbose] [--format=<format>] [--raw] <tag>..."]);
@@ -46,6 +46,7 @@ export function verifyTag(c: Invocation): number {
   p.str("format", "format", "format to use for the output", (v) => (format = v));
   const names = p.parse(c.args);
   if (names.length === 0) throw p.usageError();
+  const { repo } = c;
   const shape = format === null ? null : new RefFormat(format, new AtomScope(repo));
   if (shape) o.quiet = true;
   let failed = false;
@@ -61,13 +62,14 @@ export function verifyTag(c: Invocation): number {
 }
 
 export function verifyCommit(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   const o: VerifyFlags = {};
   const p = new Options(ctx, ["git verify-commit [-v | --verbose] [--raw] <commit>..."]);
   p.bool("v,verbose", "print commit contents", (v) => (o.verbose = v));
   p.bool("raw", "print raw gpg status output", (v) => (o.raw = v));
   const names = p.parse(c.args);
   if (names.length === 0) throw p.usageError();
+  const { repo } = c;
   let failed = false;
   for (const name of names) {
     const oid = revisions(repo).find(name)?.oid ?? null;
