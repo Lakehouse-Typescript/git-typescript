@@ -143,7 +143,7 @@ class Walk implements Negotiator {
         continue;
       }
       this.open--;
-      if (v.advertised) {
+      if (v.advertised && !this.skipping) {
         this.parentsCommon(c);
         return c.oid;
       }
@@ -172,7 +172,7 @@ class Walk implements Negotiator {
       const old = this.visits.get(p);
       if (old && !old.waiting) continue;
       further = true;
-      if (old?.common || old?.advertised) continue;
+      if (old?.common) continue;
       const to = old ?? this.enqueue(n, false);
       // Where two lines meet, the longer jump wins.
       if (jump > to.jump || (jump === to.jump && left < to.left)) {

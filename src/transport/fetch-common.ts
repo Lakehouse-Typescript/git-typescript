@@ -103,7 +103,7 @@ export class FetchSession {
     readonly repo: Repository,
     readonly channel: Channel,
     readonly greeting: Greeting,
-    /** The server's refs. */
+    /** The server's refs, and what its tags point at. */
     readonly advertised: readonly RemoteRef[],
     readonly o: FetchPackOptions,
   ) {
@@ -215,11 +215,18 @@ export class FetchSession {
       const c = commitOf(view, oid);
       if (c !== null) n.tip(view.node(c));
     }
-    for (const oid of o.include ?? []) {
-      const c = commitOf(view, oid);
-      if (c !== null) n.covered(view.node(c));
-    }
+    for (const oid of o.include ?? []) if (view.odb.typeOf(oid) === "commit") n.covered(view.node(oid));
     return n;
+  }
+
+  /** The objects to mention in any case that are commits; complains about the others. */
+  includedCommits(): Oid[] {
+    const { odb, ctx } = this.repo;
+    return [...new Set(this.o.include)].filter((oid) => {
+      const type = odb.typeOf(oid);
+      if (type !== "commit") ctx.error(`object ${oid} is a ${type}, not a commit`);
+      return type === "commit";
+    });
   }
 
   /** The repository with the ends of history as they will be. */

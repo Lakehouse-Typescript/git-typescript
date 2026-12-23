@@ -45,13 +45,16 @@ export async function fetchV2(s: FetchSession, wants: readonly RemoteRef[], down
 class Requests {
   private window = FIRST_WINDOW;
   inVain = 0;
+  private readonly included: readonly Oid[];
 
   constructor(
     private readonly s: FetchSession,
     private readonly wants: readonly RemoteRef[],
     private readonly n: Negotiator,
     private readonly common: ReadonlySet<Oid>,
-  ) {}
+  ) {
+    this.included = s.includedCommits();
+  }
 
   /** One request; whether it asks for the pack without further ado. */
   async send(): Promise<boolean> {
@@ -93,13 +96,13 @@ class Requests {
   private haves(w: PacketWriter): boolean {
     const { common, s } = this;
     for (const oid of common) w.line(`have ${oid}\n`);
-    const included = new Set((s.o.include ?? []).filter((x) => !common.has(x)));
+    const included = this.included.filter((x) => !common.has(x));
     for (const oid of included) w.line(`have ${oid}\n`);
     let added = 0;
     while (added < this.window) {
       const oid = this.n.next();
       if (oid === null) break;
-      if (included.has(oid) || common.has(oid)) continue;
+      if (included.includes(oid) || common.has(oid)) continue;
       w.line(`have ${oid}\n`);
       added++;
     }
@@ -223,7 +226,12 @@ export async function findCommon(s: FetchSession, tips: readonly Oid[]): Promise
     const w = new PacketWriter(channel.reader.trace);
     writeCommand(s, w);
     w.line("wait-for-done");
-    if (rounds === 0) for (const oid of o.include ?? []) w.line(`have ${oid}\n`);
+    if (rounds === 0) {
+      for (const oid of o.include ?? []) {
+        w.line(`have ${oid}\n`);
+        if (repo.odb.typeOf(oid) !== "commit") repo.ctx.error(`Object ${oid} not a commit`);
+      }
+    }
     let added = 0;
     while (added < window) {
       const oid = n.next();

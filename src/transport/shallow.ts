@@ -6,7 +6,7 @@ import { fatal } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { TempFile } from "../util/tempfile.js";
-import type { PacketReader } from "./pktline.js";
+import { hungUp, type PacketReader } from "./pktline.js";
 
 /** Histories that end early: the commits listed in the shallow file have parents that nobody has here. */
 
@@ -23,6 +23,7 @@ export async function readShallowLines(reader: PacketReader): Promise<ShallowLin
   const out: ShallowLines = { shallow: [], unshallow: [] };
   for (;;) {
     const l = await reader.line();
+    if (l.mark === "eof") throw hungUp();
     if (l.text === null) return { ...out, mark: l.mark! };
     const m = /^(shallow|unshallow) ([0-9a-f]+)$/.exec(l.text);
     if (!m) throw fatal(`expected shallow/unshallow, got ${l.text}`, "PROTOCOL_ERROR");
@@ -87,6 +88,18 @@ export function addShallow(repo: Repository, more: readonly Oid[]): void {
   if (more.length) ShallowChange.begin(repo, { shallow: [...more], unshallow: [] }).commit();
 }
 
+/** Leave out commits that our refs reach: their parents are here. */
+function dropOwn(repo: Repository, cut: Set<Oid>): void {
+  const here = new Set([...cut].filter((c) => repo.odb.has(c, true)));
+  if (!here.size) return;
+  const tips = repo.refs.list().flatMap((r) => (r.oid !== null && repo.odb.has(r.oid) ? (repo.peelTo(r.oid, "commit") ?? []) : []));
+  for (const n of walkCommits(repo, { include: tips, exclude: [] })) {
+    if (!here.delete(n.oid)) continue;
+    cut.delete(n.oid);
+    if (!here.size) return;
+  }
+}
+
 /**
  * Which of the other side's ends of history each item would make ends of ours,
  * when `idOf` gives what it points at. Items that need none are left out.
@@ -94,6 +107,7 @@ export function addShallow(repo: Repository, more: readonly Oid[]): void {
 export function newRoots<T>(repo: Repository, items: Iterable<T>, idOf: (item: T) => Oid | null, theirs: readonly Oid[]): Map<T, Oid[]> {
   const out = new Map<T, Oid[]>();
   const cut = new Set(theirs.filter((s) => !repo.shallow.has(s)));
+  dropOwn(repo, cut);
   if (!cut.size) return out;
   const file = extendedShallow(repo, cut);
   try {

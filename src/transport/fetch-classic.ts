@@ -179,6 +179,7 @@ class Conversation {
     let rounds = 0;
     let counted = 0;
     const included = new Set(s.o.include ?? []);
+    s.includedCommits();
     for (const oid of included) {
       this.mention(oid);
       count++;

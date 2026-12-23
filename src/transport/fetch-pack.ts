@@ -25,13 +25,13 @@ export interface FetchTask {
 
 /** Get the objects behind refs of a server, and all that they need. */
 export async function fetchPack(repo: Repository, channel: Channel, greeting: Greeting, task: FetchTask, o: FetchPackOptions): Promise<FetchPackResult> {
-  const refs = task.refs.filter((r) => !isOwnBusiness(r.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const s = new FetchSession(repo, channel, greeting, refs, o);
+  const refs = task.refs.filter((r) => !isOwnBusiness(r.name)).sort(byName);
+  const s = new FetchSession(repo, channel, greeting, withPeeled(refs), o);
   const v2 = greeting.version === 2;
   const can = v2 ? null : agreeOnAbilities(s);
   if (!v2) s.serverShallow = greeting.shallow;
   const allowAny = v2 || greeting.caps.has("allow-tip-sha1-in-want") || greeting.caps.has("allow-reachable-sha1-in-want");
-  s.markComplete(refs);
+  s.markComplete(s.advertised);
   const chosen = s.choose(refs, task.sought, { all: !!task.all, allowAny });
   s.chosen = chosen;
   if (s.allHere(chosen)) {
@@ -54,6 +54,14 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
 }
 
 const refuse: PackDownloader = () => Promise.reject(fatal("cannot get packs from other addresses", "UNSUPPORTED"));
+
+const byName = (a: RemoteRef, b: RemoteRef): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/** What tags point at counts as advertised too. */
+function withPeeled(refs: readonly RemoteRef[]): readonly RemoteRef[] {
+  if (!refs.some((r) => r.peeled)) return refs;
+  return refs.flatMap((r) => (r.peeled ? [r, { name: `${r.name}^{}`, oid: r.peeled }] : [r])).sort(byName);
+}
 
 /** Entries of an advertisement that are no refs one could fetch. */
 function isOwnBusiness(name: BStr): boolean {

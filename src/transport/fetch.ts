@@ -175,7 +175,7 @@ class Fetch {
     const { repo, o } = this;
     const { trace } = repo.ctx;
     const history = how.after ? {} : o.history;
-    if (isDeepening(history) || o.pack.refetch || !(await this.here(targets))) {
+    if (isDeepening(o.history) || o.pack.refetch || !(await this.here(targets))) {
       const stale = targets.filter((x) => x.dst === null || repo.refs.oid(x.dst) !== x.oid);
       const asked = stale.length ? stale : targets;
       const wanted = asked.map((x) => sought(x.name, x.oid, x.exact));
@@ -189,7 +189,7 @@ class Fetch {
           progress: o.progress,
           ...o.pack,
           ...history,
-          include: [...(o.pack.include ?? []), ...(how.after ?? []).flatMap((x) => (repo.odb.typeOf(x.oid) === "commit" ? [x.oid] : []))],
+          include: [...(o.pack.include ?? []), ...(how.after ?? []).map((x) => x.oid)],
           includeTag: how.includeTag,
           filter,
           promisor: filter !== undefined,

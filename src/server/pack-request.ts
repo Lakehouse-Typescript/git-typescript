@@ -232,19 +232,21 @@ export class PackRequest {
     }
     return true;
   }
+  /** Does not look below commits that are older than all that the client named. */
   private reachesHeld(from: Oid): boolean {
+    if (this.held.has(from)) return true;
     const seen = new Set<Oid>([from]);
     const q = new CommitQueue();
     q.push(this.repo.node(from));
+    const ends = this.boundary ? new Set(this.boundary.cut) : this.clientShallow;
     for (let c = q.pop(); c; c = q.pop()) {
-      if (this.held.has(c.oid)) return true;
-      if (c.date < this.oldest) continue;
-      if (this.clientShallow.has(c.oid)) continue;
+      if (ends.has(c.oid)) continue;
       for (const p of c.parents) {
         if (seen.has(p)) continue;
+        if (this.held.has(p)) return true;
         seen.add(p);
         const n = this.repo.tryNode(p);
-        if (n) q.push(n);
+        if (n && n.date >= this.oldest) q.push(n);
       }
     }
     return false;

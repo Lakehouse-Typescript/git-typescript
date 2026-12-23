@@ -13,8 +13,7 @@ export function negotiationTips(repo: Repository, values: readonly BStr[], what:
       const oid = revisions(repo).find(v)?.oid;
       if (oid === undefined) continue;
       if (!repo.odb.has(oid)) throw fatal(`the object ${oid} does not exist`, "NOT_FOUND");
-      if (what === "include" && repo.peelTo(oid, "commit") === null) repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(repo.peelTag(oid) ?? oid)}, not a commit`);
-      else out.add(oid);
+      out.add(oid);
       continue;
     }
     const pattern = v.startsWith("refs/") ? v : `refs/${v}`;
