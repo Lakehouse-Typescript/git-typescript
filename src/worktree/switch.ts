@@ -107,7 +107,7 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
       wt.refresh(ix);
       if (reportUnmerged(repo, ix)) return "refused";
     }
-    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force, origin: o.origin, progress: o.progress });
+    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", quietSparse: o.merge, stopEarly: o.force, origin: o.origin, progress: o.progress });
     if (!r.ok) {
       if (o.merge && r.failures.length) return "changes";
       reportFailures(repo, r.failures, o.force ? null : "checkout");

@@ -51,6 +51,8 @@ export interface UnpackOptions {
   patterns?: SparsePatterns;
   /** Fail when a file needs a real merge. */
   trivialOnly?: boolean;
+  /** Say nothing about files that stay outside of the sparse checkout. */
+  quietSparse?: boolean;
   /** Return after the first problem. */
   stopEarly?: boolean;
   /** Where the files come from, for filters that ask. */
@@ -723,7 +725,7 @@ class Unpacker {
   }
   private reportLeft(): void {
     const { left, repo } = this;
-    if (!left.length) return;
+    if (!left.length || this.o.quietSparse) return;
     const plain = this.o.stopEarly === true || this.o.command === undefined;
     for (const [kind, line, text] of LEFT) {
       const paths = left.filter((f) => f.kind === kind).map((f) => f.path);

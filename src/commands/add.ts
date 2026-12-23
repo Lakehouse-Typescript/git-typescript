@@ -13,6 +13,7 @@ import { Ignore } from "../worktree/ignore.js";
 import { stageEdited } from "../worktree/patch-edit.js";
 import { PatchOptions, selectPatches } from "../worktree/patch-select.js";
 import { Pathspec, type PathspecItem } from "../worktree/pathspec.js";
+import { loadSparse } from "../worktree/sparse.js";
 import { ignoredByName, refuseDetours, refuseEmptySubmodule, reportRefresh, reportSparse, Stager } from "../worktree/stage.js";
 import { listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
@@ -99,7 +100,7 @@ export async function add(c: Invocation): Promise<number> {
 
   let status = 0;
   using big = repo.bigFiles.begin();
-  if (o.refresh) status = refresh(repo, ix, wt, spec, o);
+  if (o.refresh) status = refresh(repo, ix, wt, spec, o.verbose);
   else {
     const untracked = o.update || o.resolved ? [] : listUntracked(repo, ix, { pathspec: spec, overFiles: true, ...(o.force ? { ignore: null } : {}) }).untracked;
     const beyond = new Set<BStr>();
@@ -140,7 +141,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
   const apart: IndexEntry[] = [];
   for (const e of ix.rowsFor(spec)) {
     if (outside(e)) apart.push(e);
-    else spec.selects(e, used);
+    else if (!e.skipWorktree) spec.selects(e, used);
   }
   for (const it of spec.unused(used)) {
     if (it.exclude || it.implied) continue;
@@ -178,11 +179,13 @@ function complainIgnored(repo: Repository, ix: Index, wt: WorkTree, spec: Pathsp
   return true;
 }
 
-function refresh(repo: Repository, ix: Index, wt: WorkTree, spec: Pathspec, { verbose, sparse }: { verbose: boolean; sparse: boolean }): number {
+function refresh(repo: Repository, ix: Index, wt: WorkTree, spec: Pathspec, verbose: boolean): number {
   const r = wt.refresh(ix, { paths: (p) => spec.matches(p) });
   reportRefresh(repo.ctx, ix, r, verbose ? "Unstaged changes after refreshing the index:" : null);
   const beyond = new Set<BStr>();
-  checkMatches(ix, spec, (e) => !sparse && e.skipWorktree, [], { beyond });
+  const patterns = loadSparse(repo);
+  const exempt = ({ original }: PathspecItem): boolean => patterns !== null && !patterns.includes(original) && !!beyond.add(original);
+  checkMatches(ix, spec, (e) => e.skipWorktree, [], { exempt, beyond });
   reportSparse(repo, [...beyond]);
   return beyond.size ? 1 : 0;
 }
