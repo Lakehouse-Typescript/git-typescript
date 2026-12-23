@@ -277,7 +277,7 @@ class Switch {
   private leave(old: Oid, next: Oid): void {
     const { repo } = this;
     const { ctx } = repo;
-    const keep = repo.refs.list().flatMap((r) => r.oid ?? []);
+    const keep = repo.refs.list().flatMap((r) => (r.oid && repo.peelTo(r.oid, "commit")) || []);
     const lost: Oid[] = [];
     let count = 0;
     for (const c of walkCommits(repo, { include: [old], exclude: [...keep, next] })) if (++count <= 4) lost.push(c.oid);
