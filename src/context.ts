@@ -88,6 +88,13 @@ export class Context implements ConfigEnvironment {
   home(): BStr | null {
     return this.env["HOME"] ?? null;
   }
+  /** A file below the user's git configuration directory; null when nothing says where that is. */
+  xdgConfig(file: BStr): BStr | null {
+    const base = this.env["XDG_CONFIG_HOME"];
+    if (base) return `${base}/git/${file}`;
+    const home = this.home();
+    return home === null ? null : `${home.replace(/\/$/, "")}/.config/git/${file}`;
+  }
   homeOf(user: BStr): BStr | null {
     return this.platform.homeOf(user);
   }

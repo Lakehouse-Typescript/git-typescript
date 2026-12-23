@@ -151,7 +151,6 @@ export class ObjectDatabase implements PackHome {
   ) {
     this.options = options;
     this.virtual.set(algo.emptyTree, { type: "tree", data: new Uint8Array(0) });
-    this.virtual.set(algo.emptyBlob, { type: "blob", data: new Uint8Array(0) });
   }
 
   get fs(): FileSystem {

@@ -1,7 +1,7 @@
 import type { Config } from "./config/config.js";
 import type { Context } from "./context.js";
 import { fromText, trimBytes, trimEndBytes, type BStr } from "./util/bytes.js";
-import { approxidate, formatTz, parseDate, parseTz, type GitDate } from "./util/date.js";
+import { formatTz, parseDate, parseTz, type GitDate } from "./util/date.js";
 import { fatal } from "./util/errors.js";
 
 export interface Ident {
@@ -101,12 +101,12 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
   const chosen = name !== undefined;
   if (name === undefined) {
     name = config.get(`${role}.name`) ?? config.get("user.name") ?? undefined;
-    if (name === undefined) {
-      if (strict && onlyConfig) throw unknown("no name was given and auto-detection is disabled");
-      const u = ctx.platform.user();
-      name = u ? (u.gecos !== "" ? u.gecos : u.name) : "";
-      if (strict && u === null) throw unknown("unable to auto-detect name (got '')");
-    }
+    if (name === undefined && strict && onlyConfig) throw unknown("no name was given and auto-detection is disabled");
+  }
+  if (name === undefined || (name === "" && !strict)) {
+    const u = ctx.platform.user();
+    name = u ? (u.gecos !== "" ? u.gecos : u.name) : "";
+    if (strict && u === null) throw unknown("unable to auto-detect name (got '')");
   }
   const cleanName = cleanIdentPart(name);
   if (strict && cleanName === "") {
@@ -121,11 +121,9 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
 
 function dateFor(ctx: Context, text: BStr | undefined): GitDate {
   if (text !== undefined && text !== "") {
-    const d = parseDate(text.trim(), ctx.clock);
-    if (d) return d;
-    const a = approxidate(text, ctx.clock);
-    if (!a.ok) throw fatal(`invalid date format: ${text}`);
-    return { time: a.time, tz: ctx.clock.offset(a.time) };
+    const d = parseDate(text, ctx.clock);
+    if (!d) throw fatal(`invalid date format: ${text}`);
+    return d;
   }
   const now = Math.floor(ctx.platform.now() / 1000);
   return { time: now, tz: ctx.clock.offset(now) };

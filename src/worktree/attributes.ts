@@ -7,6 +7,7 @@ import { bin, type BStr } from "../util/bytes.js";
 import { revisions } from "../revision/parse.js";
 import { fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
+import { resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 
@@ -123,6 +124,12 @@ export interface NoRepository {
   config: Config;
 }
 
+/** The attribute files of the machine and of the user. */
+export function attributeFiles(ctx: Context, config: Config): { system: BStr | null; user: BStr | null } {
+  const system = ctx.envBool("GIT_ATTR_NOSYSTEM", false) ? null : "/etc/gitattributes";
+  return { system, user: config.path("core.attributesfile", ctx) ?? ctx.xdgConfig("attributes") };
+}
+
 /** Answers "which attributes does this path have", reading .gitattributes files on the way. */
 /** Where .gitattributes blobs are looked up by path. */
 export type AttributeIndex = Pick<Index, "get"> | { get(path: BStr): { mode: number; oid: Oid } | null };
@@ -152,12 +159,9 @@ export class Attributes {
       return t === null ? [] : parseAttributes(t, shown!, true, (m) => ctx.warning(m));
     };
     this.outer.push(...BUILTIN);
-    if (!ctx.envBool("GIT_ATTR_NOSYSTEM", false)) this.outer.push(...load(ctx.env["GIT_ATTR_SYSTEM"] ?? "/etc/gitattributes"));
-    const g = config.path("core.attributesfile", ctx);
-    if (ctx.env["GIT_ATTR_GLOBAL"]) this.outer.push(...load(ctx.env["GIT_ATTR_GLOBAL"]!));
-    else if (g !== null) this.outer.push(...load(g));
-    else if (ctx.env["XDG_CONFIG_HOME"]) this.outer.push(...load(`${ctx.env["XDG_CONFIG_HOME"]}/git/attributes`));
-    else if (ctx.home()) this.outer.push(...load(`${ctx.home()}/.config/git/attributes`));
+    const top = this.repo?.workTree ?? ctx.cwd;
+    const files = attributeFiles(ctx, config);
+    for (const f of [files.system, files.user]) if (f) this.outer.push(...load(resolve(top, f), f));
     this.info = this.repo ? load(this.repo.gitPath("info/attributes")) : [];
     this.source = treeish ?? (this.repo ? this.configuredSource(this.repo) : null);
   }

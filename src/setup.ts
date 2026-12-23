@@ -187,7 +187,7 @@ export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSou
 /** The files of the machine and of the user, in the order they are read. */
 export function globalSources(ctx: Context, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
   const out: { scope: "system" | "global"; path: BStr; shown: BStr }[] = [];
-  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: ctx.abs(p), shown: p });
+  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: p === "" ? "" : ctx.abs(p), shown: p });
   if (system && !ctx.envBool("GIT_CONFIG_NOSYSTEM", false)) add("system", ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig");
   const g = ctx.env["GIT_CONFIG_GLOBAL"];
   if (g !== undefined) {
@@ -195,10 +195,9 @@ export function globalSources(ctx: Context, system = true): { scope: "system" | 
     return out;
   }
   const home = ctx.home();
-  const xdg = ctx.env["XDG_CONFIG_HOME"];
-  if (xdg) add("global", `${xdg}/git/config`);
-  else if (home) add("global", `${home}/.config/git/config`);
-  if (home) add("global", `${home}/.gitconfig`);
+  const xdg = ctx.xdgConfig("config");
+  if (xdg !== null) add("global", xdg);
+  if (home !== null) add("global", `${home.replace(/\/$/, "")}/.gitconfig`);
   return out;
 }
 

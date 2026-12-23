@@ -2,6 +2,7 @@ import type { Repository } from "../repository.js";
 import type { Index } from "../index/index.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { readOrNull, readText } from "../util/fsutil.js";
+import { resolve } from "../util/paths.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 
 export interface IgnorePattern {
@@ -80,6 +81,7 @@ export class Ignore {
   private outerRules: IgnorePattern[] | null = null;
   /** core.excludesFile, or where it is when nobody said. */
   readonly excludesFile: BStr | null = null;
+  private readonly excludesName: BStr | null = null;
   private readonly cmdline: IgnorePattern[];
   private readonly dirs = new Map<BStr, IgnorePattern[]>();
   private readonly icase: boolean;
@@ -96,10 +98,8 @@ export class Ignore {
     this.cmdline = opts.extra ?? [];
     if (opts.standard) {
       this.names.push(".gitignore");
-      const g = config.path("core.excludesfile", ctx);
-      const xdg = ctx.env["XDG_CONFIG_HOME"];
-      const p = g ?? (xdg ? `${xdg}/git/ignore` : ctx.home() ? `${ctx.home()}/.config/git/ignore` : null);
-      if (p) this.excludesFile = ctx.abs(p);
+      this.excludesName = config.path("core.excludesfile", ctx) ?? ctx.xdgConfig("ignore");
+      if (this.excludesName) this.excludesFile = resolve(repo.workTree ?? ctx.cwd, this.excludesName);
     }
     if (opts.perDirectory) this.names.push(opts.perDirectory);
   }
@@ -113,7 +113,7 @@ export class Ignore {
       const t = readText(repo.ctx.fs, path);
       if (t !== null) out.push(...parseIgnore(t, "", shown));
     };
-    if (this.excludesFile) load(this.excludesFile, this.excludesFile);
+    if (this.excludesFile) load(this.excludesFile, this.excludesName ?? "");
     if (opts.standard) load(repo.gitPath("info/exclude"), repo.shownGitPath("info/exclude"));
     if (opts.files) out.push(...opts.files);
     return (this.outerRules = out);

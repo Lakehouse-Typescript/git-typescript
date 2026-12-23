@@ -20,15 +20,13 @@ function dumbTerminal(env: Record<string, BStr>): boolean {
 
 /** The editor to use, or null when the terminal cannot show one. */
 export function editorCommand(repo: EditorHost | null, which: Which = "editor", env = repo?.ctx.env ?? {}): BStr | null {
-  const config = (key: BStr): BStr | null => (repo ? repo.config.path(key, repo.ctx) : null);
+  const config = (key: BStr): BStr | null => repo?.config.get(key) ?? null;
   if (which === "sequence") {
     const s = env["GIT_SEQUENCE_EDITOR"] ?? config("sequence.editor");
-    if (s) return s;
+    if (s !== null) return s;
   }
   const dumb = dumbTerminal(env);
-  const e = env["GIT_EDITOR"] || config("core.editor") || (dumb ? null : env["VISUAL"]) || env["EDITOR"];
-  if (e) return e;
-  return dumb ? null : "vi";
+  return env["GIT_EDITOR"] ?? config("core.editor") ?? (dumb ? null : env["VISUAL"]) ?? env["EDITOR"] ?? (dumb ? null : "vi");
 }
 
 /** Let the user edit a file and return its new text. Throws when the editor fails. */
