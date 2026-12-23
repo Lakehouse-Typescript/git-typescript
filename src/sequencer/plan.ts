@@ -232,15 +232,11 @@ class MergePlan {
     const left = p.upstream === null && !p.rootOnto ? undefined : mergeBases(repo, from, p.head)[0];
     this.labels.set(left ?? from, "onto");
     const tips: Oid[] = [];
-    const others: Oid[] = [];
     for (const { c, skip, title } of this.commits) {
+      if (skip) continue;
       for (const parent of c.parents.slice(1)) {
         if (!this.known.has(parent)) {
-          if (!skip) this.outside.add(parent);
-          continue;
-        }
-        if (skip) {
-          others.push(parent);
+          this.outside.add(parent);
           continue;
         }
         this.labelFor(parent, mergedName(title));
@@ -248,7 +244,7 @@ class MergePlan {
       }
     }
     const last = this.commits[this.commits.length - 1]?.c.oid ?? null;
-    this.nameForks([last, ...tips, ...others]);
+    this.nameForks();
     const done = new Set<Oid>();
     const segments = [...tips.filter((t) => t !== last), last].flatMap((tip) => {
       const s = this.segment(tip, done);
@@ -271,11 +267,15 @@ class MergePlan {
   }
 
   /** Give commits a label where several branches start. */
-  private nameForks(tips: readonly (Oid | null)[]): void {
+  private nameForks(): void {
     const seen = new Set<Oid>();
-    for (const tip of tips) {
-      const { base } = this.descend(tip, seen);
-      if (base !== null && seen.has(base)) this.labelFor(base, "branch-point", false);
+    for (const { c, skip } of this.commits) {
+      // Other parents of merges have labels already.
+      for (const parent of skip ? c.parents : c.parents.slice(0, 1)) {
+        if (!this.known.has(parent)) continue;
+        if (seen.has(parent)) this.labelFor(parent, "branch-point", false);
+        else seen.add(parent);
+      }
     }
   }
 
