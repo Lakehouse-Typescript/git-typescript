@@ -566,6 +566,11 @@ export class PackReceiver {
     return (this.indexer?.stream ?? this.unpacker?.stream)?.rest ?? new Uint8Array(0);
   }
 
+  /** Objects added from our own to a thin pack. */
+  get completed(): number {
+    return this.indexer?.completed ?? 0;
+  }
+
   push(chunk: Uint8Array): void {
     if (this.head) {
       const all = new Uint8Array(this.head.length + chunk.length);

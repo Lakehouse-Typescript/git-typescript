@@ -64,6 +64,15 @@ export class Repository {
     return l ? new Repository(ctx, l) : null;
   }
 
+  /** The same repository in another context. */
+  withContext(ctx: Context): Repository {
+    return new Repository(ctx, this.layout);
+  }
+  /** The same repository as a program with more environment variables would see it. */
+  withEnv(env: Record<string, BStr>): Repository {
+    return this.withContext(this.ctx.derive({ env: { ...this.ctx.env, ...env } }));
+  }
+
   get bare(): boolean {
     return this.layout.bare;
   }

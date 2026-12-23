@@ -1,6 +1,6 @@
 import { eventDisabled, hookJobs, hookScript, listHooks, type Hook, type HookHost } from "./hook-list.js";
 import type { Repository } from "./repository.js";
-import type { StdioSpec } from "./platform/types.js";
+import type { ChildProcess, StdioSpec } from "./platform/types.js";
 import { toHex, unbin, type BStr } from "./util/bytes.js";
 import { fatal, strerror } from "./util/errors.js";
 import { removeTree } from "./util/fsutil.js";
@@ -126,4 +126,53 @@ function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: 
     forget();
     removeTree(ctx.fs, dir);
   }
+}
+
+export interface HookStreamOptions {
+  stdin?: BStr | (() => BStr);
+  env?: Record<string, BStr>;
+  cwd?: BStr;
+  /** Gets everything hooks print, as it comes; without it they write to our stderr. */
+  onOutput?: (data: Uint8Array) => Promise<void>;
+}
+
+/** Like runHook, but passing on what hooks print while they run. */
+export async function runHookLive(repo: Repository, event: BStr, args: readonly BStr[], opts: HookStreamOptions = {}): Promise<number | null> {
+  const { ctx } = repo;
+  const { processes } = ctx.platform;
+  const host = { ctx, config: repo.config, repo };
+  const hooks = processes ? listHooks(host, event).filter((h) => !h.disabled) : [];
+  if (hooks.length === 0 || eventDisabled(host, event)) return hooks.length ? 0 : null;
+  const input = unbin(typeof opts.stdin === "function" ? opts.stdin() : (opts.stdin ?? ""));
+  let status = 0;
+  ctx.trace.enter("hook", event, "max:1");
+  for (const h of hooks) {
+    const { live, trace } = startHook(repo, h, event, args, opts, input.length ? "pipe" : "ignore");
+    // A hook need not read its input.
+    const feed = live.stdin ? live.stdin.write(input).then(() => live.stdin!.end()).catch(() => {}) : null;
+    if (live.stderr) for (let b = await live.stderr.read(); b !== null; b = await live.stderr.read()) await opts.onOutput!(b);
+    await feed;
+    const r = await live.wait();
+    trace.exit(live.pid, r.status);
+    if (r.signal !== null) ctx.error(`${shownCommand(host, h)} died of signal ${r.status - 128}`);
+    status |= r.status;
+  }
+  ctx.trace.leave("hook", event);
+  return status;
+}
+
+/** Start one hook with its standard output joined to its standard error, unless `stdout` asks for a pipe. */
+export function startHook(repo: Repository, h: Hook, event: BStr, args: readonly BStr[], opts: HookStreamOptions, stdin: "pipe" | "ignore", stdout: "pipe" | "stderr" = "stderr"): { live: ChildProcess; trace: ReturnType<Repository["ctx"]["traceChild"]> } {
+  const { ctx } = repo;
+  const trace = ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null });
+  const argv = [h.command, ...args];
+  const live = ctx.platform.processes!.spawn(stdout === "stderr" ? ["sh", "-c", h.name === null ? 'exec "$0" "$@" 1>&2' : `{ ${h.command} "$@"\n} 1>&2`, ...argv] : argv, {
+    cwd: opts.cwd ?? repo.workTree ?? repo.gitDir,
+    env: hookEnv(repo, opts.env),
+    shell: stdout === "pipe" && h.name !== null,
+    stdin,
+    stdout: stdout === "pipe" ? "pipe" : "inherit",
+    stderr: opts.onOutput ? "pipe" : "inherit",
+  });
+  return { live, trace };
 }
