@@ -114,6 +114,15 @@ export class WorkTree {
     this.lastLinkFree = dir;
     return false;
   }
+  /** Whether one of the directories above `path` is a symbolic link; `behindSymlink` is also true for a file there. */
+  beyondLink(path: BStr): boolean {
+    if (!this.behindSymlink(path)) return false;
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
+      const st = this.repo.ctx.fs.lstat(this.abs(path.slice(0, s)));
+      if (st && (st.mode & S_IFMT) === S_IFLNK) return true;
+    }
+    return false;
+  }
   /** Whether `path` is a directory reached through directories only. */
   isRealDir(path: BStr): boolean {
     return !this.behindSymlink(path + "/x");
@@ -515,22 +524,15 @@ export class WorkTree {
     if (opts.link && this.recurse) moveSubmodule(this.repo, path, "HEAD", null, { force: true, superPrefix: this.superPrefix });
     const abs = this.abs(path);
     const st = fs.lstat(abs);
-    if (!st) {
-      // Its directory may be empty all the same.
-    } else if (isDir(st.mode)) {
+    // Without a file, its directory may be empty all the same.
+    if (st) {
       try {
-        fs.rmdir(abs);
+        if (opts.link) fs.rmdir(abs);
+        else fs.unlink(abs);
       } catch (e) {
-        // What is left in a submodule may stay.
-        if (opts.link) this.repo.ctx.warning(`unable to rmdir '${path}': ${strerror(e)}`);
+        // What is left in a submodule or took its place may stay.
+        this.repo.ctx.warning(`unable to ${opts.link ? "rmdir" : "unlink"} '${path}': ${strerror(e)}`);
         return opts.link === true;
-      }
-    } else {
-      try {
-        fs.unlink(abs);
-      } catch (e) {
-        this.repo.ctx.warning(`unable to unlink '${path}': ${strerror(e)}`);
-        return false;
       }
     }
     if (!opts.keepDirs) this.removeEmptyParents(path);

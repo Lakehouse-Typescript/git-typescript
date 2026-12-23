@@ -120,7 +120,7 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
     }
     ix.clearUndo();
     ix.writeTo(lock);
-    if (!o.force && !o.quiet) showLocalChanges(repo, ix, wt, tree(to));
+    if (!o.force && !o.quiet && to !== null) showLocalChanges(repo, ix, wt, tree(to));
     return r.ok ? "done" : "failed";
   } finally {
     lock.rollback();
@@ -209,7 +209,7 @@ class Switch {
     }
     if (!saved) return moveFiles(repo, old, to.commit, { ...o, merge: false });
     repo.refs.update(SAVED, saved.oid, undefined, { noDeref: true });
-    resetHard(repo);
+    resetHard(repo, "could not reset --hard");
     const moved = moveFiles(repo, old, to.commit, { ...o, merge: false, quiet: true });
     const from = this.oldRef === null ? revisions(repo).abbrev(old!) : shortBranch(this.oldRef);
     const { outcome } = applyStash(repo, openStash(repo, saved.oid)!, { quiet: true, style: o.style ?? undefined, labels: { ours: name, theirs: "local", base: from } });

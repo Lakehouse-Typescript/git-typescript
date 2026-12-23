@@ -162,7 +162,10 @@ class Restorer {
     const writer = new EntryWriter(wt, { origin: o.origin, showLate: o.progress });
     let links = 0;
     writer.prepare(this.writes);
-    for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
+    // What new files need as a directory makes way for them by itself.
+    const dirs = new Set<BStr>();
+    if (this.removals.length) for (const { path } of this.writes) for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) dirs.add(path.slice(0, s));
+    for (const { path, link } of this.removals) if (!dirs.has(path)) wt.remove(path, { link });
     for (const e of this.writes) {
       const isLink = (e.mode & S_IFMT) === S_IFGITLINK;
       const link = o.recurse === true && isLink;

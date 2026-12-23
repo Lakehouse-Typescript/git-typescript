@@ -405,7 +405,7 @@ class Unpacker {
   private twoWay(path: BStr, old: TreeEntry | null, want: TreeEntry | null, cur: IndexEntry | null): void {
     if (!cur) {
       if (!want) {
-        if (old) this.remove(path, null);
+        if (old) this.remove(path, null, isLink(old.mode));
       } else if (!old || this.initial) this.take(path, want, null);
       else if (!sameEntry(old, want)) this.fail("overwrite", path);
       return;
@@ -520,7 +520,7 @@ class Unpacker {
     }
     if (this.wanted(path)) {
       if (isLink(want.mode) && this.wt?.recurse && this.wt.isRealDir(path) && this.wt.nested(path) !== null) {
-        if (!this.canMove(path, want.oid, null) || !this.canMove(path, null, want.oid)) return;
+        if (!this.o.reset && (!this.canMove(path, want.oid, null) || !this.canMove(path, null, want.oid))) return;
       } else if (this.sparse === null && !this.vacant(path, "untracked-overwritten", isLink(want.mode))) return;
       if (!isLink(want.mode) && !this.blind && this.o.update && this.wt!.abs(path) === this.repo.ctx.startDir) {
         this.fail("current", path);
@@ -541,10 +541,11 @@ class Unpacker {
   }
 
   /** The path goes. */
-  private remove(path: BStr, cur: IndexEntry | null): void {
+  private remove(path: BStr, cur: IndexEntry | null, link = false): void {
     if (cur) {
       if (!this.clean(cur)) {
-        this.fail("modified", path);
+        if (this.givenUp(path)) return;
+        this.fail(this.wt!.isRealDir(path) && this.holdsFiles(path) ? "directory" : "modified", path);
         return;
       }
       if (isLink(cur.mode) && !this.o.reset && !((!this.o.update || this.canMove(path, cur.oid, null)) && this.settledLink(cur))) return;
@@ -552,7 +553,7 @@ class Unpacker {
       if (!cur.skipWorktree || this.sparse === null) this.drop(path, isLink(cur.mode));
       return;
     }
-    if (this.wanted(path)) this.vacant(path, "untracked-removed");
+    if (this.wanted(path)) this.vacant(path, "untracked-removed", link);
   }
   private drop(path: BStr, link = false): void {
     this.removals.push({ path, link });
@@ -563,6 +564,7 @@ class Unpacker {
   }
 
   private fail(kind: FailureKind, path: BStr): void {
+    this.blamed.add(path);
     this.failures.push({ kind, path });
   }
 
@@ -600,10 +602,7 @@ class Unpacker {
     return this.expendable(path, false) || this.blame(kind, path);
   }
   private blame(kind: FailureKind, path: BStr): false {
-    if (!this.blamed.has(path)) {
-      this.blamed.add(path);
-      this.fail(kind, path);
-    }
+    if (!this.blamed.has(path)) this.fail(kind, path);
     return false;
   }
 
@@ -637,6 +636,14 @@ class Unpacker {
       if (!e.skipWorktree || this.sparse === null) this.drop(e.path, isLink(e.mode));
     }
     return true;
+  }
+  /** Whether a file in place of one of its directories is a problem already. */
+  private givenUp(path: BStr): boolean {
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (this.blamed.has(path.slice(0, s))) return !this.wt!.isRealDir(path.slice(0, s));
+    return false;
+  }
+  private holdsFiles(dir: BStr): boolean {
+    return this.repo.ctx.fs.readdir(this.wt!.abs(dir)).some((d) => d.kind !== "dir" || this.holdsFiles(`${dir}/${d.name}`));
   }
   private holdsUntracked(dir: BStr): boolean {
     for (const d of this.repo.ctx.fs.readdir(this.wt!.abs(dir))) {

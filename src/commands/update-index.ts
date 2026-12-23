@@ -275,7 +275,7 @@ class Updater {
       ctx.error(why);
       throw fatal(`Unable to process path ${path}`);
     };
-    if (wt.behindSymlink(path) && this.symlinkAbove(path)) failed(`'${path}' is beyond a symbolic link`);
+    if (wt.beyondLink(path)) failed(`'${path}' is beyond a symbolic link`);
     if (e?.skipWorktree) {
       if (this.removeMissing && !this.keepSkipped) ix.remove(path);
     } else if (!st) {
@@ -284,14 +284,6 @@ class Updater {
     } else if (isDir(st.mode)) this.directory(path, st, failed);
     else this.file(path, st, failed);
     this.say(`add '${path}'`);
-  }
-
-  private symlinkAbove(path: BStr): boolean {
-    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
-      const st = this.c.ctx.fs.lstat(this.c.repo.abs(path.slice(0, s)));
-      if (st && (st.mode & S_IFMT) === S_IFLNK) return true;
-    }
-    return false;
   }
 
   private mark(path: BStr, m: Mark, on: boolean): void {
