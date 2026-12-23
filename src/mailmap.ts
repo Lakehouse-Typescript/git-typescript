@@ -63,12 +63,12 @@ export class Mailmap {
     return head + text.slice(end);
   }
 
-  /** Everything the repository's configuration names, later files taking precedence. */
-  static load(repo: Repository | null): Mailmap {
+  /** Everything the repository's configuration names, later files taking precedence. A link in the work tree is not trusted. */
+  static load(repo: Repository | null, followLinks = false): Mailmap {
     const m = new Mailmap();
     if (!repo) return m;
     const { config } = repo;
-    if (repo.workTree !== null) m.addFile(repo, repo.workTree + "/.mailmap", ".mailmap", false);
+    if (repo.workTree !== null) m.addFile(repo, repo.workTree + "/.mailmap", ".mailmap", followLinks);
     const blob = config.get("mailmap.blob") ?? (repo.bare ? "HEAD:.mailmap" : null);
     if (blob !== null) m.addBlob(repo, blob);
     const file = config.path("mailmap.file", repo.ctx);
