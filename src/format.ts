@@ -131,7 +131,7 @@ function findProblem(f: RepositoryFormat): string | null {
   if (f.version === 1) {
     const unknown = names.filter((x) => !ANY_VERSION.has(x) && !VERSION_1.has(x));
     if (unknown.length) return `unknown repository extension${many(unknown)} found:${list(unknown)}`;
-  } else if (f.version === 0) {
+  } else if (f.version === 0 && f.settled) {
     const early = names.filter((x) => VERSION_1.has(x));
     if (early.length) return `repo version is 0, but v1-only extension${many(early)} found:${list(early)}`;
   }

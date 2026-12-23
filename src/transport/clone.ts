@@ -111,6 +111,8 @@ class Clone {
   private readonly url: BStr;
   /** Source whose files can be used directly. */
   private near: Repository | null = null;
+  /** There was nothing to clone. */
+  private gotNothing = false;
   private origin = "origin";
   private repo!: Repository;
   private message = "";
@@ -259,13 +261,15 @@ class Clone {
       if (o.bundleUri !== null || this.repo.config.bool("transfer.bundleuri", false)) await this.takeBundles(t);
       if (!this.near) await this.fetch(t, s);
       const refs = theirs.filter((r) => r.name !== "HEAD" || r.target === undefined || s.head);
-      if (!refs.length || !s.wanted.length) ctx.warning("You appear to have cloned an empty repository.");
+      this.gotNothing = !refs.length || !s.wanted.length;
+      if (this.gotNothing) ctx.warning("You appear to have cloned an empty repository.");
+      const unborn = s.head ? null : this.unborn(theirs);
       if (this.near) {
         this.takeObjects(this.near);
         if (!this.quiet) ctx.err("done.\n");
       }
       this.storeRefs(theirs, s);
-      return { head: s.head, unborn: s.head ? null : this.unborn(theirs) };
+      return { head: s.head, unborn };
     });
   }
 
@@ -290,7 +294,8 @@ class Clone {
       ignored(!!not?.length, "--shallow-exclude");
       ignored(o.filter !== null, "--filter");
       checkOwner(ctx, found.path, null, null);
-      const near = openLocal(ctx, found.path);
+      const near = this.openSource(found.path);
+      if (!near) return;
       if (ctx.fs.stat(`${near.commonDir}/shallow`)) {
         near.close();
         if (this.rejectsShallow) throw fatal("source repository is shallow, reject to clone.", "REMOTE_ERROR");
@@ -302,6 +307,16 @@ class Clone {
       } else this.near = near;
     }
     if (!this.near && o.local) ctx.warning("--local is ignored");
+  }
+
+  /** The source, unless it is broken: then the program that serves it tells what is wrong. */
+  private openSource(path: BStr): Repository | null {
+    try {
+      return openLocal(this.ctx, path);
+    } catch (e) {
+      if (e instanceof GitError && e.code !== "CONFIG_INVALID") return null;
+      throw e;
+    }
   }
 
   private get rejectsShallow(): boolean {
@@ -478,7 +493,7 @@ class Clone {
   /** The branch to be on when there is nothing to check out. */
   private unborn(theirs: readonly RemoteRef[]): BStr {
     const head = theirs.find((r) => r.name === "HEAD");
-    return head?.target?.startsWith("refs/heads/") ? head.target : this.usualBranch;
+    return head?.target?.startsWith("refs/heads/") ? head.target : `refs/heads/${defaultBranch(this.ctx, this.repo.config)}`;
   }
   private get usualBranch(): BStr {
     return `refs/heads/${defaultBranch(this.ctx, this.repo.config, true)}`;
@@ -539,11 +554,10 @@ class Clone {
     if (o.sparse) await this.sparse();
     if (commit === null) {
       forget();
-      const listed = repo.refs.list("refs/remotes/").length > 0;
-      if (listed) ctx.warning("remote HEAD refers to nonexistent ref, unable to checkout");
+      if (!this.gotNothing) ctx.warning("remote HEAD refers to nonexistent ref, unable to checkout");
       return 0;
     }
-    if (detached && adviceOn(ctx, repo.config, "detachedHead") && !this.quiet) ctx.err(detachedAdvice(commit));
+    if (detached && adviceOn(ctx, repo.config, "detachedHead")) ctx.err(detachedAdvice(commit));
     this.writeFiles(commit);
     const status = repo.hook("post-checkout", [repo.algo.nullOid, commit, "1"], { env: { GIT_DIR: repo.gitDir } }) ?? 0;
     forget();

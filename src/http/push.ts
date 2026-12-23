@@ -201,7 +201,7 @@ class DavPush {
   private async send(oids: readonly Oid[], lock: Lock): Promise<boolean> {
     const { repo, dav, o } = this;
     const { ctx, odb } = repo;
-    const suffix = ctx.platform.hash("sha1", unbin(lock.token));
+    const suffix = ctx.platform.hash(repo.algo.name, unbin(lock.token));
     let good = true;
     await this.each(oids, async (oid) => {
       if (!good) return;
