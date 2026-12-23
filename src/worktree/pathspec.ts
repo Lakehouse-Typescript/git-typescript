@@ -65,6 +65,11 @@ export class Pathspec {
 
   static readonly ALL = new Pathspec([], null);
 
+  /** Just this path. */
+  static exact(path: BStr): Pathspec {
+    return new Pathspec([{ original: path, match: path, exclude: false, icase: false, literal: true, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: path }], null);
+  }
+
   static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = null): Pathspec {
     const { ctx } = repo;
     const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);

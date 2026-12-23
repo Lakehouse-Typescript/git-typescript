@@ -140,6 +140,8 @@ export class DiffOptions {
   /** Only literally one path, followed across renames. */
   /** Go on beyond renames; "merges" looks at each parent of a merge by itself. */
   follow: false | "path" | "merges" = false;
+  /** Asked for on the command line, not by configuration. */
+  followSet = false;
   output: Output | null = null;
   outputFile: BStr | null = null;
   pathspec: Pathspec | null = null;
@@ -520,6 +522,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.opt("follow", "merges", "continue listing the history of a file beyond renames", (v, off) => {
     if (v !== null && v !== "merges") throw fail(`invalid argument to --follow: '${v}'`);
     d.follow = off ? false : (v ?? "path");
+    d.followSet = true;
   });
   p.int("l", "n", "limit to cheap rename/copy detection if the number of rename/copy targets exceeds this value", (v) => (d.renameLimit = v));
 

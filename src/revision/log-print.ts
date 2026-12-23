@@ -13,6 +13,7 @@ import { LaneGraph, type Upcoming } from "./graph-draw.js";
 import { graphStyle, GraphText } from "./graph-text.js";
 import type { LogOptions, MergeDiff } from "./log-options.js";
 import { signatureLines } from "./log-signature.js";
+import type { FileFollower } from "./follow.js";
 import type { MatchHighlighter } from "./message-filter.js";
 import { PrettyPrinter, type CommitExtras, type EmailOptions, type PrettyFormat } from "./pretty.js";
 import type { WalkedCommit } from "./rev-list.js";
@@ -39,6 +40,8 @@ export interface LogSetup {
   diff: LogDiff | null;
   /** Ends records instead of a newline. */
   nul: boolean;
+  /** Starts every line. */
+  linePrefix: BStr;
 }
 
 export interface LogDiff {
@@ -50,8 +53,7 @@ export interface LogDiff {
   /** Commits without changes are listed too. */
   always: boolean;
   allPaths: boolean;
-  /** Replaces the usual comparison of a commit; false leaves it to the usual one. */
-  special?: (c: WalkedCommit, header: (parent: Oid | null) => void) => boolean | null;
+  follow: FileFollower | null;
 }
 
 export class LogPrinter {
@@ -84,7 +86,7 @@ export class LogPrinter {
       ...(s.highlight && s.color ? { highlight: s.highlight } : {}),
     });
     this.graph = o.graph ? new LaneGraph(graphStyle(repo, { color: s.color, limit: o.graphLaneLimit, indent: o.graphIndent })) : null;
-    this.text = new GraphText(this.graph, s.diff?.options.linePrefix ?? "", (t) => s.out.write(t));
+    this.text = new GraphText(this.graph, s.linePrefix, (t) => s.out.write(t));
     this.eol = s.nul ? "\0" : "\n";
     this.terminated = format.terminator ?? false;
   }
@@ -109,16 +111,22 @@ export class LogPrinter {
   }
 
   private changes(c: WalkedCommit, diff: LogDiff): boolean {
-    const { options, context, merges } = diff;
+    const { options, context, merges, follow } = diff;
     const user = options.linePrefix;
     const header = (parent: Oid | null): void => this.header(c, parent, true);
+    follow?.enter(c.oid);
+    const spec = options.pathspec;
+    // Changes against all parents have to be in the same file.
+    if (follow && this.combined(c) && !follow.leave(c.oid, parentsOf(c))) {
+      header(null);
+      return true;
+    }
+    options.pathspec = spec;
     try {
       options.linePrefix = this.text.padding();
-      const special = diff.special?.(c, header) ?? null;
-      if (special !== null) return special;
-      if (merges === "remerge") return false;
-      return showCommitDiff(this.repo, c.oid, parentsOf(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: false, header });
+      return showCommitDiff(this.repo, c.oid, parentsOf(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: this.combined(c), header, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}) });
     } finally {
+      if (!this.combined(c)) follow?.leave(c.oid, parentsOf(c));
       options.linePrefix = user;
     }
   }
@@ -197,6 +205,7 @@ export class LogPrinter {
     const user = s.format.kind === "user" || s.format.kind === "reference";
     const x: CommitExtras = {
       parents: parentsOf(c),
+      ...(this.graph ? { column: this.graph.columns } : {}),
       mark: c.mark === "" ? ">" : c.mark,
       ...(c.source === undefined ? {} : { source: c.source }),
       ...(c.reflog ? { reflog: c.reflog } : {}),

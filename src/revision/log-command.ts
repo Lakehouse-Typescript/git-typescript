@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { badVariable, parseBool } from "../config/config.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff } from "../diff/run.js";
@@ -10,11 +11,12 @@ import type { BStr } from "../util/bytes.js";
 import type { DateMode } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { Decorations, decorationFilter } from "./decorations.js";
+import { FileFollower } from "./follow.js";
 import type { MergeDiff } from "./log-options.js";
 import { parseDate } from "./log-options.js";
 import { LogPrinter, withUpcoming, type LogDiff, type LogSetup } from "./log-print.js";
 import { parsePretty } from "./pretty.js";
-import { RevisionQuery, type RevisionOptions } from "./rev-list.js";
+import { RevisionQuery, type RevisionOptions, type WalkedCommit } from "./rev-list.js";
 
 /** What log, show and whatchanged have in common: options, settings and the printer they lead to. */
 
@@ -28,6 +30,8 @@ export interface LogDefaults {
   /** List commits without changes. */
   always: boolean;
   objects?: boolean;
+  /** Obey log.follow. */
+  follow?: boolean;
   unknown?: RevisionOptions["unknown"];
 }
 
@@ -48,6 +52,8 @@ export class LogCommand {
   private readonly include: BStr[] = [];
   private readonly exclude: BStr[] = [];
   private allRefs = false;
+  /** Only commits with certain changes are shown. */
+  private selective = false;
 
   constructor(
     readonly c: Invocation,
@@ -60,6 +66,7 @@ export class LogCommand {
     diff.loadUiConfig(config);
     diff.extDiff = false;
     diff.abbrev = -1;
+    this.followConfig();
     const rest = this.table().parse(c.args, { keepDashDash: true, keepUnknown: true, noHelp: false });
     this.query = new RevisionQuery(repo, {
       fallback: "HEAD",
@@ -77,6 +84,7 @@ export class LogCommand {
     if (this.mailmap) this.query.filter.mailmap = mailmap(repo);
     this.context = this.settleDiff();
     this.setup = this.printerSetup();
+    this.query.decorations = this.setup.decorations;
   }
 
   private table(): Options {
@@ -99,6 +107,14 @@ export class LogCommand {
         this.decorate = w;
       })
       .call("L", "range:file", "trace the evolution of line range <start>,<end> or function :<funcname> in <file>", (v) => this.lineRanges.push(v), { noNeg: true });
+  }
+
+  private followConfig(): void {
+    const e = this.repo.config.entry("log.follow");
+    if (!e) return;
+    const on = e.value === "merges" ? "merges" : parseBool(e.value);
+    if (on === null) throw badVariable(e, `invalid value for 'log.follow': '${e.value}'`);
+    if (this.d.follow) this.diff.follow = on === true ? "path" : on;
   }
 
   private applyConfig(): void {
@@ -134,9 +150,10 @@ export class LogCommand {
     const color = diff.useColor(out);
     const format = log.format ?? { kind: "medium" };
     const user = format.kind === "user" || format.kind === "reference";
-    const selective = diff.pickaxe !== null || diff.filter !== null || diff.follow;
+    const selective = (this.selective = diff.picks || diff.filter !== null || diff.follow !== false);
     const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective;
-    const merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
+    let merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
+    if (merges === "separate" && query.settings.firstParent) merges = "first-parent";
     const logDiff: LogDiff | null = wanted
       ? {
           options: diff,
@@ -145,6 +162,7 @@ export class LogCommand {
           root: log.root || repo.config.bool("log.showroot", true),
           always: log.always || (this.d.always && !selective),
           allPaths: log.combinedAllPaths,
+          follow: diff.follow ? new FileFollower(repo, diff, context) : null,
         }
       : null;
     return {
@@ -164,6 +182,7 @@ export class LogCommand {
       highlight: query.filter.highlighter(),
       diff: logDiff,
       nul: diff.nul,
+      linePrefix: diff.linePrefix,
     };
   }
 
@@ -193,8 +212,15 @@ export class LogCommand {
 
   /** Print what the walk finds. */
   run(p: LogPrinter = this.printer()): void {
-    if (this.query.log.graph) for (const [w, next] of withUpcoming(this.query.walk())) p.show(w, next);
-    else for (const w of this.query.walk()) p.show(w);
+    const { settings, log } = this.query;
+    let left = -1;
+    if (this.selective && !settings.reverse) {
+      left = settings.maxCount;
+      settings.maxCount = -1;
+      if (left === 0) return;
+    }
+    const steps = this.query.walk();
+    for (const [w, next] of log.graph ? withUpcoming(steps) : each(steps)) if (p.show(w, next) && --left === 0) break;
   }
 
   /** The status to exit with. */
@@ -202,6 +228,10 @@ export class LogCommand {
     warnRenameLimit(this.diff);
     return diffStatus(this.diff);
   }
+}
+
+function* each(steps: Iterable<WalkedCommit>): Generator<[WalkedCommit, null]> {
+  for (const w of steps) yield [w, null];
 }
 
 function decorateStyle(v: BStr): Decorate | null {

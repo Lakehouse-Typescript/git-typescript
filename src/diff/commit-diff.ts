@@ -4,6 +4,7 @@ import { showCombined } from "./combined.js";
 import { diffTrees } from "./compare.js";
 import { diffcore } from "./diffcore.js";
 import type { DiffOptions } from "./options.js";
+import type { DiffPair } from "./types.js";
 import { remerge, withRemarks, type Remarks } from "./remerge.js";
 import { showDiff, type ShowContext } from "./output.js";
 
@@ -19,6 +20,8 @@ export interface CommitDiffOptions {
   always: boolean;
   /** Prints what comes before the changes; `parent` when a merge is shown against each parent. */
   header: (parent: Oid | null) => void;
+  /** Compares two trees in another way than usual. */
+  compare?: (from: Oid | null, to: Oid, parent: Oid | null) => DiffPair[];
 }
 
 /** The changes a commit makes. Returns whether anything was printed. */
@@ -26,7 +29,7 @@ export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly 
   const tree = repo.node(commit).tree;
   let shown = false;
   const against = (from: Oid | null, parent: Oid | null, remarks?: Remarks): void => {
-    const pairs = diffcore(diffTrees(repo, from, tree, opts), opts, cx);
+    const pairs = diffcore(o.compare?.(from, tree, parent ?? parents[0] ?? null) ?? diffTrees(repo, from, tree, opts), opts, cx);
     const patches = remarks && withRemarks(pairs, remarks, opts);
     if ((patches ?? pairs).length === 0 && !o.always) return;
     o.header(parent);

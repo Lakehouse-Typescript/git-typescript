@@ -37,7 +37,7 @@ export interface Upcoming {
 /** Steps of indentation before starting over. */
 const CASCADE = 4;
 
-type Phase = "idle" | "connect" | "widen" | "commit" | "fork" | "merge";
+type Phase = "idle" | "skip" | "connect" | "widen" | "commit" | "fork" | "merge";
 
 /** Characters of a row, by column. */
 class Row {
@@ -93,6 +93,8 @@ export class LaneGraph {
   /** Lanes that a thread has just come to from the right. */
   private arrived = new Set<number>();
   private indented = 0;
+  /** It had a lane that leads there. */
+  private connects = false;
   private cascade = 0;
   /** Lanes to show. */
   private readonly limit: number;
@@ -165,7 +167,12 @@ export class LaneGraph {
     const step = this.cascade;
     this.indented = this.cascade = 0;
     if (root && mark !== "o" && this.style.indent && !lanes[known]?.joined) this.placeRoot(step, upcoming);
-    this.phase = this.indented && !step && known >= 0 ? "connect" : this.beforeCommit();
+    this.connects = this.indented > 0 && !step && known >= 0;
+    this.phase = this.phase === "idle" ? this.start() : "skip";
+  }
+
+  private start(): Phase {
+    return this.connects ? "connect" : this.beforeCommit();
   }
 
   /**
@@ -187,6 +194,7 @@ export class LaneGraph {
   /** The next row, and whether it is the one with the commit. */
   row(): { text: string; commit: boolean } {
     switch (this.phase) {
+      case "skip": return this.skip();
       case "connect": return this.connect();
       case "widen": return this.widen();
       case "commit": return this.commitRow();
@@ -202,6 +210,10 @@ export class LaneGraph {
     this.arrived.clear();
   }
 
+  /** Where text starts. */
+  get columns(): number {
+    return this.width + 2 * this.indented;
+  }
   private finish(r: Row, commit = false): { text: string; commit: boolean } {
     // Rows that are wider than the limit still have a blank in the end, unless the last lane was pushed there.
     const full = this.pushed && !commit && this.before.length === this.limit;
@@ -210,7 +222,7 @@ export class LaneGraph {
 
   /** The lanes below the commit, for text that needs more rows. */
   padding(): string {
-    return this.lanes(this.after, this.width + 2 * this.indented);
+    return this.lanes(this.after, this.columns);
   }
 
   /** A row to set the commit apart from the one above. */
@@ -227,6 +239,13 @@ export class LaneGraph {
     lanes.forEach((l, i) => r.put(i < moved ? 2 * i : 2 * i + 1, "|", l.color));
     if (lanes.length > this.limit) r.stop = 2 * this.limit;
     return r.text(this.style, Math.min(width, 2 * this.limit + 2));
+  }
+
+  /** Stands for commits that were not shown. */
+  private skip(): { text: string; commit: boolean } {
+    this.phase = this.start();
+    this.settle();
+    return { text: "...".padEnd(this.width), commit: false };
   }
 
   private connect(): { text: string; commit: boolean } {
@@ -287,7 +306,10 @@ export class LaneGraph {
       }
     }
     this.settle();
-    this.phase = this.parents.length > 1 && (at < limit || this.leansLeft) ? "fork" : this.settled();
+    // Nothing to see of a fork beyond the limit, unless it leads back.
+    const forks = this.parents.length > 1 && (at < limit || this.parents[0]! < limit);
+    if (!forks && this.leansLeft) this.across(new Row(), this.threads[at]!, new Set());
+    this.phase = forks ? "fork" : this.settled();
     return this.finish(r, true);
   }
 
@@ -374,7 +396,7 @@ export class LaneGraph {
     }
     this.threads = left;
     this.phase = this.settled();
-    if (r.length > 2 * this.limit) r.stop = 2 * this.limit;
+    if (Math.max(r.length, 2 * this.after.length) > 2 * this.limit) r.stop = 2 * this.limit;
     return this.finish(r);
   }
 }

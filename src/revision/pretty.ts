@@ -80,6 +80,8 @@ export interface CommitExtras {
   reflog?: { selector: BStr; shortSelector: BStr; entry: ReflogEntry };
   count?: number;
   total?: number;
+  /** Where lines start, for padding up to a column. */
+  column?: number;
 }
 
 const BUILTIN: Record<string, PrettyFormat> = {
@@ -355,7 +357,7 @@ class Template {
         const m = /^w\((?:([^),]*)(?:,([^),]*)(?:,([^),]*))?)?)?\)/.exec(src.slice(at));
         if (!m) return 0;
         const nums = [m[1], m[2], m[3]].map((x) => (x === undefined || x === "" ? 0 : /^[ \t\n]*[+-]?\d+$/.test(x) ? Number(x) : NaN));
-        if (nums.some((x) => Number.isNaN(x) || x < 0)) return 0;
+        if (nums.some((x) => !(x >= 0 && x <= WIDEST))) return 0;
         this.pending = false;
         this.push({ t: "wrap", width: nums[0]!, first: nums[1]!, rest: nums[2]! });
         return m[0].length;
@@ -623,13 +625,13 @@ class Template {
             const same = s.width === wrap.width && s.first === wrap.first && s.rest === wrap.rest;
             if (!same && !pad) rewrap();
             if (!same) [wrap, wrapFrom] = [s, pad ? lead.length : out.length];
-            if (pad) [out, pad] = [applyPad(out, lead, pad), null];
+            if (pad) [out, pad] = [applyPad(out, lead, pad, v.x.column ?? 0), null];
             break;
           }
           case "fill":
           case "val": {
             const text = s.t === "val" ? s.get(v, auto) : "";
-            if (pad) [out, pad] = [applyPad(out, lead + text, s.t === "fill" && s.align ? { ...pad, align: s.align } : pad), null];
+            if (pad) [out, pad] = [applyPad(out, lead + text, s.t === "fill" && s.align ? { ...pad, align: s.align } : pad, v.x.column ?? 0), null];
             else out += text;
           }
         }
@@ -644,6 +646,9 @@ class Template {
   }
 }
 
+/** Larger widths are not taken as such. */
+const WIDEST = 16384;
+
 /** An unknown way to cut makes the directive show up as text (nothing is used), yet its width counts. */
 function parsePad(src: BStr, at: number, columns: () => number, lastCut: Cut | null): { pad: Pad; used: number } | null {
   const m = /^(<|>>|><|>)(\|?)\(([^)]*)\)/.exec(src.slice(at));
@@ -651,6 +656,7 @@ function parsePad(src: BStr, at: number, columns: () => number, lastCut: Cut | n
   const n = /^[ \t\n]*([+-]?\d+)[ ]*(?:,([^)]*))?$/.exec(m[3]!);
   if (!n) return null;
   let size = Number(n[1]);
+  if (size > WIDEST) return null;
   const column = m[2] === "|";
   if (column && size < 0) size += columns();
   if (size <= 0) return null;
@@ -661,9 +667,9 @@ function parsePad(src: BStr, at: number, columns: () => number, lastCut: Cut | n
 }
 
 /** Append `s` to `out` with blanks up to the wanted width. */
-function applyPad(out: BStr, s: BStr, p: Pad): BStr {
+function applyPad(out: BStr, s: BStr, p: Pad, column: number): BStr {
   let size = p.size;
-  if (p.column) size -= displayWidth(out.slice(out.lastIndexOf("\n") + 1));
+  if (p.column) size -= column + displayWidth(out.slice(out.lastIndexOf("\n") + 1));
   let width = displayWidth(s);
   if (p.align === "steal") {
     // Blanks before the text make room for it, also those behind color codes.

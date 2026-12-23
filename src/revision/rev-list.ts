@@ -9,7 +9,8 @@ import { Pathspec } from "../worktree/pathspec.js";
 import { listWorktrees } from "../worktree/linked.js";
 import { refuseBoth, requirePath } from "./arguments.js";
 import { bisectTerms } from "./bisect-terms.js";
-import { defaultDecorations } from "./decorations.js";
+import { defaultDecorations, type Decorations } from "./decorations.js";
+import { followable } from "./follow.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
 import { patchTwins } from "./patch-twins.js";
@@ -97,6 +98,8 @@ export class RevisionQuery {
   given = false;
   indexedObjects = false;
   simplifyByDecoration = false;
+  /** The names that count for it. */
+  decorations: Decorations | null = null;
   /** Called instead of failing when an object named is missing. */
   onMissing: ((oid: Oid) => void) | null = null;
   /** Compares commits below the chosen paths, if any; can be replaced. */
@@ -326,9 +329,11 @@ export class RevisionQuery {
     const { repo } = this;
     const terms = bisectTerms(repo);
     this.given = this.bisect = true;
-    const bad = repo.refs.oid(`refs/bisect/${terms.bad}`);
-    if (bad !== null) this.addObject(bad, `refs/bisect/${terms.bad}`);
-    for (const r of repo.refs.list(`refs/bisect/${terms.good}-`)) if (r.oid !== null) this.addObject(r.oid, r.name, !this.not);
+    const add = (start: BStr, not: boolean): void => {
+      for (const r of repo.refs.list(`refs/bisect/${start}`)) if (r.oid !== null) this.addObject(r.oid, r.name, not);
+    };
+    add(terms.bad, this.not);
+    add(terms.good, !this.not);
   }
 
   /** Any option. Returns the last index used, or -1. */
@@ -504,7 +509,10 @@ export class RevisionQuery {
     const { repo, settings: s, log, filter } = this;
     if (this.merge) this.addMergeHeads();
     if (!this.given && this.fallback !== null) this.addFallback(this.fallback);
-    if (this.pathArgs.length) this.paths = Pathspec.parse(repo, this.pathArgs, {}, null);
+    const { diff } = this;
+    if (diff?.follow) diff.follow = followable(repo, this.pathArgs, diff.followSet) && diff.follow;
+    // The name changes on the way, so commits are only compared when it is their turn.
+    if (this.pathArgs.length && !diff?.follow) this.paths = Pathspec.parse(repo, this.pathArgs, {}, null);
     if (this.parents || log.graph) s.ancestry = true;
     if (this.simplifyByDecoration) {
       s.simplifyMerges = s.ancestry = true;
@@ -520,7 +528,7 @@ export class RevisionQuery {
     this.refuseConflicts();
     if (this.children) s.ancestry = true;
     filter.prepare();
-    if (this.diff && filter.ignoreCase) this.diff.pickaxe.ignoreCase = true;
+    if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.checkReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
     if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
@@ -602,7 +610,7 @@ export class RevisionQuery {
   private hooks(): WalkHooks {
     const { repo, filter } = this;
     const cmp = this.settings.prune ? (this.comparer ?? new TreeComparer(repo, this.paths)) : null;
-    const names = this.simplifyByDecoration ? defaultDecorations(repo) : null;
+    const names = this.simplifyByDecoration ? (this.decorations ?? defaultDecorations(repo)) : null;
     const packed = this.unpacked ? (oid: Oid): boolean => repo.odb.packs().some((p) => p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {
       compare: (c, p) => {

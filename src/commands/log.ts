@@ -7,7 +7,7 @@ export const whatchanged = stub("whatchanged");
 export const show = stub("show");
 
 export function log(c: Invocation): number {
-  const l = new LogCommand(c, { merges: "off", always: true });
+  const l = new LogCommand(c, { merges: "off", always: true, follow: true });
   l.run();
   return l.status();
 }
