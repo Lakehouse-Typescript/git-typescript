@@ -34,8 +34,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
     state.write("onto", `${p.onto}\n`);
     state.write("orig-head", `${p.head}\n`);
     if (stash !== null) state.write("autostash", `${stash}\n`);
-    if (o.quiet) state.write("quiet", "t\n");
-    if (o.verbose) state.write("verbose", "");
+    state.saveCommon(o);
   };
   if (isAncestor(repo, p.head, p.onto)) {
     if (!o.quiet) ctx.out(`Fast-forwarded ${branch === "detached HEAD" ? "HEAD" : branch.replace(/^refs\/heads\//, "")} to ${p.ontoName}.\n`);
@@ -69,7 +68,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
   removeFile(ctx.fs, file);
   if (status !== 0) {
     if (state.exists) save();
-    return status;
+    return 1;
   }
   save();
   return finishPatches(repo, state, o.quiet);
@@ -91,11 +90,7 @@ async function finishPatches(repo: Repository, state: RebaseState, quiet: boolea
 
 /** Go on after a patch that did not apply, or leave it out. */
 export async function resumePatches(repo: Repository, state: RebaseState, how: "--resolved" | "--skip"): Promise<number> {
-  const kept = ["head-name", "onto", "orig-head", "autostash"].map((n) => [n, state.read(n)] as const);
-  const quiet = state.line("quiet") === "t";
-  const status = await am(repo, [how, `--resolvemsg=${RESOLVE}`], "inherit");
-  if (status !== 0) return status;
-  state.create();
-  for (const [name, text] of kept) if (text !== null) state.write(name, text);
-  return finishPatches(repo, state, quiet);
+  const sign = state.line("gpg_sign_opt");
+  const status = await am(repo, [how, `--resolvemsg=${RESOLVE}`, ...(sign === null ? [] : [sign])], "inherit");
+  return status === 0 ? finishPatches(repo, state, state.has("quiet")) : 1;
 }

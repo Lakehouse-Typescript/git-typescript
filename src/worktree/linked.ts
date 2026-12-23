@@ -158,9 +158,9 @@ export function worktreeUsing(repo: Repository, ref: BStr, o: { ignoreCurrent?: 
 }
 
 /** Fail when a work tree is on a branch, or has left it only for a rebase or bisect that goes on. */
-export function refuseIfUsed(repo: Repository, ref: BStr, o: { ignoreCurrent?: boolean } = {}): void {
+export function refuseIfUsed(repo: Repository, ref: BStr, o: { ignoreCurrent?: boolean; evenWhenOnIt?: boolean } = {}): void {
   const all = listWorktrees(repo);
-  if (o.ignoreCurrent && all.some((w) => w.current && w.branch === ref)) return;
+  if (o.ignoreCurrent && !o.evenWhenOnIt && all.some((w) => w.current && w.branch === ref)) return;
   const has = (w: LinkedWorktree): boolean => !w.bare && (w.branch === ref || (w.detached && busyWith(repo, w, ref) !== null));
   const w = all.find((x) => !(x.current && o.ignoreCurrent) && has(x));
   if (w) throw fatal(`'${ref.replace(/^refs\/heads\//, "")}' is already used by worktree at '${w.path}'`);

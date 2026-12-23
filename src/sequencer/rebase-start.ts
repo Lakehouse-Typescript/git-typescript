@@ -97,7 +97,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   const upstream = upstreamName === null ? null : commitNamed(repo, upstreamName, `invalid upstream '${upstreamName}'`);
   const own = findBranch(repo, r.branch);
   const { onto, name: ontoName } = findOnto(repo, r, upstream, upstreamName, own.head);
-  if (r.branch !== null && own.branch !== null) refuseIfUsed(repo, own.branch, { ignoreCurrent: true });
+  if (r.branch !== null && own.branch !== null) refuseIfUsed(repo, own.branch, { ignoreCurrent: true, evenWhenOnIt: true });
 
   const points: RebasePoints = { ...own, upstream: r.keepBase && r.reapply !== false ? onto : upstream, onto, ontoName, restrict: null };
   if ((r.forkPoint ?? (r.upstream === null && !r.keepBase)) && upstreamName !== null) {

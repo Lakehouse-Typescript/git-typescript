@@ -93,8 +93,8 @@ class TodoParser {
     }
     let flag: TodoItem["flag"] = "";
     if (kind === "fixup" || kind === "merge") {
-      const [first, after] = word(rest);
-      if (first === "-C" || first === "-c") [flag, rest] = [first, after];
+      const [, given, after] = /^(-[Cc])[ \t]*([^]*)$/.exec(rest) ?? [];
+      if (given === "-C" || given === "-c") [flag, rest] = [given, after!];
       else if (kind === "merge") return item(kind, null, rest);
     }
     const [name, arg] = word(rest);

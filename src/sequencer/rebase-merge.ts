@@ -67,7 +67,7 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     }
   }
   const author = like === null ? formatIdent(repo.ident("author")) : repo.commit(like).author;
-  const message = r.complete(like !== null ? namedCommit(repo, like).message : title || `Merge branch${heads.length > 1 ? "es" : ""} '${t.arg}'`);
+  const message = r.complete(like !== null ? namedCommit(repo, like).message : title || `Merge branch${heads.length > 1 ? "es" : ""} '${t.arg.replace(/[ \t]+#[ \t]*$/, "")}'`);
   state.writeAuthor(author);
   writeMergeMessage(repo, message);
   if (others.length > 1 || o.strategyOptions.length || !usesTrees(o.strategy)) return withCommand(r, t, others, message);

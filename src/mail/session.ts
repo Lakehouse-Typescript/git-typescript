@@ -23,6 +23,8 @@ export interface AmSettings {
   quotedCr: QuotedCr | null;
   /** Options for `git apply`. */
   apply: BStr[];
+  /** Whether to stage what rerere resolves; null leaves it to the configuration. */
+  rerere: boolean | null;
 }
 
 /** Who wrote a patch, as found in the mail. */
@@ -112,12 +114,14 @@ export class AmSession {
     this.write("scissors", s.scissors === null ? "" : `${flag(s.scissors)}\n`);
     this.write("quoted-cr", s.quotedCr === null ? "" : `${s.quotedCr}\n`);
     this.write("apply-opt", s.apply.length ? `${s.apply.map((a) => ` ${shQuote(a)}`).join("")}\n` : "");
+    if (s.rerere !== null) this.write("rerere-autoupdate", `${flag(s.rerere)}\n`);
   }
 
   load(): AmSettings {
     const on = (name: string): boolean => this.line(name) === "t";
     const keep = this.line("keep");
     const scissors = this.line("scissors");
+    const rerere = this.line("rerere-autoupdate");
     return {
       threeWay: on("threeway"),
       quiet: on("quiet"),
@@ -128,6 +132,7 @@ export class AmSession {
       scissors: scissors ? scissors === "t" : null,
       quotedCr: (this.line("quoted-cr") || null) as QuotedCr | null,
       apply: shDequoteList(this.line("apply-opt")?.replace(/^ /, "") ?? "") ?? [],
+      rerere: rerere === null ? null : rerere === "t",
     };
   }
 

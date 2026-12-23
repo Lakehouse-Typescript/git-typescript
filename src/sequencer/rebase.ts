@@ -300,8 +300,8 @@ export class Rebase {
     if (t.kind === "reword") {
       const status = await this.nested("reword", { edit: true, amend: true, verify: true }, this.repo.commit(this.head()).author);
       if (status !== 0) {
-        this.repo.ctx.err(`Could not amend commit after successfully picking ${c.short}... ${c.subject}\n`);
-        return this.stopWith(t, c, 1, true);
+        if (!forwarded) this.state.write("message", this.complete(c.message));
+        return this.stopWith(t, c, 1, forwarded);
       }
     }
     this.record(c.oid);
@@ -322,10 +322,9 @@ export class Rebase {
       if (made === null) return { stop: 1 };
       postRewrite(repo, "amend", [[head, made]]);
     } else {
-      const own = namedCommit(repo, t.oid!);
-      writeMergeMessage(repo, emptied ? chain.text : own.message);
-      if (emptied) this.state.write("message", chain.text);
-      repo.refs.update("REBASE_HEAD", own.oid, undefined, { noDeref: true, skipLog: true });
+      writeMergeMessage(repo, chain.text);
+      this.state.write("message", chain.text);
+      repo.refs.update("REBASE_HEAD", t.oid!, undefined, { noDeref: true, skipLog: true });
       const file = !more && single === null ? repo.gitPath("SQUASH_MSG") : chain.file;
       const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, author);
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
@@ -404,7 +403,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       showDiff(diffcore(diffTrees(repo, base, tree, d), d), d, { out });
     }
     state.write("patch", out.text());
-    if (!state.has("message")) state.write("message", namedCommit(repo, oid).message);
+    if (!state.has("message")) state.write("message", `${namedCommit(repo, oid).message}\n`);
   }
 
   // ---- the other commands

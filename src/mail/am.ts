@@ -36,8 +36,6 @@ export interface AmOptions extends AmSettings {
   /** Commit mails without a patch too. */
   allowEmpty: boolean;
   empty: "stop" | "drop" | "keep";
-  /** Stage what earlier resolutions settle; null leaves it to the configuration. */
-  rerere: boolean | null;
   sign?: BStr | false;
   committerDateIsAuthorDate: boolean;
   ignoreDate: boolean;
@@ -244,7 +242,8 @@ export class Am {
     const who = splitIdent(repo.commit(oid).author);
     const author: PatchAuthor = { name: who?.name ?? "", email: who?.email ?? "", date: who?.date ? formatDate(who.date, DATE_NORMAL, repo.ctx.clock) : "" };
     session.write("patch", changesOf(repo, oid));
-    session.describe(author, messageOf(repo, oid), oid);
+    const message = messageOf(repo, oid);
+    session.describe(author, this.o.signoff ? signed(repo, message) : message, oid);
     return true;
   }
 
@@ -308,7 +307,7 @@ export class Am {
     const parent = repo.head();
     if (parent === null && !o.quiet) ctx.err("applying to an empty history\n");
     const { original } = session;
-    const author = original !== null ? repo.commit(original).author : repo.ident("author", { ...by, date: o.ignoreDate ? "" : by.date });
+    const author = original !== null && !o.ignoreDate ? repo.commit(original).author : repo.ident("author", { ...by, date: o.ignoreDate ? "" : by.date });
     const committer = repo.ident("committer", o.committerDateIsAuthorDate ? { date: o.ignoreDate ? "" : by.date } : {});
     const oid = createCommit(repo, { tree, parents: parent === null ? [] : [parent], message, author, committer, sign: o.sign });
     advanceHead(repo, oid, parent, `${reflogAction(repo, "am")}: ${firstLine(message)}`);

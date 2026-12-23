@@ -63,23 +63,28 @@ export class RebaseState {
     removeFile(this.repo.ctx.fs, this.path(name));
   }
 
+  /** What both backends write down. */
+  saveCommon(o: RebaseOptions): void {
+    if (o.quiet) this.write("quiet", "");
+    if (o.verbose) this.write("verbose", "");
+    if (o.signOff) this.write("signoff", "--signoff\n");
+    if (o.sign !== null && o.sign !== false) this.write("gpg_sign_opt", `-S${o.sign}\n`);
+    if (o.rerereAutoupdate !== null) this.write("allow_rerere_autoupdate", `--${o.rerereAutoupdate ? "" : "no-"}rerere-autoupdate\n`);
+  }
+
   saveOptions(o: RebaseOptions): void {
     const mark = (on: boolean, name: string): void => {
       if (on) this.write(name, "");
     };
+    this.saveCommon(o);
     mark(true, "interactive");
-    mark(o.quiet, "quiet");
-    mark(o.verbose, "verbose");
     mark(o.committerDateIsAuthorDate, "cdate_is_adate");
     mark(o.ignoreDate, "ignore_date");
     mark(o.dropRedundant, "drop_redundant_commits");
     mark(o.keepRedundant, "keep_redundant_commits");
     this.write(o.reschedule ? "reschedule-failed-exec" : "no-reschedule-failed-exec", "");
-    if (o.signOff) this.write("signoff", "--signoff\n");
-    if (o.sign !== null && o.sign !== false) this.write("gpg_sign_opt", `-S${o.sign}\n`);
     if (o.strategy !== null) this.write("strategy", `${o.strategy}\n`);
     if (o.strategyOptions.length) this.write("strategy_opts", `${o.strategyOptions.map((s) => `"${s.replace(/["\\]/g, "\\$&")}"`).join(" ")}\n`);
-    if (o.rerereAutoupdate !== null) this.write("allow_rerere_autoupdate", `--${o.rerereAutoupdate ? "" : "no-"}rerere-autoupdate\n`);
     if (o.trailers.length) this.write("trailer", o.trailers.map((t) => `${t}\n`).join(""));
     if (o.root !== null) this.write("squash-onto", o.root);
   }
