@@ -4,7 +4,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, isAscii, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
-import { removeFile } from "../util/fsutil.js";
+import { readText, removeFile, removeTree } from "../util/fsutil.js";
 import { isUtf8Name, fixUtf8 } from "./encoding.js";
 import { signBuffer, splitSignature } from "./signature.js";
 
@@ -85,10 +85,22 @@ export function advanceHead(repo: Repository, oid: Oid, old: Oid | null, message
   repo.refs.update("HEAD", oid, old, { message });
 }
 
+/** Whether nothing follows the commit being picked or reverted. */
+function isLastPick(repo: Repository): boolean {
+  const todo = readText(repo.ctx.fs, repo.gitPath("sequencer/todo"));
+  return todo !== null && todo.split("\n").filter((l) => /^[ \t]*[^ \t#]/.test(l)).length <= 1;
+}
+
 /** Files that describe an unfinished merge, pick or revert. */
 export function clearOperationState(repo: Repository): void {
   const { fs } = repo.ctx;
-  for (const r of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) if (repo.refs.readRaw(r)) repo.refs.delete(r, undefined, { noDeref: true, skipLog: true });
+  let picking = false;
+  for (const r of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+    if (!repo.refs.readRaw(r)) continue;
+    repo.refs.delete(r, undefined, { noDeref: true, skipLog: true });
+    picking = true;
+  }
+  if (picking && isLastPick(repo)) removeTree(fs, repo.gitPath("sequencer"));
   for (const f of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_LABELS", "SQUASH_MSG", "AUTO_MERGE"]) removeFile(fs, repo.gitPath(f));
 }
 
