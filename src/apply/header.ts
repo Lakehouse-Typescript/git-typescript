@@ -30,7 +30,8 @@ export class GitHeader {
   private readonly common: BStr | null;
   private kind: { is: Kind; at: number } | null = null;
   /** Which of the lines with names were there. */
-  private saw = { old: false, new: false };
+  /** The lines that have the names. */
+  private saw: { old?: number; new?: number } = {};
 
   constructor(
     private readonly text: PatchText,
@@ -59,12 +60,21 @@ export class GitHeader {
     patch.isNew ??= false;
     patch.isDelete ??= false;
     if ((patch.newName === null && !patch.isDelete) || (patch.oldName === null && !patch.isNew)) throw this.bad("git diff header lacks filename information");
+    this.ordered();
     patch.fromTop = true;
     return patch;
   }
 
   private bad(message: string): PatchError {
     return new PatchError(`${message} at ${this.text.where()}`);
+  }
+
+  private ordered(): void {
+    const { kind, saw } = this;
+    const [mark, before] = kind?.is === "new" ? ["---", saw.old] : kind?.is === "delete" ? ["+++", saw.new] : [];
+    if (kind && before !== undefined && before < kind.at) {
+      throw new PatchError(`git diff header has "${mark}" before "${kind.is === "new" ? "new" : "deleted"} file mode" at ${this.text.name}:${kind.at}`);
+    }
   }
 
   private is(kind: Kind): void {
@@ -87,21 +97,19 @@ export class GitHeader {
     if ((rest = after("index ")) !== null) this.ids(rest);
     else if ((rest = after("--- ")) !== null) {
       patch.oldName = this.sameName(rest, patch.oldName, patch.isNew === true, "old");
-      this.saw.old = true;
+      this.saw.old ??= this.text.number;
     } else if ((rest = after("+++ ")) !== null) {
       patch.newName = this.sameName(rest, patch.newName, patch.isDelete === true, "new");
-      this.saw.new = true;
+      this.saw.new ??= this.text.number;
     } else if ((rest = after("old mode ")) !== null) patch.oldMode = this.mode(rest);
     else if ((rest = after("new mode ")) !== null) patch.newMode = this.mode(rest);
     else if ((rest = after("deleted file mode ")) !== null) {
       this.is("delete");
-      if (this.saw.new) throw this.bad('git diff header has "+++" before "deleted file mode"');
       patch.isDelete = true;
       patch.oldName ??= common;
       patch.oldMode = this.mode(rest);
     } else if ((rest = after("new file mode ")) !== null) {
       this.is("new");
-      if (this.saw.old) throw this.bad('git diff header has "---" before "new file mode"');
       patch.isNew = true;
       patch.newName ??= common;
       patch.newMode = this.mode(rest);
@@ -143,6 +151,7 @@ export class GitHeader {
       if (isDevNull(rest)) return null;
       throw this.bad("git apply: bad git-diff - expected /dev/null");
     }
+    if (missing) throw this.bad(`git apply: bad git-diff - expected /dev/null, got ${known}`);
     if (gitName(rest, this.depth) !== known) throw this.bad(`git apply: bad git-diff - inconsistent ${side} filename`);
     return known;
   }

@@ -4,7 +4,7 @@ import { wsRuleFor, type WsRule } from "../diff/whitespace.js";
 import { fillStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { applyDelta } from "../objects/delta.js";
 import { isNullOid, type Oid } from "../objects/hash.js";
-import { MODE_GITLINK, modeStr } from "../objects/tree.js";
+import { MODE_GITLINK } from "../objects/tree.js";
 import { isDir, S_IFLNK, S_IFMT, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, unbin, type BStr } from "../util/bytes.js";
@@ -370,7 +370,7 @@ export class Applier {
     p.isNew = false;
     if (!p.oldMode) p.oldMode = mode;
     if ((mode ^ p.oldMode) & S_IFMT) return this.refuse(`${name}: wrong type`);
-    if (mode !== p.oldMode) this.warning(`${name} has type ${modeStr(mode)}, expected ${modeStr(p.oldMode)}`);
+    if (mode !== p.oldMode) this.warning(`${name} has type ${mode.toString(8)}, expected ${p.oldMode.toString(8)}`);
     if (!p.newMode && !p.isDelete) p.newMode = mode;
     return { text: () => (past ? past.text : this.load(p, name, mode, st, entry)), mode };
   }
@@ -458,8 +458,9 @@ export class Applier {
       if (text === null) return false;
       t.result = text;
     }
-    if (p.isDelete && t.result !== "") return this.error("removal patch leaves file contents");
-    return true;
+    if (!p.isDelete || t.result === "") return true;
+    this.remember(t);
+    return this.error("removal patch leaves file contents");
   }
 
   private merge(t: Task, before: BStr): ThreeWayResult | null {
@@ -596,7 +597,7 @@ export class Applier {
       } catch (e) {
         if (e instanceof GitError) throw e;
         const why = isErrno(e, "EEXIST") && this.files.missing(name) === "ENOTDIR" ? { code: "ENOTDIR" } : e;
-        this.error(`unable to write file '${name}' mode ${modeStr(mode)}: ${strerror(why)}`);
+        this.error(`unable to write file '${name}' mode ${mode.toString(8)}: ${strerror(why)}`);
         throw new ExitError(128);
       }
     }
