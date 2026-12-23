@@ -1,12 +1,12 @@
 import type { Context } from "../context.js";
 import type { Index, IndexEntry } from "../index/index.js";
 import { MODE_EXEC, MODE_FILE, modeType } from "../objects/tree.js";
-import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG } from "../platform/types.js";
+import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { submoduleIgnoreRule } from "../submodule/dirty.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { Ignore } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
 import { loadSparse, type SparsePatterns } from "./sparse.js";
@@ -68,13 +68,23 @@ export class Stager {
       list.push(e);
     }
     for (const e of list) {
-      const st = wt.lstat(e.path);
+      let st: Stat | null;
+      try {
+        st = wt.lstat(e.path);
+      } catch (err) {
+        if (!isErrno(err, "EACCES")) throw err;
+        this.repo.ctx.err(`${e.path}: ${strerror(err)}\n`);
+        continue;
+      }
       const link = modeType(e.mode) === "commit";
       if (!st && e.skipWorktree) continue;
       if (!st || (st.mode & S_IFMT) === S_IFDIR) {
         const there = st !== null && (link || wt.gitlinkHead(e.path) !== null);
         if (!there) {
-          if (this.o.keepRemoved) continue;
+          if (this.o.keepRemoved) {
+            if (e.stage !== 0) throw missing(e.path);
+            continue;
+          }
           if (!this.o.dryRun) ix.remove(e.path);
           this.say("remove", e.path);
           continue;
@@ -82,7 +92,7 @@ export class Stager {
         if (link && e.stage === 0 && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
         if (link && !this.o.force && submoduleIgnoreRule(this.repo, e.path) === "all") continue;
       } else if (e.stage === 0 && !e.intentToAdd && wt.isFresh(ix, e, st)) continue;
-      this.guard(() => this.record(e.path), "updating files failed");
+      this.guard(e.path, () => this.record(e.path), "updating files failed");
     }
   }
 
@@ -94,12 +104,11 @@ export class Stager {
   }
 
   private file(path: BStr, into: IndexEntry[]): void {
-    this.guard(() => {
+    this.guard(path, () => {
       const dir = path.endsWith("/");
       const bare = dir ? path.slice(0, -1) : path;
       if (dir && !this.o.intent && this.wt.gitlinkHead(bare) === null) {
-        this.repo.ctx.error(`'${path}' does not have a commit checked out`);
-        throw new GitError("INVALID_ARGUMENT", `unable to index file '${path}'`);
+        throw new GitError("REVISION_NOT_FOUND", `'${path}' does not have a commit checked out`);
       }
       if (dir && this.o.warnEmbedded) this.embedded(bare);
       this.record(bare, dir, into);
@@ -110,9 +119,9 @@ export class Stager {
   renormalize(spec: Pathspec | null): void {
     for (const e of [...this.ix.entries]) {
       if (e.stage !== 0 || modeType(e.mode) === "commit" || this.outside(e.path, e) || (spec && !spec.matches(e.path))) continue;
-      this.guard(() => {
+      this.guard(e.path, () => {
         const st = this.wt.lstat(e.path);
-        if (!st) throw fatal(`unable to stat '${e.path}': No such file or directory`);
+        if (!st) throw missing(e.path);
         if (this.o.intent) return this.say("add", e.path);
         const fresh = this.wt.entryFor(this.ix, e.path, st, { write: !this.o.dryRun, renormalize: true });
         if (!this.o.dryRun) this.ix.add(fresh);
@@ -138,12 +147,13 @@ export class Stager {
     if (!same) this.say("add", path + (dir && o.dryRun ? "/" : ""));
   }
 
-  private guard(run: () => void, summary: BStr): void {
+  private guard(path: BStr, run: () => void, summary: BStr): void {
     try {
       run();
     } catch (e) {
       if (!(e instanceof GitError) || e.code === "FATAL") throw e;
       this.repo.ctx.error(e.message);
+      if (e.code !== "INVALID_ARGUMENT") this.repo.ctx.error(`unable to index file '${path}'`);
       if (!this.o.ignoreErrors) throw fatal(summary);
       this.failed = true;
     }
@@ -191,6 +201,8 @@ See "git help submodule" for more information.`,
     }
   }
 }
+
+const missing = (path: BStr): GitError => fatal(`unable to stat '${path}': No such file or directory`);
 
 /** Refuse paths that lead through a symbolic link or into a submodule. */
 export function refuseDetours(ix: Index, wt: WorkTree, spec: Pathspec): void {

@@ -4,7 +4,7 @@ import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { modeType, canonMode } from "../objects/tree.js";
 import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
 import { bin, isHex, type BStr } from "../util/bytes.js";
-import { ExitError, fatal, isErrno, strerror } from "../util/errors.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
 import { unquoteC } from "../util/quote.js";
@@ -262,9 +262,8 @@ class Updater {
     try {
       e = wt.entryFor(ix, path, st, { write: !this.infoOnly });
     } catch (err) {
-      if (!isErrno(err, "EACCES", "EPERM")) throw err;
-      this.c.ctx.error(`open("${path}"): ${strerror(err)}`);
-      return failed(`${path}: failed to insert into database`);
+      if (!(err instanceof GitError) || err.code === "FATAL") throw err;
+      return failed(err.message);
     }
     if (this.c.repo.config.bool("core.ignorestat", false)) e.assumeValid = true;
     this.insert(e, failed);

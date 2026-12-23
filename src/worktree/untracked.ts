@@ -101,6 +101,7 @@ class Walker {
   isRepository(path: BStr): boolean {
     const { fs } = this.repo.ctx;
     const dot = `${this.root}${path}/.git`;
+    if (dot === this.repo.gitDir || dot === this.repo.commonDir) return false;
     const st = fs.lstat(dot);
     if (!st) return false;
     if (!isDir(st.mode)) return (st.mode & S_IFMT) === 0o100000;

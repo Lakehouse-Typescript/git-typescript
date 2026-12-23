@@ -16,13 +16,13 @@ import { listUntracked } from "../worktree/untracked.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 export function add(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   const o = {
     dryRun: false, verbose: false, interactive: false, patch: false, edit: false, force: false,
     update: false, renormalize: false, resolved: false, intent: false, refresh: false, ignoreMissing: false, sparse: false, embedded: true,
   };
   let all: boolean | null = null;
-  let ignoreErrors = repo.config.bool("add.ignore-errors", repo.config.bool("add.ignoreerrors", false));
+  let skipErrors: boolean | null = null;
   let chmod: BStr | null = null;
   const from = new PathspecFile();
   const picks = new PatchOptions();
@@ -44,7 +44,7 @@ export function add(c: Invocation): number {
     .bool("A,all", "add changes from all tracked and untracked files", (v) => (all = v))
     .bool("ignore-removal", "ignore paths removed in the working tree (same as --no-all)", (v) => (all = !v))
     .bool("refresh", "don't add, only refresh the index", (v) => (o.refresh = v))
-    .bool("ignore-errors", "just skip files which cannot be added because of errors", (v) => (ignoreErrors = v))
+    .bool("ignore-errors", "just skip files which cannot be added because of errors", (v) => (skipErrors = v))
     .bool("ignore-missing", "check if - even missing - files are ignored in dry run", (v) => (o.ignoreMissing = v))
     .bool("sparse", "allow updating entries outside of the sparse-checkout cone", (v) => (o.sparse = v))
     .str("chmod", "(+|-)x", "override the executable bit of the listed files", (v) => (chmod = v), { hint: "(+|-)x" })
@@ -52,6 +52,8 @@ export function add(c: Invocation): number {
   from.declare(opts);
   const given = opts.parse(c.args);
 
+  const { repo } = c;
+  const ignoreErrors = skipErrors ?? repo.config.bool("add.ignore-errors", repo.config.bool("add.ignoreerrors", false));
   const interactive = o.interactive || o.patch;
   picks.check(interactive, "--interactive/--patch");
   if (interactive) {

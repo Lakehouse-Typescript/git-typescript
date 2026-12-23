@@ -11,7 +11,7 @@ import { pathArgument, pathList } from "../worktree/arguments.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 export function checkoutIndex(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   let all = false;
   let skipped = false;
   let force = false;
@@ -20,7 +20,7 @@ export function checkoutIndex(c: Invocation): number {
   let index = false;
   let nul = false;
   let stdin = false;
-  let temp = false;
+  let temp: boolean | null = null;
   let prefix: BStr | null = null;
   let stage = 0;
   const args = new Options(ctx, ["git checkout-index [<options>] [--] [<file>...]"])
@@ -41,9 +41,13 @@ export function checkoutIndex(c: Invocation): number {
     }, { noNeg: true, hint: "(1|2|3|all)" })
     .parse(c.args);
 
+  const { repo } = c;
   const ix = repo.readIndex();
   const wt = new WorkTree(repo, () => ix);
-  if (stage === -1) temp = true;
+  if (stage === -1) {
+    if (temp === false) throw fatal("options '--stage=all' and '--no-temp' cannot be used together");
+    temp = true;
+  }
   // Stat data is only worth keeping for the files of the work tree itself.
   if (prefix !== null && prefix !== "") index = false;
   const lock: LockFile | null = index && !temp ? repo.lockIndex() : null;
@@ -54,7 +58,13 @@ export function checkoutIndex(c: Invocation): number {
   const toTemp = (e: IndexEntry): BStr => {
     if (modeType(e.mode) === "commit") throw fatal(`cannot create temporary submodule ${e.path}`);
     const link = (e.mode & S_IFMT) === S_IFLNK;
-    const data = link ? repo.blob(e.oid) : wt.converter("checkout").toWorktree(e.path, repo.blob(e.oid), { blob: e.oid });
+    const blob = repo.odb.tryRead(e.oid);
+    if (blob?.type !== "blob") {
+      ctx.error(`unable to read sha1 file of ${e.path} (${e.oid})`);
+      errors = true;
+      return writeTemp(link ? ".merge_link_" : ".merge_file_", new Uint8Array(0));
+    }
+    const data = link ? blob.data : wt.converter("checkout").toWorktree(e.path, blob.data, { blob: e.oid });
     return writeTemp(link ? ".merge_link_" : ".merge_file_", data);
   };
   const writeTemp = (stem: BStr, data: Uint8Array): BStr => {
@@ -117,7 +127,7 @@ export function checkoutIndex(c: Invocation): number {
         if (stage === -1) {
           if (e.stage === 0 || e.path === last) continue;
           last = e.path;
-          several(e.path, ix.stages(e.path));
+          if (e.path.startsWith(repo.prefix)) several(e.path, ix.stages(e.path));
         } else if (e.stage === stage) {
           if (repo.prefix !== "" && !e.path.startsWith(repo.prefix)) continue;
           write(e);

@@ -6,7 +6,7 @@ import { MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE } from "../obj
 import { unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
-import { dirname, isAbs, normalizeAbs } from "../util/paths.js";
+import { dirname, isAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, type SmudgeMeta } from "./convert.js";
 import { openSubmodule } from "../submodule/repo.js";
@@ -307,7 +307,7 @@ export class WorkTree {
     const e = makeEntry(path, mode, this.repo.algo.emptyBlob);
     if (mode === MODE_GITLINK && !opts.intent) {
       const h = this.gitlinkHead(path);
-      if (h === null) throw new GitError("INVALID_ARGUMENT", `'${path}' does not have a commit checked out`);
+      if (h === null) throw new GitError("REVISION_NOT_FOUND", `'${path}' does not have a commit checked out`);
       e.oid = h;
     } else if (opts.intent) {
       e.intentToAdd = true;
@@ -316,7 +316,12 @@ export class WorkTree {
     } else {
       const type = st.mode & S_IFMT;
       if (type !== S_IFREG && type !== S_IFLNK) throw new GitError("INVALID_ARGUMENT", `${path}: can only add regular files, symbolic links or git-directories`);
-      e.oid = this.hashFile(path, st, { entry: opts.renormalize ? null : old, write: opts.write ?? true, check: !opts.renormalize && !opts.quiet });
+      try {
+        e.oid = this.hashFile(path, st, { entry: opts.renormalize ? null : old, write: opts.write ?? true, check: !opts.renormalize && !opts.quiet });
+      } catch (err) {
+        if (isErrno(err, "EACCES", "EPERM", "EIO", "ENOENT")) throw new GitError("NOT_FOUND", `open("${path}"): ${strerror(err)}`);
+        throw err;
+      }
     }
     fillStat(e, st);
     e.upToDate = true;
@@ -358,9 +363,11 @@ export class WorkTree {
   /** Write one entry to disk and record its stat data. */
   checkout(e: IndexEntry, opts: CheckoutOptions = {}): boolean {
     const { fs } = this.repo.ctx;
-    const outside = opts.prefix !== undefined && isAbs(opts.prefix);
-    const root = outside ? "/" : this.root + "/";
-    const place = outside ? normalizeAbs(opts.prefix! + e.path).slice(1) : (opts.prefix ?? "") + e.path;
+    // The directory of a prefix is taken as it is, symbolic links included.
+    const lead = opts.prefix ?? "";
+    const cut = lead.lastIndexOf("/") + 1;
+    const root = isAbs(lead) ? lead.slice(0, cut) : `${this.root}/${lead.slice(0, cut)}`;
+    const place = lead.slice(cut) + e.path;
     const abs = root + place;
     const type = e.mode & S_IFMT;
     const st = opts.prefix === undefined && this.behindSymlink(e.path) ? null : fs.lstat(abs);
@@ -375,8 +382,16 @@ export class WorkTree {
         if (type === S_IFGITLINK) return true;
         removeTree(fs, abs);
         this.forgetMade();
-      } else fs.unlink(abs);
+      } else {
+        try {
+          fs.unlink(abs);
+        } catch (err) {
+          this.repo.ctx.error(`unable to unlink old '${e.path}': ${strerror(err)}`);
+          return false;
+        }
+      }
     }
+    if (cut) mkdirs(fs, root.slice(0, -1));
     this.makeParents(place, opts.force ?? false, root);
     try {
       if (type === S_IFGITLINK) {
