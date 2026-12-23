@@ -483,10 +483,10 @@ export class Converter {
     }
     const { ctx } = this.repo;
     if (s.crlf > 0 && crlf === 0) {
-      if (fail) throw fatal(`CRLF would be replaced by LF in ${path}`, "UNSAFE_LINE_ENDS");
+      if (fail) throw fatal(`CRLF would be replaced by LF in ${path}`);
       ctx.warning(`in the working copy of '${path}', CRLF will be replaced by LF the next time Git touches it`);
     } else if (s.loneLf > 0 && lf === 0) {
-      if (fail) throw fatal(`LF would be replaced by CRLF in ${path}`, "UNSAFE_LINE_ENDS");
+      if (fail) throw fatal(`LF would be replaced by CRLF in ${path}`);
       ctx.warning(`in the working copy of '${path}', LF will be replaced by CRLF the next time Git touches it`);
     }
   }

@@ -203,7 +203,7 @@ export class Saver {
   private straysTree(paths: readonly BStr[], wt: WorkTree): Oid {
     const files = paths.filter((p) => !p.endsWith("/"));
     for (const p of paths) if (p.endsWith("/")) this.repo.ctx.err(`Ignoring path ${p}\n`);
-    return this.withFiles(new Index(this.repo, ""), wt, files).writeTree();
+    return this.withFiles(new Index(this.repo, ""), wt, files, "Cannot save the untracked files").writeTree();
   }
 
   /** The index with the files in place of its entries where they differ from HEAD. */
@@ -226,7 +226,7 @@ export class Saver {
     return repo.readIndex(file.path).writeTree();
   }
 
-  private withFiles(ix: Index, wt: WorkTree, paths: readonly BStr[]): Index {
+  private withFiles(ix: Index, wt: WorkTree, paths: readonly BStr[], failure = "Cannot save the current worktree state"): Index {
     const gone: BStr[] = [];
     const found = [];
     using big = this.repo.bigFiles.begin();
@@ -234,11 +234,11 @@ export class Saver {
       if (wt.beyondLink(p)) {
         this.repo.ctx.error(`'${p}' is beyond a symbolic link`);
         this.repo.ctx.err(`fatal: Unable to process path ${p}\n`);
-        throw this.refuse("Cannot save the current worktree state");
+        throw this.refuse(failure);
       }
       const st = wt.behindSymlink(p) ? null : wt.lstat(p);
       if (!st && ix.get(p)?.skipWorktree) continue;
-      if (st && !wt.isRealDir(p)) found.push(this.entryFor(ix, wt, p, st));
+      if (st && !wt.isRealDir(p)) found.push(this.entryFor(ix, wt, p, st, failure));
       else if (!st) gone.push(p);
     }
     big.finish();
@@ -247,13 +247,13 @@ export class Saver {
     return ix;
   }
 
-  private entryFor(ix: Index, wt: WorkTree, path: BStr, st: Stat): IndexEntry {
+  private entryFor(ix: Index, wt: WorkTree, path: BStr, st: Stat, failure: string): IndexEntry {
     try {
       return wt.entryFor(ix, path, st, { write: true });
     } catch (e) {
-      if (!(e instanceof GitError) || e.code !== "UNSAFE_LINE_ENDS") throw e;
+      if (!(e instanceof GitError) || e.code !== "FATAL") throw e;
       this.repo.ctx.err(`fatal: ${e.message}\n`);
-      throw this.refuse("Cannot save the current worktree state");
+      throw this.refuse(failure);
     }
   }
 

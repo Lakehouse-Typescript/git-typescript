@@ -21,7 +21,6 @@ export type GitErrorCode =
   | "MERGE_FAILED"
   | "PATCH_REJECTED"
   | "WOULD_OVERWRITE"
-  | "UNSAFE_LINE_ENDS"
   | "NOTHING_TO_COMMIT"
   | "HOOK_REJECTED"
   | "REMOTE_ERROR"
