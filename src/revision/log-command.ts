@@ -4,10 +4,14 @@ import { badVariable, missingValue, parseBool } from "../config/config.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff } from "../diff/run.js";
+import { convertedBlob } from "../diff/textconv.js";
 import { mailmap } from "../mailmap.js";
 import type { DisplayNotes } from "../notes.js";
+import { parseTag } from "../objects/commit.js";
+import type { Oid } from "../objects/hash.js";
+import { MODE_FILE, parseTree } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import type { DateMode } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { Decorations, decorationFilter } from "./decorations.js";
@@ -15,7 +19,9 @@ import { FileFollower } from "./follow.js";
 import type { MergeDiff } from "./log-options.js";
 import { checkMergeSetting, parseDate } from "./log-options.js";
 import { LogPrinter, withUpcoming, type LogDiff, type LogSetup } from "./log-print.js";
+import { unwrapTags } from "./objects.js";
 import { parsePretty } from "./pretty.js";
+import type { RevisionItem } from "./ranges.js";
 import { RevisionQuery, type RevisionOptions, type WalkedCommit } from "./rev-list.js";
 
 /** What log, show and whatchanged have in common: options, settings and the printer they lead to. */
@@ -33,6 +39,8 @@ export interface LogDefaults {
   /** Obey log.follow. */
   follow?: boolean;
   unknown?: RevisionOptions["unknown"];
+  /** Takes options of one command only. */
+  own?: (option: BStr) => boolean;
 }
 
 type Decorate = "no" | "short" | "full" | "auto";
@@ -52,8 +60,8 @@ export class LogCommand {
   private readonly include: BStr[] = [];
   private readonly exclude: BStr[] = [];
   private allRefs = false;
-  /** Only commits with certain changes are shown. */
-  private selective = false;
+  /** Only merges are shown with their changes. */
+  private mergesOnly = false;
 
   constructor(
     readonly c: Invocation,
@@ -75,7 +83,7 @@ export class LogCommand {
       objects: d.objects ?? false,
       own: (o) => {
         if (o === "--exclude-promisor-objects") throw fatal(`unrecognized argument: ${o}`, "INVALID_ARGUMENT");
-        return false;
+        return d.own?.(o) ?? false;
       },
       ...(d.unknown ? { unknown: d.unknown } : {}),
     });
@@ -85,6 +93,7 @@ export class LogCommand {
     // Settings do not touch the raw format when it was asked for.
     const raw = log.formatGiven && log.format?.kind === "raw";
     if (!log.abbrevCommitGiven && !raw && config.bool("log.abbrevcommit", false)) log.abbrevCommit = true;
+    c.page();
     this.notes = log.usesNotes(true) ? log.notes.open(repo) : null;
     const { notes } = this;
     if (notes) this.query.filter.notes = (oid) => notes.format(oid, true);
@@ -136,12 +145,22 @@ export class LogCommand {
     log.format = parsePretty(this.repo, format.value);
   }
 
+  /** Only commits with certain changes are wanted. */
+  private get selective(): boolean {
+    const { diff } = this;
+    return diff.picks || diff.filter !== null || diff.follow !== false;
+  }
+
   private settleDiff(): ShowContext {
     const { diff, query, d } = this;
     const { log } = query;
     if (this.quiet) diff.addFormat("no-output");
-    if (log.mergePatch && !diff.formats.size) diff.addFormat("patch");
+    if (log.mergePatch !== "none" && !diff.formats.size) {
+      this.mergesOnly = log.mergePatch === "merges" && !d.format && !diff.exitCode && !this.selective;
+      diff.addFormat("patch");
+    }
     if (!diff.formats.size && d.format) diff.addFormat(d.format);
+    if (!diff.formats.size && diff.exitCode) diff.addFormat("no-output");
     diff.recursive = true;
     diff.rotateLoosely = true;
     if (log.showTrees) diff.showTrees = true;
@@ -155,8 +174,8 @@ export class LogCommand {
     const color = diff.useColor(out);
     const format = log.format ?? { kind: "medium" };
     const user = format.kind === "user" || format.kind === "reference";
-    const selective = (this.selective = diff.picks || diff.filter !== null || diff.follow !== false);
-    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective;
+    const { selective } = this;
+    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode;
     let merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
     if (merges === "separate" && query.settings.firstParent) merges = "first-parent";
     const logDiff: LogDiff | null = wanted
@@ -167,6 +186,7 @@ export class LogCommand {
           root: log.root || repo.config.bool("log.showroot", true),
           always: log.always || (this.d.always && !selective),
           allPaths: log.combinedAllPaths,
+          mergesOnly: this.mergesOnly,
           realParents: log.fullDiff && !query.settings.simplifyMerges,
           follow: diff.follow ? new FileFollower(repo, diff, context) : null,
         }
@@ -227,6 +247,29 @@ export class LogCommand {
     }
     const steps = this.query.walk();
     for (const [w, next] of log.graph ? withUpcoming(steps) : each(steps)) if (p.show(w, next) && --left === 0) break;
+  }
+
+  /** Print the objects that were named, one by one. */
+  runObjects(p: LogPrinter = this.printer()): void {
+    const { query, repo } = this;
+    if (!query.noWalk) return this.run(p);
+    const w = query.machine();
+    if (query.walkReflogs) return;
+    for (const it of query.items) {
+      const { name } = it;
+      const { oid, tags } = unwrapTags(repo, it.oid);
+      for (const t of tags) p.tag(parseTag(repo.odb.read(t.oid).data, t.oid));
+      const o = repo.odb.read(oid);
+      if (o.type === "tree") p.tree(name, parseTree(o.data, repo.algo));
+      else if (o.type === "blob") this.showBlob(o.data, it, oid);
+      else for (const c of query.single(w, { oid, hidden: it.exclude, left: it.side === "left", bottom: it.exclude, name })) p.show(c);
+    }
+  }
+
+  private showBlob(data: Uint8Array, it: RevisionItem, oid: Oid): void {
+    const { diff, context } = this;
+    const text = diff.textconvAsked && it.path !== undefined ? convertedBlob(this.repo, { path: it.path, mode: it.mode ?? MODE_FILE, oid }, diff, context) : null;
+    context.out.write(text ?? bin(data));
   }
 
   /** The status to exit with. */

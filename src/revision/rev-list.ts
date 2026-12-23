@@ -102,6 +102,8 @@ export class RevisionQuery {
   objectFilter: FilterSpec | null = null;
   excludePromisor = false;
   ignoreMissing = false;
+  /** The last name stood for nothing, which was let pass. */
+  private missed = false;
   bisect = false;
   /** A revision, or an option that selects some, was given. */
   given = false;
@@ -176,7 +178,7 @@ export class RevisionQuery {
         continue;
       }
       if (this.revision(a)) {
-        if (!dashDash) refuseBoth(repo, a.replace(/^\^/, ""));
+        if (!dashDash && !this.missed) refuseBoth(repo, a.replace(/^\^/, ""));
         continue;
       }
       if (dashDash || a.startsWith("^")) throw fatal(`bad revision '${a}'`, "REVISION_NOT_FOUND");
@@ -196,8 +198,9 @@ export class RevisionQuery {
     if (arg === "") return false;
     const { lost } = this.o;
     const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, ...(lost ? { lost } : {}) });
-    if (!list) return false;
-    for (const it of list) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
+    this.missed = !list;
+    if (!list && !this.ignoreMissing) return false;
+    for (const it of list ?? []) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
     this.given = true;
     return true;
   }
@@ -678,6 +681,12 @@ export class RevisionQuery {
       steps = this.noWalk ? w.only(this.noWalk === "sorted") : w.run();
     }
     for (const s of steps) yield this.present(w, s);
+  }
+
+  /** One commit on its own, if the options let it pass. Call it again with the same `w`: commits are shown once. */
+  *single(w: HistoryWalk, start: Start): Generator<WalkedCommit> {
+    w.start([start]);
+    for (const s of w.only(false)) yield this.present(w, s);
   }
 
   private present(w: HistoryWalk, step: Step): WalkedCommit {

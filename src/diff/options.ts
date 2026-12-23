@@ -127,6 +127,8 @@ export class DiffOptions {
   submoduleDefault: SubmoduleIgnore = "untracked";
   extDiff = false;
   textconv = false;
+  /** --textconv was given. */
+  textconvAsked = false;
   srcPrefix: BStr = "a/";
   dstPrefix: BStr = "b/";
   mnemonicPrefix = false;
@@ -636,7 +638,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.bool("exit-code", "exit with 1 if there were differences, 0 otherwise", (v) => (d.exitCode = v));
   p.bool("quiet", "disable all output of the program", (v) => (d.quiet = v));
   p.bool("ext-diff", "allow an external diff helper to be executed", (v) => (d.extDiff = v));
-  p.bool("textconv", "run external text conversion filters when comparing binary files", (v) => (d.textconv = v));
+  p.bool("textconv", "run external text conversion filters when comparing binary files", (v) => (d.textconv = d.textconvAsked = v));
   p.opt("ignore-submodules", "when", "ignore changes to submodules in the diff generation", (v) => (d.ignoreSubmodules = v === null ? "all" : submoduleIgnore(v, "--ignore-submodules")), { noNeg: true });
   p.opt("submodule", "format", "specify how differences in submodules are shown", (v) => {
     const f = submoduleFormat(v ?? "log");

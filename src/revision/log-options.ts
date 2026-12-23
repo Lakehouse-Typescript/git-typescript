@@ -52,8 +52,8 @@ export class LogOptions {
   mergeDiff: MergeDiff | null = null;
   /** Asking for merges one by one also keeps those that a path limit would drop. */
   wholeHistory = false;
-  /** The merge option also turns on patches. */
-  mergePatch = false;
+  /** Patches that the merge option turns on when no other option does. */
+  mergePatch: "none" | "merges" | "all" = "none";
   combinedAllPaths = false;
   /** Print commits without changes too. */
   always = false;
@@ -120,7 +120,7 @@ export class LogOptions {
       }
       case "--diff-merges": {
         const v = optionValue(args, i, name)!;
-        this.setMergeDiff(mergeDiffFor(this.repo, v.value, name), false);
+        this.setMergeDiff(mergeDiffFor(this.repo, v.value, name), v.value === "off" || v.value === "none" ? "none" : "merges");
         return v.last;
       }
     }
@@ -158,12 +158,12 @@ export class LogOptions {
       case "--no-graph-indent": this.graphIndent = false; break;
       case "--encode-email-headers": this.encodeEmailHeaders = true; break;
       case "--no-encode-email-headers": this.encodeEmailHeaders = false; break;
-      case "-m": this.setMergeDiff(mergeDiffFor(this.repo, "on", a), false); break;
-      case "-c": this.setMergeDiff("combined", true); break;
-      case "--cc": this.setMergeDiff("dense", true); break;
-      case "--dd": this.setMergeDiff("first-parent", true); break;
-      case "--remerge-diff": this.setMergeDiff("remerge", true); break;
-      case "--no-diff-merges": this.setMergeDiff("off", false); break;
+      case "-m": this.setMergeDiff(mergeDiffFor(this.repo, "on", a), "none"); break;
+      case "-c": this.setMergeDiff("combined", "all"); break;
+      case "--cc": this.setMergeDiff("dense", "all"); break;
+      case "--dd": this.setMergeDiff("first-parent", "all"); break;
+      case "--remerge-diff": this.setMergeDiff("remerge", "all"); break;
+      case "--no-diff-merges": this.setMergeDiff("off", "none"); break;
       case "--combined-all-paths": this.combinedAllPaths = true; break;
       case "--always": this.always = true; break;
       case "--no-commit-id": this.noCommitId = true; break;
@@ -175,7 +175,7 @@ export class LogOptions {
     }
     return true;
   }
-  private setMergeDiff(d: MergeDiff, patch: boolean): void {
+  private setMergeDiff(d: MergeDiff, patch: LogOptions["mergePatch"]): void {
     this.mergeDiff = d;
     this.mergePatch = patch;
     if (d === "separate" || d === "first-parent" || d === "remerge") this.wholeHistory = true;

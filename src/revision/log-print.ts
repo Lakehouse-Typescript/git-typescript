@@ -3,6 +3,8 @@ import type { DiffOptions } from "../diff/options.js";
 import type { ShowContext } from "../diff/output.js";
 import type { DisplayNotes } from "../notes.js";
 import type { Oid } from "../objects/hash.js";
+import type { TagData } from "../objects/commit.js";
+import { MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
@@ -53,6 +55,8 @@ export interface LogDiff {
   /** Commits without changes are listed too. */
   always: boolean;
   allPaths: boolean;
+  /** Leave out the changes of ordinary commits. */
+  mergesOnly?: boolean;
   /** Compare with the parents a commit really has, not those it is shown with. */
   realParents?: boolean;
   follow: FileFollower | null;
@@ -98,13 +102,33 @@ export class LogPrinter {
     const { diff } = this.s;
     this.graph?.next(c.oid, c.links ?? { edges: c.shown, root: false }, c.mark === "" ? "*" : c.boundary ? "o" : c.mark, next);
     let done = false;
-    if (diff) done = this.changes(c, diff);
+    if (diff && !(diff.mergesOnly && this.compared(c).length < 2)) done = this.changes(c, diff);
     if (!done && (!diff || diff.always)) {
       this.header(c, null, this.combined(c));
       done = true;
     }
     if (done) this.finish();
     return done;
+  }
+
+  /** An annotated tag. */
+  tag(tag: TagData): void {
+    const { kind } = this.s.format;
+    const { tagger } = tag;
+    this.titled(`tag ${tag.tag}`, (tagger === null || kind === "oneline" ? "" : this.pretty.tagger(tagger)) + "\n" + tag.message);
+  }
+
+  /** The names in a tree. */
+  tree(name: BStr, entries: readonly TreeEntry[]): void {
+    this.titled(`tree ${name}`, "\n" + entries.map((e) => e.name + (e.mode === MODE_TREE ? "/\n" : "\n")).join(""));
+  }
+
+  private titled(title: BStr, text: BStr): void {
+    const { s } = this;
+    const lead = this.shown ? "\n" : "";
+    this.shown = true;
+    this.openLine = false;
+    s.out.write(`${lead}${s.color ? decorationColors(this.repo).commit + title + RESET : title}\n${text}`);
   }
 
   /** What a commit is compared with. */
@@ -169,8 +193,8 @@ export class LogPrinter {
     const { kind } = s.format;
     const { options: o } = s;
     if (this.shown && !this.terminated) {
-      if (graph && !this.openLine && !s.nul) text.gap(this.eol);
-      else s.out.write(this.eol);
+      if (this.openLine || s.nul) s.out.write(this.eol);
+      else text.gap(this.eol);
     }
     this.shown = true;
     text.begin();

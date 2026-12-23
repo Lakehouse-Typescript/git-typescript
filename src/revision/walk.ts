@@ -602,7 +602,8 @@ export class HistoryWalk {
 
   /** Just the commits given, without what they lead to. */
   *only(sorted: boolean): Generator<Step> {
-    let list = [...this.starts];
+    const { since } = this.s;
+    let list = this.starts.splice(0).filter((e) => since === null || e.node.date >= since);
     if (sorted) list = list.sort((a, b) => b.node.date - a.node.date);
     if (this.s.prune && !this.s.limited) for (const e of list) this.simplify(e);
     const steps = this.output(list, false);
@@ -631,15 +632,14 @@ export class HistoryWalk {
   private *output(source: Iterable<Entry>, rewrite: boolean, reflog: (() => ReflogStep | null) | null = null): Generator<Step> {
     const { s } = this;
     const border: Entry[] = [];
-    let skip = s.skip;
     let left = s.maxCount;
     const last: Entry[] = [];
     if (left !== 0 && s.maxCountOldest !== 0) {
       for (const e of source) {
         if (!this.wanted(e, reflog?.())) continue;
         if (rewrite) this.rewriteParents(e);
-        if (skip > 0) {
-          skip--;
+        if (s.skip > 0) {
+          s.skip--;
           continue;
         }
         if (s.maxCountOldest > 0) {

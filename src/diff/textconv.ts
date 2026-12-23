@@ -7,7 +7,7 @@ import { fatal } from "../util/errors.js";
 import { formatIdent } from "../ident.js";
 import { sideBytes, sideId } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
-import type { DiffDriver } from "./driver.js";
+import { DriverSet, type DiffDriver } from "./driver.js";
 import type { DiffOptions } from "./options.js";
 import { withTempFiles } from "./tempfile.js";
 import type { DiffSide } from "./types.js";
@@ -25,6 +25,13 @@ export function convertedText(s: DiffSide, d: DiffDriver, opts: Pick<DiffOptions
   const out = runTextconv(s, d.textconv!, repo, cx);
   if (cache && !s.worktree) cache.put(id, out);
   return (s.text = out);
+}
+
+/** What textconv makes of a stored file, or null when its path has no such program. */
+export function convertedBlob(repo: Repository, file: { path: BStr; mode: number; oid: Oid }, opts: DiffOptions, cx: DiffContext): BStr | null {
+  const side: DiffSide = { ...file, dirty: 0 };
+  const d = DriverSet.of(repo, cx).converter(side);
+  return d ? convertedText(side, d, opts, cx) : null;
 }
 
 function runTextconv(s: DiffSide, command: BStr, repo: Repository | null, cx: DiffContext): BStr {
