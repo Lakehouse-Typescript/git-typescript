@@ -25,6 +25,7 @@ export function readTree(c: Invocation): number {
   let sparse = true;
   let quiet = false;
   let perDir: BStr | null = null;
+  let superPrefix: BStr = "";
   const recurse = new RecurseOption();
   const o = new Options(ctx, [
     "git read-tree [(-m [--trivial] [--aggressive] | --reset | --prefix=<prefix>)\n              [-u | -i]] [--index-output=<file>] [--no-sparse-checkout]\n              (--empty | <tree-ish1> [<tree-ish2> [<tree-ish3>]])",
@@ -44,6 +45,7 @@ export function readTree(c: Invocation): number {
     .bool("n,dry-run", "don't update the index or the work tree", (v) => (dryRun = v))
     .bool("no-sparse-checkout", "skip applying sparse checkout filter", (v) => (sparse = !v))
     .bool("debug-unpack", "debug unpack-trees", () => {});
+  o.str("super-prefix", "prefix", "", (v) => (superPrefix = v ?? ""), { hidden: true });
   recurse.declare(o).bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
   const args = o.parse(c.args);
   void quiet;
@@ -91,7 +93,10 @@ export function readTree(c: Invocation): number {
       ix.resolveUndo = null;
     } else {
       const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
-      if (wt) wt.recurse = inside;
+      if (wt) {
+        wt.recurse = inside;
+        wt.superPrefix = superPrefix;
+      }
       const r = unpackTrees(repo, ix, wt, {
         trees,
         merge,
@@ -107,7 +112,7 @@ export function readTree(c: Invocation): number {
         command: "merge",
       });
       if (!r.ok) {
-        reportFailures(repo, r.failures, null);
+        reportFailures(repo, r.failures, null, superPrefix);
         return 128;
       }
       if (merge || under !== null) ix.clearUndo();
