@@ -199,6 +199,7 @@ class Grep {
     // What only prints is done here, with all the lines.
     const pager = this.pager === "" && chosen === "cat" ? null : chosen;
     if (pager !== null && (this.cached || objects.length)) throw fatal("--open-files-in-pager only works on the worktree");
+    if (pager === null && !show.quiet) c.page();
     const wanted = pager === null ? show : { ...show, list: "matching" as const, nul: true };
     const colored = pager === null && (this.color === "always" || (this.color === "auto" && autoColor(ctx, this.config, ctx.stdout)));
     const found: BStr[] = [];
