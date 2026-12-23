@@ -5,6 +5,7 @@ import { runHooks } from "../hooks.js";
 import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
+import { resolve } from "../util/paths.js";
 
 const RUN = "git hook run [--allow-unknown-hook-name] [--ignore-missing] [--to-stdin=<path>] [(-j|--jobs) <n>]\n<hook-name> [-- <hook-args>]";
 const LIST = "git hook list [--allow-unknown-hook-name] [-z] [--show-scope] <hook-name>";
@@ -46,15 +47,15 @@ function hookRun(host: HookHost, args: BStr[]): number {
   if (event === undefined || (rest.length > 1 && rest[1] !== "--" && rest[1] !== "--end-of-options")) throw p.usageError();
   if (jobs !== null && jobs < -1) throw fatal(`invalid value for -j: ${jobs} (use -1 for CPU count or a positive integer)`);
   if (!known(host, event, any)) return 1;
-  let stdin: Uint8Array | undefined;
-  if (input !== null) {
+  const read = (path: BStr): Uint8Array => {
     try {
-      stdin = ctx.fs.readFile(ctx.abs(input));
+      // From where the hooks run, not from the user's directory.
+      return ctx.fs.readFile(resolve(host.repo?.workTree ?? ctx.cwd, path));
     } catch (e) {
-      throw fatal(`could not open '${input}' for reading: ${strerror(e)}`);
+      throw fatal(`could not open '${path}' for reading: ${strerror(e)}`);
     }
-  }
-  const status = runHooks(host, event, rest.slice(2), { stdin, jobs });
+  };
+  const status = runHooks(host, event, rest.slice(2), { ...(input === null ? {} : { stdin: () => read(input!) }), jobs });
   if (status !== null || missingOk) return status ?? 0;
   ctx.error(`cannot find a hook named ${event}`);
   return 1;

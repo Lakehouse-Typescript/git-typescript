@@ -4,11 +4,12 @@ import type { ChildProcess, StdioSpec } from "./platform/types.js";
 import { toHex, unbin, type BStr } from "./util/bytes.js";
 import { fatal, strerror } from "./util/errors.js";
 import { removeTree } from "./util/fsutil.js";
+import { resolve } from "./util/paths.js";
 import { shQuote } from "./util/quote.js";
 
 export interface HookOptions {
   /** Input for the hooks, built only when one exists. Each gets all of it. */
-  stdin?: BStr | Uint8Array | (() => BStr);
+  stdin?: BStr | Uint8Array | (() => BStr | Uint8Array);
   /** Changes to the environment; undefined takes a variable away. */
   env?: Record<string, BStr | undefined>;
   /** Where standard output goes; hooks write to stderr by default so that they cannot spoil ours. */
@@ -49,17 +50,25 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
   const all = listHooks(host, event);
   if (all.length === 0) return null;
   if (eventDisabled(host, event)) return 0;
-  const hooks = all.filter((x) => !x.disabled);
+  let hooks = all.filter((x) => !x.disabled);
   if (hooks.length === 0) return 0;
   const { ctx } = host;
-  const jobs = hookJobs(host, event, hooks, opts.jobs ?? null);
+  const jobs = hookJobs(host, event, all, opts.jobs ?? null);
   const given = typeof opts.stdin === "function" ? opts.stdin() : opts.stdin;
   const input = typeof given === "string" ? unbin(given) : given;
+  // What cannot be started keeps the hooks after it from running as well.
+  const broken = hooks.findIndex((x) => x.command === "");
+  const complaint = (): void => ctx.error("cannot run : No such file or directory");
+  if (broken >= 0) hooks = hooks.slice(0, broken);
   ctx.trace.enter("hook", event, `max:${jobs}`);
   try {
-    if (jobs > 1) return runParallel(host, event, hooks, args, jobs, input, opts);
-    let status = 0;
+    let status = broken < 0 ? 0 : 1;
+    if (jobs > 1) {
+      if (broken >= 0) complaint();
+      return hooks.length ? status | runParallel(host, event, hooks, args, jobs, input, opts) : status;
+    }
     for (const h of hooks) status |= runOne(host, event, h, args, input, opts);
+    if (broken >= 0) complaint();
     return status;
   } finally {
     ctx.trace.leave("hook", event);
@@ -67,13 +76,23 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
 }
 
 function surroundings({ ctx, repo }: HookHost, opts: HookOptions): { cwd: BStr; env: Record<string, BStr> } {
-  return repo ? { cwd: repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) } : { cwd: ctx.cwd, env: changedEnv({ ...ctx.env }, opts.env) };
+  if (!repo) return { cwd: ctx.cwd, env: changedEnv({ ...ctx.env }, opts.env) };
+  const { workTree, gitDir } = repo;
+  const cwd = workTree ?? ctx.cwd;
+  return { cwd, env: hookEnv(repo, cwd === gitDir && ctx.env["GIT_DIR"] === undefined ? { GIT_DIR: ".", ...opts.env } : opts.env) };
+}
+
+/** Scripts are started by the path that git shows for them, when it is right from where they run. */
+function program(host: HookHost, h: Hook, cwd: BStr): BStr {
+  const shown = shownCommand(host, h);
+  return h.name !== null || resolve(cwd, shown) === resolve("/", h.command) ? shown : h.command;
 }
 
 function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): number {
   const { ctx } = host;
-  const r = ctx.run([h.command, ...args], {
-    ...surroundings(host, opts),
+  const place = surroundings(host, opts);
+  const r = ctx.run([program(host, h, place.cwd), ...args], {
+    ...place,
     shell: h.name !== null,
     stdin: input ?? "ignore",
     stdout: opts.onOutput ? "pipe" : (opts.stdout ?? (ctx.stderr.fd !== null ? { fd: ctx.stderr.fd } : "pipe")),
@@ -90,7 +109,8 @@ function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], inp
 }
 
 function shownCommand({ repo }: HookHost, h: Hook): BStr {
-  return h.name === null && repo ? repo.show(h.command) : h.command;
+  if (h.name !== null || !repo) return h.command;
+  return h.given ?? repo.show(h.command);
 }
 function complain(host: HookHost, h: Hook, why: string): void {
   const what = shownCommand(host, h);
@@ -110,14 +130,15 @@ function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: 
   const forget = ctx.onExit(() => removeTree(ctx.fs, dir));
   try {
     ctx.fs.mkdir(dir, 0o700);
+    const place = surroundings(host, opts);
     const more = args.map((a) => " " + shQuote(a)).join("");
     hooks.forEach((h, i) => {
-      const line = h.name === null ? `exec ${shQuote(h.command)}${more}` : `exec sh -c ${shQuote(`${h.command} "$@"`)} ${shQuote(h.command)}${more}`;
+      const line = h.name === null ? `exec ${shQuote(program(host, h, place.cwd))}${more}` : `exec sh -c ${shQuote(`${h.command} "$@"`)} ${shQuote(h.command)}${more}`;
       ctx.fs.writeFile(`${dir}/${i}.sh`, unbin(line + "\n"));
       ctx.fs.writeFile(`${dir}/${i}.in`, input ?? new Uint8Array(0));
     });
     const traces = hooks.map((h) => ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null }));
-    const r = ctx.platform.processes!.runSync(["sh", "-c", WORKER, "sh", dir, String(Math.min(jobs, hooks.length)), ...hooks.map((_, i) => String(i))], { ...surroundings(host, opts), stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+    const r = ctx.platform.processes!.runSync(["sh", "-c", WORKER, "sh", dir, String(Math.min(jobs, hooks.length)), ...hooks.map((_, i) => String(i))], { ...place, stdin: "ignore", stdout: "ignore", stderr: "inherit" });
     if (r.error !== undefined) throw fatal(`cannot run sh: ${strerror({ code: r.error })}`);
     let status = 0;
     hooks.forEach((h, i) => {
@@ -173,9 +194,10 @@ export async function runHookLive(repo: Repository, event: BStr, args: readonly 
 export function startHook(repo: Repository, h: Hook, event: BStr, args: readonly BStr[], opts: HookStreamOptions, stdin: "pipe" | "ignore", stdout: "pipe" | "stderr" = "stderr"): { live: ChildProcess; trace: ReturnType<Repository["ctx"]["traceChild"]> } {
   const { ctx } = repo;
   const trace = ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null });
-  const argv = [h.command, ...args];
+  const cwd = opts.cwd ?? repo.workTree ?? repo.gitDir;
+  const argv = [program({ ctx, config: repo.config, repo }, h, cwd), ...args];
   const live = ctx.platform.processes!.spawn(stdout === "stderr" ? ["sh", "-c", h.name === null ? 'exec "$0" "$@" 1>&2' : `{ ${h.command} "$@"\n} 1>&2`, ...argv] : argv, {
-    cwd: opts.cwd ?? repo.workTree ?? repo.gitDir,
+    cwd,
     env: hookEnv(repo, opts.env),
     shell: stdout === "pipe" && h.name !== null,
     stdin,

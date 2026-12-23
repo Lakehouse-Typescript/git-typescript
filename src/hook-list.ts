@@ -27,6 +27,8 @@ export interface Hook {
   name: BStr | null;
   /** Shell command, or path of the script. */
   command: BStr;
+  /** The script's path in the words of core.hooksPath, when that is relative. */
+  given?: BStr;
   scope: BStr;
   disabled: boolean;
   parallel: boolean;
@@ -136,6 +138,12 @@ function parse(ctx: Context, config: Config): HookConfig {
       ctx.warning(`hook.${j.name}.jobs is set but '${j.name}' looks like a hook friendly-name, not an event name; hook.<event>.jobs uses the event name (e.g. hook.post-receive.jobs), so this setting will be ignored`);
     } else h.eventJobs.set(j.name, j.count);
   }
+  for (const l of h.events.values()) {
+    for (const name of l.keys()) {
+      const n = h.named.get(name)!;
+      if (n.command === null && n.enabled) throw fatal(`'hook.${name}.command' must be configured or 'hook.${name}.event' must be removed; aborting.`, "CONFIG_INVALID");
+    }
+  }
   // A name that belongs to a hook switches that hook only.
   for (const name of friendly) h.off.delete(name);
   return h;
@@ -146,7 +154,7 @@ export function hookScript(host: HookHost, event: BStr): BStr | null {
   const { ctx, config, repo } = host;
   const dir = config.path("core.hookspath", ctx);
   if (dir === null && !repo) return null;
-  const base = dir === null ? repo!.commonDir + "/hooks" : isAbs(dir) ? dir : join(repo?.workTree ?? repo?.gitDir ?? ctx.cwd, dir);
+  const base = dir === null ? repo!.commonDir + "/hooks" : isAbs(dir) ? dir : join(repo?.workTree ?? ctx.cwd, dir);
   const path = `${base}/${event}`;
   const st = ctx.fs.stat(path);
   if (!st || (st.mode & 0o170000) === 0o040000) return null;
@@ -165,14 +173,14 @@ export function listHooks(host: HookHost, event: BStr): Hook[] {
   const h = hookConfig(host);
   for (const [name, entry] of h.events.get(event) ?? []) {
     const n = h.named.get(name)!;
-    if (n.command === null) {
-      if (n.enabled) throw fatal(`'hook.${name}.command' must be configured or 'hook.${name}.event' must be removed; aborting.`, "CONFIG_INVALID");
-      host.ctx.warning(`disabled hook '${name}' has no command configured`);
-    }
+    if (n.command === null) host.ctx.warning(`disabled hook '${name}' has no command configured`);
     out.push({ name, command: n.command?.value ?? "", scope: entry.scope, disabled: !n.enabled, parallel: n.parallel });
   }
   const script = hookScript(host, event);
-  if (script !== null) out.push({ name: null, command: script, scope: "", disabled: false, parallel: true });
+  if (script !== null) {
+    const dir = host.config.path("core.hookspath", host.ctx);
+    out.push({ name: null, command: script, ...(dir !== null && !isAbs(dir) ? { given: `${dir}/${event}` } : {}), scope: "", disabled: false, parallel: true });
+  }
   return out;
 }
 
@@ -186,13 +194,13 @@ export function hookExists(host: HookHost, event: BStr): boolean {
 }
 
 /** How many of these hooks may run at once. `asked` comes from the command line and overrules the hooks' own settings. */
-export function hookJobs(host: HookHost, event: BStr, hooks: readonly Hook[], asked: number | null = null): number {
+export function hookJobs(host: HookHost, event: BStr, all: readonly Hook[], asked: number | null = null): number {
   if (asked !== null && asked !== 0) {
     const n = asked < 0 ? host.ctx.platform.cpus() : asked;
-    if (n > 1) for (const x of hooks) if (!x.parallel) host.ctx.warning(`hook '${x.name}' is not marked as parallel=true, running in parallel anyway due to -j${n}`);
+    if (n > 1) for (const x of all) if (!x.parallel) host.ctx.warning(`hook '${x.name}' is not marked as parallel=true, running in parallel anyway due to -j${n}`);
     return n;
   }
   const h = hookConfig(host);
   const n = h.eventJobs.get(event) ?? h.jobs ?? 1;
-  return n > 1 && !SERIAL.has(event) && hooks.every((x) => x.parallel) ? n : 1;
+  return n > 1 && !SERIAL.has(event) && all.every((x) => x.disabled || x.parallel) ? n : 1;
 }
