@@ -1,5 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
+import type { LineRange } from "./line-range.js";
 
 /** One side of a changed path. */
 export interface DiffSide {
@@ -45,6 +46,8 @@ export interface DiffPair {
   rewrite?: boolean;
   /** Lines for the header, about how a merge went. */
   remarks?: readonly BStr[];
+  /** Only these lines of the new side (with -R the old one) are shown. */
+  lines?: readonly LineRange[];
   /** Both sides equal; only -C --find-copies-harder keeps such pairs, as possible sources. */
   unmodified?: boolean;
 }

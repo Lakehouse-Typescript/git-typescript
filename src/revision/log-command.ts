@@ -1,10 +1,12 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { badVariable, missingValue, parseBool } from "../config/config.js";
+import { LineLog } from "../diff/line-log.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff } from "../diff/run.js";
 import { convertedBlob } from "../diff/textconv.js";
+import type { DiffFormat } from "../diff/types.js";
 import { mailmap } from "../mailmap.js";
 import type { DisplayNotes } from "../notes.js";
 import { parseTag } from "../objects/commit.js";
@@ -43,6 +45,9 @@ export interface LogDefaults {
   own?: (option: BStr) => boolean;
 }
 
+/** What can be limited to some lines. */
+const LINE_FORMATS = new Set<DiffFormat>(["patch", "raw", "name-only", "name-status", "summary", "no-output"]);
+
 type Decorate = "no" | "short" | "full" | "auto";
 
 export class LogCommand {
@@ -51,7 +56,8 @@ export class LogCommand {
   readonly query: RevisionQuery;
   readonly context: ShowContext;
   readonly setup: LogSetup;
-  readonly lineRanges: BStr[] = [];
+  private readonly lineArgs: BStr[] = [];
+  private readonly lines: LineLog | null;
   private readonly notes: DisplayNotes | null;
   private quiet = false;
   private source = false;
@@ -88,6 +94,7 @@ export class LogCommand {
       ...(d.unknown ? { unknown: d.unknown } : {}),
     });
     this.applyConfig();
+    if (this.lineArgs.length) this.query.settings.limited = true;
     const { log } = this.query;
     this.query.parse(rest);
     // Settings do not touch the raw format when it was asked for.
@@ -99,6 +106,7 @@ export class LogCommand {
     if (notes) this.query.filter.notes = (oid) => notes.format(oid, true);
     if (this.mailmap) this.query.filter.mailmap = mailmap(repo);
     this.context = this.settleDiff();
+    this.lines = this.lineArgs.length ? this.lineLog() : null;
     this.setup = this.printerSetup();
     this.query.decorations = this.setup.decorations;
   }
@@ -122,7 +130,7 @@ export class LogCommand {
         if (w === null) throw fatal(`invalid --decorate option: ${v}`, "INVALID_ARGUMENT");
         this.decorate = w;
       })
-      .call("L", "range:file", "trace the evolution of line range <start>,<end> or function :<funcname> in <file>", (v) => this.lineRanges.push(v), { noNeg: true });
+      .call("L", "range:file", "trace the evolution of line range <start>,<end> or function :<funcname> in <file>", (v) => this.lineArgs.push(v), { noNeg: true });
   }
 
   private followConfig(): void {
@@ -155,6 +163,7 @@ export class LogCommand {
     const { diff, query, d } = this;
     const { log } = query;
     if (this.quiet) diff.addFormat("no-output");
+    if (this.lineArgs.length && !diff.formats.size) diff.addFormat("patch");
     if (log.mergePatch !== "none" && !diff.formats.size) {
       this.mergesOnly = log.mergePatch === "merges" && !d.format && !diff.exitCode && !this.selective;
       diff.addFormat("patch");
@@ -165,6 +174,24 @@ export class LogCommand {
     diff.rotateLoosely = true;
     if (log.showTrees) diff.showTrees = true;
     return prepareDiff(this.repo, diff, log.fullDiff ? [] : query.pathArgs);
+  }
+
+  private lineLog(): LineLog {
+    const { diff, query, repo } = this;
+    const { settings } = query;
+    if (query.pathArgs.length) throw fatal("-L<range>:<file> cannot be used with pathspec", "INVALID_ARGUMENT");
+    if (query.log.fullDiff || [...diff.formats].some((f) => !LINE_FORMATS.has(f))) throw fatal("-L does not yet support the requested diff format", "INVALID_ARGUMENT");
+    const excluded = new Set(query.items.filter((it) => it.exclude).map((it) => it.oid));
+    const [first, second] = query.items.filter((it) => !excluded.has(it.oid));
+    if (!first) throw fatal("No commit specified?", "INVALID_ARGUMENT");
+    if (second) throw fatal(`More than one commit to dig from: ${second.name} and ${first.name}?`, "INVALID_ARGUMENT");
+    const start = repo.peelTo(first.oid, "commit");
+    if (start === null) throw fatal(`Non commit ${first.name}?`, "INVALID_ARGUMENT");
+    const log = new LineLog(repo, diff, this.context, { firstParent: settings.firstParent, alone: query.noWalk !== null });
+    log.start(start, this.lineArgs);
+    if (settings.sort === "none") settings.sort = "topo";
+    query.extraHooks.trace = (c) => log.visit(c);
+    return log;
   }
 
   private printerSetup(): LogSetup {
@@ -189,6 +216,7 @@ export class LogCommand {
           mergesOnly: this.mergesOnly,
           realParents: log.fullDiff && !query.settings.simplifyMerges,
           follow: diff.follow ? new FileFollower(repo, diff, context) : null,
+          ...(this.lines ? { lines: { log: this.lines, merges: !selective } } : {}),
         }
       : null;
     return {

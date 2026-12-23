@@ -89,6 +89,8 @@ export interface WalkHooks {
   twins?(left: readonly CommitNode[], right: readonly CommitNode[]): Set<Oid>;
   /** True for commits to pass over with all they lead to, because they are missing or somebody else's. */
   absent?(oid: Oid): boolean;
+  /** Another way than paths to say which commits matter: parents to go on with and whether there is something to show. Children come before their parents. */
+  trace?(c: CommitNode): { parents: readonly Oid[]; touched: boolean };
   /** Told all commits of a range before any is shown; returns those to go on with. */
   collected?(list: Entry[]): Entry[];
 }
@@ -344,8 +346,9 @@ export class HistoryWalk {
       if (s.since !== null && e.node.date < s.since) e.flags |= HIDDEN;
       this.expand(e);
       if (!e.hidden) {
-        if (s.until !== null && e.node.date > s.until) continue;
-        if (s.sinceAsFilter !== null && e.node.date < s.sinceAsFilter) continue;
+        // Those that are not shown still count for what they pass on.
+        const passed = (s.until !== null && e.node.date > s.until) || (s.sinceAsFilter !== null && e.node.date < s.sinceAsFilter);
+        if (passed && !this.hooks.trace) continue;
         list.push(e);
         last = e.node.date;
         continue;
@@ -601,6 +604,7 @@ export class HistoryWalk {
     if (s.limited) {
       let list = this.limit();
       if (s.sort !== "none") list = this.sorted(list);
+      if (this.hooks.trace) list = this.trace(list, this.hooks.trace);
       if (s.simplifyMerges) list = this.simplifyMerges(list);
       if (this.children) this.collectChildren(list);
       source = this.hooks.collected?.(list) ?? list;
@@ -608,12 +612,25 @@ export class HistoryWalk {
     yield* this.output(source, s.ancestry && s.prune && s.dense);
   }
 
+  private trace(list: readonly Entry[], visit: NonNullable<WalkHooks["trace"]>): Entry[] {
+    for (const e of list) {
+      const { parents, touched } = visit(e.node);
+      e.parents = parents;
+      if (!touched) e.flags |= SAME;
+    }
+    this.s.prune = this.s.dense = true;
+    const kept = list.filter((e) => !e.has(SAME));
+    if (this.s.ancestry) for (const e of kept) this.rewriteParents(e);
+    return kept;
+  }
+
   /** Just the commits given, without what they lead to. */
   *only(sorted: boolean): Generator<Step> {
     const { since } = this.s;
     let list = this.starts.splice(0).filter((e) => since === null || e.node.date >= since);
     if (sorted) list = list.sort((a, b) => b.node.date - a.node.date);
-    if (this.s.prune && !this.s.limited) for (const e of list) this.simplify(e);
+    if (this.hooks.trace) list = this.trace(list, this.hooks.trace);
+    else if (this.s.prune && !this.s.limited) for (const e of list) this.simplify(e);
     const steps = this.output(list, false);
     yield* this.s.reverse ? [...steps].reverse() : steps;
   }

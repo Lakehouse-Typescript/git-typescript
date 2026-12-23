@@ -9,7 +9,7 @@ import { binaryPatch } from "./binary.js";
 import { sameContent, sideBytes, sideId, sideSize } from "./content.js";
 import { DriverSet, wordPattern, type DiffDriver } from "./driver.js";
 import { externalDiff, externalFor, type ExternalProgram } from "./external.js";
-import { hunkRange, type Hunk } from "./hunks.js";
+import { cutHunks, hunkRange, type Hunk } from "./hunks.js";
 import { quotesHigh, shownPath } from "./names.js";
 import type { DiffOptions } from "./options.js";
 import type { ShowContext } from "./output.js";
@@ -193,7 +193,10 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const other = drivers.forPath(two.path);
   const driver = { ...own, func: cx.nested?.func ?? own.func ?? other.func };
   const t = compareText(before, after, opts, one.mode ? own : other);
-  const hunks = hunksOf(t, opts, driver, contextFromEnv(repo?.ctx ?? cx.ctx) ?? opts.context);
+  const context = contextFromEnv(repo?.ctx ?? cx.ctx) ?? opts.context;
+  const hunks = p.lines
+    ? cutHunks(hunksOf(t, opts, driver, p.lines.reduce((n, r) => Math.max(n, r.to - r.from), context)), p.lines, opts.reverse)
+    : hunksOf(t, opts, driver, context);
   if (hunks.length === 0) return must;
   const words = opts.wordDiff === "none" ? undefined : wordsFor(opts, own, other);
   header();

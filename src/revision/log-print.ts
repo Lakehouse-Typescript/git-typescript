@@ -1,4 +1,5 @@
-import { showCommitDiff } from "../diff/commit-diff.js";
+import { showCommitDiff, type CommitDiffOptions } from "../diff/commit-diff.js";
+import type { LineLog } from "../diff/line-log.js";
 import type { DiffOptions } from "../diff/options.js";
 import type { ShowContext } from "../diff/output.js";
 import type { DisplayNotes } from "../notes.js";
@@ -71,6 +72,8 @@ export interface LogDiff {
   /** Compare with the parents a commit really has, not those it is shown with. */
   realParents?: boolean;
   follow: FileFollower | null;
+  /** Only the lines of -L are shown, and of merges at most the message. */
+  lines?: { log: LineLog; merges: boolean };
 }
 
 export class LogPrinter {
@@ -128,7 +131,7 @@ export class LogPrinter {
     this.graph?.next(c.oid, c.links ?? { edges: c.shown, root: false }, c.mark === "" ? "*" : c.boundary ? "o" : c.mark, next);
     let done = false;
     if (diff && !(diff.mergesOnly && this.compared(c).length < 2)) done = this.changes(c, diff);
-    if (!done && (!diff || diff.always)) {
+    if (!done && (!diff || (diff.always && (!diff.lines || c.boundary)))) {
       this.header(c, null, this.combined(c));
       done = true;
     }
@@ -180,7 +183,11 @@ export class LogPrinter {
   }
 
   private changes(c: WalkedCommit, diff: LogDiff): boolean {
-    const { options, context, merges, follow } = diff;
+    const { options, context, merges, follow, lines } = diff;
+    if (lines && c.parents.length > 1) {
+      if (lines.merges) this.header(c, null, false);
+      return lines.merges;
+    }
     const user = options.linePrefix;
     const header = (parent: Oid | null): void => this.header(c, parent, true);
     follow?.enter(c.oid);
@@ -191,9 +198,10 @@ export class LogPrinter {
       return true;
     }
     options.pathspec = spec;
+    const compare: CommitDiffOptions["compare"] = lines ? () => lines.log.changes(c.oid) : follow ? (from, to) => follow.compare(from, to) : undefined;
     try {
       options.linePrefix = this.text.padding();
-      return showCommitDiff(this.repo, c.oid, this.compared(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: this.combined(c), header, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}) });
+      return showCommitDiff(this.repo, c.oid, this.compared(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: this.combined(c), header, ...(compare ? { compare } : {}) });
     } finally {
       if (!this.combined(c)) follow?.leave(c.oid, parentsOf(c));
       options.linePrefix = user;

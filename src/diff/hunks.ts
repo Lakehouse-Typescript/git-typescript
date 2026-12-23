@@ -1,5 +1,6 @@
 import type { BStr } from "../util/bytes.js";
 import type { FuncMatcher } from "./driver.js";
+import type { LineRange } from "./line-range.js";
 import type { Change } from "./xdiff.js";
 
 /** Grouping changes into hunks with their surroundings. */
@@ -18,6 +19,8 @@ export interface Hunk {
   b1: number;
   changes: Change[];
   func: BStr;
+  /** Shown instead of the usual "@@ ... @@". */
+  range?: string;
 }
 
 const MAX_FUNC = 80;
@@ -142,8 +145,50 @@ export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: reado
   return out;
 }
 
+/** Only what lies in some ranges of the new text, or of the old one if the hunks are reversed; one hunk for each in which something changed. */
+export function cutHunks(hunks: readonly Hunk[], ranges: readonly LineRange[], reversed = false): Hunk[] {
+  if (reversed) return cutHunks(hunks.map(turned), ranges).map(turned);
+  const out: Hunk[] = [];
+  for (const h of hunks) {
+    for (const r of ranges) {
+      const b0 = Math.max(r.from, h.b0);
+      const b1 = Math.min(r.to, h.b1);
+      if (b0 >= b1) continue;
+      const cut = clip(h, b0, b1);
+      if (cut) out.push(cut);
+    }
+  }
+  return out;
+}
+
+function turned(h: Hunk): Hunk {
+  const changes = h.changes.map(({ a, aLen, b, bLen }) => ({ a: b, aLen: bLen, b: a, bLen: aLen }));
+  return { a0: h.b0, a1: h.b1, b0: h.a0, b1: h.a1, changes, func: h.func, ...(h.range === undefined ? {} : { range: h.range.replace(/-(\S+) \+(\S+)/, "-$2 +$1") }) };
+}
+
+function clip(h: Hunk, b0: number, b1: number): Hunk | null {
+  const changes: Change[] = [];
+  let a0 = h.a0 + b0 - h.b0;
+  let a1 = h.a0 + b1 - h.b0;
+  for (const c of h.changes) {
+    const end = c.b + c.bLen;
+    const shift = c.a + c.aLen - end;
+    // Lines removed at the border are part of it.
+    const whole = c.b >= b0 && c.b <= b1;
+    const from = Math.max(c.b, b0);
+    const to = Math.min(end, b1);
+    if (whole ? c.aLen > 0 || from < to : from < to) changes.push(whole ? { ...c, bLen: Math.max(to - from, 0) } : { a: c.a + c.aLen, aLen: 0, b: from, bLen: to - from });
+    if (c.b < b0) a0 = Math.max(b0, end) + shift;
+    if (c.b <= b1) a1 = Math.max(b1, end) + shift;
+  }
+  if (!changes.length) return null;
+  const old = h.a0 === h.a1 ? a0 : a0 + 1;
+  return { a0, a1, b0, b1, changes, func: h.func, range: `@@ -${old},${a1 - a0} +${b0 + 1},${b1 - b0} @@` };
+}
+
 /** "@@ -1,3 +1,4 @@" for a hunk. */
-export function hunkRange(h: { a0: number; a1: number; b0: number; b1: number }): string {
+export function hunkRange(h: { a0: number; a1: number; b0: number; b1: number; range?: string }): string {
+  if (h.range !== undefined) return h.range;
   const one = (from: number, to: number): string => {
     const len = to - from;
     return `${len === 0 ? from : from + 1}${len === 1 ? "" : `,${len}`}`;

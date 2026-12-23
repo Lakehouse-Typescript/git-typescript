@@ -114,7 +114,7 @@ export class RevisionQuery {
   /** The names that count for it. */
   decorations: Decorations | null = null;
   /** More to do on the way, for commands that need the machinery itself. */
-  extraHooks: Pick<WalkHooks, "absent" | "collected"> = {};
+  extraHooks: Pick<WalkHooks, "absent" | "collected" | "trace"> = {};
   /** Compares commits below the chosen paths, if any; can be replaced. */
   comparer: TreeComparer | null = null;
 
