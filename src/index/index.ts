@@ -398,6 +398,16 @@ export class Index {
     });
     this.changed = true;
   }
+  /** Bring back the stages a path had before it was resolved. False when they are not known. */
+  unresolve(path: BStr): boolean {
+    const u = this.resolveUndo?.get(path);
+    if (!u) return false;
+    this.remove(path, { keepUndo: true });
+    for (const i of [0, 1, 2]) if (u.modes[i]) this.add(makeEntry(path, u.modes[i]!, u.oids[i]!, i + 1), { keepUndo: true });
+    this.resolveUndo!.delete(path);
+    this.changed = true;
+    return true;
+  }
   clearUndo(): void {
     if (this.resolveUndo) this.changed = true;
     this.resolveUndo = null;

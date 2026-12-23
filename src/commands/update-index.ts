@@ -131,7 +131,7 @@ class Updater {
         }
         if (a === "--unresolve") {
           this.failed = false;
-          for (const p of args.slice(i + 1)) this.unresolve(repo.toRepoPath(p));
+          for (const p of args.slice(i + 1)) ix.unresolve(repo.toRepoPath(p));
           break;
         }
         if (a === "-g" || a === "--again") {
@@ -353,16 +353,6 @@ class Updater {
     });
     this.say(`add '${path}'`);
     return end;
-  }
-
-  private unresolve(path: BStr): void {
-    const { ix } = this;
-    const u = ix.resolveUndo?.get(path);
-    if (!u) return;
-    ix.remove(path);
-    for (let s = 0; s < 3; s++) if (u.modes[s]) ix.add(makeEntry(path, u.modes[s]!, u.oids[s]!, s + 1));
-    ix.resolveUndo!.delete(path);
-    ix.changed = true;
   }
 
   /** Update what an earlier call has already staged. */
