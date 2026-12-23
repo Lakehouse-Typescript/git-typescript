@@ -202,8 +202,16 @@ export function diffTree(c: Invocation): number {
         })
       : null;
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {
-    if (printer) printer.show({ ...repo.node(oid), parents, shown: parents, unread: false, mark: "", boundary: false, hidden: false, left: false, twin: false });
-    else showCommitDiff(repo, oid, parents, d, cx, { ...shown, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}), header: () => void (log.noCommitId || out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end)) });
+    if (printer) {
+      printer.show({ ...repo.node(oid), parents, shown: parents, unread: false, mark: "", boundary: false, hidden: false, left: false, twin: false });
+      return;
+    }
+    const header = (_: Oid | null, needed = false): boolean => {
+      if (log.noCommitId && !needed) return false;
+      out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end);
+      return true;
+    };
+    showCommitDiff(repo, oid, parents, d, cx, { ...shown, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}), header });
   };
   const compare = (x: Oid, y: Oid): void => show(betweenTrees(repo, treeOf(c, x), treeOf(c, y), d, cx), d, cx);
 

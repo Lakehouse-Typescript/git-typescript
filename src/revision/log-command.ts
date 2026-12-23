@@ -209,9 +209,9 @@ export class LogCommand {
     const format = log.format ?? { kind: "medium" };
     const user = format.kind === "user" || format.kind === "reference";
     const { selective } = this;
-    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode || log.mergePatch === "merges" || log.mergeDiff === "remerge" || this.d.full === true;
     let merges = log.mergeDiff ?? (query.settings.firstParent && !this.d.full ? "first-parent" : this.d.merges);
     if (merges === "separate" && query.settings.firstParent) merges = "first-parent";
+    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode || log.mergePatch === "merges" || merges === "remerge" || (merges === "separate" && this.d.objects === true) || this.d.full === true;
     const logDiff: LogDiff | null = wanted
       ? {
           options: diff,

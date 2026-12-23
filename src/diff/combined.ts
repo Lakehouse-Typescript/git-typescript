@@ -52,7 +52,9 @@ export function showCombined(repo: Repository, parents: readonly Oid[], result: 
   };
   const lists = parents.map((p) => compare(p, plain));
   const first = ["stat", "numstat", "shortstat", "dirstat", "summary"].some((f) => opts.has(f as "stat"));
-  const firstParent = first ? (plain === inner ? lists[0]! : compare(parents[0]!, inner)) : [];
+  const summed = opts.reverse ? inner.clone() : inner;
+  summed.reverse = opts.reverse;
+  const firstParent = first ? (plain === summed ? lists[0]! : compare(parents[0]!, summed)) : [];
   if (firstParent.length) {
     const o = opts.clone();
     for (const f of ["raw", "patch", "name-only", "name-status", "check"] as const) o.formats.delete(f);
@@ -148,7 +150,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
   const header = (withNames: boolean): BStr => {
     const path = two.path;
     let s = meta(`diff --${cx.dense ? "cc" : "combined"} ${prefixed("", path, high)}`);
-    const len = opts.fullIndex ? two.oid.length : opts.abbrev;
+    const len = opts.fullIndex ? two.oid.length : null;
     s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(two.oid, opts, len)}`);
     if (modesDiffer) {
       if (two.mode === 0) s += meta(`deleted file mode ${sides.map((x) => modeStr(x.mode)).join(",")}`);
