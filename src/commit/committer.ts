@@ -206,7 +206,7 @@ export class Committer {
         ctx.err("Aborting commit; you did not edit the message.\n");
         return 1;
       }
-      if (plan.rewords && this.isEmpty(message.replace(/^(?:[^\n]*\S[^\n]*(?:\n|$))+/, ""))) {
+      if (plan.rewords && message.startsWith("amend! ") && this.isEmpty(message.replace(/^(?:[^\n]*\S[^\n]*(?:\n|$))+/, ""))) {
         ctx.err("Aborting commit due to empty commit message body.\n");
         return 1;
       }
