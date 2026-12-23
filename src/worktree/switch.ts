@@ -19,7 +19,7 @@ import { Saver } from "../stash/save.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
-import { exists, readText, writeText } from "../util/fsutil.js";
+import { readText, writeText } from "../util/fsutil.js";
 import type { SmudgeMeta } from "./convert.js";
 import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
 import { WorkTree } from "./worktree.js";
@@ -212,7 +212,7 @@ class Switch {
     resetHard(repo, "could not reset --hard");
     const moved = moveFiles(repo, old, to.commit, { ...o, merge: false, quiet: true });
     const from = this.oldRef === null ? revisions(repo).abbrev(old!) : shortBranch(this.oldRef);
-    const { outcome } = applyStash(repo, openStash(repo, saved.oid)!, { quiet: true, style: o.style ?? undefined, labels: { ours: name, theirs: "local", base: from } });
+    const { outcome } = applyStash(repo, openStash(repo, saved.oid)!, { quiet: true, silent: true, style: o.style ?? undefined, labels: { ours: name, theirs: "local", base: from } });
     this.stashed = outcome === "applied" ? "applied" : this.keep(saved.oid, message) ? "kept" : "lost";
     if (this.stashed === "applied") ctx.err("Applied autostash.\n");
     if (this.stashed === "kept") ctx.err(CONFLICTS);

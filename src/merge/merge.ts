@@ -26,7 +26,7 @@ import { refuseStaged, stagedPaths } from "./apply.js";
 import { mergeAutostash } from "./autostash.js";
 import { isStrategy, unknownStrategy } from "./custom.js";
 import type { MergeSource } from "./heads.js";
-import { runRerere } from "./rerere.js";
+import { leaveConflicts, runRerere } from "./rerere.js";
 import { Snapshot } from "./snapshot.js";
 import { conflictNote, writeMergeMessage, writeMergeState } from "./state.js";
 import { isTreeMerge, STRATEGIES, type StrategyInput } from "./strategies.js";
@@ -416,7 +416,9 @@ export class Merge {
     }
     if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, { compact: r.stat === "compact" });
     repo.hook("post-merge", [r.squash ? "1" : "0"]);
-    if (now !== null) await mergeAutostash.finish(repo);
+    if (now === null) return;
+    await mergeAutostash.finish(repo);
+    leaveConflicts(repo);
   }
 
   private squashMessage(head: Oid): BStr {

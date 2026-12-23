@@ -1,6 +1,5 @@
 import type { Config, ConfigEntry } from "../config/config.js";
 import type { Context } from "../context.js";
-import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { formatColumns } from "../util/column.js";
 import { fatal, type GitError } from "../util/errors.js";
@@ -8,6 +7,7 @@ import { splitCommand } from "../util/quote.js";
 import { CATEGORIES } from "./command-list.js";
 import { execPath } from "./install.js";
 import { COMMANDS } from "./registry.js";
+import { userConfig } from "./run.js";
 
 /** What commands there are, for `git help`, `git --list-cmds` and guesses about typing errors. */
 
@@ -29,7 +29,9 @@ See 'git help git' for an overview of the system.
 type Entry = (typeof CATEGORIES)[string][number];
 
 const everything = (): Entry[] => Object.values(CATEGORIES).flat();
-const inGroup = (group: string): Entry[] => everything().filter((e) => e[2]?.split(" ").includes(group)).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+/** In no category, but offered when names are completed. */
+const EXTRA: Entry[] = [["stage", "Add file contents to the staging area", "complete"]];
+const inGroup = (group: string): Entry[] => [...everything(), ...EXTRA].filter((e) => e[2]?.split(" ").includes(group)).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 
 /** Names with their summaries, the summaries aligned. */
 export function table(entries: readonly (readonly [string, string, string?])[], width = Math.max(...entries.map((e) => e[0].length))): string {
@@ -122,10 +124,10 @@ export function listCommands(ctx: Context, spec: string): string {
     if (s === "builtins") list.push(...builtins());
     else if (s === "main") list.push(...mainCommands(ctx));
     else if (s === "others") list.push(...otherCommands(ctx));
-    else if (s === "alias") list.push(...protectedConfig(ctx).entries.map((e) => aliasName(e.key)).filter((n) => n !== null));
+    else if (s === "alias") list.push(...userConfig(ctx).config.entries.map((e) => aliasName(e.key)).filter((n) => n !== null));
     else if (s === "nohelpers") list = list.filter((c) => !c.includes("--"));
     else if (s === "deprecated") list.push(...DEPRECATED);
-    else if (s === "config") list = userChanges(protectedConfig(ctx), list);
+    else if (s === "config") list = userChanges(userConfig(ctx).config, list);
     else if (s.startsWith("list-")) {
       const g = s.slice(5);
       const found = CATEGORIES[g] ?? inGroup(g);

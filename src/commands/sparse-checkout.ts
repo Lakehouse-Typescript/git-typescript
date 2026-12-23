@@ -138,7 +138,7 @@ function unquoteLine(line: BStr): BStr {
 const PATTERN = "specify directories rather than patterns";
 function checkDirectory(repo: Repository, dir: BStr): void {
   if (dir.startsWith("!")) throw fatal(`${PATTERN}.  If your directory starts with a '!', pass --skip-checks`);
-  if (/[*?[\]\\]/.test(dir)) throw fatal(`${PATTERN}.  If your directory really has any of '*?[]\\' in it, pass --skip-checks`);
+  if (/[*?[\]]/.test(dir)) throw fatal(`${PATTERN}.  If your directory really has any of '*?[]\\' in it, pass --skip-checks`);
   if (dir !== "" && repo.readIndex().get(dir)) throw fatal(`'${dir}' is not a directory; to treat it as a directory anyway, rerun with --skip-checks`);
 }
 

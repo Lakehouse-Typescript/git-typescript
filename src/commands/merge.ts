@@ -48,7 +48,11 @@ function declare(c: Invocation, r: MergeRequest, x: Extra): Options {
   p.flag("ff-only", "abort if fast-forward is not possible", () => (r.fastForward = "only"));
   p.bool("rerere-autoupdate", "update the index with reused conflict resolution if possible", (v) => (r.rerereAutoupdate = v));
   p.bool("verify-signatures", "verify that the named commit has a valid GPG signature", (v) => (r.verifySignatures = v));
-  p.str("s,strategy", "strategy", "merge strategy to use", (v) => v !== null && r.strategies.push(v));
+  p.str("s,strategy", "strategy", "merge strategy to use", (v) => {
+    if (v === null) return;
+    if (!isStrategy(c.ctx, v)) throw unknownStrategy(c.ctx, v);
+    r.strategies.push(v);
+  });
   p.str("X,strategy-option", "option=value", "option for selected merge strategy", (v) => (v === null ? (r.strategyOptions = []) : r.strategyOptions.push(v)));
   p.str("m,message", "message", "merge commit message (for a non-fast-forward merge)", (v) => {
     if (v !== null) r.message = r.message ? `${r.message}\n\n${v}` : v;
@@ -142,7 +146,6 @@ export async function merge(c: Invocation): Promise<number> {
   r.edit = x.edit ?? editsByDefault(c, r);
   r.cleanup = cleanupMode(x.cleanup, r.edit);
   r.scissors = x.cleanup === "scissors";
-  for (const s of r.strategies) if (!isStrategy(ctx, s)) throw unknownStrategy(ctx, s);
 
   const head = repo.head();
   const sources = names.length === 1 && names[0] === "FETCH_HEAD" ? fetchedSources(repo) : names.map((n) => find(repo, n));

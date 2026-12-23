@@ -4,6 +4,7 @@ import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
 import { mergeTrees, type TreeMergeOptions } from "../merge/ort.js";
+import { runRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -18,6 +19,8 @@ export interface ApplyRequest {
   /** Restore what was staged as staged. */
   index?: boolean;
   quiet?: boolean;
+  /** Not a word about recorded conflicts either. */
+  silent?: boolean;
   style?: TreeMergeOptions["style"];
   labels?: { ours?: BStr | null; theirs?: BStr | null; base?: BStr | null };
 }
@@ -50,12 +53,14 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
     if (outcome === "applied") {
       writeHidden(ix, wt, before, staged);
       settleIndex(repo, ix, before, staged);
-    } else if (o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
+    }
     if (outcome !== "refused") {
       wt.refresh(ix);
       ix.workTreeUpdated = true;
       ix.writeTo(lock);
     }
+    if (outcome === "conflicts") runRerere(repo, null, ix, o.silent);
+    if (outcome !== "applied" && o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
     if (s.untracked !== null && !restoreUntracked(repo, s.untracked, wt)) {
       ctx.error("could not restore untracked files from stash");
       outcome = "refused";

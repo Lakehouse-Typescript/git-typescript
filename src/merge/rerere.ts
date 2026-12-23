@@ -107,6 +107,8 @@ export function conflictedPaths(ix: Index): { text: BStr[]; other: BStr[] } {
 export class Rerere {
   private readonly slots = new Map<BStr, Slot>();
   private lock: LockFile | null = null;
+  /** Say nothing about what is recorded and reused. */
+  quiet = false;
   private readonly merger: FileMerger;
   private readonly wt: WorkTree;
 
@@ -119,6 +121,8 @@ export class Rerere {
   /** Null when the feature is off. With `locked` the list can be changed and must be saved or released. */
   static open(repo: Repository, locked: boolean): Rerere | null {
     if (!rerereEnabled(repo)) return null;
+    // From here on it stays in use, also without the setting.
+    mkdirs(repo.ctx.fs, repo.gitPath(CACHE), (d) => repo.adjustShared(d, true));
     const lock = locked ? takeLock(repo) : null;
     const r = new Rerere(repo);
     r.lock = lock;
@@ -152,6 +156,9 @@ export class Rerere {
     this.lock = null;
   }
 
+  private tell(text: BStr): void {
+    if (!this.quiet) this.repo.ctx.err(text);
+  }
   private name(s: Slot): BStr {
     return s.variant ? `${s.id}.${s.variant}` : s.id;
   }
@@ -215,7 +222,7 @@ export class Rerere {
     const seen = this.look(path);
     if (s.variant !== null && seen !== null && seen.id === null) {
       this.write(this.file(s, "postimage"), bin(ctx.fs.readFile(this.wt.abs(path))));
-      ctx.err(`Recorded resolution for '${path}'.\n`);
+      this.tell(`Recorded resolution for '${path}'.\n`);
       this.slots.delete(path);
       return false;
     }
@@ -233,7 +240,7 @@ export class Rerere {
     }
     s.variant ??= this.freeVariant(s);
     this.write(this.file(s, "preimage"), seen.text);
-    ctx.err(`Recorded preimage for '${path}'\n`);
+    this.tell(`Recorded preimage for '${path}'\n`);
     return false;
   }
 
@@ -420,14 +427,15 @@ function staleTest(repo: Repository): (id: BStr, variant: number) => boolean {
 }
 
 /** What commands do after a merge stopped or a commit was made: apply and record. Failing to get the lock is an error. */
-export function runRerere(repo: Repository, autoupdate: boolean | null = null, ix: Index = repo.readIndex()): void {
+export function runRerere(repo: Repository, autoupdate: boolean | null = null, ix: Index = repo.readIndex(), quiet = false): void {
   const r = Rerere.open(repo, true);
   if (!r) return;
+  r.quiet = quiet;
   try {
     const solved = r.update(ix);
     const stage = autoupdate ?? repo.config.bool("rerere.autoupdate", false)!;
     if (stage && solved.length) stagePaths(repo, solved);
-    for (const p of solved) repo.ctx.err(`${stage ? "Staged" : "Resolved"} '${p}' using previous resolution.\n`);
+    if (!quiet) for (const p of solved) repo.ctx.err(`${stage ? "Staged" : "Resolved"} '${p}' using previous resolution.\n`);
     r.save();
   } finally {
     r.release();

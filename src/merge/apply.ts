@@ -54,6 +54,8 @@ function recordConflicts(ix: Index, wt: WorkTree, r: TreeMergeResult): void {
 export function printMergeMessages(repo: Repository, r: TreeMergeResult): void {
   const { ctx } = repo;
   ctx.out(r.messages.map((m) => m.text + "\n").join(""));
+  // What follows on standard error comes after it.
+  ctx.stdout.flush();
   adviseSubmodules(repo, r.submodules);
   if (r.limitNeeded) {
     ctx.warning("exhaustive rename detection was skipped due to too many files.");
