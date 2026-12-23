@@ -177,7 +177,7 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
     return { changed: true, side: side(e.path, mode, dirty & DIRTY_COMMITS ? repo.algo.nullOid : e.oid, { worktree: true, dirty }) };
   }
   // Commands that care have refreshed the index; to the others old stat data is a change.
-  if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && wt.refreshEntry(ix, e, st))) return { changed: false, side: side(e.path, e.mode, e.oid) };
+  if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && wt.refreshEntry(ix, e, st, true))) return { changed: false, side: side(e.path, e.mode, e.oid) };
   return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true, dirty: mode === MODE_GITLINK ? DIRTY_COMMITS : 0 }) };
 }
 

@@ -258,9 +258,10 @@ export class WorkTree {
     return e.upToDate || ((e.mode & S_IFMT) !== S_IFGITLINK && !e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && !this.isRacy(ix, e));
   }
 
-  /** Take over the stat data when the content is unchanged; false when it is not. */
-  refreshEntry(ix: Index, e: IndexEntry, st: Stat): boolean {
+  /** Take over the stat data when the content is unchanged; false when it is not. With `warn`, tell about its line endings. */
+  refreshEntry(ix: Index, e: IndexEntry, st: Stat, warn = false): boolean {
     if (this.isModified(ix, e, st)) return false;
+    if (warn && (st.mode & S_IFMT) === S_IFREG && !this.converter().isIdentity(e.path)) this.readBlob(e.path, st, { entry: e, check: "warn" });
     fillStat(e, st);
     ix.changed = true;
     return (e.upToDate = true);
