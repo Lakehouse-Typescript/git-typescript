@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Started by its own name when somebody asks for an archive of a repository here.
+import "../bin/git-ts.cjs";

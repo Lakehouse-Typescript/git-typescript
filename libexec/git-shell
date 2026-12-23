@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// A login shell for people who may only fetch and push.
+import "../bin/git-ts.cjs";

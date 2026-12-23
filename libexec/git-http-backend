@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// For web servers, which start it by its path.
+import "../bin/git-ts.cjs";

@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// Named by scripts that call "git merge-index".
+import "../bin/git-ts.cjs";

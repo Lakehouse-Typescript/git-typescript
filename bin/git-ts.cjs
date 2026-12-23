@@ -2,6 +2,8 @@
 "use strict";
 require("node:module").enableCompileCache?.();
 const path = require("node:path");
+// Under a name like "git-upload-pack" it is that command.
+const name = path.basename(process.argv[1] ?? "git-ts", ".cjs");
 require("../dist/cli.cjs")
-  .run({ argv: ["git-ts", ...process.argv.slice(2)], execPath: path.join(__dirname, "..", "libexec") })
+  .run({ argv: [name, ...process.argv.slice(2)], execPath: path.join(__dirname, "..", "libexec") })
   .then((status) => process.exit(status));
