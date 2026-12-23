@@ -101,7 +101,7 @@ export class Context implements ConfigEnvironment {
   err(s: BStr): void {
     this.stderr.write(s);
   }
-  private report(prefix: string, msg: BStr): void {
+  report(prefix: string, msg: BStr): void {
     this.stderr.write(`${prefix}${msg}\n`);
   }
   warning(msg: BStr): void {

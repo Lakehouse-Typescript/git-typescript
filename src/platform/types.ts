@@ -188,10 +188,30 @@ export interface HttpResponse {
   body: ByteSource;
 }
 
+export interface Peer {
+  address: string;
+  port: number;
+}
+
+export interface Connection extends Duplex {
+  /** null for connections on this machine without an address. */
+  peer: Peer | null;
+}
+
+export interface Listener {
+  /** Where it listens, with the port the system picked. */
+  readonly at: Peer | null;
+  close(): void;
+}
+
 export interface Network {
   http(req: HttpRequest): Promise<HttpResponse>;
   /** Raw TCP for git:// ; absent in browsers. */
-  tcp?(host: string, port: number): Promise<Duplex>;
+  tcp?(host: string, port: number, opts?: { family?: 4 | 6 }): Promise<Duplex>;
+  /** A socket in the file system. */
+  unix?(path: BStr): Promise<Duplex>;
+  /** Accept connections on an address or on a socket in the file system. */
+  listen?(where: { host?: string; port: number; reuse?: boolean } | { path: BStr }, onConnection: (c: Connection) => void): Promise<Listener>;
 }
 
 export interface Platform {
@@ -219,5 +239,7 @@ export interface Platform {
   readonly processes?: Processes;
   readonly network?: Network;
   isatty(fd: number): boolean;
+  /** Put a question to the person at the terminal and return the line typed. Throws a system error without one. */
+  askTerminal?(prompt: BStr, echo: boolean): BStr;
   columns(): number | null;
 }

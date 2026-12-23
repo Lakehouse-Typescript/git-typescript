@@ -176,7 +176,7 @@ function shellWrap(argv: readonly BStr[], opts: SpawnOptions): BStr[] {
   return ["/bin/sh", "-c", cmd, argv[0]!, ...argv.slice(1)];
 }
 
-function sourceOf(stream: Readable): ByteSource {
+export function sourceOf(stream: Readable): ByteSource {
   const it = stream[Symbol.asyncIterator]();
   return {
     async read() {
@@ -377,6 +377,24 @@ export const nodePlatform: Platform = {
   processes: nodeProcesses,
   network: nodeNetwork,
   isatty: (fd) => tty.isatty(fd),
+  askTerminal(prompt, echo) {
+    const fd = fs.openSync("/dev/tty", "r+");
+    const stty = (how: string): void => void cp.spawnSync("stty", [how], { stdio: [fd, "ignore", "ignore"] });
+    try {
+      if (!echo) stty("-echo");
+      fs.writeSync(fd, Buffer.from(prompt, "latin1"));
+      let line = "";
+      const one = Buffer.alloc(1);
+      while (fs.readSync(fd, one, 0, 1, null) === 1 && one[0] !== 10) line += String.fromCharCode(one[0]!);
+      return line;
+    } finally {
+      if (!echo) {
+        stty("echo");
+        fs.writeSync(fd, "\n");
+      }
+      fs.closeSync(fd);
+    }
+  },
   columns() {
     if (process.stdout.isTTY) return process.stdout.columns ?? null;
     return null;
