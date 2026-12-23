@@ -1,6 +1,6 @@
 import { diffcore } from "../diff/diffcore.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
-import { DiffOptions, type SubmoduleIgnore } from "../diff/options.js";
+import { DiffOptions, submoduleIgnore, type SubmoduleIgnore } from "../diff/options.js";
 import type { DiffPair } from "../diff/types.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
@@ -48,10 +48,8 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const against = o.against === undefined ? repo.head() : o.against;
   const tree = against === null ? null : repo.peelTo(against, "tree");
   const cached = base.clone();
-  if (o.ignoreSubmodules === undefined || o.ignoreSubmodules === null) {
-    // What is staged is shown unless the user said to ignore submodules altogether.
-    if (base.ignoreSubmodules !== "all") cached.ignoreSubmodules = "none";
-  }
+  // What is staged is shown unless the user said to ignore submodules altogether.
+  if (base.ignoreSubmodules !== "all") cached.ignoreSubmodules = "none";
   const staged = finish(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached);
   const files = base.clone();
   const unstaged = finish(diffFiles(repo, ix, wt, files), files);
@@ -74,6 +72,8 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   d.itaInvisible = true;
   d.pathspec = o.pathspec ?? null;
   if (o.ignoreSubmodules) d.ignoreSubmodules = o.ignoreSubmodules;
+  const ig = c.get("diff.ignoresubmodules");
+  d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig, "diff.ignoresubmodules");
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;
   const ren = c.entry("status.renames") ?? c.entry("diff.renames");

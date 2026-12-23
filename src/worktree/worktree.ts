@@ -9,7 +9,7 @@ import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, type SmudgeMeta } from "./convert.js";
-import { isGitDir, readGitFile } from "../setup.js";
+import { openSubmodule } from "../submodule/repo.js";
 
 export interface CheckoutOptions {
   /** Overwrite what is there. */
@@ -109,20 +109,8 @@ export class WorkTree {
   }
   /** Repository at a submodule path, when it is populated. */
   nested(path: BStr): Repository | null {
-    const dir = this.abs(path);
-    const { ctx } = this.repo;
-    const dot = dir + "/.git";
-    const st = ctx.fs.stat(dot);
-    if (!st) return null;
-    let gitDir: BStr | null = null;
-    try {
-      gitDir = isDir(st.mode) ? (isGitDir(ctx, dot) ? dot : null) : readGitFile(ctx, dot);
-    } catch {
-      return null;
-    }
-    return gitDir === null ? null : this.openNested(dir, gitDir);
+    return openSubmodule(this.repo, path);
   }
-  openNested: (dir: BStr, gitDir: BStr) => Repository | null = (dir) => openSubrepo(this.repo, dir);
 
   // ---- comparing with the index
 
@@ -420,12 +408,6 @@ export class WorkTree {
       d = dirname(d);
     }
   }
-}
-
-/** Set by the submodule layer; opens the repository checked out at `dir`. */
-export let openSubrepo: (parent: Repository, dir: BStr) => Repository | null = () => null;
-export function setSubrepoOpener(f: typeof openSubrepo): void {
-  openSubrepo = f;
 }
 
 export { MODE_TREE, fatal };

@@ -5,6 +5,7 @@ import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
+import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import type { DiffOptions, SubmoduleIgnore } from "./options.js";
 import { DIRTY_COMMITS, DIRTY_MODIFIED, DIRTY_UNTRACKED, type DiffPair, type DiffSide, type DiffStatus } from "./types.js";
@@ -53,21 +54,11 @@ export class PairList {
   }
 }
 
-/** How changes inside a submodule are treated: option, then config, then .gitmodules. */
+/** How changes inside a submodule are treated: option, then submodule.<name>.ignore, then diff.ignoreSubmodules. */
 export function submoduleRule(repo: Repository, opts: DiffOptions, path: BStr): SubmoduleIgnore {
   if (opts.ignoreSubmodules !== null) return opts.ignoreSubmodules;
-  return submoduleInfo.ignore(repo, path) ?? "untracked";
+  return submoduleIgnoreRule(repo, path) ?? opts.submoduleDefault;
 }
-
-/** Installed by the submodule layer. */
-export const submoduleInfo: {
-  ignore(repo: Repository, path: BStr): SubmoduleIgnore | null;
-  /** Condition of the checked-out files of a submodule, as DIRTY_ flags. */
-  dirty(repo: Repository, path: BStr, ignoreUntracked: boolean): number;
-} = {
-  ignore: () => null,
-  dirty: () => 0,
-};
 
 /** Entries of a tree by path order, reading subtrees only where they differ. */
 export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: DiffOptions, base: BStr = "", into = new PairList(repo, opts)): DiffPair[] {
@@ -158,10 +149,11 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
     if (rule === "all") return { changed: false, side: side(e.path, e.mode, e.oid) };
     const head = wt.gitlinkHead(e.path);
     let dirty = 0;
-    if (head !== null && rule !== "dirty") dirty = submoduleInfo.dirty(repo, e.path, rule === "untracked" || opts.quick);
+    if (head !== null && rule !== "dirty") dirty = submoduleDirt(repo, e.path, rule === "untracked" || opts.quick);
     if (head !== null && head !== e.oid) dirty |= DIRTY_COMMITS;
     if (!dirty) return { changed: false, side: side(e.path, e.mode, e.oid) };
-    return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true, dirty }) };
+    // The commit is known unless another one is checked out.
+    return { changed: true, side: side(e.path, mode, dirty & DIRTY_COMMITS ? repo.algo.nullOid : e.oid, { worktree: true, dirty }) };
   }
   const changed = wt.isModified(ix, e, st, { ignoreValid: false }) || e.intentToAdd;
   // When only the stat data is old, content is equal and the known id can be shown.

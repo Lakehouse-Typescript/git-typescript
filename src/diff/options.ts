@@ -78,6 +78,8 @@ export class DiffOptions {
   submodule: "short" | "log" | "diff" = "short";
   /** null: ask configuration and .gitmodules per submodule. */
   ignoreSubmodules: SubmoduleIgnore | null = null;
+  /** For submodules without a setting of their own. */
+  submoduleDefault: SubmoduleIgnore = "untracked";
   extDiff = false;
   textconv = false;
   srcPrefix: BStr = "a/";
@@ -131,8 +133,6 @@ export class DiffOptions {
     const limit = c.int("diff.renamelimit");
     if (limit !== null) this.renameLimit = limit;
     this.suppressBlankEmpty = c.bool("diff.suppressblankempty", false);
-    const ig = c.get("diff.ignoresubmodules");
-    if (ig !== null) this.ignoreSubmodules = submoduleIgnore(ig, "diff.ignoresubmodules");
     const d = c.get("diff.dirstat");
     if (d !== null) for (const m of parseDirstat(this, d)) this.repo?.ctx.warning(`Found errors in 'diff.dirstat' config variable:\n${m}`);
   }
@@ -140,6 +140,8 @@ export class DiffOptions {
   /** Settings for the commands people use directly: diff, log, show, format-patch. */
   loadUiConfig(c: Config): void {
     this.loadBasicConfig(c);
+    const ig = c.get("diff.ignoresubmodules");
+    if (ig !== null) this.submoduleDefault = submoduleIgnore(ig, "diff.ignoresubmodules");
     const ui = c.entry("color.diff") ?? c.entry("color.ui");
     if (ui) this.color = colorWhen(ui.value, ui.key);
     const ren = c.entry("diff.renames");
