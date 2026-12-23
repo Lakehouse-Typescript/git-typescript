@@ -1,3 +1,4 @@
+import { parseBool, parseConfig } from "../config/config.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { trimEndBytes, type BStr } from "../util/bytes.js";
@@ -73,10 +74,18 @@ export function mainPath(repo: Repository): BStr {
   return basename(commonDir) === ".git" ? commonDir.slice(0, -5) || "/" : commonDir;
 }
 
+/** The main work tree can have settings of its own, which a linked one does not see. */
+function mainIsBare(repo: Repository): boolean {
+  const { config, commonDir } = repo;
+  const own = config.bool("extensions.worktreeconfig", false) ? readText(repo.ctx.fs, `${commonDir}/config.worktree`) : null;
+  const last = own === null ? undefined : parseConfig(own).filter((e) => e.key === "core.bare").pop();
+  return last ? parseBool(last.value) === true : config.bool("core.bare", false);
+}
+
 function describe(repo: Repository, id: BStr | null, path: BStr, expire: number): LinkedWorktree {
   const gitDir = id === null ? repo.commonDir : `${repo.commonDir}/worktrees/${id}`;
   const w: LinkedWorktree = { id, path, gitDir, head: null, branch: null, detached: false, bare: false, locked: null, prunable: null, current: gitDir === repo.gitDir };
-  if (id === null && repo.config.bool("core.bare", false) && !(w.current && repo.workTree !== null)) w.bare = true;
+  if (id === null && !(w.current && repo.workTree !== null)) w.bare = mainIsBare(repo);
   const refs = w.current ? repo.refs : repo.openRefs(gitDir);
   try {
     const at = refs.resolve("HEAD");

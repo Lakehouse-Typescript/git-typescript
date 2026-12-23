@@ -649,7 +649,9 @@ export class Revisions {
         tip = p.oid;
       }
     }
-    const log = repo.refs.hasReflog(ref) ? repo.refs.reflog(ref) : [];
+    const logged = repo.refs.hasReflog(ref);
+    if (!logged && name !== "") return null;
+    const log = logged ? repo.refs.reflog(ref) : [];
     let nth: number | null = null;
     let when = 0;
     if (/^\d+$/.test(inner) && Number(inner) < 100000000) nth = Number(inner);

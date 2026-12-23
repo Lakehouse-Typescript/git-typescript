@@ -1,6 +1,7 @@
 import type { Repository } from "../repository.js";
 import { aheadBehind } from "../revision/graph.js";
-import { revisions, shortRef } from "../revision/parse.js";
+import { RefShortener } from "../refs/shorten.js";
+import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { adviceOn } from "../util/advice.js";
 import { GitError } from "../util/errors.js";
@@ -19,11 +20,15 @@ export interface Tracking {
   same: boolean;
 }
 
+/** What people read as the name of a followed ref. */
+export const shortTracked = (repo: Repository, ref: BStr): BStr => new RefShortener(repo.refs, repo.config.bool("core.warnambiguousrefs", true)).shorten(ref);
+
 /** Compare `branch` (short name) with a ref. */
 export function compareWith(repo: Repository, branch: BStr, ref: BStr, counts = true): Tracking {
   const t: Tracking = { ref, gone: false, ahead: 0, behind: 0, uncounted: false, same: false };
   const mine = repo.refs.oid("refs/heads/" + branch);
-  const theirs = repo.refs.oid(ref);
+  // branch.<name>.merge with the remote "." can hold a short name.
+  const theirs = revisions(repo).findRef(ref)?.oid;
   const a = mine && repo.peelTo(mine, "commit");
   const b = theirs && repo.peelTo(theirs, "commit");
   if (!a || !b) return { ...t, gone: true };
@@ -87,7 +92,7 @@ export function describeTracking(repo: Repository, branch: BStr, o: { counts?: b
 }
 
 function sentence(repo: Repository, t: Tracking, o: { hints: boolean; isUpstream: boolean; isPush: boolean; divergence: boolean }): BStr {
-  const name = shortRef(t.ref);
+  const name = shortTracked(repo, t.ref);
   const hint = (on: boolean, text: BStr): BStr => (o.hints && on ? `  (${text})\n` : "");
   if (t.gone) return `Your branch is based on '${name}', but the upstream is gone.\n` + hint(true, 'use "git branch --unset-upstream" to fixup');
   if (t.same) return `Your branch is up to date with '${name}'.\n`;

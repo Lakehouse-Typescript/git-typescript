@@ -1,8 +1,7 @@
-import { trackingOf } from "../commit/tracking.js";
+import { shortTracked, trackingOf } from "../commit/tracking.js";
 import { DIRTY_COMMITS, DIRTY_MODIFIED, DIRTY_UNTRACKED, MAX_SCORE, type DiffPair } from "../diff/types.js";
 import type { Index } from "../index/index.js";
 import type { Repository } from "../repository.js";
-import { shortRef } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { paint } from "../util/color.js";
 import { quotePath } from "../util/quote.js";
@@ -91,7 +90,7 @@ function branchLine(repo: Repository, look: StatusLook): BStr {
   line += paint(c.localbranch, branch);
   const t = ref.startsWith("refs/heads/") ? trackingOf(repo, branch, look.aheadBehind) : null;
   if (t === null) return line;
-  line += head("...") + paint(c.remotebranch, shortRef(t.ref));
+  line += head("...") + paint(c.remotebranch, shortTracked(repo, t.ref));
   if (t.same) return line;
   line += head(" [");
   if (t.gone) line += head("gone");
@@ -173,6 +172,6 @@ function printV2Branch(repo: Repository, look: StatusLook, eol: BStr): void {
   out.write(`# branch.head ${branch}${eol}`);
   const t = ref.startsWith("refs/heads/") ? trackingOf(repo, branch, look.aheadBehind) : null;
   if (t === null) return;
-  out.write(`# branch.upstream ${shortRef(t.ref)}${eol}`);
+  out.write(`# branch.upstream ${shortTracked(repo, t.ref)}${eol}`);
   if (!t.gone) out.write(t.uncounted ? `# branch.ab +? -?${eol}` : `# branch.ab +${t.ahead} -${t.behind}${eol}`);
 }
