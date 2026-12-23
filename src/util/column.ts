@@ -1,8 +1,8 @@
 import type { Context } from "../context.js";
-import type { ConfigEntry } from "../config/config.js";
+import { badVariable, type ConfigEntry } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "./bytes.js";
-import { ExitError, GitError } from "./errors.js";
+import { ExitError } from "./errors.js";
 import { displayWidth } from "./width.js";
 
 export interface ColumnLayout {
@@ -47,7 +47,7 @@ function applyConfig(ctx: Context, w: Wish, e: ConfigEntry): void {
     ctx.error(`unsupported option '${bad}'`);
     ctx.error(`invalid ${e.key} mode ${e.value}`);
   }
-  throw new GitError("CONFIG_INVALID", e.origin === "command line" ? `unable to parse '${e.key}' from command-line config` : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`);
+  throw badVariable(e);
 }
 
 /**
