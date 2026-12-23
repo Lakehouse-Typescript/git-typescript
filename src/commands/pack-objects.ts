@@ -486,7 +486,7 @@ class PackCommand {
   /** Go through history path by path. False, after a complaint, when the usual way has to do. */
   private byPath(include: readonly Start[], exclude: readonly Oid[], promised: ((oid: Oid) => boolean) | null, take: (oid: Oid, type: ObjectType, path: BStr) => void): boolean {
     const { repo, s, plan } = this;
-    const q = new RevisionQuery(repo, { objects: true });
+    const q = new RevisionQuery(repo, { objects: true, everything: true });
     for (const { oid, path } of include) q.addObject(oid, "", false, path);
     for (const oid of exclude) q.addObject(oid, "", true);
     q.parse([]);

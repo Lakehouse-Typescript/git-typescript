@@ -9,14 +9,15 @@ import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL } from "../util/date.js";
 import { ExitError, fatal, type GitError } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
-import { listWorktrees } from "../worktree/linked.js";
+import { listWorktrees, type LinkedWorktree } from "../worktree/linked.js";
 import { refuseBoth, requirePath } from "./arguments.js";
 import { bisectTerms } from "./bisect-terms.js";
 import { defaultDecorations, type Decorations } from "./decorations.js";
 import { combineFilters, parseFilter, type FilterSpec } from "./filter.js";
 import { followable } from "./follow.js";
 import { alternateTips } from "../refs/alternates.js";
-import { isValidRefName } from "../refs/names.js";
+import { isPerWorktree, isValidRefName } from "../refs/names.js";
+import type { RefStore } from "../refs/store.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
 import { patchTwins } from "./patch-twins.js";
@@ -71,7 +72,12 @@ export interface RevisionOptions {
   want?: Wanted;
   /** Told of named objects that are missing; true to go on without them. */
   lost?: (oid: Oid, name: BStr) => boolean;
+  /** Take all refs of the other work trees with --all, not only their HEAD: whatever is left out may be deleted. */
+  everything?: boolean;
 }
+
+/** What the refs of a work tree begin with when seen from another one. */
+const refsOf = (w: LinkedWorktree): BStr => (w.id === null ? "main-worktree/" : `worktrees/${w.id}/`);
 
 const defaults = (): WalkSettings => ({
   sort: "none", firstParent: false, excludeFirstParentOnly: false, limited: false, prune: false, dense: true,
@@ -317,7 +323,9 @@ export class RevisionQuery {
     if (this.singleWorktree) return;
     for (const w of listWorktrees(repo)) {
       if (w.current) continue;
-      if (w.head !== null && takes("HEAD")) this.addObject(w.head, "HEAD");
+      const name = refsOf(w) + "HEAD";
+      if (w.head !== null && takes(name)) this.addObject(w.head, name);
+      if (!this.o.everything) continue;
       const refs = repo.openRefs(w.gitDir);
       for (const dir of ["refs/bisect/", "refs/worktree/", "refs/rewritten/"]) for (const r of refs.list(dir)) if (r.oid !== null && takes(r.name)) this.addObject(r.oid, r.name);
     }
@@ -325,9 +333,8 @@ export class RevisionQuery {
 
   private addReflogs(): void {
     const { repo } = this;
-    this.given = true;
     const seen = new Set<Oid>();
-    const take = (names: Iterable<BStr>, refs = repo.refs): void => {
+    const take = (refs: RefStore, names: Iterable<BStr>, where = ""): void => {
       for (const n of names) {
         if (!refs.hasReflog(n)) continue;
         for (const e of refs.reflog(n)) {
@@ -336,17 +343,22 @@ export class RevisionQuery {
             seen.add(oid);
             const type = repo.odb.tryInfo(oid)?.type;
             if (type === undefined) {
-              if (!this.excludePromisor) repo.ctx.warning(`reflog of '${n}' references pruned commits`);
+              if (!this.excludePromisor) repo.ctx.warning(`reflog of '${where}${n}' references pruned commits`);
               continue;
             }
+            this.given = true;
             this.addObject(oid, "");
           }
         }
       }
     };
-    take(repo.refs.backend.listReflogs());
+    take(repo.refs, repo.refs.backend.listReflogs());
     if (this.singleWorktree) return;
-    for (const w of listWorktrees(repo)) if (!w.current) take(["HEAD"], repo.openRefs(w.gitDir));
+    for (const w of listWorktrees(repo)) {
+      if (w.current) continue;
+      const refs = repo.openRefs(w.gitDir);
+      take(refs, refs.backend.listReflogs().filter(isPerWorktree), refsOf(w));
+    }
   }
 
   private addIndexed(): void {
