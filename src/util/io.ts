@@ -13,6 +13,8 @@ export interface Output {
   write(data: BStr | Uint8Array): void;
   flush(): void;
   readonly isTTY: boolean;
+  /** Whether a pager stands between us and the terminal. */
+  readonly paged?: boolean;
   /** Descriptor to hand to child processes, when there is one. */
   readonly fd: number | null;
 }

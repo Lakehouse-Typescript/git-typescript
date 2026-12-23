@@ -518,6 +518,7 @@ function getCommand(call: Call): number {
   if (o.fixed && o.pattern === null) throw fatal("--fixed-value only applies with 'value-pattern'", "USAGE");
   if (o.fallback !== null && (o.all || o.url !== null)) throw fatal("--default= cannot be used with --all or --url=", "USAGE");
   if (o.url !== null && (o.all || o.regexp || o.pattern !== null)) throw fatal("--url= cannot be used with --all, --regexp or --value", "USAGE");
+  call.c.page();
   if (o.url !== null) return urlMatch(call, args[0]!, o.url);
   if (args[0] === "" && show.type === "color" && o.fallback !== null && !o.regexp) return getColor(call, "", o.fallback);
   return lookup(call, { ...o, name: args[0]!, names: show.names ?? false });
@@ -666,6 +667,7 @@ function oldStyle(call: Call): number | Promise<number> {
   const look = { name, pattern, fixed, fallback, regexp: false, all: false, names: show.names ?? false };
   const set = (o: EditOptions): number =>
     change(call, name, value, { ...o, pattern, fixed, comment: commentText(comment), advice: "a regexp, --add or --replace-all" });
+  if (act === "get-all" || act === "get-regexp" || act === "get-urlmatch") call.c.page();
   switch (act) {
     case "get":
       return lookup(call, { ...look, alone: true });

@@ -2,7 +2,7 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { SyncPipe } from "../platform/types.js";
 import { unbin, type BStr } from "../util/bytes.js";
-import { isErrno } from "../util/errors.js";
+import { GitError, isErrno } from "../util/errors.js";
 import { PipeClosed, type Output } from "../util/io.js";
 
 export interface PagerHandle {
@@ -26,6 +26,7 @@ class PipeOutput implements Output {
   private size = 0;
   /** Commands keep behaving as if they wrote to the terminal. */
   readonly isTTY = true;
+  readonly paged = true;
   readonly fd: number | null;
   constructor(private readonly pipe: SyncPipe & { fd?: number }) {
     this.fd = pipe.fd ?? null;
@@ -58,7 +59,7 @@ class PipeOutput implements Output {
 }
 
 /** Send standard output through a pager until `finish`. */
-export function startPager(ctx: Context, cmd: BStr): PagerHandle | null {
+export function startPager(ctx: Context, cmd: BStr): PagerHandle {
   const env: Record<string, BStr> = { ...ctx.env };
   env["LESS"] ??= "FRX";
   env["LV"] ??= "-c";
@@ -72,7 +73,7 @@ export function startPager(ctx: Context, cmd: BStr): PagerHandle | null {
   try {
     pipe = ctx.platform.processes!.openPipe([cmd], { cwd: ctx.cwd, env, shell: true, stdout: "inherit" });
   } catch {
-    return null;
+    throw new GitError("FATAL", `unable to execute pager '${cmd}'`, { detail: `cannot run ${cmd}: No such file or directory` });
   }
   const out = new PipeOutput(pipe);
   ctx.stdout = out;

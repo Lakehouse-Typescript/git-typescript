@@ -95,7 +95,6 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
   if (pager) {
     await (pager as PagerHandle).finish();
     ctx.stdout = out;
-    if (status === 141) status = 0;
   }
   return status;
 }

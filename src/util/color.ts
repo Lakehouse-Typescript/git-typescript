@@ -100,8 +100,8 @@ export function colorWhen(v: BStr | null, name: string): ColorWhen {
 }
 
 /** Whether "auto" means color for this output. */
-export function autoColor(ctx: Context, config: Config | null, out: { readonly isTTY: boolean }): boolean {
-  if (!out.isTTY && !(ctx.env["GIT_PAGER_IN_USE"] === "true" && (config?.bool("color.pager", true) ?? true))) return false;
+export function autoColor(ctx: Context, config: Config | null, out: { readonly isTTY: boolean; readonly paged?: boolean }): boolean {
+  if ((!out.isTTY || out.paged) && !(ctx.env["GIT_PAGER_IN_USE"] === "true" && (config?.bool("color.pager", true) ?? true))) return false;
   const term = ctx.env["TERM"];
   return term !== undefined && term !== "dumb";
 }
