@@ -1,7 +1,7 @@
 import type { Repository } from "../repository.js";
 import { badVariable, entryInt, parseBool } from "../config/config.js";
 import { commentLines, commentPrefix, stripSpace } from "../commit/message.js";
-import { checkSignature, splitSignature } from "../commit/signature.js";
+import { checkSignature, splitTagSignature } from "../commit/signature.js";
 import type { Oid } from "../objects/hash.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -153,7 +153,7 @@ function suppressed(repo: Repository): BStr[] {
 function tagTexts(repo: Repository, tags: readonly Head[]): BStr {
   const prefix = commentPrefix(repo);
   const texts = tags.map((h) => {
-    const { payload, signature } = splitSignature(bin(repo.odb.read(h.named, "tag").data));
+    const { payload, signature } = splitTagSignature(bin(repo.odb.read(h.named, "tag").data));
     const body = stripSpace(payload.slice(payload.indexOf("\n\n") + 2), prefix);
     if (signature === "") return body;
     const verdict = checkSignature(repo, payload, signature).output || "gpg verification failed.\n";
