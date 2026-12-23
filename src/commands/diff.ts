@@ -70,6 +70,7 @@ function compareFiles(c: Invocation, guessed: boolean): number {
   }
   if (d.formats.size === 0) d.formats.add("patch");
   d.relative = null;
+  d.nameSides("1", "2");
   d.finish();
   if (!d.exitCode) c.page();
   const cx: ShowContext = { ctx, config, out: diffOutput(ctx, d) };
@@ -245,6 +246,7 @@ class RepositoryDiff {
       else if (o !== "-q") throw this.usage(`invalid option: ${o}`);
     }
     repo.requireWorkTree();
+    d.nameSides("i", "w");
     const asked = mergeDiff === "combined" || mergeDiff === "dense";
     const combine = asked || (stage === undefined && d.has("patch")) ? combiner(d, cx, mergeDiff !== "combined") : undefined;
     this.withFiles(cx, (ix, refresh) => diffFiles(repo, ix, cx.wt!, d, { stage, combine, refresh }));
@@ -255,6 +257,7 @@ class RepositoryDiff {
     const opts = this.special(["--cached", "--staged", "--merge-base"]);
     const cached = opts.has("--cached") || opts.has("--staged");
     if (!cached) repo.requireWorkTree();
+    d.nameSides("c", cached ? "i" : "w");
     const { mergeDiff } = q.log;
     const combine = mergeDiff === "combined" || mergeDiff === "dense" ? combiner(d, cx, mergeDiff === "dense") : undefined;
     const from = opts.has("--merge-base") ? baseWithHead(this.c, tree) : tree.oid;
@@ -264,7 +267,7 @@ class RepositoryDiff {
   /** The first tree named itself is the result of merging the others. */
   private combined(cx: ShowContext): void {
     const { trees, d, q, repo } = this;
-    const at = Math.max(0, trees.findIndex((t) => !t.implied));
+    const at = Math.max(0, trees.findIndex((t) => !(t.implied && t.exclude)));
     const parents = trees.filter((_, i) => i !== at).map((t) => this.treeOf(t.oid));
     showCombined(repo, parents, this.treeOf(trees[at]!.oid), d, { ...cx, dense: q.log.mergeDiff !== "combined", allPaths: q.log.combinedAllPaths });
   }
@@ -279,6 +282,7 @@ class RepositoryDiff {
       one = blob(a, a.name);
       two = blob(b, b.name);
     } else {
+      d.nameSides("o", "w");
       two = this.file(q.pathArgs[0]!, cx);
       one = blob(a, two.path);
       if (a.mode === undefined) one.mode = two.mode;

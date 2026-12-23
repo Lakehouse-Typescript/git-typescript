@@ -358,11 +358,12 @@ export class Options {
   /**
    * Handle just `args[i]`, for commands that mix several option tables. Returns
    * the index of the last argument used, or -1 when the option is not known here.
+   * With `exact`, long names have to be complete.
    */
-  tryOne(args: readonly BStr[], i: number): number {
+  tryOne(args: readonly BStr[], i: number, exact = false): number {
     const a = args[i]!;
     if (a.length < 2 || a[0] !== "-" || a === "--") return -1;
-    const n = a[1] === "-" ? this.long(a.slice(2), args, i, { keepUnknown: false, probe: true }) : this.shorts(a, args, i, { keepUnknown: true });
+    const n = a[1] === "-" ? this.long(a.slice(2), args, i, { keepUnknown: exact, probe: true }) : this.shorts(a, args, i, { keepUnknown: true });
     return n;
   }
 

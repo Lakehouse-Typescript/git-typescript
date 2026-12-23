@@ -351,7 +351,7 @@ export class RevisionQuery {
       if (this.diff && /^--(no-)?abbrev(=|$)/.test(args[i]!)) this.diff.abbrev = this.log.abbrev === undefined ? -1 : this.log.abbrev;
       return n;
     }
-    return this.diffTable?.tryOne(args, i) ?? -1;
+    return this.diffTable?.tryOne(args, i, true) ?? -1;
   }
 
   private limit(args: readonly BStr[], i: number): number {

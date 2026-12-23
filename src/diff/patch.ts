@@ -41,6 +41,21 @@ export function abbreviate(oid: Oid, opts: DiffOptions, len: number | null): BSt
   return oid.slice(0, len === null || len < 0 ? 7 : Math.max(len, 4));
 }
 
+/** For lines of raw output, where an old setting asks for dots after ids cut short. */
+export function rawId(oid: Oid, opts: DiffOptions): BStr {
+  const len = opts.abbrev;
+  if (len === null) return oid;
+  const short = abbreviate(oid, opts, len);
+  if (short.length === oid.length || !printsEllipsis(opts.repo?.ctx.env ?? {})) return short;
+  const wanted = len < 0 ? 0 : len + 3;
+  if (wanted >= oid.length) return oid;
+  return short + ".".repeat(short.length < wanted ? wanted - short.length : 3);
+}
+
+export function printsEllipsis(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env["GIT_PRINT_SHA1_ELLIPSIS"]?.toLowerCase() === "yes";
+}
+
 export interface PatchState {
   painter: Painter;
   /** Position of the pair among all, for external programs. */

@@ -50,11 +50,9 @@ export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly 
     const again = remerge(repo, parents[0]!, parents[1]!);
     against(again.tree, null, again.remarks);
   } else if (o.merges !== "off") {
-    const first = (): void => {
-      o.header(null);
-      shown = true;
-    };
-    showCombined(repo, parents.map((p) => repo.node(p).tree), tree, opts, { ...cx, dense: o.merges === "dense", allPaths: o.allPaths, before: first });
+    o.header(null);
+    shown = true;
+    showCombined(repo, parents.map((p) => repo.node(p).tree), tree, opts, { ...cx, dense: o.merges === "dense", allPaths: o.allPaths });
   }
   if (!shown && o.always) {
     o.header(null);

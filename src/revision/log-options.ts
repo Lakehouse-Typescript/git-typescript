@@ -181,6 +181,13 @@ export class LogOptions {
     if (d === "separate" || d === "first-parent" || d === "remerge") this.wholeHistory = true;
   }
 
+  /** Whether to read notes when no option says so. */
+  usesNotes(byDefault: boolean): boolean {
+    const { format: f } = this;
+    const inFormat = f?.kind === "user" && /^(?:[^%]|%[^-+ N]|%[-+ ][^N])*%[-+ ]?N/.test(f.text ?? "");
+    return this.notes.show ?? ((byDefault && !this.formatGiven) || this.notesByDefault || inFormat);
+  }
+
   setFormat(spec: BStr): void {
     this.format = parsePretty(this.repo, spec);
     this.formatGiven = true;

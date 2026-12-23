@@ -705,7 +705,7 @@ export function diffLines(a: readonly BStr[], b: readonly BStr[], o: XdiffOption
   const { ha, hb, classes } = classify(a, b, o);
   const ca = new Uint8Array(a.length);
   const cb = new Uint8Array(b.length);
-  const alg = o.anchors?.length ? "patience" : (o.algorithm ?? "myers");
+  const alg = o.algorithm ?? "myers";
   if (alg === "patience" || alg === "histogram") {
     if (alg === "patience") {
       let anchored: Uint8Array | null = null;

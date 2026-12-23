@@ -8,7 +8,8 @@ import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, showDiff, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
-import type { Oid } from "../objects/hash.js";
+import type { HashAlgo, Oid } from "../objects/hash.js";
+import { S_IFDIR } from "../platform/types.js";
 import { mergeBases } from "../revision/graph.js";
 import { Decorations, decorationFilter } from "../revision/decorations.js";
 import { LogPrinter } from "../revision/log-print.js";
@@ -68,7 +69,9 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
 
 /** For comparisons that show some files against two versions at once. */
 export function combiner(d: DiffOptions, cx: ShowContext, dense: boolean) {
-  return (two: DiffSide, sides: DiffSide[]): void => showCombinedFile(two, sides, d, { ...cx, dense });
+  return (two: DiffSide, sides: DiffSide[]): void => {
+    if (d.relative === null || two.path.startsWith(d.relative)) showCombinedFile(two, sides, d, { ...cx, dense });
+  };
 }
 
 export function finish(d: DiffOptions): number {
@@ -176,7 +179,7 @@ export function diffTree(c: Invocation): number {
       ? new LogPrinter(repo, {
           out, options: log, format: pretty, date: log.date ?? undefined, color: d.useColor(out), mailmap: false,
           decorations: new Decorations(repo, decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
-          children: false, notes: null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, ...shown }, nul: d.nul,
+          children: false, notes: log.usesNotes(false) ? log.notes.open(repo) : null, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, ...shown }, nul: d.nul,
         })
       : null;
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {
@@ -243,7 +246,40 @@ function treeOf(c: Invocation, oid: Oid): Oid {
   return t;
 }
 
-const PAIR = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])(\d*)$/;
+function misuse(c: Invocation, message: BStr): ExitError {
+  c.ctx.err(`usage: ${message}\n`);
+  return new ExitError(129);
+}
+
+/** One record of `--raw -z`; `field` reads what follows it. */
+function parsePair(algo: HashAlgo, record: BStr, field: (what: string) => BStr): DiffPair {
+  if (record[0] !== ":") throw fatal("invalid raw diff input");
+  let rest = record.slice(1);
+  const take = (what: string, form: RegExp): BStr => {
+    const m = form.exec(rest);
+    if (!m) throw fatal(`unable to parse ${what}: ${rest}`);
+    rest = rest.slice(m[0].length);
+    return m[1]!;
+  };
+  const modes = [0, 0].map(() => parseInt(take("mode", /^([0-7]+) /), 8));
+  if (modes.includes(S_IFDIR)) throw fatal("tree objects not supported");
+  const [a, b] = [0, 0].map(() => take("object id", algo.hexsz === 40 ? /^([0-9a-f]{40}) /i : /^([0-9a-f]{64}) /i).toLowerCase()) as [Oid, Oid];
+  const status = rest[0]! as DiffStatus;
+  rest = rest.slice(1);
+  if (!"MTADRC".includes(status)) throw fatal(`unknown diff status: ${status}`);
+  const two = status === "R" || status === "C";
+  const score = two ? Number(take("rename/copy score", /^(\d+)$/)) : 0;
+  const path = field("path");
+  const to = two ? field("destination path") : path;
+  return {
+    one: side(path, modes[0]!, status === "A" ? algo.nullOid : a),
+    two: side(to, modes[1]!, status === "D" ? algo.nullOid : b),
+    status,
+    // As it is kept: a small number that wraps around.
+    score: Math.floor((score * 60000) / 100) & 0xffff,
+    ...(two ? { source: { uses: status === "R" ? 1 : 2 } } : {}),
+  };
+}
 
 /** Show pairs in the format of `--raw -z`, read from standard input. An empty record ends a batch. */
 export function diffPairs(c: Invocation): number {
@@ -253,9 +289,8 @@ export function diffPairs(c: Invocation): number {
   const p = new Options(ctx, ["git diff-pairs -z [<diff-options>]"]);
   addDiffOptions(p, d);
   const rest = p.parse(c.args);
-  if (rest.length) throw p.usageError(`unrecognized argument: ${rest[0]}`);
-  if (!d.nul) throw p.usageError("working without -z is not supported");
-  if (d.pathspec) throw p.usageError("pathspec arguments not supported");
+  if (!d.nul) throw misuse(c, "working without -z is not supported");
+  if (rest.length) throw misuse(c, "pathspec arguments not supported");
   if (d.formats.size === 0) d.formats.add("patch");
   const cx = prepareDiff(repo, d, []);
   let batch: DiffPair[] = [];
@@ -277,20 +312,7 @@ export function diffPairs(c: Invocation): number {
       cx.out.flush();
       continue;
     }
-    if (rec[0] !== ":") throw fatal("invalid raw diff input");
-    const m = PAIR.exec(rec);
-    if (!m) throw fatal(`unable to parse raw diff input: ${rec}`);
-    const [, modeA, modeB, a, b, letter, score] = m as unknown as string[];
-    const path = field("path");
-    const two = letter === "R" || letter === "C";
-    const to = two ? field("destination path") : path;
-    const pair: DiffPair = {
-      one: side(path, parseInt(modeA!, 8), a!),
-      two: side(to, parseInt(modeB!, 8), b!),
-      status: letter as DiffStatus,
-      score: Math.floor((Number(score || 0) * 60000) / 100),
-    };
-    if (two) pair.source = { uses: letter === "R" ? 1 : 2 };
+    const pair = parsePair(repo.algo, rec, field);
     batch.push(pair);
   }
   show();

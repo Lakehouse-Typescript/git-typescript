@@ -85,7 +85,7 @@ export class LogCommand {
     // Settings do not touch the raw format when it was asked for.
     const raw = log.formatGiven && log.format?.kind === "raw";
     if (!log.abbrevCommitGiven && !raw && config.bool("log.abbrevcommit", false)) log.abbrevCommit = true;
-    this.notes = this.wantsNotes() ? log.notes.open(repo) : null;
+    this.notes = log.usesNotes(true) ? log.notes.open(repo) : null;
     const { notes } = this;
     if (notes) this.query.filter.notes = (oid) => notes.format(oid, true);
     if (this.mailmap) this.query.filter.mailmap = mailmap(repo);
@@ -136,11 +136,6 @@ export class LogCommand {
     log.format = parsePretty(this.repo, format.value);
   }
 
-  private wantsNotes(): boolean {
-    const { log } = this.query;
-    return log.notes.show ?? (!log.formatGiven || log.notesByDefault);
-  }
-
   private settleDiff(): ShowContext {
     const { diff, query, d } = this;
     const { log } = query;
@@ -148,6 +143,7 @@ export class LogCommand {
     if (log.mergePatch && !diff.formats.size) diff.addFormat("patch");
     if (!diff.formats.size && d.format) diff.addFormat(d.format);
     diff.recursive = true;
+    diff.rotateLoosely = true;
     if (log.showTrees) diff.showTrees = true;
     return prepareDiff(this.repo, diff, log.fullDiff ? [] : query.pathArgs);
   }

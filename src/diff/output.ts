@@ -11,7 +11,7 @@ import { markMoved } from "./moved.js";
 import { quotesHigh, shownPath } from "./names.js";
 import type { DiffOptions } from "./options.js";
 import { Painter } from "./painter.js";
-import { abbreviate, showPatch } from "./patch.js";
+import { rawId, showPatch } from "./patch.js";
 import { diffStat, shortStat, showDirstat, showNumstat, showStat, showSummary, type FileStat } from "./stat.js";
 import type { DiffPair, DiffSide } from "./types.js";
 
@@ -97,7 +97,7 @@ export function rawLine(p: DiffPair, opts: DiffOptions): BStr {
   let s = opts.linePrefix;
   if (!opts.has("name-status")) {
     // Rename detection may have found out the ids of files in the work tree.
-    const id = (x: DiffSide): BStr => (opts.abbrev === null ? (x.hashed ?? x.oid) : abbreviate(x.hashed ?? x.oid, opts, opts.abbrev));
+    const id = (x: DiffSide): BStr => rawId(x.hashed ?? x.oid, opts);
     s += `:${modeStr(one.mode)} ${modeStr(two.mode)} ${id(one)} ${id(two)} `;
   }
   const score = p.score > 0 || p.source ? String(Math.floor((p.score * 100) / 60000)).padStart(3, "0") : "";

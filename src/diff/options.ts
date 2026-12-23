@@ -104,7 +104,7 @@ export class DiffOptions {
   irreversibleDelete = false;
   filter: { include: Set<string>; exclude: Set<string>; allOrNone: boolean } | null = null;
   /** Show only what changes the number of times something occurs. */
-  readonly pickaxe: Pickaxe = { needle: null, touches: null, objects: [], all: false, regex: false, ignoreCase: false };
+  pickaxe: Pickaxe = { needle: null, touches: null, objects: [], all: false, regex: false, ignoreCase: false };
   orderFile: BStr | null = null;
   skipTo: BStr | null = null;
   rotateTo: BStr | null = null;
@@ -130,7 +130,8 @@ export class DiffOptions {
   srcPrefix: BStr = "a/";
   dstPrefix: BStr = "b/";
   mnemonicPrefix = false;
-  prefixSet = false;
+  srcPrefixSet = false;
+  dstPrefixSet = false;
   linePrefix: BStr = "";
   indicators = { new: "+", old: "-", context: " " };
   exitCode = false;
@@ -164,6 +165,7 @@ export class DiffOptions {
   clone(): DiffOptions {
     const c = Object.assign(new DiffOptions(this.repo), this);
     c.formats = new Set(this.formats);
+    c.pickaxe = { ...this.pickaxe };
     c.found = { changes: false, checkFailed: false };
     return c;
   }
@@ -236,12 +238,19 @@ export class DiffOptions {
     this.itaInvisible = true;
     this.loadPrefixConfig(c);
   }
-  loadPrefixConfig(c: Config): void {
+  /** With diff.mnemonicPrefix, name the sides for what they are: index, worktree, commit, object, 1, 2. */
+  nameSides(from: "i" | "c" | "o" | "1", to: "w" | "i" | "2"): void {
+    if (!this.mnemonicPrefix) return;
+    if (!this.srcPrefixSet) this.srcPrefix = `${from}/`;
+    if (!this.dstPrefixSet) this.dstPrefix = `${to}/`;
+  }
+
+  private loadPrefixConfig(c: Config): void {
     if (c.bool("diff.noprefix", false)) {
       this.srcPrefix = this.dstPrefix = "";
-      this.prefixSet = true;
-    } else {
-      this.mnemonicPrefix = c.bool("diff.mnemonicprefix", false);
+      this.srcPrefixSet = this.dstPrefixSet = true;
+    } else if (c.bool("diff.mnemonicprefix", false)) this.mnemonicPrefix = true;
+    else {
       const s = c.get("diff.srcprefix");
       const d = c.get("diff.dstprefix");
       if (s !== null) this.srcPrefix = s;
@@ -468,22 +477,22 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   });
   p.call("src-prefix", "prefix", "show the given source prefix instead of \"a/\"", (v) => {
     d.srcPrefix = v;
-    d.prefixSet = true;
+    d.srcPrefixSet = true;
   }, { noNeg: true });
   p.call("dst-prefix", "prefix", "show the given destination prefix instead of \"b/\"", (v) => {
     d.dstPrefix = v;
-    d.prefixSet = true;
+    d.dstPrefixSet = true;
   }, { noNeg: true });
   p.call("line-prefix", "prefix", "prepend an additional prefix to every line of output", (v) => (d.linePrefix = v), { noNeg: true });
   p.flag("no-prefix", "do not show any source or destination prefix", () => {
     d.srcPrefix = d.dstPrefix = "";
-    d.prefixSet = true;
+    d.srcPrefixSet = d.dstPrefixSet = true;
   });
   p.flag("default-prefix", "use default prefixes a/ and b/", () => {
     d.srcPrefix = "a/";
     d.dstPrefix = "b/";
     d.mnemonicPrefix = false;
-    d.prefixSet = true;
+    d.srcPrefixSet = d.dstPrefixSet = true;
   });
   p.int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (d.interHunk = v), { noNeg: true, unsigned: true });
   for (const [k, what] of [["new", "a new line instead of '+'"], ["old", "an old line instead of '-'"], ["context", "a context instead of ' '"]] as const) {
@@ -562,7 +571,6 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     if (!a) throw fail('option diff-algorithm accepts "myers", "minimal", "patience" and "histogram"');
     d.algorithm = a;
     d.algorithmSet = true;
-    d.anchors = [];
   }, { noNeg: true });
   p.call("anchored", "text", 'generate diff using the "anchored diff" algorithm', (v) => {
     d.algorithm = "patience";

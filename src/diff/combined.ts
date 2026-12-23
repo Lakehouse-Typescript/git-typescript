@@ -8,11 +8,11 @@ import { diffTreeIndex, diffTrees } from "./compare.js";
 import { diffcore, type DiffContext } from "./diffcore.js";
 import { sideBytes, sideId } from "./content.js";
 import { DriverSet } from "./driver.js";
-import { quotesHigh, shownPath } from "./names.js";
+import { quotesHigh } from "./names.js";
 import type { DiffOptions } from "./options.js";
 import { showDiff, type ShowContext } from "./output.js";
 import { paintLine } from "./painter.js";
-import { abbreviate, prefixed } from "./patch.js";
+import { abbreviate, prefixed, rawId } from "./patch.js";
 import { lineOptions } from "./pickaxe.js";
 import { quotePath } from "../util/quote.js";
 import { convertedText } from "./textconv.js";
@@ -26,8 +26,6 @@ export interface CombineContext extends ShowContext {
   dense: boolean;
   /** Name the file as each parent had it. */
   allPaths?: boolean;
-  /** Called once, right before the first output. */
-  before?: () => void;
 }
 export interface CombinedFile {
   /** The result; mode 0 when it is gone. */
@@ -43,22 +41,22 @@ export function showCombined(repo: Repository, parents: readonly Oid[], result: 
   inner.recursive = true;
   inner.reverse = false;
   inner.follow = false;
-  const compare = (parent: Oid): DiffPair[] => {
-    const pairs = result === null ? diffTreeIndex(repo, parent, repo.readIndex(), cx.wt ?? null, inner) : diffTrees(repo, parent, result, inner);
-    return diffcore(pairs, inner, cx);
+  const plain = comparesPlainly(opts) ? inner.clone() : inner;
+  if (plain !== inner) {
+    plain.relative = plain.skipTo = plain.rotateTo = null;
+    plain.pickaxe.objects = [];
+  }
+  const compare = (parent: Oid, o: DiffOptions): DiffPair[] => {
+    const pairs = result === null ? diffTreeIndex(repo, parent, repo.readIndex(), cx.wt ?? null, o) : diffTrees(repo, parent, result, o);
+    return diffcore(pairs, o, cx);
   };
-  const lists = parents.map(compare);
+  const lists = parents.map((p) => compare(p, plain));
   const first = ["stat", "numstat", "shortstat", "dirstat", "summary"].some((f) => opts.has(f as "stat"));
-  let started = false;
-  const start = (): void => {
-    if (!started) cx.before?.();
-    started = true;
-  };
-  if (first && lists[0]!.length) {
-    start();
+  const firstParent = first ? (plain === inner ? lists[0]! : compare(parents[0]!, inner)) : [];
+  if (firstParent.length) {
     const o = opts.clone();
     for (const f of ["raw", "patch", "name-only", "name-status", "check"] as const) o.formats.delete(f);
-    showDiff(lists[0]!, o, cx);
+    showDiff(firstParent, o, cx);
   }
   const files: CombinedFile[] = [];
   const rest = lists.slice(1).map((l) => new Map(l.map((p) => [p.two.path, p])));
@@ -66,24 +64,25 @@ export function showCombined(repo: Repository, parents: readonly Oid[], result: 
     const all = [p, ...rest.map((m) => m.get(p.two.path))];
     if (all.every((x) => x !== undefined)) files.push({ two: p.two, parents: all.map((x) => ({ one: x.one, status: x.status })) });
   }
-  showFiles(files, opts, cx, first && lists[0]!.length > 0, start);
+  const { objects } = opts.pickaxe;
+  const found = plain === inner || !objects.length ? files : files.filter((f) => [f.two, ...f.parents.map((p) => p.one)].some((s) => objects.includes(s.oid)));
+  showFiles(found, opts, cx, firstParent.length > 0);
 }
 
-function showFiles(files: readonly CombinedFile[], opts: DiffOptions, cx: CombineContext, separate: boolean, start: () => void): void {
+/** Nothing asks for more than the paths and contents that differ. */
+function comparesPlainly(o: DiffOptions): boolean {
+  return o.detectRename === "none" && o.breakScore === null && o.filter === null && o.pickaxe.needle === null && o.pickaxe.touches === null;
+}
+
+function showFiles(files: readonly CombinedFile[], opts: DiffOptions, cx: CombineContext, separate: boolean): void {
   if (files.length === 0) return;
   if (opts.has("raw") || opts.has("name-only") || opts.has("name-status")) {
-    start();
     for (const f of files) cx.out.write(rawCombined(f, opts, cx));
     separate = true;
   }
   if (!opts.has("patch")) return;
   if (separate) cx.out.write(`${opts.linePrefix}\n`);
-  for (const f of files) {
-    const text = combinedPatch(f, opts, cx);
-    if (text === "") continue;
-    start();
-    cx.out.write(text);
-  }
+  for (const f of files) cx.out.write(combinedPatch(f, opts, cx));
 }
 
 /** One file of the work tree against two versions of it. */
@@ -99,13 +98,12 @@ function rawCombined(f: CombinedFile, opts: DiffOptions, cx: CombineContext): BS
   const tab = opts.nul ? "\0" : "\t";
   const end = opts.nul ? "\0" : "\n";
   const high = quotesHigh(opts.repo);
-  const name = (p: BStr): BStr => (opts.nul ? shownPath(p, opts) : quotePath(shownPath(p, opts), high));
+  const name = (p: BStr): BStr => (opts.nul ? p : quotePath(p, high));
   // Bare names go without the prefix.
   let s = opts.has("raw") ? opts.linePrefix : "";
   if (opts.has("raw")) {
-    const id = (o: Oid): BStr => (opts.abbrev === null ? o : abbreviate(o, opts, opts.abbrev));
     const sides = [...f.parents.map((p) => p.one), f.two];
-    s += `${":".repeat(f.parents.length)}${sides.map((x) => modeStr(x.mode)).join(" ")} ${sides.map((x) => id(x.oid)).join(" ")} `;
+    s += `${":".repeat(f.parents.length)}${sides.map((x) => modeStr(x.mode)).join(" ")} ${sides.map((x) => rawId(x.oid, opts)).join(" ")} `;
   }
   if (opts.has("raw") || opts.has("name-status")) s += f.parents.map((p) => p.status).join("") + tab;
   if (cx.allPaths) for (const p of f.parents) s += (p.one.mode === 0 ? name(f.two.path) : name(p.one.path)) + tab;
@@ -148,7 +146,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
   const high = quotesHigh(repo);
   const meta = (s: BStr): BStr => `${lead}${colors.meta}${s}${colors.reset}\n`;
   const header = (withNames: boolean): BStr => {
-    const path = shownPath(two.path, opts);
+    const path = two.path;
     let s = meta(`diff --${cx.dense ? "cc" : "combined"} ${prefixed("", path, high)}`);
     const len = opts.fullIndex ? two.oid.length : opts.abbrev;
     s += meta(`index ${sides.map((x) => abbreviate(idOf(x, opts, cx), opts, len)).join(",")}..${abbreviate(two.oid, opts, len)}`);
@@ -159,7 +157,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
       else s += `mode ${sides.map((x) => modeStr(x.mode)).join(",")}..${modeStr(two.mode)}${colors.reset}\n`;
     }
     if (!withNames) return s;
-    if (cx.allPaths) for (const x of parents) s += meta(`--- ${x.one.mode === 0 ? "/dev/null" : prefixed(opts.srcPrefix, shownPath(x.one.path, opts), high)}`);
+    if (cx.allPaths) for (const x of parents) s += meta(`--- ${x.one.mode === 0 ? "/dev/null" : prefixed(opts.srcPrefix, x.one.path, high)}`);
     else s += meta(`--- ${sides.every((x) => x.mode === 0) ? "/dev/null" : prefixed(opts.srcPrefix, path, high)}`);
     return s + meta(`+++ ${two.mode === 0 ? "/dev/null" : prefixed(opts.dstPrefix, path, high)}`);
   };
