@@ -4,7 +4,7 @@ import { BisectState } from "../bisect/state.js";
 import { leave, type StepResult } from "../bisect/step.js";
 import type { Invocation } from "../cli/command.js";
 import { runGit } from "../cli/nested.js";
-import { Options } from "../cli/options.js";
+import { isCompletionRequest, Options } from "../cli/options.js";
 import type { Context } from "../context.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -36,6 +36,10 @@ const statusOf = (r: StepResult): number => (typeof r === "number" ? r : 0);
 
 export async function bisect(c: Invocation): Promise<number> {
   const options = new Options(c.ctx, USAGE);
+  if (isCompletionRequest(c.args)) {
+    c.ctx.out("reset terms start next log replay skip visualize view run\n");
+    return 0;
+  }
   const [command, ...args] = options.parse(c.args, { stopAtNonOption: true });
   if (command === "help") throw options.usageError();
   return new BisectCommand(c.repo, options).run(command, args);

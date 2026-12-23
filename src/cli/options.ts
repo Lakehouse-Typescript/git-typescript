@@ -274,13 +274,13 @@ export class Options {
     const no: string[] = [];
     const tail: string[] = [];
     for (const o of this.opts) {
-      if (!o.long || (o.hidden && !all) || o.complete === "never") continue;
+      if (!o.long || (!all && (o.hidden || o.complete === "never"))) continue;
       if (o.kind === "sub") {
         yes.push(o.long);
         continue;
       }
       const bare = o.kind !== "required" || o.whenLast !== undefined || o.complete === "bare";
-      if (!o.aliasOf) yes.push(`--${o.long}${bare ? "" : "="}`);
+      if (!o.aliasOf || all) yes.push(`--${o.long}${bare ? "" : "="}`);
       if (o.noNeg) continue;
       if (o.long.startsWith("no-")) tail.push(`--${o.long.slice(3)}`);
       else no.push(`--no-${o.long}`);
