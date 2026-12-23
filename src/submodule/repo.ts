@@ -1,3 +1,4 @@
+import type { Oid } from "../objects/hash.js";
 import { Repository } from "../repository.js";
 import { isGitDir, readGitFile } from "../setup.js";
 import { isDir } from "../platform/types.js";
@@ -70,6 +71,15 @@ const open = new WeakMap<Repository, Map<BStr, Repository>>();
 export function openSubmodule(repo: Repository, path: BStr): Repository | null {
   const gitDir = populatedGitDir(repo, path);
   return gitDir === null ? null : openAt(repo, path, gitDir);
+}
+
+/** Commit checked out in a nested repository, or null when there is none. */
+export function checkedOutCommit(repo: Repository, path: BStr): Oid | null {
+  try {
+    return openSubmodule(repo, path)?.refs.oid("HEAD") ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** A submodule's repository even when nothing is checked out: by its path, else by its name below modules/. */

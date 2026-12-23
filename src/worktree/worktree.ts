@@ -11,7 +11,7 @@ import { dirname, isAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, type SmudgeMeta } from "./convert.js";
 import { followsAlong, moveSubmodule } from "../submodule/move.js";
-import { isPopulated, openSubmodule } from "../submodule/repo.js";
+import { checkedOutCommit, isPopulated, openSubmodule } from "../submodule/repo.js";
 
 export interface CheckoutOptions {
   /** Overwrite what is there. */
@@ -143,13 +143,7 @@ export class WorkTree {
 
   /** Commit checked out in a nested repository, or null when there is none. */
   gitlinkHead(path: BStr): Oid | null {
-    const r = this.nested(path);
-    if (!r) return null;
-    try {
-      return r.refs.oid("HEAD");
-    } catch {
-      return null;
-    }
+    return checkedOutCommit(this.repo, path);
   }
   /** The commit to record for a repository; fails when there is none or it does not fit. */
   addableHead(path: BStr, shown = path): Oid {

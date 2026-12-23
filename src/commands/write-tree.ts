@@ -4,7 +4,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 
 export function writeTree(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   let missingOk = false;
   let prefix: BStr | null = null;
   new Options(ctx, ["git write-tree [--missing-ok] [--prefix=<prefix>/]"])
@@ -12,7 +12,7 @@ export function writeTree(c: Invocation): number {
     .str("prefix", "prefix>/", "write tree object for a subdirectory <prefix>", (v) => (prefix = v), { hint: "<prefix>/" })
     .flag("ignore-cache-tree", "only useful for debugging", () => {}, { hidden: true })
     .parse(c.args);
-  const ix = repo.readIndex();
+  const ix = c.repo.readIndex();
   let oid;
   try {
     oid = ix.writeTree({ missingOk, ...(prefix !== null ? { prefix } : {}) });

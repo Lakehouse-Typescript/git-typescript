@@ -3,9 +3,11 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
+import { isDir, isLnk } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { revisions } from "../revision/parse.js";
-import { fatal } from "../util/errors.js";
+import { checkedOutCommit } from "../submodule/repo.js";
+import { fatal, strerror } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
@@ -24,27 +26,25 @@ interface Rule {
   attrs: [BStr, AttrValue | null][];
 }
 
-const validName = (n: BStr): boolean => /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(n);
+export const validName = (n: BStr): boolean => /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(n);
 
-function parseAttrs(text: BStr, warn: (m: string) => void, where: string): [BStr, AttrValue | null][] | null {
+function parseAttrs(text: BStr, complain: (m: string) => void): [BStr, AttrValue | null][] | null {
   const out: [BStr, AttrValue | null][] = [];
   for (const w of text.split(/[ \t\r]+/)) {
     if (w === "") continue;
     let name = w;
     let v: AttrValue | null = true;
     const eq = w.indexOf("=");
-    if (eq > 0) {
+    if (eq >= 0) {
       name = w.slice(0, eq);
       v = w.slice(eq + 1);
-    } else if (w[0] === "-") {
-      name = w.slice(1);
-      v = false;
-    } else if (w[0] === "!") {
-      name = w.slice(1);
-      v = null;
+    }
+    if (w[0] === "-" || w[0] === "!") {
+      name = name.slice(1);
+      v = w[0] === "-" ? false : null;
     }
     if (!validName(name) || name.startsWith("builtin_")) {
-      warn(`${name} is not a valid attribute name: ${where}`);
+      complain(`${name} is not a valid attribute name`);
       return null;
     }
     out.push([name, v]);
@@ -52,14 +52,14 @@ function parseAttrs(text: BStr, warn: (m: string) => void, where: string): [BStr
   return out;
 }
 
-export function parseAttributes(text: BStr, source: BStr, macrosOk: boolean, warn: (m: string) => void): Rule[] {
+export function parseAttributes(text: BStr, source: BStr, macrosOk: boolean, ctx: Pick<Context, "err" | "warning">): Rule[] {
   const rules: Rule[] = [];
   if (text.startsWith("\xef\xbb\xbf")) text = text.slice(3);
   let no = 0;
   for (const line0 of text.split("\n")) {
     no++;
     if (line0.length >= 2048) {
-      warn(`ignoring overly long attributes line ${no}`);
+      ctx.warning(`ignoring overly long attributes line ${no}`);
       continue;
     }
     const line = line0.replace(/^[ \t\r]+/, "");
@@ -75,29 +75,23 @@ export function parseAttributes(text: BStr, source: BStr, macrosOk: boolean, war
       pattern = m[0];
       rest = line.slice(pattern.length);
     }
-    const where = `${source}:${no}`;
+    const complain = (what: string): void => ctx.err(`${what}: ${source}:${no}\n`);
     let macro: BStr | null = null;
-    if (pattern.startsWith("[attr]")) {
+    if (pattern.startsWith("[attr]") && pattern !== "[attr]") {
       if (!macrosOk) {
-        warn(`${pattern.slice(6) || pattern} not allowed: ${where}`);
+        complain(`${line} not allowed`);
         continue;
       }
       macro = pattern.slice(6);
-      if (macro === "") {
-        const m = /^[ \t\r]*([^ \t\r]+)/.exec(rest);
-        if (!m) continue;
-        macro = m[1]!;
-        rest = rest.slice(m[0].length);
-      }
       if (!validName(macro) || macro.startsWith("builtin_")) {
-        warn(`${macro} is not a valid attribute name: ${where}`);
+        complain(`${macro} is not a valid attribute name`);
         continue;
       }
     } else if (pattern[0] === "!") {
-      warn("Negative patterns are ignored in git attributes\nUse '\\!' for literal leading exclamation.");
+      ctx.warning("Negative patterns are ignored in git attributes\nUse '\\!' for literal leading exclamation.");
       continue;
     }
-    const attrs = parseAttrs(rest, warn, where);
+    const attrs = parseAttrs(rest, complain);
     if (!attrs) continue;
     if (macro !== null) {
       rules.push({ macro, pattern: "", dirOnly: false, base: false, glob: false, attrs });
@@ -130,10 +124,12 @@ export function attributeFiles(ctx: Context, config: Config): { system: BStr | n
   return { system, user: config.path("core.attributesfile", ctx) ?? ctx.xdgConfig("attributes") };
 }
 
-/** Answers "which attributes does this path have", reading .gitattributes files on the way. */
 /** Where .gitattributes blobs are looked up by path. */
 export type AttributeIndex = Pick<Index, "get"> | { get(path: BStr): { mode: number; oid: Oid } | null };
 
+const OBJECT_MODE = "builtin_objectmode";
+
+/** Answers "which attributes does this path have", reading .gitattributes files on the way. */
 export class Attributes {
   private readonly dirs = new Map<BStr, Rule[]>();
   private readonly outer: Rule[] = [];
@@ -142,6 +138,7 @@ export class Attributes {
   private readonly source: Oid | null;
   private readonly memo = new Map<BStr, Map<BStr, AttrValue>>();
   private readonly repo: Repository | null;
+  private readonly names = new Set<BStr>();
 
   constructor(
     place: Repository | NoRepository,
@@ -156,7 +153,7 @@ export class Attributes {
     const load = (p: BStr | null, shown = p): Rule[] => {
       if (!p) return [];
       const t = readText(ctx.fs, p);
-      return t === null ? [] : parseAttributes(t, shown!, true, (m) => ctx.warning(m));
+      return t === null ? [] : parseAttributes(t, shown!, true, ctx);
     };
     this.outer.push(...BUILTIN);
     const top = this.repo?.workTree ?? ctx.cwd;
@@ -174,7 +171,7 @@ export class Attributes {
     const f = revisions(repo).find(name, { want: "treeish", quiet: true });
     const tree = f ? repo.peelTo(f.oid, "tree") : null;
     if (tree === null && named !== undefined) throw fatal("bad --attr-source or GIT_ATTR_SOURCE", "REVISION_NOT_FOUND");
-    return tree ?? repo.algo.emptyTree;
+    return tree;
   }
 
   private fromTree(repo: Repository, tree: Oid, dir: BStr): BStr | null {
@@ -211,7 +208,7 @@ export class Attributes {
       else if (repo.workTree === null || this.direction === "index") t = this.fromIndex(repo, dir);
       else if (this.direction === "checkout") t = this.fromIndex(repo, dir) ?? this.fromFile(repo, dir);
       else t = this.fromFile(repo, dir) ?? this.fromIndex(repo, dir);
-      r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", (m) => repo.ctx.warning(m));
+      r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", repo.ctx);
       this.dirs.set(dir, r);
     }
     return r;
@@ -270,7 +267,45 @@ export class Attributes {
   }
 
   get(path: BStr, name: BStr): AttrValue | undefined {
-    return this.all(path).get(name);
+    const all = this.all(path);
+    return name === OBJECT_MODE ? this.modeOf(path) : all.get(name);
+  }
+
+  /** `all` in the order in which the names turn up in the files. */
+  listed(path: BStr): [BStr, AttrValue][] {
+    const all = this.all(path);
+    const learn = (rules: readonly Rule[]): void => {
+      for (const r of rules) {
+        if (r.macro !== null) this.names.add(r.macro);
+        for (const [n] of r.attrs) this.names.add(n);
+      }
+    };
+    learn(this.outer);
+    learn(this.rulesIn(""));
+    learn(this.info);
+    for (let end = path.indexOf("/"); end >= 0; end = path.indexOf("/", end + 1)) learn(this.rulesIn(path.slice(0, end + 1)));
+    return [...this.names].flatMap((n): [BStr, AttrValue][] => (all.has(n) ? [[n, all.get(n)!]] : []));
+  }
+
+  /** The mode git gives a file, as an attribute. */
+  private modeOf(path: BStr): BStr | undefined {
+    const { repo } = this;
+    if (!repo) return undefined;
+    if (path.endsWith("/")) path = path.slice(0, -1);
+    const e = this.index()?.get(path);
+    const octal = (mode: number): BStr => mode.toString(8).padStart(6, "0");
+    if (this.direction === "index" || repo.workTree === null) return e ? octal(e.mode) : undefined;
+    if (this.direction === "checkout" && e) return octal(e.mode);
+    const { fs } = repo.ctx;
+    let st;
+    try {
+      st = fs.lstat(`${repo.workTree}/${path}`);
+    } catch (x) {
+      throw fatal(`unable to stat '${path}': ${strerror(x)}`);
+    }
+    if (!st) throw fatal(`unable to stat '${path}': No such file or directory`);
+    if (isDir(st.mode)) return checkedOutCommit(repo, path) !== null ? "160000" : "040000";
+    return octal(isLnk(st.mode) ? 0o120000 : st.mode & 0o100 ? 0o100755 : 0o100644);
   }
 }
 

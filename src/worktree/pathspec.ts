@@ -184,8 +184,8 @@ export class Pathspec {
   }
   private attrsMatch(it: PathspecItem, path: BStr): boolean {
     if (!it.attrs.length) return true;
-    const a = this.attributes?.().all(path);
-    return it.attrs.every((t) => (a?.get(t.name) ?? null) === t.want);
+    const a = this.attributes?.();
+    return it.attrs.every((t) => (a?.get(path, t.name) ?? null) === t.want);
   }
 
   /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
