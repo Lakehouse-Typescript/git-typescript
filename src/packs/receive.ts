@@ -541,6 +541,20 @@ export function sumFile(ctx: Context, fd: number, size: number, algo: HashAlgo):
   return h.digest();
 }
 
+export interface ReceivedPack {
+  /** Checksum of the pack, null when its objects were stored loose. */
+  pack: Oid | null;
+  /** Path of the installed files without their endings. */
+  base: BStr | null;
+  /** A .keep file was made for this pack, and is to be removed once its objects are in use. */
+  kept: boolean;
+  objects: number;
+  /** The pack needed nothing from outside. */
+  connected: boolean;
+  /** .gitmodules files that trees in the pack name and that nobody has seen. */
+  modules: Oid[];
+}
+
 /**
  * Takes in the pack a fetch or push brings: small ones become loose objects,
  * larger ones are stored and indexed.
@@ -594,27 +608,28 @@ export class PackReceiver {
     }
   }
 
-  /** Finish; returns the pack checksum, or null when objects were stored loose. `connected` tells whether the pack needed nothing else. */
-  finish(): { pack: Oid | null; objects: number; connected: boolean } {
+  finish(): ReceivedPack {
     if (this.head) throw fatal("early EOF");
     if (this.unpacker) {
       this.unpacker.finish();
-      return { pack: null, objects: this.unpacker.stream.count, connected: false };
+      return { pack: null, base: null, kept: false, objects: this.unpacker.stream.count, connected: false, modules: [] };
     }
     const x = this.indexer!;
+    let at: { base: BStr; kept: boolean };
     try {
       x.complete();
       if (x.stream.count === 0) {
         x.abort();
-        return { pack: null, objects: 0, connected: true };
+        return { pack: null, base: null, kept: false, objects: 0, connected: true, modules: [] };
       }
-      x.install();
+      at = x.install();
     } catch (e) {
       x.abort();
       throw e;
     }
+    const modules = this.options.links ? [] : x.missingModules();
     if (!x.lateChecks()) throw new GitError("FATAL", "fsck error in pack objects");
-    return { pack: x.packChecksum, objects: x.stream.count, connected: this.options.links === true && x.foreign === 0 };
+    return { pack: x.packChecksum, ...at, objects: x.stream.count, connected: this.options.links === true && x.foreign === 0, modules };
   }
 
   abort(): void {

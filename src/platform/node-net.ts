@@ -9,14 +9,16 @@ function duplex(s: net.Socket): Duplex {
   return { source: sourceOf(s), sink: sinkOf(s), close: () => void s.destroy() };
 }
 
-function connect(open: () => net.Socket): Promise<Duplex> {
+const peerOf = (s: net.Socket): Connection["peer"] => (s.remoteAddress === undefined ? null : { address: s.remoteAddress, port: s.remotePort ?? 0 });
+
+function connect(open: () => net.Socket): Promise<Connection> {
   return new Promise((resolve, reject) => {
     const s = open();
     s.once("error", reject);
     s.once("connect", () => {
       s.off("error", reject);
       s.setNoDelay(true);
-      resolve(duplex(s));
+      resolve({ ...duplex(s), peer: peerOf(s) });
     });
   });
 }
@@ -43,8 +45,7 @@ export const nodeNetwork: Network = {
   listen(where, onConnection) {
     return new Promise<Listener>((resolve, reject) => {
       const server = net.createServer({ allowHalfOpen: true }, (s) => {
-        const c: Connection = { ...duplex(s), peer: s.remoteAddress === undefined ? null : { address: s.remoteAddress, port: s.remotePort ?? 0 } };
-        onConnection(c);
+        onConnection({ ...duplex(s), peer: peerOf(s) });
       });
       server.once("error", reject);
       server.once("listening", () => {

@@ -209,7 +209,7 @@ export interface Listener {
 export interface Network {
   http(req: HttpRequest): Promise<HttpResponse>;
   /** Raw TCP for git:// ; absent in browsers. */
-  tcp?(host: string, port: number, opts?: { family?: 4 | 6 }): Promise<Duplex>;
+  tcp?(host: string, port: number, opts?: { family?: 4 | 6 }): Promise<Connection>;
   /** A socket in the file system. */
   unix?(path: BStr): Promise<Duplex>;
   /** Accept connections on an address or on a socket in the file system. */

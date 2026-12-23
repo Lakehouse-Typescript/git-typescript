@@ -2,12 +2,14 @@ import { runHookLive, startHook, type HookStreamOptions } from "../hooks.js";
 import { hookScript } from "../hook-list.js";
 import { Quarantine } from "../objects/quarantine.js";
 import type { Oid } from "../objects/hash.js";
+import type { FsckOptions } from "../objects/fsck.js";
 import type { Repository } from "../repository.js";
 import { alternateTips } from "../refs/alternates.js";
 import { Revisions } from "../revision/parse.js";
 import { checkConnected } from "../transport/connected.js";
 import { innerGit } from "../transport/inner.js";
 import { autoMaintenance } from "../transport/maintenance.js";
+import { readFsckSettings } from "../transport/take-pack.js";
 import { drain, MAX_DATA, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -69,6 +71,7 @@ class Receiver {
   /** For messages that the client should see. */
   private messages: Output | null = null;
   private say!: Messages;
+  private readonly fsck: () => FsckOptions;
   private certificate: Record<string, BStr> = {};
   private unpackStatus: BStr | null = null;
   private quarantine: Quarantine | null = null;
@@ -80,6 +83,7 @@ class Receiver {
     private readonly o: ReceiveOptions,
   ) {
     this.trace = new PacketTrace(repo.ctx, "receive-pack");
+    this.fsck = readFsckSettings(repo, "receive");
     this.view = new RefView(repo, "receive");
     this.nonces = new NonceMaker(repo);
     this.atomicOffered = repo.config.bool("receive.advertiseatomic", true);
@@ -205,7 +209,7 @@ class Receiver {
     const { shallow } = this.req;
     const file = shallow.length ? extendedShallow(repo, shallow) : null;
     const target = file ? repo.withEnv({ GIT_SHALLOW_FILE: file.path }) : repo;
-    this.unpackStatus = await receiveObjects(target, reader.rest(), { objectDir: this.quarantine.dir, progress: this.quiet ? null : err, err });
+    this.unpackStatus = await receiveObjects(target, reader.rest(), { objectDir: this.quarantine.dir, progress: this.quiet ? null : err, err, fsck: this.fsck });
     file?.remove();
     await this.wire.flush();
   }

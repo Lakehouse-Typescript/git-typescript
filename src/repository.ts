@@ -267,6 +267,12 @@ export class Repository {
     }
     return this.db;
   }
+  /** Where commands run once the repository is found: the top of the work tree, or a bare repository itself. */
+  get top(): BStr {
+    const { prefix, explicit, workTree, gitDir } = this.layout;
+    return prefix !== null && workTree !== null ? workTree : explicit ? this.ctx.cwd : gitDir;
+  }
+
   /** Another way to get objects that a partial clone left out than running `git fetch`. True to look again. */
   promisorFetch: ((repo: Repository, oids: Oid[]) => boolean) | null = null;
   /** Promisor remotes that a server named in this run and we agreed to use. */
