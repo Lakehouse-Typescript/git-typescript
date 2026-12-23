@@ -11,8 +11,8 @@ import { GIT_VERSION, VERSION_LINE } from "../version.js";
 import { COMMANDS } from "./registry.js";
 import { execPath, HTML_PATH, INFO_PATH, install, MAN_PATH } from "./install.js";
 import { aliasWords, commonHelp, DEPRECATED, findAlias, listCommands } from "./listing.js";
-import { choosePager, startPager } from "./pager.js";
-import { pagerConfig, pagerOverride, reportFailure, runBuiltin, userConfig } from "./run.js";
+import { Paging } from "./pager.js";
+import { reportFailure, runBuiltin, userConfig } from "./run.js";
 import { unknownCommand } from "./unknown.js";
 
 const USAGE_TEXT = `usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
@@ -176,37 +176,21 @@ export function childEnv(ctx: Context): Record<string, BStr> {
   return { ...ctx.env, PATH: path.split(":")[0] === x ? path : `${x}:${path}` };
 }
 
-async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[], g: Globals): Promise<number> {
-  let pager = null;
-  const plain = ctx.stdout;
-  let want = g.pager;
-  if (want === null) {
-    const { repo } = userConfig(ctx);
-    want = pagerConfig(ctx, repo, name);
-  }
-  if (want) {
-    const cmd = choosePager(ctx, userConfig(ctx).config, pagerOverride.get(ctx) ?? null);
-    if (cmd !== null) pager = startPager(ctx, cmd);
-  }
+function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[]): number {
   const r = ctx.run([path, ...args], { env: childEnv(ctx), stdin: "inherit", stdout: "inherit", stderr: "inherit", argv0: `git-${name}`, traceAs: { cls: "dashed" } });
-  if (pager) {
-    await pager.finish();
-    ctx.stdout = plain;
-  }
   if (r.error) throw fatal(`cannot exec 'git-${name}': ${strerror({ code: r.error })}`);
   return r.status;
 }
 
 /** The command an alias stands for runs like one of its own. */
-async function runAliased(ctx: Context, args: BStr[], g: Globals): Promise<number> {
+async function runAliased(ctx: Context, args: BStr[]): Promise<number> {
   ctx.trace.command("_run_git_alias_");
   ctx.trace.argv("", "exec", ["git", ...args]);
   const { runGit } = await import("./nested.js");
-  const paging = g.pager === null ? [] : [g.pager ? "--paginate" : "--no-pager"];
-  return (await runGit(ctx, [...paging, ...args], { cls: "git_alias", stdin: "inherit", stdout: "inherit", stderr: "inherit" })).status;
+  return (await runGit(ctx, args, { cls: "git_alias", stdin: "inherit", stdout: "inherit", stderr: "inherit" })).status;
 }
 
-async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Promise<number> {
+async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging): Promise<number> {
   const done: BStr[] = [];
   let corrected = false;
   for (;;) {
@@ -215,14 +199,20 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     // Only commands that are about to go may be replaced.
     if (!DEPRECATED.includes(name) || !findAlias(userConfig(ctx).config, name)) {
       if (COMMANDS[name]) {
-        if (done.length) return runAliased(ctx, [name, ...args], g);
+        if (done.length) {
+          paging.apply(userConfig(ctx).config);
+          return runAliased(ctx, [name, ...args]);
+        }
         ctx.trace.argv("", "built-in", ["git", name, ...args]);
-        return runBuiltin(ctx, name, args, { pager: g.pager });
+        return runBuiltin(ctx, name, args, { paging });
       }
+      const { config } = userConfig(ctx);
+      paging.consult(config, name);
+      paging.apply(config);
       ctx.trace.command("_run_dashed_");
       ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
       const ext = findExternal(ctx, name);
-      if (ext) return runExternal(ctx, ext, name, args, g);
+      if (ext) return runExternal(ctx, ext, name, args);
       ctx.traceChild([`git-${name}`, ...args], { cls: "dashed" }).exit(-1, -1);
     }
 
@@ -262,9 +252,11 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
     const words = aliasWords(name, alias);
     const env = { ...ctx.env };
     const { cwd } = ctx;
-    const used = await globalOptions(ctx, words, g);
+    const own: Globals = { pager: null };
+    const used = await globalOptions(ctx, words, own);
     const changed = Object.keys(ctx.env).find((k) => ctx.env[k] !== env[k] && !k.startsWith("GIT_CONFIG_PARAMETERS") && k !== "PWD");
-    if (changed || ctx.cwd !== cwd) throw fatal(`alias '${name}' changes environment variables.\nYou can use '!git' in the alias to do this`);
+    if (changed || own.pager === false || ctx.cwd !== cwd) throw fatal(`alias '${name}' changes environment variables.\nYou can use '!git' in the alias to do this`);
+    paging.want = own.pager ?? paging.want;
     const rest = words.slice(used);
     if (rest.length === 0 && used > 0) throw fatal(`empty alias for ${name}`);
     if (rest.length === 0) {
@@ -282,6 +274,7 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
 /** Run a whole command line. `argv[0]` is the program name. Returns the exit status. */
 export async function main(ctx: Context, argv: readonly BStr[]): Promise<number> {
   let status = 0;
+  const paging = new Paging(ctx);
   try {
     const early = earlyConfig(ctx);
     ctx.trace.settings = () => userConfig(ctx).config.entries;
@@ -291,21 +284,23 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
     if (prog.startsWith("git-") && prog !== "git-ts") {
       const name = prog.slice(4);
       if (!COMMANDS[name]) throw fatal(`cannot handle ${name} as a builtin`);
-      status = await runBuiltin(ctx, name, args, { pager: null });
+      status = await runBuiltin(ctx, name, args);
     } else if (prog === "scalar") {
       status = await (await import("../commands/scalar.js")).scalar(ctx, args);
     } else {
       const g: Globals = { pager: null };
       const used = await globalOptions(ctx, args, g);
+      paging.want = g.pager;
       const rest = args.slice(used);
       let name = rest.shift();
       if (name === undefined) {
+        paging.apply(userConfig(ctx).config);
         ctx.out(USAGE_TEXT + "\n" + commonHelp());
         status = 1;
       } else {
         if (name === "--version" || name === "-v") name = "version";
         else if (name === "--help" || name === "-h") name = "help";
-        status = await dispatch(ctx, name, rest, g);
+        status = await dispatch(ctx, name, rest, paging);
       }
     }
     ctx.stdout.flush();
@@ -318,6 +313,7 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
       if (status === 0) status = s;
     }
   }
+  await paging.end();
   ctx.runExitHandlers();
   ctx.trace.end(status);
   try {

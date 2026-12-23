@@ -57,6 +57,7 @@ export function shortlog(c: Invocation): number {
     throw new ExitError(129);
   };
   const rest = p.parse(c.args, { keepDashDash: true, keepUnknown: true, noHelp: false });
+  c.page();
   if (!c.maybeRepo && rest.some((a) => !a.startsWith("-") || a === "--")) throw p.usageError("too many arguments given outside repository");
 
   const diff = new DiffOptions(repo);

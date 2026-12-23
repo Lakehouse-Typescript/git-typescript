@@ -1,11 +1,11 @@
-import type { Config } from "../config/config.js";
+import { parseBool, type Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { SyncPipe } from "../platform/types.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { GitError, isErrno } from "../util/errors.js";
 import { PipeClosed, type Output } from "../util/io.js";
 
-export interface PagerHandle {
+interface Running {
   finish(): Promise<void>;
 }
 
@@ -16,7 +16,7 @@ export function pagerCommand(ctx: Context, config: Config, override: BStr | null
 
 /** Program to page through, or null when the output should go straight out. */
 export function choosePager(ctx: Context, config: Config, override: BStr | null = null): BStr | null {
-  if (!ctx.stdout.isTTY || !ctx.canSpawn) return null;
+  if (!ctx.stdout.isTTY || ctx.stdout.paged || !ctx.canSpawn) return null;
   const cmd = pagerCommand(ctx, config, override);
   return cmd === "cat" ? null : cmd;
 }
@@ -58,8 +58,25 @@ class PipeOutput implements Output {
   }
 }
 
-/** Send standard output through a pager until `finish`. */
-export function startPager(ctx: Context, cmd: BStr): PagerHandle {
+/** Messages on their way through the pager; they wait for nothing. */
+class PipeMessages implements Output {
+  readonly isTTY = false;
+  readonly fd: number | null;
+  constructor(private readonly pipe: SyncPipe & { fd?: number }) {
+    this.fd = pipe.fd ?? null;
+  }
+  write(data: BStr | Uint8Array): void {
+    try {
+      this.pipe.write(typeof data === "string" ? unbin(data) : data);
+    } catch (e) {
+      if (!isErrno(e, "EPIPE", "EBADF")) throw e;
+    }
+  }
+  flush(): void {}
+}
+
+/** Send what goes to the terminal through a pager until `finish`. */
+function startPager(ctx: Context, cmd: BStr): Running {
   const env: Record<string, BStr> = { ...ctx.env };
   env["LESS"] ??= "FRX";
   env["LV"] ??= "-c";
@@ -75,8 +92,10 @@ export function startPager(ctx: Context, cmd: BStr): PagerHandle {
   } catch {
     throw new GitError("FATAL", `unable to execute pager '${cmd}'`, { detail: `cannot run ${cmd}: No such file or directory` });
   }
+  const { stdout, stderr } = ctx;
   const out = new PipeOutput(pipe);
   ctx.stdout = out;
+  if (stderr.isTTY) ctx.stderr = new PipeMessages(pipe);
   return {
     async finish() {
       try {
@@ -87,6 +106,40 @@ export function startPager(ctx: Context, cmd: BStr): PagerHandle {
       pipe.end();
       const r = await pipe.wait();
       t.exit(pipe.pid, r);
+      ctx.stdout = stdout;
+      ctx.stderr = stderr;
     },
   };
+}
+
+/** Whether, and through which program, the output of a command line is paged. */
+export class Paging {
+  private program: BStr | null = null;
+  private running: Running | null = null;
+  constructor(
+    private readonly ctx: Context,
+    /** What the user wants; null for what the settings or the command say. */
+    public want: boolean | null = null,
+  ) {}
+
+  /** Follow pager.<name>, which is a boolean or the program to use. */
+  consult(config: Config, name: BStr): void {
+    if (this.want !== null) return;
+    const e = config.entry(`pager.${name}`);
+    if (!e) return;
+    const v = e.value;
+    this.want = v === null || parseBool(v) !== false;
+    if (this.want && v !== null && parseBool(v) === null) this.program = v;
+  }
+  /** Start the pager, or keep programs we run from starting one. */
+  apply(config: Config): void {
+    if (this.want === false) this.ctx.env["GIT_PAGER"] = "cat";
+    if (!this.want || this.running) return;
+    const cmd = choosePager(this.ctx, config, this.program);
+    if (cmd !== null) this.running = startPager(this.ctx, cmd);
+  }
+  async end(): Promise<void> {
+    await this.running?.finish();
+    this.running = null;
+  }
 }

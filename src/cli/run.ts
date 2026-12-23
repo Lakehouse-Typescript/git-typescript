@@ -9,12 +9,12 @@ import { ExitError, fatal, GitError } from "../util/errors.js";
 import { PipeClosed } from "../util/io.js";
 import { Invocation, type CommandFn } from "./command.js";
 import { isCompletionRequest, isUsageRequest } from "./options.js";
-import { choosePager, startPager, type PagerHandle } from "./pager.js";
+import { Paging } from "./pager.js";
 import { COMMANDS } from "./registry.js";
 
 export interface RunOptions {
   /** From -p (true), -P (false), or neither. */
-  pager?: boolean | null;
+  paging?: Paging;
   /** Reuse an open repository instead of looking for one. */
   repo?: Repository;
 }
@@ -56,8 +56,7 @@ export function userConfig(ctx: Context): { config: Config; repo: Repository | n
 export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
   const spec = COMMANDS[name];
   if (!spec) throw new GitError("NOT_FOUND", `'${name}' is not a git command`);
-  let pager: PagerHandle | null = null;
-  const out = ctx.stdout;
+  const paging = opts.paging ?? new Paging(ctx);
   let status = 0;
   try {
     const help = isUsageRequest(args);
@@ -70,14 +69,11 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
     if (repo?.workTree) ctx.trace.repo(repo.workTree);
-    let want = opts.pager ?? null;
-    const wish = (): boolean | null => (spec.setup === "none" ? null : pagerConfig(ctx, repo, name));
-    if (want === null && !spec.ownPager && !help) want = wish();
-    const page = (): void => {
-      if (want !== true || pager) return;
-      const cmd = choosePager(ctx, repo?.config ?? protectedConfig(ctx), typeof pagerOverride.get(ctx) === "string" ? (pagerOverride.get(ctx) as BStr) : null);
-      if (cmd !== null) pager = startPager(ctx, cmd);
+    const page = (): void => paging.apply(repo?.config ?? (paging.want ? userConfig(ctx).config : protectedConfig(ctx)));
+    const consult = (): void => {
+      if (spec.setup !== "none") paging.consult(repo?.config ?? protectedConfig(ctx), name);
     };
+    if (!spec.ownPager && !help) consult();
     page();
     if (spec.workTree && !help && !completion && repo && repo.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
     ctx.trace.command(name);
@@ -85,7 +81,8 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     const f = mod[spec.fn] as CommandFn | undefined;
     if (!f) throw new GitError("UNSUPPORTED", `'${name}' is not available yet`);
     status = (await f(new Invocation(ctx, name, args, repo, (fallback) => {
-      want ??= wish() ?? fallback;
+      consult();
+      paging.want ??= fallback;
       page();
     }))) ?? 0;
     ctx.stdout.flush();
@@ -97,23 +94,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
       if (f instanceof PipeClosed && status === 0) status = 141;
     }
   }
-  if (pager) {
-    await (pager as PagerHandle).finish();
-    ctx.stdout = out;
-  }
+  await paging.end();
   return status;
 }
 
-const pagerOverride = new WeakMap<Context, BStr | null>();
-
-/** pager.<cmd>: a boolean, or the program to use. */
-export function pagerConfig(ctx: Context, repo: Repository | null, name: string): boolean | null {
-  const e = (repo?.config ?? protectedConfig(ctx)).entry(`pager.${name}`);
-  if (!e) return null;
-  const v = e.value;
-  if (v === null || /^(true|yes|on|1)$/i.test(v)) return true;
-  if (/^(false|no|off|0|)$/i.test(v)) return false;
-  pagerOverride.set(ctx, v);
-  return true;
-}
-export { pagerOverride };
