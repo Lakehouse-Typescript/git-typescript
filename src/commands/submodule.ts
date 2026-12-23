@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { execPath } from "../cli/install.js";
 import { runGit } from "../cli/nested.js";
+import { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
 
@@ -72,7 +73,7 @@ export async function submodule(c: Invocation): Promise<number> {
     ctx.out(USAGE);
     return 0;
   }
-  const { repo } = c;
+  const repo = Repository.discover(ctx, { enter: true });
   if (repo.workTree === null || repo.layout.prefix === null) {
     ctx.err(`fatal: ${execPath(ctx)}/git-submodule cannot be used without a working tree.\n`);
     return 1;

@@ -74,8 +74,7 @@ export function cleanupMode(value: BStr | null, edited: boolean): Cleanup {
 /** A repository, or the settings that count outside of one. */
 type Configured = Pick<Repository, "ctx" | "config">;
 
-function lastCommentEntry(repo: Configured | null): ConfigEntry | null {
-  if (!repo) return null;
+function lastCommentEntry(repo: Configured): ConfigEntry | null {
   const c = repo.config;
   const a = c.entry("core.commentchar");
   const b = c.entry("core.commentstring");
@@ -84,7 +83,7 @@ function lastCommentEntry(repo: Configured | null): ConfigEntry | null {
 }
 
 /** core.commentChar or core.commentString, whichever comes last; "auto" is "#" here. */
-export function commentPrefix(repo: Configured | null): BStr {
+export function commentPrefix(repo: Configured): BStr {
   const e = lastCommentEntry(repo);
   if (!e) return "#";
   if (e.value === null) throw missingValue(e);
@@ -93,7 +92,7 @@ export function commentPrefix(repo: Configured | null): BStr {
   if (e.value === "") why = "must have at least one character";
   else if (e.value.includes("\n")) why = "cannot contain newline";
   if (why) {
-    repo!.ctx.error(`${e.key} ${why}`);
+    repo.ctx.error(`${e.key} ${why}`);
     throw badVariable(e);
   }
   return e.value;
