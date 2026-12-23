@@ -1,3 +1,4 @@
+import { fromStream } from "../util/streams.js";
 import type { ByteSource, HttpRequest, HttpResponse, Network } from "./types.js";
 
 export interface FetchNetworkOptions {
@@ -9,18 +10,6 @@ export interface FetchNetworkOptions {
   fetch?: typeof globalThis.fetch;
   /** Send cookies and stored credentials along. */
   credentials?: RequestCredentials;
-}
-
-function sourceOf(body: ReadableStream<Uint8Array> | null): ByteSource {
-  const reader = body?.getReader() ?? null;
-  return {
-    async read() {
-      if (!reader) return null;
-      const r = await reader.read();
-      return r.done ? null : r.value;
-    },
-    close: () => void reader?.cancel().catch(() => {}),
-  };
 }
 
 async function collect(body: ByteSource): Promise<Uint8Array> {
@@ -60,7 +49,7 @@ export function fetchNetwork(o: FetchNetworkOptions = {}): Network {
         signal: req.signal ?? null,
         ...(o.credentials ? { credentials: o.credentials } : {}),
       });
-      return { status: r.status, statusText: r.statusText, url: o.corsProxy ? req.url : r.url || req.url, headers: r.headers, body: sourceOf(r.body as ReadableStream<Uint8Array> | null) };
+      return { status: r.status, statusText: r.statusText, url: o.corsProxy ? req.url : r.url || req.url, headers: r.headers, body: fromStream(r.body as ReadableStream<Uint8Array> | null) };
     },
   };
 }

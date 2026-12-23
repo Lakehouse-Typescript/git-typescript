@@ -9,6 +9,7 @@ import { portablePlatform } from "./platform/portable.js";
 export { Git, GitCommandError, type CloneOptions, type GitOptions, type InitOptions, type RunOptions } from "./api/git.js";
 export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PushOptions } from "./api/repo.js";
 export type * from "./api/types.js";
+export type { HttpHandler, HttpHandlerOptions } from "./server/http-handler.js";
 export { GitError, type GitErrorCode } from "./util/errors.js";
 export { MemoryFileSystem } from "./platform/memory-fs.js";
 export { IndexedDbStore } from "./platform/idb-store.js";

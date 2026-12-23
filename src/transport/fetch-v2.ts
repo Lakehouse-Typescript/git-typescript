@@ -138,7 +138,7 @@ export function writeCommand(s: FetchSession, w: PacketWriter): void {
 /** The next line or marker of an answer that has not ended yet. */
 async function nextLine(reader: PacketReader): Promise<{ text: BStr | null; mark: string | null }> {
   const l = await reader.line();
-  if (l.mark === "eof") throw hungUp();
+  if (l.mark === "eof" || l.mark === "end") throw hungUp();
   return l;
 }
 

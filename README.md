@@ -100,7 +100,21 @@ between the two at any time.
 
 ## Server
 
-SERVER_SECTION
+`httpHandler` serves repositories to any git client. It takes and returns web standard requests and responses:
+
+```ts
+import { createServer } from "node:http";
+import { createGit, nodeListener } from "git-typescript";
+
+const handler = createGit().httpHandler({
+  root: "/srv/git",
+  exportAll: true,
+  user: (request) => whoIs(request.headers.get("authorization")), // null for guests, who may only fetch
+});
+createServer(nodeListener(handler)).listen(8080);
+```
+
+`git-ts daemon` serves the `git://` protocol, and `git-ts http-backend` runs behind web servers that speak CGI.
 
 ## Development
 

@@ -42,6 +42,9 @@ export function isAscii(s: string): boolean {
   return !nonAscii.test(s);
 }
 
+/** Header values come as one character per byte from some runtimes and decoded from others. */
+export const fromHeader = (v: string): BStr => (/[^\x00-\xff]/.test(v) ? fromText(v) : v);
+
 /** Text (normal JS string) to a UTF-8 byte string. */
 export function fromText(s: string): BStr {
   return nonAscii.test(s) ? bin(encoder.encode(s)) : s;

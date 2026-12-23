@@ -2,11 +2,12 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { HttpError, type ByteSource, type HttpProxy, type HttpRequest, type HttpResponse, type Network } from "../platform/types.js";
 import { Credential, Credentials } from "../transport/credential.js";
-import { bin, fromText, toText, unbin, type BStr } from "../util/bytes.js";
+import { bin, fromHeader, fromText, toText, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { CookieJar } from "./cookies.js";
-import { challenges, Login, type Method } from "./login.js";
+import { challenges, Login, type Challenge, type Method } from "./login.js";
 import { netrcLogin } from "./netrc.js";
+import { OwnerLogin } from "./owner.js";
 import { type NamedProxy, proxyFor } from "./proxy.js";
 import { httpSettings, type HttpSettings } from "./settings.js";
 import { HttpTrace } from "./trace.js";
@@ -80,11 +81,13 @@ export class HttpClient {
   /** What the address, a helper or the user gave us to log in with. */
   private who: Credential;
   private readonly login: Login;
+  private readonly owner: OwnerLogin;
   /** Try what works without a name, such as a Kerberos ticket. */
   private nameless: boolean;
   private readonly proxy: NamedProxy | null;
   private readonly proxyWho = new Credential();
   private readonly proxyLogin: Login;
+  private readonly proxyOwner: OwnerLogin;
   private readonly jar: CookieJar | null;
   private readonly addresses = new Map<string, string[]>();
 
@@ -102,6 +105,8 @@ export class HttpClient {
     this.credentials = new Credentials(ctx, config);
     this.who = this.credentialOf(url);
     this.login = new Login(ctx);
+    this.owner = new OwnerLogin(ctx);
+    this.proxyOwner = new OwnerLogin(ctx);
     if (this.who.username !== null) this.login.use(this.who.username, this.who.password ?? "");
     this.nameless = s.emptyAuth === true;
     if (s.emptyAuth === false) this.login.without("negotiate");
@@ -165,7 +170,7 @@ export class HttpClient {
     let ask = a;
     let tries = 0;
     for (;;) {
-      this.logInEarly();
+      await this.logInEarly();
       const { r, url } = await this.follow(ask);
       const answer: Answer = {
         status: r.status,
@@ -180,13 +185,13 @@ export class HttpClient {
         this.accepted();
         return answer;
       }
-      if (r.status === 401 && this.nextLogin(ask, r, url)) {
+      if (r.status === 401 && (await this.nextLogin(ask, r, url))) {
         r.body.close();
         // The place that we were sent to is the one that wants to know who we are.
         if (url !== ask.url) ask = { ...ask, url };
         continue;
       }
-      if (r.status === 407 && this.nextProxyLogin()) {
+      if (r.status === 407 && (await this.nextProxyLogin(r))) {
         r.body.close();
         continue;
       }
@@ -214,8 +219,8 @@ export class HttpClient {
   }
 
   private accepted(): void {
-    if (this.who.complete && !this.nameless) this.credentials.approve(this.settled());
-    if (this.proxy && this.proxyWho.complete) this.credentials.approve(this.proxyWho);
+    if (this.who.complete && !this.nameless && !this.owner.used) this.credentials.approve(this.settled());
+    if (this.proxy && this.proxyWho.complete && !this.proxyOwner.used) this.credentials.approve(this.proxyWho);
   }
 
   /** Helpers are told what they said before, without what they do not know about. */
@@ -226,11 +231,11 @@ export class HttpClient {
     return who;
   }
 
-  private logInEarly(): void {
+  private async logInEarly(): Promise<void> {
     const { proactiveAuth } = this.settings;
     if (proactiveAuth === "none" || this.nameless || this.early) return;
     this.early = true;
-    if (!this.who.complete) {
+    if (!this.who.complete && !(await this.owner.fill(this.who, null))) {
       if (proactiveAuth === "basic") this.who.wwwAuth = ["Basic"];
       this.credentials.fill(this.who, true);
     }
@@ -241,7 +246,7 @@ export class HttpClient {
   private early = false;
 
   /** After a 401: whether there is something new to say about who we are. */
-  private nextLogin(asked: Ask, r: HttpResponse, url: BStr): boolean {
+  private async nextLogin(asked: Ask, r: HttpResponse, url: BStr): Promise<boolean> {
     const { who, login } = this;
     const offers = values(r, "www-authenticate").map(unfold);
     const offered = challenges(offers);
@@ -250,6 +255,11 @@ export class HttpClient {
       who.nextRound();
       who.wwwAuth = offers;
       this.credentials.fill(who, true);
+      return true;
+    }
+    if (this.owner.used) {
+      if (!(await this.owner.fill(who, realmOf(offered)))) return false;
+      login.use(who.username, who.password ?? "");
       return true;
     }
     if (who.complete && !this.nameless) {
@@ -269,14 +279,20 @@ export class HttpClient {
       const rest = asked.url.slice(asked.base ?? asked.url.length);
       this.who = this.credentialOf(url.endsWith(rest) ? url.slice(0, url.length - rest.length) : url);
     }
-    this.credentials.fill(this.who, !asked.body);
+    if (!(await this.owner.fill(this.who, realmOf(offered)))) this.credentials.fill(this.who, !asked.body);
     login.use(this.who.credential === null ? this.who.username : null, this.who.password ?? "");
     return true;
   }
   private triedNameless = false;
 
-  private nextProxyLogin(): boolean {
-    const { proxyWho } = this;
+  private async nextProxyLogin(r: HttpResponse): Promise<boolean> {
+    const { proxyWho, proxyOwner } = this;
+    const again = proxyOwner.used;
+    if ((again || !proxyWho.complete) && (await proxyOwner.fill(proxyWho, realmOf(challenges(values(r, "proxy-authenticate")))))) {
+      this.proxyLogin.use(proxyWho.username, proxyWho.password ?? "");
+      return true;
+    }
+    if (again) return false;
     if (proxyWho.complete) {
       this.credentials.reject(proxyWho);
       return false;
@@ -385,7 +401,10 @@ export class HttpClient {
     const { proxy, proxyWho } = this;
     if (!proxy || proxy.kind.startsWith("socks") || proxyWho.username === null) return null;
     // A proxy with a name but no password is asked for one before anything is sent.
-    if (proxyWho.password === null) this.credentials.fill(proxyWho);
+    if (proxyWho.password === null) {
+      if (this.ctx.onCredential) return null;
+      this.credentials.fill(proxyWho);
+    }
     if (!this.proxyLogin.active) this.proxyLogin.use(proxyWho.username, proxyWho.password ?? "");
     return this.proxyLogin.header(method, target);
   }
@@ -495,12 +514,13 @@ export class HttpClient {
 }
 
 /** Header values are bytes, whatever the platform makes of them. */
-const fromHeader = (v: string): BStr => (/[^\x00-\xff]/.test(v) ? fromText(v) : v);
 
 /** Lines that were folded leave more space behind than there should be. */
 const unfold = (v: BStr): BStr => v.replace(/("(?:[^"\\]|\\[^])*")|[ \t]+/g, (_, quoted: BStr | undefined) => quoted ?? " ");
 
 /** All values of a header, each on its own where the platform tells. */
+const realmOf = (offered: readonly Challenge[]): BStr | null => offered.find((c) => c.params.has("realm"))?.params.get("realm") ?? null;
+
 function values(r: HttpResponse, name: string): BStr[] {
   if (r.rawHeaders) return r.rawHeaders.filter(([k]) => k.toLowerCase() === name).map(([, v]) => fromHeader(v));
   const v = r.headers.get(name);

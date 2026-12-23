@@ -1,6 +1,7 @@
-import { main } from "../cli/main.js";
+import { addConfigParameter, main } from "../cli/main.js";
 import { Context, type ContextInit, type Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
+import type { HttpHandler, HttpHandlerOptions } from "../server/http-handler.js";
 import { fromText, textBytes, toText, type BStr } from "../util/bytes.js";
 import { GitError, type GitErrorCode } from "../util/errors.js";
 import { Input, MemoryOutput } from "../util/io.js";
@@ -185,6 +186,23 @@ export class Git {
   async lsRemote(url: string, patterns: readonly string[] = []): Promise<{ name: string; oid: string }[]> {
     const { stdout } = await this.run(["ls-remote", "--quiet", "--", url, ...patterns]);
     return stdout.split("\n").filter(Boolean).map((l) => ({ oid: l.slice(0, l.indexOf("\t")), name: l.slice(l.indexOf("\t") + 1) }));
+  }
+  /**
+   * A handler that serves the repositories below a directory to git clients, for
+   * servers that speak in web requests: `const response = await handler(request)`.
+   */
+  httpHandler(o: HttpHandlerOptions): HttpHandler {
+    let handler: Promise<HttpHandler> | null = null;
+    const load = async (): Promise<HttpHandler> => {
+      const { httpHandler } = await import("../server/http-handler.js");
+      return httpHandler((env) => {
+        const ctx = this.context();
+        Object.assign(ctx.env, env);
+        for (const [k, v] of Object.entries(this.options.config ?? {})) addConfigParameter(ctx, fromText(k), fromText(String(v)));
+        return ctx;
+      }, o);
+    };
+    return async (request) => (await (handler ??= load()))(request);
   }
   async version(): Promise<string> {
     return (await this.run(["version"])).stdout.trim();
