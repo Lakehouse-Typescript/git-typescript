@@ -6,7 +6,6 @@ import type { Repository } from "../repository.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
-import { listTree } from "../diff/compare.js";
 import { PathRules } from "../util/path-safety.js";
 import { Ignore } from "./ignore.js";
 import { loadSparse, type SparsePatterns } from "./sparse.js";
@@ -90,7 +89,7 @@ class Unpacker {
   ) {
     this.sparse = o.skipSparse || o.prefix !== undefined ? null : loadSparse(repo);
     this.rules = new PathRules(repo.config);
-    this.initial = ix.entries.length === 0;
+    this.initial = !ix.existed;
   }
 
   run(): UnpackResult {
@@ -99,7 +98,7 @@ class Unpacker {
     let good = false;
     if (o.prefix !== undefined) this.bind(o.prefix, o.trees[0] ?? null);
     else good = this.walk("", o.trees.slice(), 0, ix.entries.length, o.merge ? ix.cacheTree : null, root);
-    this.finishDirectories();
+    for (const path of this.strays) this.fail("overwrite", path);
     if (this.failures.length === 0) this.applySparse();
     if (this.failures.length) return { ok: false, failures: this.grouped() };
     if (o.dryRun) return { ok: true };
@@ -127,35 +126,20 @@ class Unpacker {
   /** Read a tree under a directory, next to everything the index has already. */
   private bind(prefix: BStr, tree: Oid | null): void {
     const { ix } = this;
-    const gone = new Set<BStr>();
-    if (tree !== null) {
-      this.crossings(prefix, tree);
-      listTree(this.repo, tree, (path, mode, oid) => {
-        if (ix.has(path)) this.fail("bind", path);
-        else {
-          this.take(path, { mode, oid, name: "" }, null);
-          this.displace(path, gone);
-        }
-      }, prefix);
-    }
-    for (const e of ix.entries) if (!gone.has(e.path)) this.out.push(e);
+    const visit = (dir: BStr, id: Oid): void => {
+      for (const e of this.repo.tree(id)) {
+        const path = dir + e.name;
+        if (isTree(e)) {
+          if (ix.has(path)) this.failures.push({ kind: "bind", path, entry: "" });
+          else visit(path + "/", e.oid);
+        } else if (ix.has(path)) this.fail("bind", path);
+        // Without files to look after, the directory in the index stays.
+        else if (!ix.hasDir(path) || (!this.blind && this.o.update)) this.take(path, e, null);
+      }
+    };
+    if (tree !== null) visit(prefix, tree);
+    for (const e of ix.entries) if (!this.consumed.has(e.path)) this.out.push(e);
     this.out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
-  }
-  /** Files of the index that are directories in the tree, or the reverse. */
-  private crossings(dir: BStr, tree: Oid): void {
-    const { ix } = this;
-    for (const e of this.repo.tree(tree)) {
-      const path = dir + e.name;
-      if (isTree(e)) {
-        if (ix.has(path)) this.failures.push({ kind: "bind", path, entry: "" });
-        else if (ix.hasDir(path)) this.crossings(path + "/", e.oid);
-      } else if (ix.hasDir(path)) this.failures.push({ kind: "bind", path: ix.under(path)[0]!.path, entry: "" });
-    }
-  }
-  /** Entries that cannot stay next to a file at `path`, being its parent or below it. */
-  private displace(path: BStr, gone: Set<BStr>): void {
-    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (this.ix.has(path.slice(0, s))) gone.add(path.slice(0, s));
-    if (this.ix.hasDir(path)) for (const e of this.ix.under(path)) gone.add(e.path);
   }
 
   // ---- walking
@@ -185,6 +169,7 @@ class Unpacker {
         const k = keyOf(e);
         if (key === null || k < key) key = k;
       }
+      while (i < hi && this.consumed.has(entries[i]!.path)) i++;
       if (i < hi) {
         const rest = entries[i]!.path;
         const s = rest.indexOf("/", dir.length);
@@ -245,6 +230,7 @@ class Unpacker {
 
   /** All trees and the index agree on a directory, and nobody wants its files looked at. */
   private settled(ids: (Oid | null | typeof DIRECTORY)[], known: CacheTree | null, lo: number, hi: number): boolean {
+    if (this.consumed.size && this.consumed.has(this.ix.entries[lo]?.path ?? "")) return false;
     if (!known || known.count !== hi - lo || known.count <= 0 || this.sparse) return false;
     if (this.o.reset && this.o.update) return false;
     return ids.every((x) => x === known.oid);
@@ -345,6 +331,11 @@ class Unpacker {
 
   private threeWay(path: BStr, slots: Slot[], cur: IndexEntry | null): void {
     const n = slots.length;
+    if (cur && slots.every((x) => file(x) === null)) {
+      if (slots.includes(DIRECTORY)) this.fail("overwrite", path);
+      else this.strays.push(path);
+      return;
+    }
     const bases = slots.slice(0, n - 2).map(file);
     const ours = file(slots[n - 2]!);
     const theirs = file(slots[n - 1]!);
@@ -370,7 +361,7 @@ class Unpacker {
 
     if (result === null) {
       if (cur && !curIs(ours)) this.fail("overwrite", path);
-      else if (bases.some((b) => b !== null) || cur) this.remove(path, cur);
+      else if (cur) this.remove(path, cur);
       return;
     }
     if (result) {
@@ -480,11 +471,21 @@ class Unpacker {
   private clean(cur: IndexEntry): boolean {
     if (this.blind || this.o.reset || cur.skipWorktree || isLink(cur.mode)) return true;
     const st = this.wt!.lstat(cur.path);
-    return !st || this.wt!.isUnchanged(this.ix, cur, st);
+    return st ? this.wt!.isUnchanged(this.ix, cur, st) : !this.blocked(cur.path);
+  }
+  /** Whether something that is no directory stands above a path. */
+  private blocked(path: BStr): boolean {
+    for (let s = path.lastIndexOf("/"); s > 0; s = path.lastIndexOf("/", s - 1)) {
+      const st = this.repo.ctx.fs.stat(this.wt!.abs(path.slice(0, s)));
+      if (st) return !isDir(st.mode);
+    }
+    return false;
   }
 
-  /** Files wanted where a directory is now; settled once everything leaving is known. */
-  private readonly inTheWay: { path: BStr; at: number }[] = [];
+  /** Entries below a directory that has to make way for a file; they are gone before their turn comes. */
+  private readonly consumed = new Set<BStr>();
+  /** Entries that no tree knows. */
+  private readonly strays: BStr[] = [];
 
   /** Whether an untracked file at or above `path` leaves room for it. */
   private vacant(path: BStr, kind: "untracked-overwritten" | "untracked-removed"): boolean {
@@ -499,10 +500,7 @@ class Unpacker {
     }
     const st = this.repo.ctx.fs.lstat(wt.abs(path));
     if (!st) return true;
-    if (isDir(st.mode)) {
-      if (kind === "untracked-overwritten") this.inTheWay.push({ path, at: this.failures.length });
-      return true;
-    }
+    if (isDir(st.mode)) return this.clearDirectory(path);
     return this.expendable(path, false) || this.blame(kind, path);
   }
   private blame(kind: FailureKind, path: BStr): false {
@@ -521,25 +519,33 @@ class Unpacker {
     return this.ignore.ignored(path, isDirectory);
   }
 
-  /** Directories that must make way may only hold files that are leaving anyway. */
-  private finishDirectories(): void {
-    for (const { path, at } of this.inTheWay.reverse()) {
-      const dirty = this.ix.under(path).find((e) => !this.clean(e));
-      if (dirty) this.failures.splice(at, 0, { kind: "modified", path: dirty.path });
-      else if (this.wt!.nested(path) !== null || this.holdsUntracked(path)) this.failures.splice(at, 0, { kind: "directory", path });
+  /** A directory makes way for a file when it holds only unchanged tracked files. */
+  private clearDirectory(path: BStr): boolean {
+    const inside = this.ix.under(path);
+    const dirty = inside.find((e) => !this.clean(e));
+    if (dirty) {
+      this.fail("modified", dirty.path);
+      return false;
     }
+    if (this.wt!.nested(path) !== null || this.holdsUntracked(path)) {
+      this.fail("directory", path);
+      return false;
+    }
+    for (const e of inside) {
+      this.consumed.add(e.path);
+      this.leaving.add(e.path);
+      if (!e.skipWorktree) this.drop(e.path);
+    }
+    return true;
   }
   private holdsUntracked(dir: BStr): boolean {
     for (const d of this.repo.ctx.fs.readdir(this.wt!.abs(dir))) {
       const path = `${dir}/${d.name}`;
       if (d.kind === "dir") {
-        if (this.ix.has(path)) {
-          if (!this.leaving.has(path)) return true;
-          continue;
-        }
+        if (this.ix.has(path)) continue;
         if (this.expendable(path, true)) continue;
         if (this.holdsUntracked(path)) return true;
-      } else if (this.ix.has(path) ? !this.leaving.has(path) : !this.expendable(path, false)) return true;
+      } else if (!this.ix.has(path) && !this.expendable(path, false)) return true;
     }
     return false;
   }

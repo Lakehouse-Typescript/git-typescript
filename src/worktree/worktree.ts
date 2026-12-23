@@ -6,7 +6,7 @@ import { MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE } from "../obj
 import { unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
-import { dirname } from "../util/paths.js";
+import { dirname, isAbs, normalizeAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, type SmudgeMeta } from "./convert.js";
 import { openSubmodule } from "../submodule/repo.js";
@@ -17,8 +17,12 @@ export interface CheckoutOptions {
   /** Do not write files whose content is already right. */
   refreshStat?: boolean;
   meta?: SmudgeMeta;
-  /** Write into this directory (with trailing slash) instead of the work tree. */
+  /** Put before every path, which stay relative to the work tree unless this is absolute. */
   prefix?: BStr;
+  /** Leave files alone that did not change since they were entered here. */
+  index?: Index;
+  /** Do not create files that are missing. */
+  onlyExisting?: boolean;
   quiet?: boolean;
 }
 
@@ -28,6 +32,7 @@ export class WorkTree {
   private readonly trustMode: boolean;
   private readonly trustCtime: boolean;
   private readonly checkMinimal: boolean;
+  private readonly nanoseconds: boolean;
   private readonly symlinks: boolean;
   private readonly converters = new Map<AttrDirection, Converter>();
 
@@ -40,6 +45,7 @@ export class WorkTree {
     this.trustMode = c.bool("core.filemode", true);
     this.trustCtime = c.bool("core.trustctime", true);
     this.checkMinimal = c.get("core.checkstat")?.toLowerCase() === "minimal";
+    this.nanoseconds = c.bool("core.usenanosec", false);
     this.symlinks = c.bool("core.symlinks", true);
   }
 
@@ -126,17 +132,17 @@ export class WorkTree {
   /** Whether the stat data recorded in an entry still fits. */
   statMatches(e: IndexEntry, st: Stat): boolean {
     if (e.mtimeSec !== st.mtimeSec % 0x100000000) return false;
-    if (e.mtimeNsec !== st.mtimeNsec && e.mtimeNsec !== 0) return false;
     if (e.size !== sizeForIndex(st.size)) return false;
     if (this.checkMinimal) return true;
-    if (this.trustCtime && (e.ctimeSec !== st.ctimeSec % 0x100000000 || (e.ctimeNsec !== st.ctimeNsec && e.ctimeNsec !== 0))) return false;
+    if (this.nanoseconds && (e.mtimeNsec !== st.mtimeNsec || (this.trustCtime && e.ctimeNsec !== st.ctimeNsec))) return false;
+    if (this.trustCtime && e.ctimeSec !== st.ctimeSec % 0x100000000) return false;
     return e.uid === st.uid % 0x100000000 && e.gid === st.gid % 0x100000000 && e.ino === st.ino % 0x100000000;
   }
 
   /** The entry was written so close to the index that a later edit could go unnoticed. */
   isRacy(ix: Index, e: IndexEntry): boolean {
     if ((e.mode & S_IFMT) === S_IFGITLINK || ix.timeSec === 0) return false;
-    return ix.timeSec < e.mtimeSec || (ix.timeSec === e.mtimeSec && ix.timeNsec <= e.mtimeNsec);
+    return ix.timeSec < e.mtimeSec || (ix.timeSec === e.mtimeSec && (!this.nanoseconds || ix.timeNsec <= e.mtimeNsec));
   }
 
   typeChanged(e: IndexEntry, st: Stat): boolean {
@@ -198,8 +204,11 @@ export class WorkTree {
       }
       if (opts.paths && !opts.paths(e.path)) continue;
       if ((e.mode & S_IFMT) === S_IFDIR || e.upToDate) continue;
-      if (!opts.ignoreValid && (e.assumeValid || e.skipWorktree)) continue;
-      if (opts.ignoreValid && e.skipWorktree) continue;
+      if (e.skipWorktree) continue;
+      if (!opts.ignoreValid && e.assumeValid) {
+        e.upToDate = true;
+        continue;
+      }
       const st = this.lstat(e.path);
       if (!st) {
         out.missing.push(e.path);
@@ -215,6 +224,10 @@ export class WorkTree {
         continue;
       }
       if (this.isModified(ix, e, st, { ignoreValid: true })) {
+        if (e.assumeValid) {
+          e.assumeValid = false;
+          ix.changed = true;
+        }
         out.modified.push(e.path);
         continue;
       }
@@ -222,7 +235,6 @@ export class WorkTree {
         if (!same) ix.changed = true;
         fillStat(e, st);
       }
-      if (opts.ignoreValid) e.assumeValid = false;
       e.upToDate = true;
     }
     return out;
@@ -330,11 +342,15 @@ export class WorkTree {
   /** Write one entry to disk and record its stat data. */
   checkout(e: IndexEntry, opts: CheckoutOptions = {}): boolean {
     const { fs } = this.repo.ctx;
-    const root = opts.prefix !== undefined ? this.repo.ctx.abs(opts.prefix + "x").slice(0, -1) : this.root + "/";
-    const abs = root + e.path;
+    const outside = opts.prefix !== undefined && isAbs(opts.prefix);
+    const root = outside ? "/" : this.root + "/";
+    const place = outside ? normalizeAbs(opts.prefix! + e.path).slice(1) : (opts.prefix ?? "") + e.path;
+    const abs = root + place;
     const type = e.mode & S_IFMT;
     const st = opts.prefix === undefined && this.behindSymlink(e.path) ? null : fs.lstat(abs);
+    if (!st && opts.onlyExisting) return true;
     if (st) {
+      if (opts.index && this.isUnchanged(opts.index, e, st)) return true;
       if (!opts.force) {
         if (!opts.quiet) this.repo.ctx.err(`${e.path} already exists, no checkout\n`);
         return false;
@@ -345,7 +361,7 @@ export class WorkTree {
         this.forgetMade();
       } else fs.unlink(abs);
     }
-    this.makeParents(e.path, true, root);
+    this.makeParents(place, opts.force ?? false, root);
     try {
       if (type === S_IFGITLINK) {
         mkdirs(fs, abs);

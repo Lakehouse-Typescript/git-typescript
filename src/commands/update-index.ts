@@ -1,3 +1,405 @@
-import { stub } from "../cli/stub.js";
+import type { Invocation } from "../cli/command.js";
+import { Options } from "../cli/options.js";
+import { makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { modeType, canonMode } from "../objects/tree.js";
+import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
+import { bin, isHex, type BStr } from "../util/bytes.js";
+import { ExitError, fatal, isErrno, strerror } from "../util/errors.js";
+import type { LockFile } from "../util/lock.js";
+import { PathRules } from "../util/path-safety.js";
+import { unquoteC } from "../util/quote.js";
+import { DiffOptions } from "../diff/options.js";
+import { diffTreeIndex } from "../diff/compare.js";
+import { pathArgument, pathList } from "../worktree/arguments.js";
+import { Pathspec } from "../worktree/pathspec.js";
+import { WorkTree } from "../worktree/worktree.js";
 
-export const updateIndex = stub("updateIndex");
+export function updateIndex(c: Invocation): number {
+  return new Updater(c).run();
+}
+
+const MARKS = ["assumeValid", "skipWorktree", "fsmonitorValid"] as const;
+type Mark = (typeof MARKS)[number];
+
+class Updater {
+  private readonly ix: Index;
+  private readonly wt: WorkTree;
+  private readonly rules: PathRules;
+  private quiet = false;
+  private ignoreSubmodules = false;
+  private add = false;
+  private replace = false;
+  private removeMissing = false;
+  private unmerged = false;
+  private ignoreMissing = false;
+  private keepSkipped = false;
+  private infoOnly = false;
+  private forceRemove = false;
+  private verbose = false;
+  private nul = false;
+  private chmod: "+" | "-" | null = null;
+  private readonly marks = new Map<Mark, boolean>();
+  private version: number | null = null;
+  private split: boolean | null = null;
+  private untrackedCache: "on" | "off" | "test" | "force" | null = null;
+  private fsmonitor: boolean | null = null;
+  private forceWrite = false;
+  private failed = false;
+  /** An option that wants the rest of the command line, or none of it. */
+  private last: "stdin" | "index-info" | null = null;
+
+  constructor(private readonly c: Invocation) {
+    const { repo } = c;
+    this.ix = repo.readIndex();
+    this.wt = new WorkTree(repo, () => this.ix);
+    this.rules = new PathRules(repo.config);
+  }
+
+  private options(): Options {
+    const { ix } = this;
+    const mark = (m: Mark, on: boolean) => () => void this.marks.set(m, on);
+    const o: Options = new Options(this.c.ctx, ["git update-index [<options>] [--] [<file>...]"])
+      .flag("q", "continue refresh even when index needs update", () => (this.quiet = true))
+      .bool("ignore-submodules", "refresh: ignore submodules", (v) => (this.ignoreSubmodules = v))
+      .bool("add", "do not ignore new files", (v) => (this.add = v))
+      .bool("replace", "let files replace directories and vice-versa", (v) => (this.replace = v))
+      .bool("remove", "notice files missing from worktree", (v) => (this.removeMissing = v))
+      .bool("unmerged", "refresh even if index contains unmerged entries", (v) => (this.unmerged = v))
+      .flag("refresh", "refresh stat information", () => this.refresh(false))
+      .flag("really-refresh", "like --refresh, but ignore assume-unchanged setting", () => this.refresh(true))
+      .str("cacheinfo", "mode>,<object>,<path", "add the specified entry to the index", () => {}, { noNeg: true })
+      .str("chmod", "(+|-)x", "override the executable bit of the listed files", (v) => {
+        if (v !== "+x" && v !== "-x") throw o.fail(`option 'chmod' expects "+x" or "-x"`);
+        this.chmod = v[0] as "+" | "-";
+      }, { noNeg: true, hint: "(+|-)x" })
+      .flag("assume-unchanged", 'mark files as "not changing"', mark("assumeValid", true))
+      .flag("no-assume-unchanged", "clear assumed-unchanged bit", mark("assumeValid", false))
+      .flag("skip-worktree", 'mark files as "index-only"', mark("skipWorktree", true))
+      .flag("no-skip-worktree", "clear skip-worktree bit", mark("skipWorktree", false))
+      .bool("ignore-skip-worktree-entries", "do not touch index-only entries", (v) => (this.keepSkipped = v))
+      .bool("info-only", "add to index only; do not add content to object database", (v) => (this.infoOnly = v))
+      .bool("force-remove", "remove named paths even if present in worktree", (v) => (this.forceRemove = v))
+      .flag("z", "with --stdin: input lines are terminated by null bytes", () => (this.nul = true))
+      .flag("stdin", "read list of paths to be updated from standard input", () => (this.last = "stdin"))
+      .flag("index-info", "add entries from standard input to the index", () => (this.last = "index-info"))
+      .flag("unresolve", "repopulate stages #2 and #3 for the listed paths", () => {})
+      .flag("g,again", "only update entries that differ from HEAD", () => {})
+      .bool("ignore-missing", "ignore files missing from worktree", (v) => (this.ignoreMissing = v))
+      .bool("verbose", "report actions to standard output", (v) => (this.verbose = v))
+      .flag("clear-resolve-undo", "(for porcelains) forget saved unresolved conflicts", () => ix.clearUndo())
+      .int("index-version", "n", "write index in this format", (v) => (this.version = v))
+      .bool("show-index-version", "report on-disk index format version", (v) => (this.version = v ? -1 : 0))
+      .bool("split-index", "enable or disable split index", (v) => (this.split = v))
+      .bool("untracked-cache", "enable/disable untracked cache", (v) => (this.untrackedCache = v ? "on" : "off"))
+      .bool("test-untracked-cache", "test if the filesystem supports untracked cache", (v) => (this.untrackedCache = v ? "test" : "off"))
+      .bool("force-untracked-cache", "enable untracked cache without testing the filesystem", (v) => (this.untrackedCache = v ? "force" : "off"))
+      .bool("force-write-index", "write out the index even if is not flagged as changed", (v) => (this.forceWrite = v))
+      .bool("fsmonitor", "enable or disable file system monitor", (v) => (this.fsmonitor = v))
+      .flag("fsmonitor-valid", "mark files as fsmonitor valid", mark("fsmonitorValid", true))
+      .flag("no-fsmonitor-valid", "clear fsmonitor valid bit", mark("fsmonitorValid", false));
+    return o;
+  }
+
+  run(): number {
+    const { c, ix } = this;
+    const { ctx, repo } = c;
+    const { args } = c;
+    const o = this.options();
+    if (args.length === 1) o.parse(args.filter((a) => a === "-h" || a.startsWith("--git-completion-helper") || a === "--help-all"));
+    let lock: LockFile | null = null;
+    let lockError: unknown = null;
+    try {
+      lock = repo.lockIndex();
+    } catch (e) {
+      lockError = e;
+    }
+    try {
+      let plain = false;
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]!;
+        if (plain || a === "-" || a[0] !== "-") {
+          this.update(pathArgument(repo, a));
+          continue;
+        }
+        if (a === "--") {
+          plain = true;
+          continue;
+        }
+        if (a === "--cacheinfo" || a.startsWith("--cacheinfo=")) {
+          i = this.cacheInfo(o, args, i);
+          continue;
+        }
+        if (a === "--unresolve") {
+          this.failed = false;
+          for (const p of args.slice(i + 1)) this.unresolve(repo.toRepoPath(p));
+          break;
+        }
+        if (a === "-g" || a === "--again") {
+          this.failed = false;
+          this.again(args.slice(i + 1));
+          break;
+        }
+        const n = o.tryOne(args, i);
+        if (n < 0) throw o.usageError(a.startsWith("--") ? `unknown option '${a.slice(2)}'` : `unknown switch '${a[1]}'`);
+        i = n;
+        if (this.last !== null) {
+          if (i + 1 < args.length) throw o.fail(`option '${this.last}' must be the last argument`);
+          if (this.last === "stdin") this.fromStdin();
+          else this.indexInfo();
+        }
+      }
+      this.settings();
+      if (ix.changed || this.forceWrite) {
+        if (!lock) {
+          if (this.quiet && this.refreshed) return 128;
+          throw lockError;
+        }
+        ix.writeTo(lock);
+      }
+      return this.failed ? 1 : 0;
+    } finally {
+      lock?.rollback();
+      void ctx;
+    }
+  }
+
+  private settings(): void {
+    const { ix, c } = this;
+    if (this.version === -1) c.ctx.out(`${ix.version}\n`);
+    else if (this.version !== null && this.version !== 0) {
+      if (this.version < 2 || this.version > 4) throw fatal(`index-version ${this.version} not in range: 2..4`);
+      if (this.verbose) c.ctx.out(`index-version: was ${ix.version}, set to ${this.version}\n`);
+      if (ix.version !== this.version) ix.changed = true;
+      ix.version = this.version;
+    }
+  }
+
+  private say(text: BStr): void {
+    if (this.verbose) this.c.ctx.out(text + "\n");
+  }
+
+  // ---- one path
+
+  private update(path: BStr): void {
+    const { ctx, repo } = this.c;
+    const { ix } = this;
+    let st: Stat | null = null;
+    if (this.marks.size === 0 && !this.forceRemove && path !== "") st = ctx.fs.lstat(repo.abs(path));
+    if (!this.rules.ok(path, st?.mode ?? 0)) ctx.err(`Ignoring path ${path}\n`);
+    else if (this.marks.size) {
+      // One mark per run, whatever was asked for.
+      const m = MARKS.find((x) => this.marks.has(x))!;
+      this.mark(path, m, this.marks.get(m)!);
+    } else if (this.forceRemove) {
+      ix.remove(path);
+      this.say(`remove '${path}'`);
+    } else this.stage(path, st);
+    if (this.chmod !== null) this.setExecutable(path, this.chmod);
+  }
+
+  /** Record what the file looks like now. */
+  private stage(path: BStr, st: Stat | null): void {
+    const { ctx } = this.c;
+    const { ix, wt } = this;
+    const e = ix.get(path);
+    const failed = (why: BStr): never => {
+      ctx.error(why);
+      throw fatal(`Unable to process path ${path}`);
+    };
+    if (wt.behindSymlink(path) && this.symlinkAbove(path)) failed(`'${path}' is beyond a symbolic link`);
+    if (e?.skipWorktree) {
+      if (this.removeMissing && !this.keepSkipped) ix.remove(path);
+    } else if (!st) {
+      if (!this.removeMissing) failed(`${path}: does not exist and --remove not passed`);
+      ix.remove(path);
+    } else if (isDir(st.mode)) this.directory(path, st, failed);
+    else this.file(path, st, failed);
+    this.say(`add '${path}'`);
+  }
+
+  private symlinkAbove(path: BStr): boolean {
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
+      const st = this.c.ctx.fs.lstat(this.c.repo.abs(path.slice(0, s)));
+      if (st && (st.mode & S_IFMT) === S_IFLNK) return true;
+    }
+    return false;
+  }
+
+  private mark(path: BStr, m: Mark, on: boolean): void {
+    const e = this.ix.get(path);
+    if (!e) throw fatal(`Unable to mark file ${path}`);
+    if ((e[m] ?? false) === on) return;
+    e[m] = on;
+    if (m === "skipWorktree") this.ix.skipWorktreeUpdated = true;
+    this.ix.changed = true;
+  }
+
+  private directory(path: BStr, st: Stat, failed: (why: BStr) => never): void {
+    const { ix, wt } = this;
+    const e = ix.get(path);
+    if (e) {
+      if (modeType(e.mode) === "commit") {
+        if (wt.gitlinkHead(path) === null) return;
+      } else {
+        if (!this.removeMissing) failed(`${path}: is a directory - add files inside instead`);
+        ix.remove(path);
+        return;
+      }
+    } else {
+      if (ix.hasDir(path)) failed(`${path}: is a directory - add individual files instead`);
+      if (wt.gitlinkHead(path) === null) failed(`${path}: is a directory - add files inside instead`);
+    }
+    this.file(path, st, failed);
+  }
+
+  private file(path: BStr, st: Stat, failed: (why: BStr) => never): void {
+    const { ix, wt } = this;
+    const old = ix.get(path);
+    const kind = st.mode & S_IFMT;
+    if (kind !== S_IFREG && kind !== S_IFLNK && !isDir(st.mode)) failed(`${path}: unsupported file type`);
+    if (old && wt.isUnchanged(ix, { ...old, upToDate: false }, st)) return;
+    let e: IndexEntry;
+    try {
+      e = wt.entryFor(ix, path, st, { write: !this.infoOnly });
+    } catch (err) {
+      if (!isErrno(err, "EACCES", "EPERM")) throw err;
+      this.c.ctx.error(`open("${path}"): ${strerror(err)}`);
+      return failed(`${path}: failed to insert into database`);
+    }
+    if (this.c.repo.config.bool("core.ignorestat", false)) e.assumeValid = true;
+    this.insert(e, failed);
+  }
+
+  private insert(e: IndexEntry, failed: (why: BStr) => never): void {
+    const { ix } = this;
+    const known = ix.has(e.path);
+    if (!known && !this.add) failed(`${e.path}: cannot add to the index - missing --add option?`);
+    if (ix.add(e, { replace: this.replace })) return;
+    this.c.ctx.error(`'${e.path}' appears as both a file and as a directory`);
+    failed(`${e.path}: cannot add to the index - missing --add option?`);
+  }
+
+  private setExecutable(path: BStr, how: "+" | "-"): void {
+    const e = this.ix.get(path);
+    if (!e || (e.mode & S_IFMT) !== S_IFREG) throw fatal(`git update-index: cannot chmod ${how}x '${path}'`);
+    this.ix.add({ ...e, mode: how === "+" ? 0o100755 : 0o100644 });
+    this.say(`chmod ${how}x '${path}'`);
+  }
+
+  // ---- lists
+
+  private fromStdin(): void {
+    for (const p of pathList(bin(this.c.ctx.stdin.readAll()), this.nul, "line is badly quoted")) this.update(pathArgument(this.c.repo, p));
+  }
+
+  private indexInfo(): void {
+    const { ctx, repo } = this.c;
+    const hex = repo.algo.hexsz;
+    const lines = bin(ctx.stdin.readAll()).split(this.nul ? "\0" : "\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    for (const line of lines) {
+      const bad = (): Error => fatal(`malformed index info ${line}`);
+      const tab = line.indexOf("\t");
+      const m = tab < 0 ? null : /^([0-7]+) (?:(?:blob|tree|commit|tag) )?([0-9a-fA-F]+)(?: ([0-3]))?$/.exec(line.slice(0, tab));
+      if (!m || m[2]!.length !== hex) throw bad();
+      const mode = parseInt(m[1]!, 8);
+      const oid = m[2]!.toLowerCase();
+      const stage = Number(m[3] ?? 0);
+      let path = line.slice(tab + 1);
+      if (!this.nul && path[0] === '"') {
+        const q = unquoteC(path);
+        if (!q) throw fatal("git update-index: bad quoting of path name");
+        path = q.value;
+      }
+      if (!this.rules.ok(path, mode)) {
+        ctx.err(`Ignoring path ${path}\n`);
+        continue;
+      }
+      if (mode === 0) this.ix.remove(path);
+      else {
+        this.ix.add(makeEntry(path, canonMode(mode), oid, stage));
+        this.say(`add '${path}'`);
+      }
+    }
+  }
+
+  private cacheInfo(o: Options, args: readonly BStr[], i: number): number {
+    const { repo, ctx } = this.c;
+    const bad = (): ExitError => o.fail("option 'cacheinfo' expects <mode>,<sha1>,<path>");
+    let mode: BStr;
+    let oid: BStr;
+    let path: BStr;
+    let end = i + 1;
+    const inline = args[i]!.startsWith("--cacheinfo=") ? args[i]!.slice(12) : null;
+    const m = /^([0-7]+),([0-9a-fA-F]+),([^]+)$/.exec(inline ?? args[i + 1] ?? "");
+    if (m && m[2]!.length === repo.algo.hexsz) {
+      [, mode, oid, path] = m as unknown as [BStr, BStr, BStr, BStr];
+      if (inline !== null) end = i;
+    } else {
+      if (inline !== null || i + 3 >= args.length) throw bad();
+      [mode, oid, path] = [args[i + 1]!, args[i + 2]!, args[i + 3]!];
+      if (!/^[0-7]+$/.test(mode) || !isHex(oid) || oid.length !== repo.algo.hexsz) throw bad();
+      end = i + 3;
+    }
+    const n = parseInt(mode, 8);
+    const cannot = (): Error => fatal(`git update-index: --cacheinfo cannot add ${path}`);
+    if (!this.rules.ok(path, n)) {
+      ctx.error(`Invalid path '${path}'`);
+      throw cannot();
+    }
+    this.insert(makeEntry(path, canonMode(n), oid.toLowerCase()), (why) => {
+      ctx.error(why);
+      throw cannot();
+    });
+    this.say(`add '${path}'`);
+    return end;
+  }
+
+  private unresolve(path: BStr): void {
+    const { ix } = this;
+    const u = ix.resolveUndo?.get(path);
+    if (!u) return;
+    ix.remove(path);
+    for (let s = 0; s < 3; s++) if (u.modes[s]) ix.add(makeEntry(path, u.modes[s]!, u.oids[s]!, s + 1));
+    ix.resolveUndo!.delete(path);
+    ix.changed = true;
+  }
+
+  /** Update what an earlier call has already staged. */
+  private again(args: readonly BStr[]): void {
+    const { repo } = this.c;
+    const { ix } = this;
+    const spec = Pathspec.parse(repo, args, { preferCwd: true });
+    const head = repo.head();
+    const tree = head === null ? null : repo.peelTo(head, "tree");
+    const opts = new DiffOptions(repo);
+    opts.recursive = true;
+    const staged = diffTreeIndex(repo, tree, ix, null, opts, { cached: true });
+    for (const p of staged) {
+      const path = p.two.path;
+      if (p.two.mode === 0 || !ix.get(path) || !spec.matches(path)) continue;
+      this.update(path);
+    }
+  }
+
+  // ---- refreshing
+
+  private refreshed = false;
+  private refresh(really: boolean): void {
+    const { ix, wt } = this;
+    this.refreshed = true;
+    const r = wt.refresh(ix, { ignoreValid: really });
+    const links = new Set<BStr>();
+    if (this.ignoreSubmodules) for (const e of ix.entries) if (modeType(e.mode) === "commit") links.add(e.path);
+    const lines: { path: BStr; what: string }[] = [];
+    const note = (list: readonly BStr[], what: string): void => {
+      for (const path of list) if (!links.has(path)) lines.push({ path, what });
+    };
+    if (!this.quiet) note(r.modified, "needs update");
+    if (!this.quiet && !this.ignoreMissing) note(r.missing, "needs update");
+    if (!this.unmerged) note(r.unmerged, "needs merge");
+    if (lines.length) this.failed = true;
+    lines.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+    this.c.ctx.out(lines.map((l) => `${l.path}: ${l.what}\n`).join(""));
+  }
+}

@@ -67,7 +67,8 @@ export class Pathspec {
     if (literalAll && (globAll || noglobAll || icaseAll)) throw fatal("global 'literal' pathspec setting is incompatible with all other global pathspec settings");
     if (args.length === 0) {
       if (!opts.preferCwd || repo.prefix === "") return Pathspec.ALL;
-      args = ["."];
+      const it: PathspecItem = { original: repo.prefix, match: repo.prefix, exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: repo.prefix.length, attrs: [], dirOnly: true };
+      return new Pathspec([it], attributes);
     }
     const items: PathspecItem[] = [];
     for (const original of args) {

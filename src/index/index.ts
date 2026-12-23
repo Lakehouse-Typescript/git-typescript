@@ -146,6 +146,7 @@ export class Index {
     const entries: IndexEntry[] = new Array(n);
     let at = 12;
     let prev = "";
+    let sorted = true;
     const v4 = this.version === 4;
     for (let i = 0; i < n; i++) {
       const start = at;
@@ -199,15 +200,10 @@ export class Index {
         intentToAdd: (ext & 0x2000) !== 0,
       };
       if ((mode & S_IFMT) === 0o040000) this.sparse = true;
-      if (i > 0) {
-        const q = entries[i - 1]!;
-        if (q.path > name) throw fatal("unordered stage entries in index", "INDEX_CORRUPT");
-        if (q.path === name) {
-          if (q.stage === 0) throw fatal(`multiple stage entries for merged file '${name}'`, "INDEX_CORRUPT");
-          if (q.stage > entries[i]!.stage) throw fatal(`unordered stage entries for '${name}'`, "INDEX_CORRUPT");
-        }
-      }
+      const q = entries[i - 1];
+      if (q && (q.path > name || (q.path === name && q.stage > entries[i]!.stage))) sorted = false;
     }
+    if (!sorted) entries.sort(byPathAndStage);
     this.entries = entries;
     while (at + 8 <= b.length - raw) {
       const sig = bin(b, at, at + 4);
@@ -409,7 +405,7 @@ export class Index {
 
   /** Swap in a whole new list, sorted here. */
   replaceAll(entries: IndexEntry[]): void {
-    entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
+    entries.sort(byPathAndStage);
     this.entries = entries;
     this.changed = true;
     this.cacheTree = null;
@@ -599,6 +595,24 @@ export class Index {
   workTreeUpdated = false;
   skipWorktreeUpdated = false;
 
+  /** Save what was learned while reading, if the index can be locked and nobody changed it since. */
+  tryWrite(): void {
+    const { ctx } = this.repo;
+    if (!ctx.envBool("GIT_OPTIONAL_LOCKS", true)) return;
+    let l: LockFile;
+    try {
+      l = this.lock();
+    } catch {
+      return;
+    }
+    try {
+      const st = ctx.fs.stat(this.path);
+      if (st ? st.mtimeSec === this.timeSec && st.mtimeNsec === this.timeNsec : !this.existed) this.writeTo(l);
+    } finally {
+      l.rollback();
+    }
+  }
+
   /** Lock, write and commit in one step. */
   write(): void {
     const l = this.lock();
@@ -609,6 +623,8 @@ export class Index {
     }
   }
 }
+
+const byPathAndStage = (a: IndexEntry, b: IndexEntry): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage);
 
 /** Only `git fsck` pays for checking the trailing hash. */
 export const VERIFY = { on: false };
