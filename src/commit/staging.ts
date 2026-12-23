@@ -138,7 +138,10 @@ function lastCommitIndex(repo: Repository, now: Index): Index {
   const list: IndexEntry[] = [];
   listTree(repo, repo.node(head).tree, (path, mode, oid) => {
     const e = known.get(path);
-    list.push(e && e.oid === oid && e.mode === mode && !e.intentToAdd ? { ...e, upToDate: false } : makeEntry(path, mode, oid));
+    if (e && e.oid === oid && e.mode === mode && !e.intentToAdd) return void list.push({ ...e, upToDate: false });
+    const old = makeEntry(path, mode, oid);
+    old.skipWorktree = e?.skipWorktree ?? false;
+    list.push(old);
   });
   ix.timeSec = now.timeSec;
   ix.timeNsec = now.timeNsec;

@@ -537,6 +537,7 @@ export class Index {
 
   // ---- whole directories in one row
 
+  private unfolded = false;
   /** Put the files of folded directories back. */
   unfold(): void {
     if (!this.sparse) return;
@@ -544,6 +545,7 @@ export class Index {
     this.sparse = false;
     this.asRead = null;
     if (!this.list.some(isFolded)) return;
+    this.unfolded = true;
     this.askMonitor();
     // The files are no news for the untracked cache.
     const known = this.hasUntracked ? this.untracked : null;
@@ -610,6 +612,11 @@ export class Index {
       return { rows, cache: copy };
     };
     return this.sparse ? make() : repo.ctx.trace.region("index", "convert_to_sparse", make);
+  }
+  /** Whether this is written as a sparse index, even if there is nothing to fold. */
+  get foldsRows(): boolean {
+    if (!wantsFolding(this.repo) || !(this.patterns ?? loadSparse(this.repo, true))?.cone) return false;
+    return this.list.some(isFolded) || !(this.unfolded || this.split || this.unmerged());
   }
   /** What `rows` would be in the index file. */
   foldRows(): void {

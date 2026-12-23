@@ -2,7 +2,7 @@ import { diffcore } from "../diff/diffcore.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions, submoduleIgnore, type SubmoduleIgnore } from "../diff/options.js";
 import { DIRTY_UNTRACKED, type DiffPair } from "../diff/types.js";
-import { isFolded, type Index } from "../index/index.js";
+import { type Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
@@ -85,11 +85,8 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
 function sparseness(repo: Repository, ix: Index): number | "index" | null {
   const entries = ix.rows;
   if (entries.length === 0 || !repo.config.bool("core.sparsecheckout", false)) return null;
-  let skipped = 0;
-  for (const e of entries) {
-    if (isFolded(e)) return "index";
-    if (e.skipWorktree) skipped++;
-  }
+  if (ix.foldsRows) return "index";
+  const skipped = entries.filter((e) => e.skipWorktree).length;
   return 100 - Math.trunc((100 * skipped) / entries.length);
 }
 
