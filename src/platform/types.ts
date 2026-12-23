@@ -216,6 +216,17 @@ export interface Network {
   listen?(where: { host?: string; port: number; reuse?: boolean } | { path: BStr }, onConnection: (c: Connection) => void): Promise<Listener>;
 }
 
+/** What this runs on, for bug reports. */
+export interface SystemFacts {
+  /** Name, release, version and machine type of the system. */
+  readonly system: string;
+  readonly release: string;
+  readonly version: string;
+  readonly machine: string;
+  /** Names and versions of the JavaScript engine and the libraries that come with it. */
+  readonly runtime: readonly (readonly [name: string, version: string])[];
+}
+
 export interface Platform {
   readonly name: "node" | "browser";
   readonly fs: FileSystem;
@@ -233,6 +244,7 @@ export interface Platform {
   uid(): number;
   umask(): number;
   hostname(): string;
+  facts(): SystemFacts;
   /** Login name and full name of the current user, when the system knows them. */
   user(): { name: BStr; gecos: BStr; home: BStr } | null;
   homeOf(user: BStr): BStr | null;

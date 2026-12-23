@@ -15,3 +15,8 @@ export function defaultTemplateDir(ctx: Context): BStr | null {
   void ctx;
   return `${dirname(install.execPath)}/templates`;
 }
+
+/** Manuals come from the system or from the web; the package brings none. */
+export const HTML_PATH = "https://git-scm.com/docs";
+export const MAN_PATH = "/usr/share/man";
+export const INFO_PATH = "/usr/share/info";

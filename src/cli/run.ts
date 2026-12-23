@@ -1,3 +1,4 @@
+import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
@@ -37,6 +38,17 @@ export function reportFailure(ctx: Context, e: unknown): number {
   return 128;
 }
 
+/** All settings that apply here, inside a repository or not. */
+export function userConfig(ctx: Context): { config: Config; repo: Repository | null } {
+  let repo: Repository | null = null;
+  try {
+    repo = Repository.discover(ctx, { gently: true, ignoreFormat: true });
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+  }
+  return { config: repo?.config ?? protectedConfig(ctx), repo };
+}
+
 /** Run a built-in command inside this process, sharing its surroundings. Failures come back as a status. */
 export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
   const spec = COMMANDS[name];
@@ -53,7 +65,8 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
     if (repo?.workTree) ctx.trace.repo(repo.workTree);
     let want = opts.pager ?? null;
-    if (want === null && !spec.ownPager && !help) want = pagerConfig(ctx, repo, name);
+    const wish = (): boolean | null => (spec.setup === "none" ? null : pagerConfig(ctx, repo, name));
+    if (want === null && !spec.ownPager && !help) want = wish();
     const page = (): void => {
       if (want !== true || pager) return;
       const cmd = choosePager(ctx, repo?.config ?? protectedConfig(ctx), typeof pagerOverride.get(ctx) === "string" ? (pagerOverride.get(ctx) as BStr) : null);
@@ -66,7 +79,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     const f = mod[spec.fn] as CommandFn | undefined;
     if (!f) throw new GitError("UNSUPPORTED", `'${name}' is not available yet`);
     status = (await f(new Invocation(ctx, name, args, repo, (fallback) => {
-      want ??= pagerConfig(ctx, repo, name) ?? fallback;
+      want ??= wish() ?? fallback;
       page();
     }))) ?? 0;
     ctx.stdout.flush();

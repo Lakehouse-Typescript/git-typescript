@@ -6,6 +6,7 @@ import { bin, unbin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
 import { urlDecode } from "./url.js";
+import { askTerminal } from "../util/terminal.js";
 
 interface Capability {
   /** The program asking us can handle it. */
@@ -309,12 +310,5 @@ export function askUser(ctx: Context, config: Config | null, prompt: BStr, echo:
     } else if (r.status !== 0) ctx.error(`unable to read askpass response from '${program}'`);
     else return bin(r.stdout).split(/[\r\n]/, 1)[0]!;
   }
-  const what = prompt.replace(/: $/, "");
-  if (!ctx.envBool("GIT_TERMINAL_PROMPT", true)) throw fatal(`could not read ${what}: terminal prompts disabled`, "AUTH_REQUIRED");
-  try {
-    if (!ctx.platform.askTerminal) throw Object.assign(new Error("no terminal"), { code: "ENXIO" });
-    return ctx.platform.askTerminal(prompt, echo);
-  } catch (e) {
-    throw fatal(`could not read ${what}: ${strerror(e)}`, "AUTH_REQUIRED");
-  }
+  return askTerminal(ctx, prompt, echo);
 }

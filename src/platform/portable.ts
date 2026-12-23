@@ -48,6 +48,7 @@ export function portablePlatform(o: PortableOptions = {}): Platform {
     uid: () => 0,
     umask: () => 0o022,
     hostname: () => "localhost",
+    facts: () => ({ system: "browser", release: "unknown", version: "unknown", machine: "unknown", runtime: [] }),
     user: () => (o.user ? { name: o.user.name, gecos: o.user.name, home } : null),
     homeOf: () => null,
     cpus: () => 1,

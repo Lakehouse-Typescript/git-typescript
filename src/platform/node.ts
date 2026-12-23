@@ -384,6 +384,13 @@ export const nodePlatform: Platform = {
   uid: () => process.geteuid?.() ?? 0,
   umask: () => process.umask(),
   hostname: () => os.hostname(),
+  facts: () => ({
+    system: os.type(),
+    release: os.release(),
+    version: os.version(),
+    machine: os.machine(),
+    runtime: [["node", process.versions.node], ["OpenSSL", process.versions.openssl ?? "none"], ["zlib", process.versions.zlib ?? "none"]],
+  }),
   user() {
     const uid = String(process.getuid?.() ?? -1);
     const found = passwd((f) => f[2] === uid);

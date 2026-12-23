@@ -43,6 +43,6 @@ export interface CommandSpec {
   workTree?: boolean;
   /** Decides about paging by itself. */
   ownPager?: boolean;
-  /** Left out of `git help -a` and --list-cmds=main. */
-  internal?: boolean;
+  /** Counts as a program of its own rather than as a built-in. */
+  program?: boolean;
 }

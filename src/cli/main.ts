@@ -1,16 +1,18 @@
 import type { Context } from "../context.js";
 import { Repository } from "../repository.js";
 import { globalSources, loadSources, protectedConfig } from "../setup.js";
-import { Config } from "../config/config.js";
+import { badLine, Config } from "../config/config.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
 import { basename, isAbs } from "../util/paths.js";
-import { shQuote, splitCommand } from "../util/quote.js";
+import { shQuote } from "../util/quote.js";
 import { GIT_VERSION, VERSION_LINE } from "../version.js";
 import { COMMANDS } from "./registry.js";
-import { execPath, install } from "./install.js";
+import { execPath, HTML_PATH, INFO_PATH, install, MAN_PATH } from "./install.js";
+import { aliasWords, commonHelp, DEPRECATED, findAlias, listCommands } from "./listing.js";
 import { choosePager, startPager } from "./pager.js";
-import { pagerConfig, pagerOverride, reportFailure, runBuiltin } from "./run.js";
+import { pagerConfig, pagerOverride, reportFailure, runBuiltin, userConfig } from "./run.js";
+import { unknownCommand } from "./unknown.js";
 
 const USAGE_TEXT = `usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
            [--exec-path[=<path>]] [--html-path] [--man-path] [--info-path]
@@ -48,7 +50,7 @@ class Stop extends Error {
 }
 
 /** Handle options before the command name. Returns how many arguments were used. */
-async function globalOptions(ctx: Context, args: BStr[], g: Globals, inAlias = false): Promise<number> {
+async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<number> {
   const usage = (msg: string): Stop => {
     ctx.err(`${msg}\n${USAGE_TEXT}`);
     return new Stop(129);
@@ -73,13 +75,13 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals, inAlias = f
     } else if ((v = val("--exec-path")) !== null) {
       ctx.env["GIT_EXEC_PATH"] = v;
     } else if (a === "--html-path") {
-      ctx.out(`${ctx.env["GIT_HTML_PATH"] ?? "/usr/share/doc/git-doc"}\n`);
+      ctx.out(`${HTML_PATH}\n`);
       throw new Stop(0);
     } else if (a === "--man-path") {
-      ctx.out(`${ctx.env["GIT_MAN_PATH"] ?? "/usr/share/man"}\n`);
+      ctx.out(`${MAN_PATH}\n`);
       throw new Stop(0);
     } else if (a === "--info-path") {
-      ctx.out("/usr/share/info\n");
+      ctx.out(`${INFO_PATH}\n`);
       throw new Stop(0);
     } else if (a === "-p" || a === "--paginate") {
       g.pager = true;
@@ -138,11 +140,9 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals, inAlias = f
         ctx.env["PWD"] = ctx.cwd;
       }
     } else if (a.startsWith("--list-cmds=")) {
-      const { listCommands } = await import("../commands/help.js");
       ctx.out(listCommands(ctx, a.slice(12)));
       throw new Stop(0);
     } else {
-      if (inAlias) break;
       ctx.err(`unknown option: ${a}\n${USAGE_TEXT}`);
       throw new Stop(129);
     }
@@ -150,22 +150,6 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals, inAlias = f
   return i;
 }
 
-function configFor(ctx: Context): { config: Config; repo: Repository | null } {
-  let repo: Repository | null = null;
-  try {
-    repo = Repository.discover(ctx, { gently: true, ignoreFormat: true });
-  } catch (e) {
-    if (!(e instanceof GitError)) throw e;
-  }
-  return { config: repo?.config ?? protectedConfig(ctx), repo };
-}
-
-/** alias.<name> or, for names with other characters, alias.<name>.command. */
-function findAlias(config: Config, name: BStr): BStr | null | undefined {
-  const plain = /^[A-Za-z][A-Za-z0-9-]*$/.test(name) ? config.entry(`alias.${name.toLowerCase()}`) : null;
-  const e = config.entry(`alias.${name}.command`) ?? plain;
-  return e ? e.value : undefined;
-}
 
 /** Program `git-<name>` in the exec path or on PATH. */
 export function findExternal(ctx: Context, name: BStr): BStr | null {
@@ -193,11 +177,11 @@ async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[], g
   const plain = ctx.stdout;
   let want = g.pager;
   if (want === null) {
-    const { repo } = configFor(ctx);
+    const { repo } = userConfig(ctx);
     want = pagerConfig(ctx, repo, name);
   }
   if (want) {
-    const cmd = choosePager(ctx, configFor(ctx).config, pagerOverride.get(ctx) ?? null);
+    const cmd = choosePager(ctx, userConfig(ctx).config, pagerOverride.get(ctx) ?? null);
     if (cmd !== null) pager = startPager(ctx, cmd);
   }
   ctx.trace.argv("", "exec", [`git-${name}`, ...args]);
@@ -212,30 +196,33 @@ async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[], g
 
 async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Promise<number> {
   const done: BStr[] = [];
-  let tried = false;
+  let corrected = false;
   for (;;) {
-    if (COMMANDS[name]) {
+    // `git foo --help` opens the manual page.
+    if (args[0] === "--help" && (COMMANDS[name] || !done.length)) [name, args] = ["help", ["--exclude-guides", name, ...args.slice(1)]];
+    if (COMMANDS[name] && !(DEPRECATED.includes(name) && findAlias(userConfig(ctx).config, name))) {
       ctx.trace.argv("", "built-in", ["git", name, ...args]);
-      // `git foo --help` opens the manual page.
-      if (args[0] === "--help" && args.length >= 1) return runBuiltin(ctx, "help", args[1]?.startsWith("-") ? [args[1]!, name] : [name], { pager: g.pager });
       return runBuiltin(ctx, name, args, { pager: g.pager });
     }
     const ext = findExternal(ctx, name);
     if (ext) return runExternal(ctx, ext, name, args, g);
 
-    const { config, repo } = configFor(ctx);
-    const alias = findAlias(config, name);
-    if (alias === undefined) {
-      const { unknownCommand } = await import("../commands/help.js");
-      const fixed = tried ? null : unknownCommand(ctx, config, name);
-      if (typeof fixed === "string") {
-        name = fixed;
-        tried = true;
-        continue;
+    const { config, repo } = userConfig(ctx);
+    const setting = findAlias(config, name);
+    if (!setting) {
+      if (done.length) {
+        ctx.err(`expansion of alias '${done[0]}' failed; '${name}' is not a git command\n`);
+        return 1;
       }
-      return fixed ?? 1;
+      const fixed = corrected ? 1 : unknownCommand(ctx, config, name);
+      if (typeof fixed === "number") return fixed;
+      name = fixed;
+      corrected = true;
+      continue;
     }
-    if (alias === null) throw new GitError("CONFIG_INVALID", `missing value for 'alias.${name}'`);
+    if (setting.value === null) throw badLine(setting, `missing value for '${setting.key}'`);
+    const alias = setting.value;
+    if (args.length === 1 && args[0] === "-h") ctx.err(`'${name}' is aliased to '${alias}'\n`);
     if (alias[0] === "!") {
       const cmd = alias.slice(1);
       const top = repo?.workTree ?? null;
@@ -253,13 +240,14 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], g: Globals): Pro
       throw fatal(`alias loop detected: expansion of '${done[0]}' does not terminate:\n${shown.join("\n")}`);
     }
     done.push(name);
-    const words = splitCommand(alias);
-    if (words === null) throw fatal(`bad alias.${name} string: ${/\\$/.test(alias) ? "cmdline ends with \\" : "unclosed quote"}`);
+    const words = aliasWords(name, alias);
     const env = { ...ctx.env };
-    const used = await globalOptions(ctx, words, g, true);
+    const { cwd } = ctx;
+    const used = await globalOptions(ctx, words, g);
     const changed = Object.keys(ctx.env).find((k) => ctx.env[k] !== env[k] && !k.startsWith("GIT_CONFIG_PARAMETERS") && k !== "PWD");
-    if (changed) throw fatal(`alias '${name}' changes environment variables.\nYou can use '!git' in the alias to do this`);
+    if (changed || ctx.cwd !== cwd) throw fatal(`alias '${name}' changes environment variables.\nYou can use '!git' in the alias to do this`);
     const rest = words.slice(used);
+    if (rest.length === 0 && used > 0) throw fatal(`empty alias for ${name}`);
     if (rest.length === 0) {
       ctx.err(`expansion of alias '${name}' failed; '' is not a git command\n`);
       return 1;
@@ -291,7 +279,6 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
       const rest = args.slice(used);
       let name = rest.shift();
       if (name === undefined) {
-        const { commonHelp } = await import("../commands/help.js");
         ctx.out(USAGE_TEXT + "\n" + commonHelp());
         status = 1;
       } else {

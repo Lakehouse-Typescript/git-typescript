@@ -1,19 +1,25 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import { DEFAULT_AGENT, VERSION_LINE } from "../version.js";
+import type { Context } from "../context.js";
+import { VERSION_LINE } from "../version.js";
+
+/** The version and what it was built for, one fact per line. */
+export function versionText(ctx: Context, build: boolean): string {
+  if (!build) return VERSION_LINE + "\n";
+  const { machine, runtime } = ctx.platform.facts();
+  const library = runtime.some(([name]) => name === "OpenSSL") ? "OPENSSL" : "BLK";
+  const facts = [
+    ["cpu", machine], ["sizeof-long", "8"], ["sizeof-size_t", "8"], ["shell-path", "/bin/sh"], ...runtime,
+    ["SHA-1", `SHA1_${library}`], ["SHA-256", `SHA256_${library}`], ["default-ref-storage-format", "files"], ["default-hash", "sha1"],
+  ];
+  return [VERSION_LINE, ...facts.map(([name, value]) => `${name}: ${value}`)].join("\n") + "\n";
+}
 
 export function version(c: Invocation): number {
   let build = false;
   const p = new Options(c.ctx, ["git version [--build-options]"]);
   p.bool("build-options", "also print build options", (v) => (build = v));
   p.parse(c.args);
-  let out = VERSION_LINE + "\n";
-  if (build) {
-    const n = typeof process === "undefined" ? null : process.versions;
-    out += `cpu: ${typeof process === "undefined" ? "any" : process.arch}\nno commit associated with this build\nsizeof-long: 8\nsizeof-size_t: 8\nshell-path: /bin/sh\n`;
-    if (n) out += `runtime: node ${n.node}\nOpenSSL: ${n["openssl"]}\nzlib: ${n["zlib"]}\n`;
-    out += `agent: ${DEFAULT_AGENT}\ndefault-ref-storage-format: files\ndefault-hash: sha1\n`;
-  }
-  c.ctx.out(out);
+  c.ctx.out(versionText(c.ctx, build));
   return 0;
 }
