@@ -1,4 +1,4 @@
-import { isNullOid, type Oid } from "../objects/hash.js";
+import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
@@ -21,11 +21,12 @@ export interface FetchRow {
   note?: BStr | undefined;
   old: Oid;
   new: Oid;
-  width?: ColumnWidths;
+  /** Do not line up what follows the summary. */
+  loose?: boolean;
 }
 
 /** How wide to make summaries and names. */
-export interface ColumnWidths {
+interface ColumnWidths {
   summary: number;
   from: number;
 }
@@ -33,11 +34,9 @@ export interface ColumnWidths {
 export type FetchFormat = "full" | "compact" | "porcelain";
 
 export function fetchFormat(repo: Repository, porcelain: boolean): FetchFormat {
-  if (porcelain) return "porcelain";
-  const v = repo.config.get("fetch.output");
-  if (v === null) return "full";
-  if (/^full$/i.test(v)) return "full";
-  if (/^compact$/i.test(v)) return "compact";
+  const v = repo.config.get("fetch.output") ?? "full";
+  const m = /^(full|compact)$/i.exec(v);
+  if (m) return porcelain ? "porcelain" : (m[1]!.toLowerCase() as FetchFormat);
   throw fatal(`invalid value for 'fetch.output': '${v}'`, "CONFIG_INVALID");
 }
 
@@ -52,6 +51,7 @@ const WIDTH = 10;
 /** The table of refs that a fetch changes. It is held back until everything is done. */
 export class FetchTable {
   private headed = false;
+  private widths: ColumnWidths = { summary: 0, from: WIDTH };
   private text = "";
 
   constructor(
@@ -64,14 +64,14 @@ export class FetchTable {
     return this.o.verbosity >= 0;
   }
 
-  /** Columns as wide as these need them. After a refusal nothing is lined up behind the summaries. */
-  fit(targets: readonly FetchTarget[], ok: boolean): ColumnWidths {
+  /** Make the columns as wide as these need them. */
+  fit(targets: readonly FetchTarget[]): void {
     const { repo, o } = this;
-    const out = { summary: 0, from: WIDTH };
-    if (!this.shown || o.format === "porcelain") return out;
+    if (!this.shown || o.format === "porcelain") return;
+    const { widths } = this;
     const room = terminalColumns(repo.ctx);
     const names = revisions(repo);
-    let id = 0;
+    let id = 7;
     for (const t of targets) {
       const old = t.dst === null ? null : repo.refs.oid(t.dst);
       for (const x of [old, t.oid]) if (x !== null) id = Math.max(id, names.abbrev(x).length);
@@ -79,10 +79,9 @@ export class FetchTable {
       const from = displayWidth(prettyRef(t.name));
       const to = o.format === "compact" ? from : displayWidth(prettyRef(t.dst));
       // Names that leave no room for the rest of the line stick out instead.
-      if (from + to + 25 < room) out.from = Math.max(out.from, from);
+      if (from + to + 25 < room) widths.from = Math.max(widths.from, from);
     }
-    if (ok) out.summary = 2 * id + 3;
-    return out;
+    widths.summary = 2 * id + 3;
   }
 
   /** Print what has come together. */
@@ -105,8 +104,8 @@ export class FetchTable {
     let from = prettyRef(r.from);
     let to = r.to === null ? "FETCH_HEAD" : prettyRef(r.to);
     if (this.o.format === "compact" && r.to !== null) [from, to] = shorten(from, to);
-    const pad = " ".repeat(Math.max(0, (r.width?.from ?? WIDTH) - displayWidth(from)));
-    this.text += ` ${r.flag} ${r.summary.padEnd(r.width?.summary ?? 0)} ${from}${pad} -> ${to}${r.note === undefined ? "" : `  (${r.note})`}\n`;
+    const pad = " ".repeat(Math.max(0, this.widths.from - displayWidth(from)));
+    this.text += ` ${r.flag} ${r.summary.padEnd(r.loose ? 0 : this.widths.summary)} ${from}${pad} -> ${to}${r.note === undefined ? "" : `  (${r.note})`}\n`;
   }
 
   deleted(name: BStr, old: Oid): void {
@@ -116,8 +115,8 @@ export class FetchTable {
       return;
     }
     this.head();
-    const width = 2 * Math.max(7, isNullOid(old) ? 0 : revisions(this.repo).abbrev(old).length) + 3;
-    this.text += ` - ${"[deleted]".padEnd(width)} ${"(none)".padEnd(WIDTH)} -> ${prettyRef(name)}\n`;
+    const { widths } = this;
+    this.text += ` - ${"[deleted]".padEnd(widths.summary)} ${"(none)".padEnd(widths.from)} -> ${prettyRef(name)}\n`;
   }
 
   /** Something more about the row before. */

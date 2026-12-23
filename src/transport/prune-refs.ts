@@ -14,7 +14,8 @@ export interface StaleRef {
 
 /** Refs of ours that `specs` would fill from refs which the server does not have any more. */
 export function staleRefs(repo: Repository, specs: readonly Refspec[], theirs: readonly RemoteRef[]): StaleRef[] {
-  const there = new Set(theirs.map((r) => r.name));
+  // An object id is always there.
+  const there = new Set([...theirs.map((r) => r.name), ...specs.flatMap((s) => (s.exact ? [s.src] : []))]);
   const out: StaleRef[] = [];
   for (const r of repo.refs.list()) {
     if (r.symref !== undefined || r.oid === null) continue;
@@ -44,9 +45,7 @@ export function pruneRefs(repo: Repository, specs: readonly Refspec[], theirs: r
       ok = complain(repo, t.rejections, o.remote);
     }
   }
-  for (const r of stale) {
-    table.deleted(r.name, r.oid);
-    for (const d of dangling) if (d.target === r.name) table.note(o.dryRun ? `${d.name} will become dangling after ${r.name} is deleted` : `${d.name} has become dangling after ${r.name} was deleted`);
-  }
+  for (const r of stale) table.deleted(r.name, r.oid);
+  for (const d of dangling) table.note(o.dryRun ? `${d.name} will become dangling after ${d.target} is deleted` : `${d.name} has become dangling after ${d.target} was deleted`);
   return ok;
 }

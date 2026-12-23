@@ -15,7 +15,7 @@ export class BundleTransport implements Transport {
   readonly canDelete = false;
 
   constructor(
-    private readonly by: Party,
+    readonly by: Party,
     readonly url: BStr,
     private readonly path: BStr,
     private readonly o: TransportOptions,

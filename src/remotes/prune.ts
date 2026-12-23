@@ -14,12 +14,8 @@ export async function pruneRemote(repo: Repository, name: BStr, o: { dryRun: boo
   const dangling = danglingWithout(repo, stale);
   ctx.out(`Pruning ${name}\nURL: ${remote.urls[0] ?? "(no URL)"}\n`);
   const ok = o.dryRun || deleteRefs(repo, stale.map((r) => r.name), "remote: prune");
-  for (const r of stale) ctx.out(` * [${o.dryRun ? "would prune" : "pruned"}] ${r.name.replace(/^refs\/(heads|tags|remotes)\//, "")}\n`);
-  for (const r of stale) {
-    for (const d of dangling) {
-      if (d.target === r.name) ctx.out(o.dryRun ? ` ${d.name} will become dangling after ${r.name} is deleted\n` : ` ${d.name} has become dangling after ${r.name} was deleted\n`);
-    }
-  }
+  for (const r of stale) ctx.out(` * [${o.dryRun ? "would prune" : "pruned"}] ${r.name.replace(/^refs\/remotes\//, "")}\n`);
+  for (const d of dangling) ctx.out(o.dryRun ? ` ${d.name} will become dangling after ${d.target} is deleted\n` : ` ${d.name} has become dangling after ${d.target} was deleted\n`);
   return ok ? 0 : 1;
 }
 

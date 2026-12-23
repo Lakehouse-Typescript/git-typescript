@@ -83,9 +83,9 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
   const specs = [...(o.tags ? ["refs/tags/*"] : []), ...named(repo, remote, refs, o.delete)];
   let setUpstream = o.setUpstream;
   if (!specs.length) {
-    if (mirror) specs.push("+refs/*:refs/*");
-    else if (o.all) specs.push("refs/heads/*");
+    if (o.all) specs.push("refs/heads/*");
     else if (remote.pushRaw.length) specs.push(...remote.pushRaw);
+    else if (mirror) specs.push("+refs/*:refs/*");
     else {
       const d = defaultPushSpecs(repo, remote);
       specs.push(...d.specs);
@@ -101,7 +101,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
       progress: o.progress ?? (ctx.stderr.isTTY && o.verbosity >= 0),
       porcelain: o.porcelain,
       dryRun: o.dryRun,
-      force: o.force,
+      force: o.force || mirror,
       leases: o.leases,
       forceIfIncludes: o.ifIncludes,
       prune: o.prune,
@@ -132,6 +132,12 @@ function refuseBranch(repo: Repository, given: BStr): void {
   throw new ExitError(128);
 }
 
+/** Complaints come in the order of the arguments. */
+function checked(spec: BStr): BStr {
+  parseRefspecs([spec], "push");
+  return spec;
+}
+
 /** Refspecs for the refs on the command line. */
 function named(repo: Repository, remote: Remote, refs: readonly BStr[], remove: boolean): BStr[] {
   const out: BStr[] = [];
@@ -140,11 +146,11 @@ function named(repo: Repository, remote: Remote, refs: readonly BStr[], remove: 
     if (ref === "tag") {
       const tag = refs[++i];
       if (tag === undefined) throw fatal("tag shorthand without <tag>", "INVALID_ARGUMENT");
-      out.push(`${remove ? ":" : ""}refs/tags/${tag}`);
+      out.push(checked(`${remove ? ":" : ""}refs/tags/${tag}`));
     } else if (remove) {
       if (ref === "" || ref.includes(":")) throw fatal("--delete only accepts plain target ref names", "INVALID_ARGUMENT");
-      out.push(`:${ref}`);
-    } else out.push(completeSpec(repo, remote, ref));
+      out.push(checked(`:${ref}`));
+    } else out.push(checked(completeSpec(repo, remote, ref)));
   }
   return out;
 }

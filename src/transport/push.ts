@@ -6,7 +6,7 @@ import type { BStr } from "../util/bytes.js";
 import { checkPush, type Lease } from "./push-check.js";
 import { findSources, matchPush, type PushUpdate } from "./push-match.js";
 import { pushAdvice, PushTable, reportFailedPush } from "./push-report.js";
-import { trackingRef, type Refspec } from "./refspec.js";
+import { excluded, trackingRef, type Refspec } from "./refspec.js";
 import { remotesOf, type Remote } from "./remote.js";
 import type { SignPolicy } from "./send-pack.js";
 import { asChild } from "./take-pack.js";
@@ -90,6 +90,7 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
       thin: o.thin ?? true,
       dryRun: !!o.dryRun,
       atomic: !!o.atomic,
+      unwanted: (name) => excluded(specs, name),
       signed: o.signed ?? "no",
       pushOptions: o.pushOptions ?? [],
       force: !!o.force,

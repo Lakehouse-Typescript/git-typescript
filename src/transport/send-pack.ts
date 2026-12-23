@@ -25,6 +25,8 @@ export interface SendPackOptions {
   thin?: boolean;
   dryRun?: boolean;
   atomic?: boolean;
+  /** Refs of the server that the user wants left out, as if they were not there. */
+  unwanted?: (name: BStr) => boolean;
   signed?: SignPolicy;
   pushOptions?: readonly BStr[];
   /** What helper programs are told of the user's wishes. */
@@ -71,7 +73,7 @@ class PushSession {
     const { o, updates, channel, greeting } = this;
     const { caps } = greeting;
     const { ctx, config } = this.repo;
-    if (!updates.length && !greeting.refs.length) {
+    if (!updates.length && greeting.refs.every((r) => o.unwanted?.(r.name))) {
       ctx.err("No refs in common and none specified; doing nothing.\nPerhaps you should specify a branch.\n");
       return false;
     }
@@ -172,6 +174,8 @@ class PushSession {
       trace.leave("send_pack", "pack_objects");
     }
     await upload.end();
+    // The server would wait for the rest forever.
+    if (!sent && !channel.stateless) await channel.finish();
     trace.enter("send_pack", "receive_status");
     const heard = await (answer ?? listen());
     trace.leave("send_pack", "receive_status");

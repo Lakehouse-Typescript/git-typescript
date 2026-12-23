@@ -38,7 +38,7 @@ export class RefUpdates {
 
   /** Plan for some refs and note them in FETCH_HEAD. False when some cannot be updated. */
   add(targets: readonly FetchTarget[]): boolean {
-    const { repo, table, head, news } = this;
+    const { repo, head, news } = this;
     const batch: { row: FetchRow; dst: BStr | null }[] = [];
     let ok = true;
     for (const t of inOrder(repo, targets, head.on)) {
@@ -49,8 +49,8 @@ export class RefUpdates {
       else if (row.flag !== "=") news.push(t.oid);
       if (t.dst !== null && row.flag !== "=" && row.flag !== "!") ok = this.queue(t.dst, t.oid, row) && ok;
     }
-    const width = table.fit(targets, ok);
-    for (const b of batch) b.row.width = width;
+    // A refusal spoils the columns of its batch.
+    for (const b of batch) b.row.loose = !ok;
     this.rows.push(...batch);
     return ok;
   }
@@ -123,7 +123,7 @@ function plan(repo: Repository, t: FetchTarget, o: StoreOptions): Planned {
   const [word, what] = kindOf(t.name);
   if (t.dst === null) return { ...base, flag: "*", summary: word };
   if (!odb.has(t.oid)) throw new GitError("NOT_FOUND", `object ${t.oid} not found`);
-  const old = refs.oid(t.dst);
+  const old = t.old === undefined ? refs.oid(t.dst) : t.old;
   if (old !== null) base.old = old;
   if (old === t.oid) return { ...base, flag: "=", summary: "[up to date]" };
   const force = o.force || t.force;

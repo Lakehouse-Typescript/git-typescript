@@ -49,7 +49,7 @@ export class NativeTransport implements Transport {
   algo: HashAlgo | null = null;
 
   constructor(
-    protected readonly by: Party,
+    readonly by: Party,
     readonly url: BStr,
     protected readonly o: TransportOptions,
     private readonly remote: Remote | null = null,
@@ -147,8 +147,7 @@ export class NativeTransport implements Transport {
     const ok = await sendPack(this.repo, channel, greeting, updates, { masked: this.masked, ...o });
     // An atomic push may have been called off.
     session.open = !sent || updates.some((u) => u.status === "atomic");
-    if (!updates.length && !ok) await this.close("break");
-    if (session.open) return ok;
+    if (session.open && (updates.length || ok)) return ok;
     this.session = null;
     await channel.finish();
     return (await channel.close()) === 0 && ok;

@@ -18,7 +18,7 @@ import { remoteFilter } from "./partial.js";
 import { pruneRefs } from "./prune-refs.js";
 import { ALL_TAGS, mapRefs, refPrefixes, tagsToFollow, type FetchTarget, type TagMode } from "./ref-map.js";
 import type { Refspec } from "./refspec.js";
-import { followHead, headMode } from "./remote-head.js";
+import { followHead, headModeFor } from "./remote-head.js";
 import type { RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
 import { openTransport, using, type Transport } from "./transport.js";
@@ -122,9 +122,9 @@ class Fetch {
     const { repo, remote, o, table } = this;
     const { trace } = repo.ctx;
     const named = this.specs.length > 0;
-    const mode = headMode(repo, remote);
+    const mode = named ? null : headModeFor(repo, remote);
     if (o.pruneTags && !named && !remote.configured) this.specs = [ALL_TAGS];
-    const askHead = !named && mode.how !== "never";
+    const askHead = mode !== null && mode.how !== "never";
     let theirs: RemoteRef[] = [];
     if (!this.specs.length || o.tags !== "none" || this.specs.some((s) => !s.exact) || o.prune) {
       const prefixes = refPrefixes(repo, remote, this.specs, { tags: o.tags, pruneTags: o.pruneTags, head: askHead });
@@ -133,6 +133,7 @@ class Fetch {
     const map = mapRefs(repo, remote, theirs, this.specs, { tags: o.tags, refmap: o.refmap, prefetch: o.prefetch, pruneTags: o.pruneTags });
     if (map.followTags) await t.followTags?.();
     if (!o.updateHeadOk) this.refuseCurrent(map.targets);
+    table.fit(map.targets);
     let ok = true;
     if (o.prune) {
       const from = this.specs.length ? this.specs : [...remote.fetchSpecs, ...(o.pruneTags ? [ALL_TAGS] : [])];
@@ -151,8 +152,8 @@ class Fetch {
       this.head.write();
     }
     if (stored) {
-      if (o.setUpstream) this.upstream(map.targets);
-      if (!named) followHead(repo, remote, theirs, mode, { quiet: o.verbosity < 0, action: repo.ctx.env["GIT_REFLOG_ACTION"] || "fetch" });
+      const clear = !o.setUpstream || this.upstream(map.targets);
+      if (mode && clear) followHead(repo, remote, theirs, mode, { quiet: o.verbosity < 0, action: repo.ctx.env["GIT_REFLOG_ACTION"] || "fetch" });
     }
     table.flush();
     return ok ? 0 : 1;
@@ -162,14 +163,15 @@ class Fetch {
   private settle(ok: boolean): number {
     const { table, transaction, repo } = this;
     this.updates.show();
-    table.flush();
     if (!ok) {
+      table.flush();
       transaction.abort();
       return 1;
     }
     try {
       transaction.commit();
     } catch (e) {
+      table.flush();
       if (!(e instanceof GitError)) throw e;
       repo.ctx.error(e.message);
       return e instanceof RefRejected && e.reason === "refname conflict" ? 254 : 253;
@@ -183,6 +185,8 @@ class Fetch {
     const { repo, o } = this;
     const { trace } = repo.ctx;
     const history = how.after ? {} : o.history;
+    // There is no way to ask for a change of depth alone.
+    if (!targets.length && (isDeepening(o.history) || o.pack.refetch)) return false;
     if (isDeepening(o.history) || o.pack.refetch || !(await this.here(targets))) {
       const stale = targets.filter((x) => x.dst === null || repo.refs.oid(x.dst) !== x.oid);
       const asked = stale.length ? stale : targets;
@@ -270,28 +274,29 @@ class Fetch {
     }
   }
 
-  /** Follow the one ref that was fetched only for merging. */
-  private upstream(targets: readonly FetchTarget[]): void {
+  /** Follow the one ref that was fetched only for merging. False when there are several. */
+  private upstream(targets: readonly FetchTarget[]): boolean {
     const { repo, remote } = this;
     const { ctx } = repo;
     const list = targets.filter((t) => t.dst === null);
     const [t] = list;
     if (!t) {
       ctx.warning("no source branch found;\nyou need to specify exactly one branch with the --set-upstream option");
-      return;
+      return true;
     }
     if (list.length > 1) {
       ctx.warning("multiple branches detected, incompatible with --set-upstream");
-      return;
+      return false;
     }
     const branch = repo.headRef();
     if (!branch?.startsWith("refs/heads/")) {
       ctx.warning(`could not set upstream of HEAD to '${shortBranch(t.name)}' from '${remote.name}' when it does not point to any branch.`);
-      return;
+      return true;
     }
     if (t.name === "HEAD" || t.name.startsWith("refs/heads/")) follow(repo, shortBranch(branch), remote.name, [t.name], true);
     else if (t.name.startsWith("refs/remotes/")) ctx.warning("not setting upstream for a remote remote-tracking branch");
     else if (t.name.startsWith("refs/tags/")) ctx.warning("not setting upstream for a remote tag");
     else ctx.warning("unknown branch type");
+    return true;
   }
 }

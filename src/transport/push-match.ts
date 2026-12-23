@@ -1,4 +1,4 @@
-import type { Oid } from "../objects/hash.js";
+import { isNullOid, type Oid } from "../objects/hash.js";
 import { LOOKUP_RULES } from "../refs/names.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
@@ -173,16 +173,16 @@ class Matcher {
   }
 
   /** Find out which ref of the server a refspec means; `from` null deletes it. */
-  private assign(s: Refspec, from: Ours | null): void {
+  private assign(s: Refspec, source: Ours | null): void {
     const { repo } = this;
     let { dst } = s;
+    // An id of zeros deletes like nothing at all.
+    const from = source && !isNullOid(source.oid) ? source : null;
     if (dst === null) {
-      dst = from!.name;
+      dst = source!.name;
       const target = repo.refs.resolve(dst);
-      if (target && target.chain.length) {
-        dst = target.name;
-        if (!dst.startsWith("refs/heads/") && dst.startsWith("refs/")) throw fatal(`${s.src} cannot be resolved to branch`);
-      }
+      if (!target || (target.chain.length && target.name.startsWith("refs/") && !target.name.startsWith("refs/heads/"))) throw fatal(`${dst} cannot be resolved to branch`);
+      if (target.chain.length) dst = target.name;
     }
     const there = findRefs(this.theirs, dst);
     let name: BStr;
@@ -219,6 +219,10 @@ class Matcher {
     );
     if (!adviceOn(ctx, config, "pushUnqualifiedRefname")) return;
     const type = odb.typeOf(from.oid);
+    if (type === null) {
+      ctx.hint(`The <src> part of the refspec ('${from.name}') is an object ID that doesn't exist.`);
+      return;
+    }
     const suggest = type === "commit" ? "create a new branch" : type === "tag" ? "create a new tag" : `tag a new ${type}`;
     ctx.hint(`The <src> part of the refspec is a ${type} object.\nDid you mean to ${suggest} by pushing to\n'${from.name}:refs/${type === "commit" ? "heads" : "tags"}/${dst}'?`);
   }

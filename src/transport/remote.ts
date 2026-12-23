@@ -10,6 +10,19 @@ import { parseRefspecs, type Refspec } from "./refspec.js";
 
 export type RemoteOrigin = "none" | "config" | "remotes" | "branches";
 
+/** Whether refs/remotes/<name>/HEAD keeps up with the server's HEAD. */
+export interface HeadMode {
+  how: "never" | "create" | "warn" | "always";
+  /** Do not warn while the server's HEAD is this branch. */
+  unless: BStr | null;
+}
+
+export function headMode(v: BStr, own: boolean): HeadMode | null {
+  const how = v.toLowerCase();
+  if (how === "never" || how === "create" || how === "warn" || how === "always") return { how, unless: null };
+  return own && v.startsWith("warn-if-not-") ? { how: "warn", unless: v.slice(12) } : null;
+}
+
 /** What is known about one other repository, under a name or a bare address. */
 export class Remote {
   origin: RemoteOrigin = "none";
@@ -34,7 +47,7 @@ export class Remote {
   serverOptions: BStr[] = [];
   negotiationRestrict: BStr[] = [];
   negotiationInclude: BStr[] = [];
-  followRemoteHead: BStr | null = null;
+  followRemoteHead: HeadMode | null = null;
 
   constructor(readonly name: BStr) {}
 
@@ -139,7 +152,11 @@ export class Remotes {
     r.serverOptions = c.list(k("serveroption"), true);
     r.negotiationRestrict = c.list(k("negotiationrestrict"), true);
     r.negotiationInclude = c.list(k("negotiationinclude"), true);
-    r.followRemoteHead = c.get(k("followremotehead"));
+    for (const v of c.list(k("followremotehead"))) {
+      const mode = headMode(v, true);
+      if (mode) r.followRemoteHead = mode;
+      else this.ctx.warning(`unrecognized followRemoteHEAD value '${v}' ignored`);
+    }
     return r;
   }
   private once(key: BStr, complaint: string): BStr | null {

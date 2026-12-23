@@ -4,7 +4,7 @@ import { isValidRefName } from "../refs/names.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { RemoteRef } from "./remote-refs.js";
-import { applyRefspecs, excluded, fillGlob, globPart, type Refspec } from "./refspec.js";
+import { excluded, fillGlob, globPart, type Refspec } from "./refspec.js";
 import { remotesOf, type Remote } from "./remote.js";
 
 /** One ref to fetch and what becomes of it here. */
@@ -16,10 +16,14 @@ export interface FetchTarget {
   exact: boolean;
   /** Our ref for it. */
   dst: BStr | null;
+  /** What that was when the plan was made. */
+  old?: Oid | null;
   force: boolean;
   /** How FETCH_HEAD mentions it, if at all. */
   use: "merge" | "not-for-merge" | "none";
 }
+
+type Named = Pick<RemoteRef, "name" | "oid">;
 
 export type TagMode = "follow" | "all" | "none";
 
@@ -63,17 +67,15 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
   let followTags = o.tags === "follow";
   const aside: FetchTarget[] = [];
   if (named.length) {
-    for (const s of specs) targets.push(...matching(repo, listed, byName, s, "merge"));
-    targets = targets.filter((t) => t.exact || !excluded(specs, t.name));
+    for (const s of specs) targets.push(...valid(repo, matching(repo, listed, byName, s, "merge")));
     followTags &&= specs.some((s) => s.dst !== null);
+    // Refs that were asked for go to their usual places, too.
     const places = o.refmap ?? own.filter((s) => s !== ALL_TAGS);
+    const got = targets.filter((t) => !t.exact);
+    const gotBy = new Map(got.map((t) => [t.name, t]));
     for (const s of places) {
-      if (s.negative) continue;
-      const symbolic = symbolicFor(repo, s);
-      for (const t of targets) {
-        const dst = t.exact ? undefined : applyRefspecs([s, ...places.filter((x) => x.negative)], t.name)?.dst;
-        if (dst && !symbolic.has(localName(dst))) aside.push({ ...t, dst: localName(dst), force: s.force, use: "none" });
-      }
+      // What is set up by its id is of use whatever else was asked for.
+      if (s.dst !== null && (s.pattern || s.exact || lookUp(gotBy, s.src))) aside.push(...valid(repo, matching(repo, got, gotBy, s, "none")));
     }
   } else {
     if (o.refmap) throw fatal("--refmap option is only meaningful with command-line refspec(s)", "INVALID_ARGUMENT");
@@ -82,7 +84,11 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
   }
   if (o.tags === "all") targets.push(...matching(repo, listed, byName, ALL_TAGS, "not-for-merge"));
   else if (followTags) targets.push(...tagsToFollow(repo, theirs, targets));
-  return { targets: unique(repo, valid(repo, [...targets, ...aside])), followTags };
+  // Exceptions hold for tags as well, but what is left out still counts as near them.
+  const except = named.length ? specs : own;
+  const all = unique(repo, [...targets, ...aside].filter((t) => !excluded(except, t.name)));
+  for (const t of all) t.old = t.dst === null ? null : repo.refs.oid(t.dst);
+  return { targets: all, followTags };
 }
 
 /** What a fetch without refspecs gets. */
@@ -98,23 +104,22 @@ function usual(repo: Repository, remote: Remote, listed: readonly RemoteRef[], b
   const told = branch !== null && branch.remote !== null && branch.merge.length > 0;
   const out: FetchTarget[] = [];
   specs.forEach((s, i) => {
-    const found = matching(repo, listed, byName, s, "not-for-merge");
+    const found = valid(repo, matching(repo, listed, byName, s, "not-for-merge"));
     // Without other instructions the first ref that is spelled out is the one to merge.
     if (i === 0 && !told && !s.pattern && found[0]) found[0].use = "merge";
     out.push(...found);
   });
-  const kept = out.filter((t) => t.exact || !excluded(specs, t.name));
   for (const m of merge) {
-    const there = kept.filter((t) => LOOKUP.some((f) => f(m) === t.name));
+    const there = out.filter((t) => LOOKUP.some((f) => f(m) === t.name));
     for (const t of there) t.use = "merge";
     if (there.length) continue;
     const r = lookUp(byName, m);
-    if (r) kept.push({ name: r.name, oid: r.oid, exact: false, dst: null, force: false, use: "merge" });
+    if (r) out.push({ name: r.name, oid: r.oid, exact: false, dst: null, force: false, use: "merge" });
   }
-  return kept;
+  return out;
 }
 
-function lookUp(byName: ReadonlyMap<BStr, RemoteRef>, name: BStr): RemoteRef | null {
+function lookUp<T extends Named>(byName: ReadonlyMap<BStr, T>, name: BStr): T | null {
   for (const f of LOOKUP) {
     const r = byName.get(f(name));
     if (r) return r;
@@ -122,7 +127,7 @@ function lookUp(byName: ReadonlyMap<BStr, RemoteRef>, name: BStr): RemoteRef | n
   return null;
 }
 
-function matching(repo: Repository, listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, RemoteRef>, s: Refspec, use: FetchTarget["use"]): FetchTarget[] {
+function matching(repo: Repository, listed: readonly Named[], byName: ReadonlyMap<BStr, Named>, s: Refspec, use: FetchTarget["use"]): FetchTarget[] {
   if (s.negative) return [];
   const { force } = s;
   if (s.pattern) {
@@ -149,7 +154,7 @@ function symbolicFor(repo: Repository, s: Refspec): ReadonlySet<BStr> {
 }
 
 /** Full name for a destination that may lack its beginning. */
-function localName(name: BStr): BStr {
+export function localName(name: BStr): BStr {
   if (name.startsWith("refs/")) return name;
   return /^(heads|tags|remotes)\//.test(name) ? `refs/${name}` : `refs/heads/${name}`;
 }
@@ -181,7 +186,7 @@ export function tagsToFollow(repo: Repository, theirs: readonly RemoteRef[], wan
 function valid(repo: Repository, targets: readonly FetchTarget[]): FetchTarget[] {
   return targets.filter((t) => {
     if (t.dst === null || (t.dst.startsWith("refs/") && isValidRefName(t.dst))) return true;
-    repo.ctx.error(`* Ignoring funny ref '${t.dst}' locally`);
+    if (t.dst !== "HEAD") repo.ctx.error(`* Ignoring funny ref '${t.dst}' locally`);
     return false;
   });
 }

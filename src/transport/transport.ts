@@ -40,6 +40,7 @@ export interface TransportOptions {
 
 /** A way to exchange refs and objects with one other repository. */
 export interface Transport {
+  readonly by: Party;
   readonly url: BStr;
   /** How the other end names objects; known once its refs are listed. */
   readonly algo: HashAlgo | null;
@@ -71,13 +72,13 @@ export interface Transport {
   close(how?: "break"): Promise<void>;
 }
 
-/** Use a transport and hang up in the end, whatever happens. */
+/** Use a transport and hang up in the end, whatever happens. After a failure that comes last, as the other end may complain about it. */
 export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>): Promise<T> {
   let result: T;
   try {
     result = await work(t);
   } catch (e) {
-    await t.close("break").catch(() => {});
+    t.by.ctx.onExit(() => void t.close("break").catch(() => {}));
     throw e;
   }
   await t.close();

@@ -4,7 +4,8 @@ import type { Repository } from "../repository.js";
 import { isAncestor } from "../revision/graph.js";
 import { matchForShow, type PushUpdate } from "../transport/push-match.js";
 import { staleRefs } from "../transport/prune-refs.js";
-import { applyRefspecs, excluded, globPart, parseRefspec, sourcesOf } from "../transport/refspec.js";
+import { localName } from "../transport/ref-map.js";
+import { excluded, fillGlob, globPart, parseRefspec, sourcesOf } from "../transport/refspec.js";
 import type { RemoteRef } from "../transport/remote-refs.js";
 import type { Remote } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
@@ -59,18 +60,21 @@ class Report {
   private queried(theirs: readonly RemoteRef[]): { name: BStr; state: BStr | null }[] {
     const { repo, remote } = this;
     const specs = remote.fetchSpecs;
-    const out: { name: BStr; state: BStr | null }[] = [];
-    for (const r of theirs) {
-      if (r.name === "HEAD") continue;
-      const wide = specs.filter((s) => !s.negative);
-      const covered = wide.some((s) => (s.pattern ? globPart(s.src, r.name) !== null : fullSource(s.src, theirs) === r.name));
-      if (!covered) continue;
-      if (excluded(specs, r.name)) out.push({ name: shortRef(r.name), state: "skipped" });
-      else {
-        const dst = applyRefspecs(wide, r.name)?.dst;
-        const there = dst !== undefined && dst !== "" && repo.refs.exists(dst);
-        out.push({ name: shortRef(r.name), state: there ? "tracked" : `new (next fetch will store in remotes/${remote.name})` });
+    const places = new Map<BStr, (BStr | null)[]>();
+    for (const s of specs) {
+      if (s.negative) continue;
+      const one = s.pattern ? null : fullSource(s.src, theirs);
+      for (const { name } of theirs) {
+        const part = s.pattern ? globPart(s.src, name) : null;
+        if (part === null && name !== one) continue;
+        const dst = s.dst === null ? null : part === null ? localName(s.dst) : fillGlob(s.dst, part);
+        places.set(name, [...(places.get(name) ?? []), dst]);
       }
+    }
+    const out: { name: BStr; state: BStr | null }[] = [];
+    for (const [name, all] of places) {
+      if (excluded(specs, name)) out.push({ name: shortRef(name), state: "skipped" });
+      else out.push({ name: shortRef(name), state: all.every((dst) => dst !== null && repo.refs.exists(dst)) ? "tracked" : `new (next fetch will store in remotes/${remote.name})` });
     }
     for (const s of staleRefs(repo, specs, theirs)) out.push({ name: shortRef(s.name), state: "stale (use 'git remote prune' to remove)" });
     return out;
@@ -78,7 +82,8 @@ class Report {
   private cached(): { name: BStr; state: null }[] {
     const { repo } = this;
     const specs = this.remote.fetchSpecs;
-    return repo.refs.list().flatMap((r) => (r.symref !== undefined ? [] : sourcesOf(specs, r.name).slice(0, 1).map((s) => ({ name: shortRef(s), state: null }))));
+    const names = repo.refs.list().flatMap((r) => (r.symref !== undefined ? [] : sourcesOf(specs, r.name).slice(0, 1).map(shortRef)));
+    return [...new Set(names)].map((name) => ({ name, state: null }));
   }
 
   private pulls(): void {
@@ -154,6 +159,6 @@ interface PushRow {
 
 /** The ref of the server that a refspec without a pattern means. */
 function fullSource(src: BStr, theirs: readonly RemoteRef[]): BStr | null {
-  for (const rule of ["", "refs/", "refs/tags/", "refs/heads/"]) if (theirs.some((r) => r.name === rule + src)) return rule + src;
+  for (const rule of ["", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/"]) if (theirs.some((r) => r.name === rule + src)) return rule + src;
   return null;
 }

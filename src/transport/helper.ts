@@ -34,7 +34,7 @@ export class HelperTransport implements Transport {
   algo: HashAlgo | null = null;
 
   constructor(
-    private readonly by: Party,
+    readonly by: Party,
     private readonly name: BStr,
     /** What the helper takes for an address. */
     private readonly address: BStr,

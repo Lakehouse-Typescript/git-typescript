@@ -18,7 +18,7 @@ export class DumbHttp implements Transport {
   readonly canDelete = true;
 
   private constructor(
-    private readonly by: Party,
+    readonly by: Party,
     private readonly at: HttpRemote,
     private readonly refs: RemoteRef[],
     readonly algo: HashAlgo,

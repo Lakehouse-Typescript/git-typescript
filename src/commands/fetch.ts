@@ -16,7 +16,7 @@ import { fetchFrom, type FetchOptions } from "../transport/fetch.js";
 import { noteCommits } from "../transport/fetched-graph.js";
 import { makePartial } from "../transport/partial.js";
 import type { TagMode } from "../transport/ref-map.js";
-import { parseRefspecs } from "../transport/refspec.js";
+import { parseRefspecs, type Refspec } from "../transport/refspec.js";
 import { remotesOf, type Remote } from "../transport/remote.js";
 import { negotiationAlgorithm } from "../transport/negotiate.js";
 import { negotiationTips } from "../transport/tips.js";
@@ -41,7 +41,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   const o = {
     verbosity: 0, all: null as boolean | null, setUpstream: false, append: false, atomic: false, uploadPack: null as BStr | null, force: false, multiple: false, tags: null as "all" | "none" | null, jobs: null as number | null,
     prefetch: false, prune: null as boolean | null, pruneTags: null as boolean | null, recurse: configuredRecursion(config), recurseDefault: "on-demand" as RecurseMode, prefix: "", dryRun: false, porcelain: false, writeHead: true, keep: false,
-    updateHeadOk: false, progress: null as boolean | null, depth: null as BStr | null, since: null as BStr | null, not: [] as BStr[], deepen: null as number | null, unshallow: false, refetch: false, updateShallow: false, refmap: null as BStr[] | null,
+    updateHeadOk: false, progress: null as boolean | null, depth: null as BStr | null, since: null as BStr | null, not: [] as BStr[], deepen: null as number | null, unshallow: false, refetch: false, updateShallow: false, refmap: null as Refspec[] | null,
     serverOptions: null as BStr[] | null, family: undefined as 4 | 6 | undefined, restrict: null as BStr[] | null, include: null as BStr[] | null, negotiateOnly: false, filter: null as FilterSpec | null, noFilter: false, maintenance: true,
     showForced: config.bool("fetch.showforcedupdates", true), graph: null as boolean | null, stdin: false,
   };
@@ -80,7 +80,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     .str("submodule-prefix", "dir", "prepend this to submodule path output", (v) => (o.prefix = v ?? ""), { hidden: true })
     .call("recurse-submodules-default", "on-demand", "default for recursive fetching of submodules (lower priority than config files)", (v) => (o.recurseDefault = recursion(v, "recurse-submodules-default argument")), { hidden: true })
     .bool("update-shallow", "accept refs that update .git/shallow", (v) => (o.updateShallow = v))
-    .call("refmap", "refmap", "specify fetch refmap", (v) => (o.refmap = [...(o.refmap ?? []), ...(v === "" ? [] : [v])]), { noNeg: true })
+    .call("refmap", "refmap", "specify fetch refmap", (v) => (o.refmap = [...(o.refmap ?? []), ...parseRefspecs(v === "" ? [] : [v], "fetch")]), { noNeg: true })
     .str("o,server-option", "server-specific", "option to transmit", (v) => (o.serverOptions = v === null ? [] : [...(o.serverOptions ?? []), v]))
     .flag("4,ipv4", "use IPv4 addresses only", () => (o.family = 4))
     .flag("6,ipv6", "use IPv6 addresses only", () => (o.family = 6))
@@ -125,7 +125,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   }
   if (o.negotiateOnly) o.recurse = "no";
 
-  let specs = args.slice(1);
+  const specs = args.slice(1);
   let remote: Remote | null = null;
   let many: BStr[] | null = null;
   const all = o.all ?? (!args.length && config.bool("fetch.all", false));
@@ -157,10 +157,12 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   if (o.negotiateOnly) return negotiateOnly(repo, remote, pack, { family: o.family, uploadPack: o.uploadPack ?? undefined, serverOptions: o.serverOptions ?? undefined });
 
   const write = o.writeHead && !o.dryRun;
-  if (write && !o.append) FetchHead.clear(repo);
+  const start = (): void => {
+    if (write && !o.append) FetchHead.clear(repo);
+  };
   const before = o.recurse === "no" ? [] : repo.refs.list().flatMap((r) => r.oid ?? []);
   const shared: PassedOn = {
-    dryRun: o.dryRun, prune: o.prune, pruneTags: o.pruneTags, updateHeadOk: o.updateHeadOk, force: o.force, keep: o.keep, recurse: o.recurse, tags: o.tags, verbosity: o.verbosity, family: o.family, writeHead: o.writeHead && !o.dryRun, porcelain: o.porcelain,
+    dryRun: o.dryRun, prune: o.prune, pruneTags: o.pruneTags, updateHeadOk: o.updateHeadOk, force: o.force, keep: o.keep, recurse: o.recurse, tags: o.tags, verbosity: o.verbosity, family: o.family, writeHead: o.writeHead, porcelain: o.porcelain,
   };
   const bundles = config.get("fetch.bundleuri");
   if (bundles) {
@@ -171,17 +173,17 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   let news: Oid[] = [];
   if (remote) {
     if (o.filter) trace.region("fetch", "setup-partial", () => makePartial(repo, remote.name, filterText(o.filter!)));
-    if (o.stdin) specs = [...specs, ...fromStdin(ctx)];
     const prune = o.prune ?? remote.prune ?? config.bool("fetch.prune", false);
     const pruneTags = o.pruneTags ?? remote.pruneTags ?? config.bool("fetch.prunetags", false);
     Object.assign(shared, { prune, pruneTags });
-    const parsed = parseRefspecs(named(specs), "fetch");
+    const parsed = parseRefspecs([...named(specs), ...(o.stdin ? fromStdin(ctx) : [])], "fetch");
+    start();
     const r = await trace.regionAsync("fetch", "fetch-one", () =>
       fetchFrom(repo, remote, parsed, {
         verbosity: o.verbosity,
         progress: o.progress ?? (ctx.stderr.isTTY && o.verbosity >= 0),
         format,
-        action: ctx.env["GIT_REFLOG_ACTION"] || ["fetch", ...c.args.map((a) => (a.includes("://") ? anonymizeUrl(a) : a))].join(" "),
+        action: ctx.env["GIT_REFLOG_ACTION"] || ["fetch", ...c.args.map(anonymizeUrl)].join(" "),
         tags: tagMode(o.tags, remote),
         prune,
         pruneTags,
@@ -189,9 +191,9 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
         atomic: o.atomic,
         dryRun: o.dryRun,
         writeHead: write,
-        showHead: o.writeHead,
+        showHead: o.writeHead || o.dryRun,
         updateHeadOk: o.updateHeadOk,
-        refmap: o.refmap ? parseRefspecs(o.refmap, "fetch") : null,
+        refmap: o.refmap,
         prefetch: o.prefetch,
         setUpstream: o.setUpstream,
         showForced: o.showForced,
@@ -208,6 +210,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (o.filter) throw fatal("--filter can only be used with the remote configured in extensions.partialclone", "INVALID_ARGUMENT");
     if (o.atomic) throw fatal("--atomic can only be used when fetching from one remote", "INVALID_ARGUMENT");
     if (o.stdin) throw fatal("--stdin can only be used when fetching from one remote", "INVALID_ARGUMENT");
+    start();
     status = await fetchMany(repo, many, { ...shared, serverOptions: o.serverOptions ?? [], jobs: jobCount(o.jobs) ?? config.int("fetch.parallel") ?? 1 });
   }
 

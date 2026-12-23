@@ -131,7 +131,7 @@ export function trackingRef(specs: readonly Refspec[], ref: BStr): BStr | null {
   return applyRefspecs(named ? specs : specs.filter((s) => !s.negative), ref)?.dst || null;
 }
 
-/** Every source that ends up at `dst`. */
+/** Every source that ends up at `dst`. An empty one stands for HEAD without being its name, so that is never there. */
 export function sourcesOf(specs: readonly Refspec[], dst: BStr): BStr[] {
   const out: BStr[] = [];
   for (const s of specs) {
@@ -141,7 +141,7 @@ export function sourcesOf(specs: readonly Refspec[], dst: BStr): BStr[] {
       const part = globPart(s.dst, dst);
       if (part === null) continue;
       src = fillGlob(s.src, part);
-    } else if (s.dst === dst) src = s.src;
+    } else if (s.dst === dst) src = /^\+?:/.test(s.raw) ? "" : s.src;
     else continue;
     if (!excluded(specs, src)) out.push(src);
   }

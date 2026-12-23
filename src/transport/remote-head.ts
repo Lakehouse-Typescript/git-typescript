@@ -4,28 +4,18 @@ import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import type { RemoteRef } from "./remote-refs.js";
-import type { Remote } from "./remote.js";
+import { headMode, type HeadMode, type Remote } from "./remote.js";
 
-type Mode = { how: "never" | "create" | "warn" | "always"; unless: BStr | null };
-
-/** Whether and how refs/remotes/<name>/HEAD keeps up with the server's HEAD. */
-export function headMode(repo: Repository, remote: Remote): Mode {
-  const { config, ctx } = repo;
-  let mode: Mode = { how: "create", unless: null };
-  const read = (v: BStr | null, own: boolean): void => {
-    if (v === null) return;
-    const word = v.toLowerCase();
-    if (word === "never" || word === "create" || word === "warn" || word === "always") mode = { how: word, unless: null };
-    else if (own && v.startsWith("warn-if-not-")) mode = { how: "warn", unless: v.slice(12) };
-    else ctx.warning(`unrecognized ${own ? "" : "fetch."}followRemoteHEAD value '${v}' ignored`);
-  };
-  read(config.get("fetch.followremotehead"), false);
-  read(remote.followRemoteHead, true);
-  return mode;
+export function headModeFor({ config, ctx }: Repository, remote: Remote): HeadMode {
+  if (remote.followRemoteHead) return remote.followRemoteHead;
+  const v = config.get("fetch.followremotehead");
+  const mode = v === null ? null : headMode(v, false);
+  if (v !== null && !mode) ctx.warning(`unrecognized fetch.followRemoteHEAD value '${v}' ignored`);
+  return mode ?? { how: "create", unless: null };
 }
 
 /** Point our idea of the remote's HEAD to where it is now, or tell the user that it moved. */
-export function followHead(repo: Repository, remote: Remote, theirs: readonly RemoteRef[], mode: Mode, o: { quiet: boolean; action: BStr }): void {
+export function followHead(repo: Repository, remote: Remote, theirs: readonly RemoteRef[], mode: HeadMode, o: { quiet: boolean; action: BStr }): void {
   const { ctx, refs } = repo;
   const { name } = remote;
   if (mode.how === "never") return;
