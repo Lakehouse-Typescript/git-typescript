@@ -1,5 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
@@ -11,7 +12,7 @@ import { WorkTree } from "../worktree/worktree.js";
 const MAX_TREES = 8;
 
 export function readTree(c: Invocation): number {
-  const { ctx, repo } = c;
+  const { ctx } = c;
   let output: BStr | null = null;
   let empty = false;
   let merge = false;
@@ -24,7 +25,6 @@ export function readTree(c: Invocation): number {
   let dryRun = false;
   let sparse = true;
   let quiet = false;
-  let perDir: BStr | null = null;
   let superPrefix: BStr = "";
   const recurse = new RecurseOption();
   const o = new Options(ctx, [
@@ -40,7 +40,10 @@ export function readTree(c: Invocation): number {
     .bool("reset", "same as -m, but discard unmerged entries", (v) => (reset = v))
     .str("prefix", "subdirectory>/", "read the tree into the index under <subdirectory>/", (v) => (prefix = v), { noNeg: true, hint: "<subdirectory>/" })
     .flag("u", "update working tree with merge result", () => (update = true))
-    .str("exclude-per-directory", "gitignore", "allow explicitly ignored files to be overwritten", (v) => (perDir = v), { noNeg: true })
+    .str("exclude-per-directory", "gitignore", "allow explicitly ignored files to be overwritten", (v) => {
+      if (!update) throw fatal("--exclude-per-directory is meaningless unless -u");
+      if (v !== ".gitignore") throw fatal("--exclude-per-directory argument must be .gitignore");
+    }, { noNeg: true })
     .flag("i", "don't check the working tree after merging", () => (indexOnly = true))
     .bool("n,dry-run", "don't update the index or the work tree", (v) => (dryRun = v))
     .bool("no-sparse-checkout", "skip applying sparse checkout filter", (v) => (sparse = !v))
@@ -49,13 +52,15 @@ export function readTree(c: Invocation): number {
   recurse.declare(o).bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
   const args = o.parse(c.args);
   void quiet;
+  const { repo } = c;
   const inside = recurse.on(repo);
 
   const lock = repo.lockIndex();
   try {
     if ([merge, reset, prefix !== null].filter(Boolean).length > 1) throw fatal("Which one? -m, --reset, or --prefix?");
-    const ix = repo.readIndex();
     if (reset && prefix === null) merge = true;
+    // Without -m the old index does not matter, not even when it is broken.
+    const ix = merge || prefix !== null ? repo.readIndex() : new Index(repo, repo.indexPath);
     if ((merge || prefix !== null) && !reset && ix.unmerged()) throw fatal("You need to resolve your current index first");
     const trees: Oid[] = [];
     const revs = revisions(repo);
@@ -76,10 +81,6 @@ export function readTree(c: Invocation): number {
     const some = merge || prefix !== null;
     if ((update || indexOnly) && !some) throw fatal(`${update ? "-u" : "-i"} is meaningless without -m, --reset, or --prefix`);
     if (update && indexOnly) throw fatal("-u and -i at the same time makes no sense");
-    if (perDir !== null) {
-      if (!update) throw fatal("--exclude-per-directory is meaningless unless -u");
-      if (perDir !== ".gitignore") throw fatal("--exclude-per-directory argument must be .gitignore");
-    }
     if (merge && trees.length === 0) throw fatal("you must specify at least one tree to merge");
     if (update) repo.requireWorkTree();
     let under = prefix as BStr | null;

@@ -33,8 +33,8 @@ export class SparsePatterns {
   /** Fill the sets; null when a pattern does not have the directory form. */
   private readCone(): "all" | "files" | "none" | null {
     let root: "all" | "files" | "none" = "none";
-    const bad = (p: IgnorePattern): null => {
-      this.repo.ctx.warning(`unrecognized pattern: '${p.original}'`);
+    const bad = (p: IgnorePattern, what = "pattern"): null => {
+      this.repo.ctx.warning(`unrecognized ${what}: '${p.original.replace(/^!/, "").replace(/\/$/, "")}'`);
       this.repo.ctx.warning("disabling cone pattern matching");
       return null;
     };
@@ -51,7 +51,7 @@ export class SparsePatterns {
       if (p.negative) {
         const m = /^!(\/.+)\/\*\/$/.exec(text);
         const dir = m && unescapeCone(m[1]!.slice(1));
-        if (dir === null || !this.recursive.has(dir)) return bad(p);
+        if (dir === null || !this.recursive.has(dir)) return bad(p, m ? "negative pattern" : "pattern");
         this.recursive.delete(dir);
         this.parents.add(dir);
         continue;

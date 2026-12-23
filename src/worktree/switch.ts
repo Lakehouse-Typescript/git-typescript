@@ -14,7 +14,7 @@ import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError } from "../util/errors.js";
+import { ExitError, GitError } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
 import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
 import { WorkTree } from "./worktree.js";
@@ -79,8 +79,8 @@ Turn off this advice by setting config variable advice.detachedHead to false
 `;
 }
 
-/** Bring index and files to `to`, keeping local changes unless forced. False, with nothing changed, when they are in the way. */
-export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored" | "recurse">): boolean {
+/** Bring index and files to `to`, keeping local changes unless forced. "refused", with nothing changed, when they are in the way. */
+export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored" | "recurse">): "done" | "refused" | "failed" {
   const { ctx } = repo;
   const lock = repo.lockIndex();
   try {
@@ -91,20 +91,34 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
     const how: Partial<UnpackOptions> = o.force ? { trees: [tree(to)], reset: "untracked" } : { trees: [tree(from), tree(to)], keepIgnored: o.keepIgnored };
     if (!o.force) {
       wt.refresh(ix);
-      if (reportUnmerged(repo, ix)) return false;
+      if (reportUnmerged(repo, ix)) return "refused";
     }
     const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force });
     if (!r.ok) {
       reportFailures(repo, r.failures, o.force ? null : "checkout");
-      if (o.force) throw new ExitError(128);
-      return false;
+      if (r.failures.length) {
+        if (o.force) throw new ExitError(128);
+        return "refused";
+      }
+      if (from !== to) reportMissing(repo, ix);
     }
     ix.clearUndo();
     ix.writeTo(lock);
     if (!o.force && !o.quiet) showLocalChanges(repo, ix, wt, tree(to));
-    return true;
+    return r.ok ? "done" : "failed";
   } finally {
     lock.rollback();
+  }
+}
+
+/** Name the first object that the index needs and nobody has. */
+function reportMissing(repo: Repository, ix: Index): void {
+  ix.cacheTree = null;
+  try {
+    ix.writeTree({ dryRun: true });
+  } catch (e) {
+    if (!(e instanceof GitError) || e.code !== "OBJECT_NOT_FOUND") throw e;
+    repo.ctx.error(e.message);
   }
 }
 
@@ -137,17 +151,27 @@ class Switch {
     private readonly o: SwitchOptions,
   ) {
     this.oldRef = repo.headRef();
-    this.old = repo.head();
+    const head = repo.head();
+    this.old = head === repo.algo.nullOid ? null : head;
   }
 
   async run(): Promise<number> {
     const { repo, to, o, old } = this;
-    if (!o.headOnly && !moveFiles(repo, old, to.commit, o)) return 1;
+    const moved = o.headOnly ? "done" : moveFiles(repo, old, to.commit, o);
+    if (moved === "refused") return 1;
     if (!o.quiet && this.oldRef === null && old !== null && to.commit !== null && old !== to.commit) this.leave(old, to.commit);
     this.moveHead();
     const { nullOid } = repo.algo;
     if (old === null && to.commit === null) return 0;
-    return repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]) ? 1 : 0;
+    const hook = repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]);
+    return hook || (moved === "failed" && o.force) ? 1 : 0;
+  }
+
+  /** A commit as HEAD's old or new place; the dots are there for old scripts. */
+  private place(oid: Oid): BStr {
+    const { repo } = this;
+    const line = commitLine(repo, oid);
+    return repo.ctx.envBool("GIT_PRINT_SHA1_ELLIPSIS", false) ? line.replace(" ", "... ") : line;
   }
 
   private moveHead(): void {
@@ -157,7 +181,7 @@ class Switch {
       if (!o.quiet) ctx.err(text + "\n");
     };
     const existed = to.branch !== null && refs.oid(`refs/heads/${to.branch}`) !== null;
-    if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true });
+    if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true, lenient: true });
     const was = this.oldRef === null ? (this.old ?? "(invalid)") : shortBranch(this.oldRef);
     const message = ctx.env["GIT_REFLOG_ACTION"] || (to.note ?? `checkout: moving from ${was} to ${to.branch ?? to.name}`);
     if (o.stay) {
@@ -165,7 +189,7 @@ class Switch {
     } else if (to.branch === null) {
       if (this.oldRef !== null || to.commit !== this.old || to.name !== "HEAD") refs.update("HEAD", to.commit!, undefined, { noDeref: true, message });
       if (o.explain && this.oldRef !== null && adviceOn(ctx, repo.config, "detachedHead")) say(detachedAdvice(to.name).slice(0, -1));
-      say(`HEAD is now at ${commitLine(repo, to.commit!)}`);
+      say(`HEAD is now at ${this.place(to.commit!)}`);
     } else {
       const ref = `refs/heads/${to.branch}`;
       if (to.orphan?.createReflog) refs.editReflog(ref, () => ({ entries: [] }));
@@ -199,7 +223,7 @@ class Switch {
     let count = 0;
     for (const c of walkCommits(repo, { include: [old], exclude: [...keep, next] })) if (++count <= 4) lost.push(c.oid);
     if (count === 0) {
-      ctx.err(`Previous HEAD position was ${commitLine(repo, old)}\n`);
+      ctx.err(`Previous HEAD position was ${this.place(old)}\n`);
       return;
     }
     const lines = lost.map((c) => `  ${commitLine(repo, c)}\n`).join("");

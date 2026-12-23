@@ -191,7 +191,7 @@ export async function checkout(c: Invocation): Promise<number> {
   if (r.from.file !== null) r.options.exclusive([true, "--pathspec-from-file"], [r.detach, "--detach"], [r.patch, "--patch"]);
   const given = r.from.args(c.ctx, paths, repo);
   const branch = r.checkName(repo);
-  if (!explicit && given.length === 0 && r.from.file === null && !r.patch) return go(repo, r, at, guessed, branch);
+  if (!explicit && given.length === 0 && !r.patch) return go(repo, r, at, guessed, branch);
   refusePathOptions(r, given, at);
   return restoreFrom(repo, r, at, given, !explicit && !r.quiet);
 }
@@ -215,7 +215,7 @@ export async function restore(c: Invocation): Promise<number> {
   const source = r.source ?? (r.staged ? "HEAD" : null);
   const at = source === null ? null : lookUp(repo, source);
   if (source !== null && at === null) throw fatal(`could not resolve '${source}'`);
-  if (given.length === 0 && r.from.file === null && !r.patch) throw fatal("you must specify path(s) to restore");
+  if (given.length === 0 && !r.patch) throw fatal("you must specify path(s) to restore");
   refusePathOptions(r, given, at);
   return restoreFrom(repo, r, at, given, false);
 }
@@ -289,11 +289,13 @@ function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: read
     ignoreSparse: r.ignoreSparse,
     recurse: r.recurse.on(repo),
     report,
+    quiet: r.quiet,
   };
-  const good = restorePaths(repo, paths, o);
-  if (!good) return 1;
+  const outcome = restorePaths(repo, paths, o);
+  if (outcome === "refused") return 1;
   const head = repo.head() ?? repo.algo.nullOid;
-  return repo.hook("post-checkout", [head, head, "0"]) ?? 0;
+  const hook = repo.hook("post-checkout", [head, head, "0"]) ?? 0;
+  return outcome === "failed" ? 255 : hook;
 }
 
 /** Commands that cannot go on once another branch is checked out. */

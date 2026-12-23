@@ -144,7 +144,8 @@ export class Index {
   decode(b: Uint8Array): void {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
-    const shown = this.path;
+    const { workTree } = this.repo;
+    const shown = workTree !== null && this.path.startsWith(workTree + "/") ? this.path.slice(workTree.length + 1) : this.path;
     if (b.length === 0) throw fatal(`${shown}: index file smaller than expected`, "INDEX_CORRUPT");
     if (b.length < 12 + raw) throw fatal(`${shown}: index file smaller than expected`, "INDEX_CORRUPT");
     const bad = (why: string): GitError => {

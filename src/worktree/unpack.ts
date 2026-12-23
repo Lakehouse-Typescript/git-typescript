@@ -55,12 +55,12 @@ export interface UnpackOptions {
  * "merge" only comes with trivialOnly.
  */
 export interface UnpackFailure {
-  kind: "modified" | "overwrite" | "directory" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "sparse" | "merge";
+  kind: "modified" | "overwrite" | "directory" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "merge";
   paths: BStr[];
   /** For "bind": what the tree has, when that is not the same path. */
   entry?: BStr;
 }
-/** No failures listed: they have been reported already. */
+/** No failures listed: index and files have moved on, but some files could not be written. */
 export type UnpackResult = { ok: true } | { ok: false; failures: UnpackFailure[] };
 
 type FailureKind = UnpackFailure["kind"];
@@ -79,6 +79,8 @@ class Unpacker {
   private readonly writes = new Set<IndexEntry>();
   private readonly removals: { path: BStr; link: boolean }[] = [];
   private readonly failures: { kind: FailureKind; path: BStr; entry?: BStr }[] = [];
+  /** What kept paths from following the sparse patterns. */
+  private readonly left: { kind: FailureKind; path: BStr }[] = [];
   private readonly sparse: SparsePatterns | null;
   private readonly initial: boolean;
   private readonly rules: PathRules;
@@ -94,7 +96,7 @@ class Unpacker {
     private readonly wt: WorkTree | null,
     private readonly o: UnpackOptions,
   ) {
-    this.sparse = o.skipSparse || o.prefix !== undefined ? null : loadSparse(repo);
+    this.sparse = o.skipSparse || !o.update ? null : loadSparse(repo);
     this.rules = new PathRules(repo.config);
     this.initial = !ix.existed && !o.keepMissing;
   }
@@ -109,6 +111,7 @@ class Unpacker {
     if (this.failures.length === 0) this.applySparse();
     if (this.failures.length) return { ok: false, failures: this.grouped() };
     if (o.dryRun) return { ok: true };
+    this.reportLeft();
     ix.entries = this.out;
     ix.cacheTree = good || root.children.size ? root : null;
     ix.changed = true;
@@ -445,16 +448,17 @@ class Unpacker {
     if (this.wanted(path)) {
       if (isLink(want.mode) && this.wt?.recurse && this.wt.isRealDir(path) && this.wt.nested(path) !== null) {
         if (!this.canMove(path, want.oid, null) || !this.canMove(path, null, want.oid)) return;
-      } else if (!this.vacant(path, "untracked-overwritten", isLink(want.mode))) return;
+      } else if (this.sparse === null && !this.vacant(path, "untracked-overwritten", isLink(want.mode))) return;
     }
-    this.push(path, want, null, true);
+    // In a sparse checkout a new file starts out absent; applySparse brings it in.
+    this.push(path, want, null, this.sparse === null);
   }
   private push(path: BStr, want: TreeEntry, cur: IndexEntry | null, write: boolean): void {
     const e = this.entry(path, want);
     if (cur) {
       e.skipWorktree = cur.skipWorktree;
       if (isLink(e.mode) && isLink(cur.mode)) copyStat(e, cur);
-    } else e.skipWorktree = !this.wanted(path);
+    } else e.skipWorktree = this.sparse !== null;
     this.out.push(e);
     if (write) this.writes.add(e);
   }
@@ -569,29 +573,41 @@ class Unpacker {
 
   /** Bring the skip-worktree bits in line with the patterns, with the file changes that follow. */
   private applySparse(): void {
-    const { sparse, wt } = this;
-    if (!sparse) return;
+    const { sparse, wt, o } = this;
+    if (!sparse || !wt || !o.update) return;
     for (const e of this.out) {
       if (e.stage !== 0) continue;
       const skip = !sparse.includes(e.path);
       if (skip === e.skipWorktree) {
         if (skip) this.writes.delete(e);
-        continue;
-      }
-      if (skip) {
-        if (wt && !this.blind && !this.writes.has(e) && !this.clean(e)) {
-          this.fail("modified", e.path);
-          continue;
-        }
-        e.skipWorktree = true;
-        this.writes.delete(e);
-        this.drop(e.path, isLink(e.mode));
-      } else {
-        if (this.o.update && !this.writes.has(e) && !this.vacant(e.path, "untracked-overwritten")) continue;
+      } else if (!skip) {
         e.skipWorktree = false;
-        this.writes.add(e);
-      }
+        this.blamed.clear();
+        if (this.writes.has(e) || this.vacant(e.path, "untracked-overwritten", isLink(e.mode))) this.writes.add(e);
+        else {
+          const st = wt.lstat(e.path);
+          if (st) wt.refreshEntry(this.ix, e, st);
+          e.upToDate = true;
+        }
+      } else if (this.blind || this.writes.delete(e) || this.clean(e)) {
+        e.skipWorktree = true;
+        this.drop(e.path, isLink(e.mode));
+      } else this.fail("modified", e.path);
     }
+    // Files in the way stay as they are, but that does not stop anything.
+    this.left.push(...this.failures.splice(0));
+  }
+  private reportLeft(): void {
+    const { left, repo } = this;
+    if (!left.length) return;
+    const plain = this.o.stopEarly === true || this.o.command === undefined;
+    for (const [kind, line, text] of LEFT) {
+      const paths = left.filter((f) => f.kind === kind).map((f) => f.path);
+      if (!paths.length) continue;
+      if (plain) for (const p of paths) repo.ctx.error(line.replace("%s", () => p));
+      else repo.ctx.warning(`${text}:\n${paths.map((p) => `\t${p}\n`).join("")}`);
+    }
+    if (!plain) repo.ctx.err("After fixing the above paths, you may want to run `git sparse-checkout reapply`.\n");
   }
 
   // ---- files
@@ -610,7 +626,7 @@ class Unpacker {
     let good = true;
     for (const e of this.out) {
       if (!this.writes.has(e) || (e.skipWorktree && this.sparse !== null)) continue;
-      if (!wt.checkout(e, { force: true }) && wt.recurse && isLink(e.mode)) good = false;
+      if (!wt.checkout(e, { force: true })) good = false;
     }
     this.ix.workTreeUpdated = true;
     return good;
@@ -665,7 +681,7 @@ export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o:
   return new Unpacker(repo, ix, wt, o).run();
 }
 
-const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "sparse", "merge"];
+const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "merge"];
 
 /** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
 export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null, superPrefix: BStr = ""): void {
@@ -715,5 +731,9 @@ const PLAIN: Partial<Record<FailureKind, string>> = {
   "untracked-overwritten": "Untracked working tree file '%s' would be overwritten by merge.",
   "untracked-removed": "Untracked working tree file '%s' would be removed by merge.",
   submodule: "Submodule '%s' cannot checkout new HEAD.",
-  sparse: "Entry '%s' not uptodate. Cannot update sparse checkout.",
 };
+/** One line, or the start of a list, about files that the sparse patterns do not move. */
+const LEFT: readonly (readonly [FailureKind, string, string])[] = [
+  ["modified", "Path '%s' not uptodate; will not remove from working tree.", "The following paths are not up to date and were left despite sparse patterns"],
+  ["untracked-overwritten", "Path '%s' already present; will not overwrite with sparse update.", "The following paths were already present and thus not updated despite sparse patterns"],
+];

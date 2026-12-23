@@ -50,7 +50,7 @@ export async function reset(c: Invocation): Promise<number> {
   const { rev, paths: given, byPath } = splitArguments(repo, words);
   if (from.file !== null) o.exclusive([true, "--pathspec-from-file"], [patch, "--patch"]);
   const paths = from.args(ctx, given, repo);
-  const some = byPath || from.file !== null;
+  const some = byPath || paths.length > 0;
   const how = mode as ResetMode | null;
   const target = resolve(repo, rev, some || patch);
   hunks.check(patch);
@@ -76,6 +76,7 @@ export async function reset(c: Invocation): Promise<number> {
         const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
         const spec = some ? Pathspec.parse(repo, paths, { preferCwd: true }, wt ? () => wt.converter().attributes : null) : undefined;
         resetEntries(repo, ix, target.tree, { spec, noteMissing });
+        ix.skipWorktreeUpdated = true;
         if (wt && refresh) {
           const r = wt.refresh(ix);
           reportRefresh(ctx, ix, r, quiet ? null : "Unstaged changes after reset:");

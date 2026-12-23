@@ -54,6 +54,7 @@ class Updater {
   constructor(private readonly c: Invocation) {
     const { repo } = c;
     this.ix = repo.readIndex();
+    this.ix.skipWorktreeUpdated = true;
     this.rules = new PathRules(repo.config);
   }
 
@@ -275,7 +276,6 @@ class Updater {
     if (!e) throw fatal(`Unable to mark file ${path}`);
     if ((e[m] ?? false) === on) return;
     e[m] = on;
-    if (m === "skipWorktree") this.ix.skipWorktreeUpdated = true;
     this.ix.changed = true;
   }
 

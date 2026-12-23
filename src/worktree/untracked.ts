@@ -48,14 +48,7 @@ export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions =
   const whole = !o.base && !o.emptyDirs && !o.onlyIgnored && (o.ignored ?? "no") === "no" && o.ignore === undefined && (!o.pathspec || o.pathspec.empty);
   const memory = whole && o.wt && ix.hasUntracked ? UntrackedMemory.open(repo, ix, o.wt, o.collapse ?? false) : null;
   const w = new Walker(repo, ix, o, memory);
-  const { trace } = repo.ctx;
-  trace.region("dir", "read_directory", () => {
-    w.start(o.base ?? "");
-    trace.data("read_directory", "path", o.base ?? "");
-    trace.data("read_directory", "directories-visited", w.dirsSeen);
-    trace.data("read_directory", "paths-visited", w.pathsSeen);
-    memory?.report();
-  });
+  w.start(o.base ?? "");
   if (memory?.worthSaving) ix.cacheChanged = true;
   const sort = (l: BStr[]): BStr[] => l.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { untracked: sort(w.untracked), ignored: sort(w.ignored) };
@@ -75,7 +68,7 @@ export class Walker {
     private readonly repo: Repository,
     private readonly ix: Index,
     private readonly o: UntrackedOptions,
-    private readonly memory: UntrackedMemory | null,
+    private readonly memory: UntrackedMemory | null = null,
   ) {
     this.ignore = o.ignore === undefined ? new Ignore(repo, { standard: true, index: () => ix, ...(memory ? { onRules: memory.onRules } : {}) }) : o.ignore;
     this.spec = o.pathspec && !o.pathspec.empty ? o.pathspec : null;
@@ -129,19 +122,30 @@ export class Walker {
     const { fs } = this.repo.ctx;
     const dot = `${this.root}${path}/.git`;
     if (dot === this.repo.gitDir || dot === this.repo.commonDir) return false;
-    const st = fs.lstat(dot);
-    if (!st) return false;
     try {
+      const st = fs.lstat(dot);
+      if (!st) return false;
       return isDir(st.mode) ? isGitDir(this.repo.ctx, dot) : readGitFile(this.repo.ctx, dot) !== null;
-    } catch {
-      return false;
+    } catch (e) {
+      // A file that cannot be read may well lead to one.
+      return isErrno(e, "EACCES") && fs.access(this.root + path, 1);
     }
   }
 
   /** Go straight to the directory that all pathspecs share, then look around there. */
   start(base: BStr): void {
-    const all = this.ix.entries.length;
+    const { trace } = this.repo.ctx;
     const lead = base === "" ? (this.spec?.commonDir() ?? "") : "";
+    trace.region("dir", "read_directory", () => {
+      this.enter(base, lead);
+      trace.data("read_directory", "path", lead === "" ? base : lead + "/");
+      trace.data("read_directory", "directories-visited", this.dirsSeen);
+      trace.data("read_directory", "paths-visited", this.pathsSeen);
+      this.memory?.report();
+    });
+  }
+  private enter(base: BStr, lead: BStr): void {
+    const all = this.ix.entries.length;
     const { memory } = this;
     if (memory) {
       memory.checkOuterRules(this.ignore!);
@@ -164,7 +168,8 @@ export class Walker {
         return;
       }
       from = this.seek(dir, from, to);
-      if (this.ix.entries[from]?.path === dir) return;
+      const own = this.ix.entries[from];
+      if (own?.path === dir && modeType(own.mode) === "commit") return;
       if (!this.wantIgnored && this.ignore?.ignored(dir, true)) return;
       from = this.seek(dir + "/", from, to);
       to = this.seek(dir + "0", from, to);

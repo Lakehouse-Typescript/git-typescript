@@ -35,6 +35,7 @@ export interface RestoreOptions {
   recurse?: boolean;
   /** Say how much was done. */
   report?: boolean;
+  quiet?: boolean;
 }
 
 export type Labels = NonNullable<Merge3Options["labels"]>;
@@ -125,7 +126,7 @@ class Restorer {
 
   private planUnmerged(path: BStr): void {
     const { repo, ix, o } = this;
-    if (o.skipUnmerged) repo.ctx.warning(`path '${path}' is unmerged`);
+    if (o.skipUnmerged && !o.quiet) repo.ctx.warning(`path '${path}' is unmerged`);
     const refuse = (what: string): void => {
       this.failed = true;
       repo.ctx.error(`path '${path}' ${what}`);
@@ -150,9 +151,10 @@ class Restorer {
     let count = 0;
     for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
     for (const e of this.writes) {
+      const link = o.recurse === true && (e.mode & S_IFMT) === S_IFGITLINK;
       const st = wt.lstat(e.path);
-      if (st && wt.isUnchanged(ix, e, st)) continue;
-      if (wt.checkout(e, { force: true })) count += o.recurse && (e.mode & S_IFMT) === S_IFGITLINK ? 0 : 1;
+      if (st && !link && wt.isUnchanged(ix, e, st)) continue;
+      if (wt.checkout(e, { force: true })) count += link ? 0 : 1;
       else good = false;
     }
     if (this.conflicts.length) good = this.mergeAgain() && good;
@@ -182,16 +184,16 @@ class Restorer {
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-/** Restore paths and report on them. False when something was refused or failed. */
-export function restorePaths(repo: Repository, paths: readonly BStr[], o: RestoreOptions): boolean {
+/** Restore paths and report on them. When refused, nothing has changed. */
+export function restorePaths(repo: Repository, paths: readonly BStr[], o: RestoreOptions): "done" | "refused" | "failed" {
   const lock = repo.lockIndex();
   try {
     const ix = repo.readIndex();
     const r = new Restorer(repo, ix, paths, o);
-    if (!r.plan()) return false;
+    if (!r.plan()) return "refused";
     const good = r.apply();
     ix.writeTo(lock);
-    return good;
+    return good ? "done" : "failed";
   } finally {
     lock.rollback();
   }
