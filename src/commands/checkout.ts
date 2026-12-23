@@ -36,6 +36,8 @@ class Request {
   quiet = false;
   merge = false;
   style: Merge3Options["style"] | null = null;
+  /** By --merge itself rather than by --conflict. */
+  private asked = false;
   detach = false;
   track: Track | null = null;
   force = false;
@@ -102,11 +104,14 @@ class Request {
     o.bool("q,quiet", "suppress progress reporting", (v) => (this.quiet = v));
     this.recurse.declare(o);
     o.bool("progress", "force progress reporting", () => {});
-    o.bool("m,merge", "perform a 3-way merge with the new branch", (v) => (this.merge = v));
+    o.bool("m,merge", "perform a 3-way merge with the new branch", (v) => {
+      this.asked = v;
+      this.merge = v;
+    });
     o.str("conflict", "style", "conflict style (merge, diff3, or zdiff3)", (v) => {
       if (v !== null && v !== "merge" && v !== "diff3" && v !== "zdiff3") throw o.fail(`unknown conflict style '${v}'`);
       this.style = v;
-      this.merge = v !== null;
+      this.merge = v !== null || this.asked;
     });
   }
 

@@ -51,7 +51,6 @@ export function readTree(c: Invocation): number {
   o.str("super-prefix", "prefix", "", (v) => (superPrefix = v ?? ""), { hidden: true });
   recurse.declare(o).bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
   const args = o.parse(c.args);
-  void quiet;
   const { repo } = c;
   const inside = recurse.on(repo);
 
@@ -114,7 +113,7 @@ export function readTree(c: Invocation): number {
         command: "merge",
       });
       if (!r.ok) {
-        reportFailures(repo, r.failures, null, superPrefix);
+        if (!quiet) reportFailures(repo, r.failures, null, superPrefix);
         return 128;
       }
       if (merge || under !== null) ix.clearUndo();

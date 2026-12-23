@@ -87,11 +87,9 @@ Turn off this advice by setting config variable advice.detachedHead to false
 /** Leads to the local changes while they are in no other place. */
 const SAVED = "CHECKOUT_AUTOSTASH_HEAD";
 
-const MOVABLE: readonly string[] = ["modified", "overwrite"];
-
 /**
  * Bring index and files to `to`, keeping local changes unless forced. "refused", with nothing changed, when something is in the way;
- * with `merge` that is "changes", without a message, for local changes.
+ * with `merge` that is "changes", without a message, as it may well be local changes.
  */
 export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "merge" | "keepIgnored" | "recurse">): "done" | "refused" | "changes" | "failed" {
   const { ctx } = repo;
@@ -108,7 +106,7 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
     }
     const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force });
     if (!r.ok) {
-      if (o.merge && r.failures.some((f) => MOVABLE.includes(f.kind))) return "changes";
+      if (o.merge && r.failures.length) return "changes";
       reportFailures(repo, r.failures, o.force ? null : "checkout");
       if (r.failures.length) {
         if (o.force) throw new ExitError(128);
