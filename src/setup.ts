@@ -243,10 +243,10 @@ export function loadSources(ctx: Context, c: Config, sources: readonly ConfigSou
   if (all) c.loadCommandLine(ctx.env, ctx, inc);
 }
 
-/** The files of the machine and of the user, in the order they are read. Relative names start at `base`. */
-export function globalSources(ctx: Context, base = ctx.cwd, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
+/** The files of the machine and of the user, in the order they are read. Relative names start at `base`, or where the user is. */
+export function globalSources(ctx: Context, base: BStr | null = null, system = true): { scope: "system" | "global"; path: BStr; shown: BStr }[] {
   const out: { scope: "system" | "global"; path: BStr; shown: BStr }[] = [];
-  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: p === "" ? "" : resolve(base, p), shown: p });
+  const add = (scope: "system" | "global", p: BStr): void => void out.push({ scope, path: p === "" ? "" : base === null ? ctx.abs(p) : resolve(base, p), shown: p });
   if (system && !ctx.envBool("GIT_CONFIG_NOSYSTEM", false)) add("system", ctx.env["GIT_CONFIG_SYSTEM"] ?? "/etc/gitconfig");
   const g = ctx.env["GIT_CONFIG_GLOBAL"];
   if (g !== undefined) {
@@ -261,7 +261,7 @@ export function globalSources(ctx: Context, base = ctx.cwd, system = true): { sc
 }
 
 /** The one of the user's own files that is to be changed. */
-export function userConfigFile(ctx: Context, base = ctx.cwd): { path: BStr; shown: BStr } {
+export function userConfigFile(ctx: Context, base: BStr | null = null): { path: BStr; shown: BStr } {
   const list = globalSources(ctx, base, false);
   if (!list.length && ctx.env["GIT_CONFIG_GLOBAL"] === undefined) throw fatal("$HOME not set", "CONFIG_INVALID");
   const home = list[list.length - 1] ?? { path: ctx.cwd, shown: "" };
