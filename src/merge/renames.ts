@@ -26,15 +26,29 @@ export interface RenameSearch {
   /** Least similarity, out of MAX_SCORE. */
   score: number;
   limit: number;
+  /** Renames known before, target path to source path. Neither is among the files to look at. */
+  known: ReadonlyMap<BStr, BStr>;
 }
 export interface RenameResult {
   /** Target path to source path. */
   found: Map<BStr, BStr>;
+  /** Files compared with everything that is new, and with no match. */
+  unmatched: BStr[];
   /** Limit that would have allowed a full search, or 0. */
   limitNeeded: number;
 }
 
+/** What a merge learned about the renames of one side, for the next merge of a series. */
+export interface KnownRenames {
+  side: 1 | 2;
+  /** Where each file went; null when nothing matched. */
+  to: Map<BStr, BStr | null>;
+  /** Directories whose new place is settled. */
+  placed: Set<BStr>;
+}
+
 const CANDIDATES = 4;
+const KEPT_PIECES = 5000;
 export const baseOf = (p: BStr): BStr => p.slice(p.lastIndexOf("/") + 1);
 /** Directory holding a path, "" for the top. */
 export const dirOf = (p: BStr): BStr => p.slice(0, Math.max(p.lastIndexOf("/"), 0));
@@ -52,7 +66,10 @@ export class RenameFinder {
 
   private cut(oid: Oid): Pieces {
     let p = this.pieces.get(oid);
-    if (!p) this.pieces.set(oid, (p = cutPieces(this.repo.blob(oid))));
+    if (!p) {
+      if (this.pieces.size >= KEPT_PIECES) this.pieces.clear();
+      this.pieces.set(oid, (p = cutPieces(this.repo.blob(oid))));
+    }
     return p;
   }
   private compare(a: FileVersion, b: FileVersion, least: number): number {
@@ -63,37 +80,39 @@ export class RenameFinder {
   }
 
   search(s: RenameSearch): RenameResult {
-    const found = new Map<BStr, BStr>();
+    if (!s.sources.some((f) => s.need(f.path) !== "none")) return { found: new Map(s.known), unmatched: [], limitNeeded: 0 };
+    return this.repo.ctx.trace.region("diff", "diffcore_rename", () => this.look(s));
+  }
+
+  private look(s: RenameSearch): RenameResult {
+    const found = new Map(s.known);
     const used = new Set<BStr>();
     const take = (t: MovedFile, f: MovedFile): void => {
       found.set(t.path, f.path);
       used.add(f.path);
     };
-    if (!s.sources.some((f) => s.need(f.path) !== "none")) return { found, limitNeeded: 0 };
+    const left = (): { sources: MovedFile[]; targets: MovedFile[] } => ({
+      sources: s.sources.filter((f) => !used.has(f.path) && s.need(f.path) !== "none"),
+      targets: s.targets.filter((t) => !found.has(t.path)),
+    });
     this.identical(s, used, take);
-    let limitNeeded = 0;
-    if (s.score < MAX_SCORE) {
-      const left = (): { sources: MovedFile[]; targets: MovedFile[] } => ({
-        sources: s.sources.filter((f) => !used.has(f.path) && s.need(f.path) !== "none"),
-        targets: s.targets.filter((t) => !found.has(t.path)),
-      });
-      const now = left();
-      this.sameName(now.sources, now.targets, found, Math.floor(s.score + (MAX_SCORE - s.score) / 2), take);
-      const { targets, sources: rest } = left();
-      const sources = rest.filter((f) => s.need(f.path) === "content");
-      if (s.wanted.size) {
-        // Other files only count while they can still change where a directory went.
-        const missing = new Map<BStr, number>();
-        for (const f of rest) for (const d of ancestors(f.path)) if (s.wanted.has(d)) missing.set(d, (missing.get(d) ?? 0) + 1);
-        const known = new DirectoryRenames([...found].map(([t, f]) => [f, t] as const), (d) => missing.has(d));
-        const open = new Set([...missing].filter(([d, n]) => known.margin(d) <= n).map(([d]) => d));
-        sources.push(...rest.filter((f) => s.need(f.path) === "location" && ancestors(f.path).some((d) => open.has(d))));
-        sources.sort((a, b) => cmp(a.path, b.path));
-      }
-      if (s.limit > 0 && sources.length * targets.length > s.limit * s.limit) limitNeeded = Math.max(sources.length, targets.length);
-      else this.similar(sources, targets, s.score, take);
+    if (s.score >= MAX_SCORE) return { found, unmatched: left().sources.map((f) => f.path), limitNeeded: 0 };
+    const now = left();
+    this.sameName(now.sources, now.targets, found, Math.floor(s.score + (MAX_SCORE - s.score) / 2), take);
+    const { targets, sources: rest } = left();
+    const sources = rest.filter((f) => s.need(f.path) === "content");
+    if (s.wanted.size) {
+      // Other files only count while they can still change where a directory went.
+      const missing = new Map<BStr, number>();
+      for (const f of rest) for (const d of ancestors(f.path)) if (s.wanted.has(d)) missing.set(d, (missing.get(d) ?? 0) + 1);
+      const known = new DirectoryRenames([...found].map(([t, f]) => [f, t] as const), (d) => missing.has(d));
+      const open = new Set([...missing].filter(([d, n]) => known.margin(d) <= n).map(([d]) => d));
+      sources.push(...rest.filter((f) => s.need(f.path) === "location" && ancestors(f.path).some((d) => open.has(d))));
+      sources.sort((a, b) => cmp(a.path, b.path));
     }
-    return { found, limitNeeded };
+    if (s.limit > 0 && sources.length * targets.length > s.limit * s.limit) return { found, unmatched: [], limitNeeded: Math.max(sources.length, targets.length) };
+    this.similar(sources, targets, s.score, take);
+    return { found, unmatched: sources.filter((f) => !used.has(f.path)).map((f) => f.path), limitNeeded: 0 };
   }
 
   private identical(s: RenameSearch, used: Set<BStr>, take: (t: MovedFile, f: MovedFile) => void): void {

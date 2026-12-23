@@ -1,6 +1,6 @@
 import { createCommit, keptHeaders } from "../commit/create.js";
 import { mergeOptions } from "../merge/options.js";
-import { mergeTrees } from "../merge/ort.js";
+import { mergeSeries } from "../merge/ort.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -27,6 +27,7 @@ export class Replay {
   readonly made = new Map<Oid, Oid>();
   /** The commit made last. */
   tip: Oid;
+  private readonly merge: ReturnType<typeof mergeSeries>;
 
   constructor(
     private readonly repo: Repository,
@@ -34,6 +35,7 @@ export class Replay {
     private readonly o: ReplayOptions = {},
   ) {
     this.tip = onto;
+    this.merge = mergeSeries(repo, mergeOptions(repo, { base: "", ours: "", theirs: "" }));
   }
 
   /** Apply one commit. Its parents have to come before it. They can be others than the ones it was made with. */
@@ -50,7 +52,7 @@ export class Replay {
     const before = parent === null ? repo.algo.emptyTree : repo.node(parent).tree;
     const target = repo.node(on).tree;
     const [base, theirs] = o.revert ? [tree, before] : [before, tree];
-    const merged = base === target ? { clean: true, tree: theirs } : mergeTrees(repo, base, target, theirs, mergeOptions(repo, { base: "", ours: "", theirs: "" }));
+    const merged = base === target ? { clean: true, tree: theirs } : this.merge(base, target, theirs);
     if (!merged.clean) return "conflict";
     if (merged.tree === target && before !== tree && o.empty !== "keep") {
       if (o.empty === "abort") return "empty";

@@ -9,7 +9,7 @@ import { fatal } from "../util/errors.js";
 import { Attributes } from "../worktree/attributes.js";
 import { blobToMerge, FileMerger, type FileMergeOptions } from "./driver.js";
 import type { Merge3Options } from "./merge3.js";
-import { dirOf, DirectoryRenames, RenameFinder, type FileVersion, type MovedFile, type Need } from "./renames.js";
+import { dirOf, DirectoryRenames, RenameFinder, type FileVersion, type MovedFile, type Need, type KnownRenames } from "./renames.js";
 import { mergeSubmodule, type SubmoduleConflict } from "./submodule.js";
 import { shiftTree } from "./subtree.js";
 
@@ -95,12 +95,17 @@ interface ContentResult {
   binary?: boolean;
 }
 
+type Wanted = [Set<BStr>, Set<BStr>, Set<BStr>];
+
 const RENAME_LIMIT = 7000;
 const DEFAULT_SCORE = 30000;
 
 class TreeMerge {
   private readonly entries = new Map<BStr, Entry>();
   private readonly dirs = new Map<BStr, number>();
+  /** Directories that only one side changed. Nobody has to look inside unless files moved between directories. */
+  private readonly closed = new Map<BStr, readonly Version[]>();
+  private deep = false;
   /** Sides that lost a file which the other side changed or needs: their new directories are gone through file by file. */
   private readonly opened = new Set<Side>();
   private readonly log = new Map<BStr, MergeMessage[]>();
@@ -111,6 +116,11 @@ class TreeMerge {
   private limitNeeded = 0;
   private readonly branch: [BStr, BStr, BStr];
   private readonly files: FileMerger;
+  /** What this merge found out about the renames of each side; null when it would mislead a later merge. */
+  learned: [KnownRenames, KnownRenames] | null = [
+    { side: 1, to: new Map(), placed: new Set() },
+    { side: 2, to: new Map(), placed: new Set() },
+  ];
 
   constructor(
     private readonly repo: Repository,
@@ -118,6 +128,7 @@ class TreeMerge {
     private readonly depth: number,
     files: FileMerger,
     private readonly finder: RenameFinder,
+    private readonly before: KnownRenames | null,
   ) {
     this.branch = [o.labels.base ?? "", o.labels.ours, o.labels.theirs];
     this.files = o.renormalize ? files.with(new Attributes(repo, "checkout", () => ({ peek: (p) => this.attributesFile(p), get: () => null }))) : files;
@@ -141,15 +152,24 @@ class TreeMerge {
       ctx.error(`collecting merge info failed for trees ${trees.join(", ")}`);
       throw fatal("failure to merge", "OBJECT_NOT_FOUND");
     }
-    this.collect("", trees);
+    const { trace } = this.repo.ctx;
+    trace.region("merge", "collect_merge_info", () => this.collect("", trees));
     for (const e of this.entries.values()) {
       if (e.result || !present(e.v[0])) continue;
       for (const side of [1, 2] as const) if (!present(e.v[side]) && !same(e.v[0], e.v[other(side)])) this.opened.add(side);
     }
-    if (this.o.detectRenames ?? true) this.renames();
+    if (this.o.detectRenames ?? true) {
+      const wanted = this.wantedDirectories();
+      if (this.opened.size || wanted[1].size || wanted[2].size) {
+        if (this.closed.size) trace.region("merge", "collect_merge_info", () => this.openAll());
+        this.renames(wanted);
+      } else if (this.before && this.learned) this.learned[this.before.side - 1] = this.before;
+    }
     const stages: ConflictStage[] = [];
-    this.settle(stages);
-    const tree = this.build();
+    const tree = trace.region("merge", "process_entries", () => {
+      this.settle(stages);
+      return this.build();
+    });
     const messages = [...this.log].sort((a, b) => cmp(a[0], b[0])).flatMap(([, l]) => l);
     return { clean: this.clean, tree, conflicts: stages, messages, limitNeeded: this.limitNeeded, submodules: this.submodules };
   }
@@ -194,11 +214,28 @@ class TreeMerge {
       }
       if (dirs) {
         this.dirs.set(path, dirs);
+        const change = same(b, x) ? y : same(b, y) ? x : null;
+        if (change && !this.deep && v.every((s) => isTree(s) || !present(s))) {
+          this.closed.set(path, v);
+          e.result = change;
+          this.entries.set(path, e);
+          continue;
+        }
         e.v = [b, x, y].map((s) => (isTree(s) ? NONE : s)) as Entry["v"];
         this.collect(path + "/", v.map((s) => (isTree(s) ? s.oid : null)));
       } else if (present(b) && present(x) && same(x, y)) e.result = x;
       e.agreed = !dirs && !present(b) && same(x, y);
       if (dirs !== 7) this.entries.set(path, e);
+    }
+  }
+
+  private openAll(): void {
+    this.deep = true;
+    for (const [path, v] of this.closed) {
+      const e = this.entries.get(path)!;
+      this.entries.delete(path);
+      if (e.dirs !== 7) this.entries.set(path, { ...e, v: [NONE, NONE, NONE], result: null });
+      this.collect(path + "/", v.map((s) => (isTree(s) ? s.oid : null)));
     }
   }
 
@@ -235,29 +272,33 @@ class TreeMerge {
     };
   }
 
-  private renames(): void {
-    const { depth } = this;
-    const mode = depth > 0 ? "none" : (this.o.directoryRenames ?? "conflict");
-    const pairs: Pair[][] = [[], [], []];
-    const wanted: Set<BStr>[] = [new Set(), new Set(), new Set()];
-    if (mode !== "none") {
-      for (const side of [1, 2] as const) {
-        const gone = this.gone(side);
-        const o = other(side);
-        const note = (path: BStr): void => {
-          const d = dirOf(path);
-          if (d !== "" && gone(d)) wanted[side]!.add(d);
-        };
-        for (const e of this.entries.values()) if (!present(e.v[0]) && present(e.v[o])) note(e.path);
+  /** For each side, the directories it removed that got new files on the other side. */
+  private wantedDirectories(): Wanted {
+    const wanted: Wanted = [new Set(), new Set(), new Set()];
+    if (this.depth > 0 || (this.o.directoryRenames ?? "conflict") === "none") return wanted;
+    for (const side of [1, 2] as const) {
+      const gone = this.gone(side);
+      for (const e of this.entries.values()) {
+        if (present(e.v[0]) || !present(e.v[other(side)]) || this.closed.has(e.path)) continue;
+        const d = dirOf(e.path);
+        if (d !== "" && gone(d)) wanted[side].add(d);
       }
     }
-    for (const side of [1, 2] as const) pairs[side] = this.find(side, wanted[side]!);
-    if (mode !== "none" && (wanted[1]!.size || wanted[2]!.size)) this.moveWithDirectories(pairs, wanted, mode);
-    this.apply([...pairs[1]!, ...pairs[2]!].filter((p) => p.from !== null));
+    return wanted;
+  }
+
+  private renames(wanted: Wanted): void {
+    const mode = this.o.directoryRenames ?? "conflict";
+    const pairs: Pair[][] = [[], [], []];
+    for (const side of [1, 2] as const) pairs[side] = this.find(side, wanted[side]);
+    if (mode !== "none" && (wanted[1].size || wanted[2].size)) this.moveWithDirectories(pairs, wanted, mode);
+    const all = [...pairs[1]!, ...pairs[2]!].filter((p) => p.from !== null);
+    for (const p of all) this.learned?.[p.side - 1]!.to.set(p.from!, p.to);
+    this.apply(all);
   }
 
   private find(side: Side, wanted: ReadonlySet<BStr>): Pair[] {
-    const sources: MovedFile[] = [];
+    let sources: MovedFile[] = [];
     const targets: MovedFile[] = [];
     for (const e of [...this.entries.values()].sort((a, b) => cmp(a.path, b.path))) {
       if (e.result) continue;
@@ -275,23 +316,39 @@ class TreeMerge {
     };
     const late = new Map(targets.map((t) => [t, own(t.path)]));
     targets.sort((a, b) => cmp(late.get(b)!, late.get(a)!) * (late.get(a) && late.get(b) ? 1 : -1) || cmp(a.path, b.path));
+    const before = this.before?.side === side ? this.before : null;
     const need = (path: BStr): Need => {
       const e = this.entries.get(path)!;
       if (!same(e.v[0], e.v[o])) return "content";
-      if (wanted.size) for (let d = dirOf(path); d !== ""; d = dirOf(d)) if (wanted.has(d)) return "location";
+      if (wanted.size) for (let d = dirOf(path); d !== ""; d = dirOf(d)) if (wanted.has(d) && !before?.placed.has(d)) return "location";
       return "none";
     };
     if (sources.some((f) => need(f.path) !== "none")) this.opened.add(side);
-    const r = this.finder.search({ sources, targets, need, wanted, score: this.o.renameScore ?? DEFAULT_SCORE, limit: this.o.renameLimit ?? RENAME_LIMIT });
+    const known = new Map<BStr, BStr>();
+    const fresh = new Set(before ? targets.map((t) => t.path) : []);
+    const learned = this.learned?.[side - 1];
+    if (before) {
+      sources = sources.filter((f) => {
+        const to = before.to.get(f.path);
+        if (to === null) learned?.to.set(f.path, null);
+        else if (to !== undefined && fresh.has(to)) known.set(to, f.path);
+        else return true;
+        return false;
+      });
+    }
+    const r = this.finder.search({ sources, targets, need, wanted, known, score: this.o.renameScore ?? DEFAULT_SCORE, limit: this.o.renameLimit ?? RENAME_LIMIT });
+    for (const f of r.unmatched) learned?.to.set(f, null);
+    for (const d of [...(before?.placed ?? []), ...wanted]) learned?.placed.add(d);
+    if (r.limitNeeded) this.learned = null;
     this.limitNeeded = Math.max(this.limitNeeded, r.limitNeeded);
     return targets.map((t) => ({ side, from: r.found.get(t.path) ?? null, to: t.path }));
   }
 
   /** New files follow the directory they were put into when the other side renamed it. */
-  private moveWithDirectories(pairs: Pair[][], wanted: readonly ReadonlySet<BStr>[], mode: "conflict" | "apply"): void {
+  private moveWithDirectories(pairs: Pair[][], wanted: Wanted, mode: "conflict" | "apply"): void {
     const moved = ([1, 2] as const).map((side) => {
       const gone = this.gone(side);
-      const need = wanted[side]!;
+      const need = wanted[side];
       const inside = (dir: BStr): boolean => {
         for (let d = dir; d !== ""; d = dirOf(d)) if (need.has(d)) return true;
         return false;
@@ -377,6 +434,7 @@ class TreeMerge {
         : `Path updated: ${p.from} renamed to ${p.to} in ${here}, inside a directory that was renamed in ${there}; moving it to ${to}.`;
       this.say("Path updated due to directory rename", text, to, p.to);
     }
+    this.learned?.[other(side) - 1]!.to.set(p.to, to);
     p.to = to;
   }
 
@@ -403,6 +461,7 @@ class TreeMerge {
     if (to1 === to2) {
       a.v[0] = src.v[0];
       src.v[0] = NONE;
+      this.learned = null;
       return;
     }
     const b = this.entry(to2);
@@ -703,6 +762,12 @@ export function mergeTrees(repo: Repository, base: Oid | null, ours: Oid, theirs
   return new Merger(repo, o).trees(base ?? repo.algo.emptyTree, ours, theirs, o.labels, 0);
 }
 
+/** Merges that go on from each other, like picking one commit after the other: renames found once are remembered. */
+export function mergeSeries(repo: Repository, o: TreeMergeOptions): (base: Oid, ours: Oid, theirs: Oid) => TreeMergeResult {
+  const m = new Merger(repo, o);
+  return (base, ours, theirs) => m.trees(base, ours, theirs, o.labels, 0);
+}
+
 /** Merge commits, combining several merge bases into one first. */
 export function mergeCommits(repo: Repository, bases: readonly Oid[], ours: Oid, theirs: Oid, o: TreeMergeOptions): TreeMergeResult {
   return new Merger(repo, o).commits(bases, ours, theirs, o.labels, 0);
@@ -712,6 +777,8 @@ export function mergeCommits(repo: Repository, bases: readonly Oid[], ours: Oid,
 class Merger {
   private readonly files: FileMerger;
   private readonly finder: RenameFinder;
+  /** The merge before, when it was clean. */
+  private last: { ours: Oid; theirs: Oid; tree: Oid; learned: [KnownRenames, KnownRenames] } | null = null;
   constructor(
     private readonly repo: Repository,
     private readonly o: TreeMergeOptions,
@@ -726,7 +793,14 @@ class Merger {
       theirs = shiftTree(this.repo, ours, theirs, subtree);
       base = shiftTree(this.repo, ours, base, subtree);
     }
-    return new TreeMerge(this.repo, { ...this.o, labels }, depth, this.files, this.finder).run([base, ours, theirs]);
+    const { last } = this;
+    // One side of the merge before is now the base, and its outcome the other side.
+    const side = last?.theirs === base && last.tree === ours ? 0 : last?.ours === base && last.tree === theirs ? 1 : null;
+    const merge = new TreeMerge(this.repo, { ...this.o, labels }, depth, this.files, this.finder, side === null ? null : last!.learned[side]);
+    const r = merge.run([base, ours, theirs]);
+    const { learned } = merge;
+    this.last = r.clean && learned && depth === 0 ? { ours, theirs, tree: r.tree, learned } : null;
+    return r;
   }
 
   commits(bases: readonly Oid[], ours: Oid, theirs: Oid, labels: TreeMergeOptions["labels"], depth: number): TreeMergeResult {

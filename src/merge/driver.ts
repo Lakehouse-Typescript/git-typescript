@@ -132,6 +132,7 @@ export class FileMerger {
 
 /** One version of a file for a merge. */
 export function blobToMerge(repo: Repository, oid: Oid): Uint8Array {
+  if (oid === repo.algo.emptyBlob) return new Uint8Array(0);
   if (!repo.odb.has(oid) && repo.partial) repo.prefetch([oid]);
   if (!repo.odb.has(oid)) throw fatal(`unable to read blob object ${oid}`, "OBJECT_NOT_FOUND");
   return repo.blob(oid);
