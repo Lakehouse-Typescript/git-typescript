@@ -2,17 +2,16 @@ import { ConfigFile } from "../config/edit.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { forgetSubmodules, gitmodulesWritable, submodules } from "./modules.js";
+import { gitmodulesWritable, submodules } from "./modules.js";
 
 /** Refuse to add to a .gitmodules that is only missing from the work tree. */
 export function requireGitmodules(repo: Repository): void {
   if (!gitmodulesWritable(repo)) throw fatal("please make sure that the .gitmodules file is in the working tree");
 }
-/** Set (value) or remove (null) one setting of a submodule. Returns false when there was nothing to remove. */
+/** Set (value) or remove (null) one setting of a submodule. Returns false when there was nothing to remove. What submodules() knows stays as it is. */
 export function editGitmodules(repo: Repository, name: BStr, item: string, value: BStr | null): boolean {
   const file = new ConfigFile(repo.ctx, repo.requireWorkTree() + "/.gitmodules", ".gitmodules");
   const r = file.edit(`submodule.${name}.${item}`, value, { all: true });
-  forgetSubmodules(repo);
   return r !== "missing";
 }
 

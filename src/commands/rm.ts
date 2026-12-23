@@ -57,6 +57,7 @@ export async function rm(c: Invocation): Promise<number> {
       }
     }
   }
+  if (list.some((e) => isGitlink(e.mode)) && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
   const beyond: BStr[] = [];
   const unmatched = new Set(spec.unused(used));
   spec.items.forEach((it, i) => {
@@ -73,7 +74,6 @@ export async function rm(c: Invocation): Promise<number> {
   if (!list.length) return beyond.length ? 1 : 0;
 
   const links = new Map(list.filter((e) => isGitlink(e.mode)).map((e) => [e.path, e]));
-  if (links.size && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
   if (!o.cached) {
     for (const { path } of links.values()) {
       if (!repo.ctx.fs.lstat(`${wt.abs(path)}/.git`)) continue;

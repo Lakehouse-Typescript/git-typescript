@@ -14,6 +14,7 @@ import { editGitmodules, mappedName } from "../submodule/edit.js";
 import { checkGitDir, migrateGitDirs, shownGitDir } from "../submodule/gitdir.js";
 import { initSubmodule, submoduleRemote, syncSubmodule } from "../submodule/init.js";
 import { gitlinks, Names } from "../submodule/links.js";
+import { submodules } from "../submodule/modules.js";
 import { checkPush } from "../submodule/push.js";
 import { openSubmoduleStore } from "../submodule/repo.js";
 import { gitInside } from "../submodule/run.js";
@@ -307,7 +308,9 @@ function setUrl(c: Invocation, args: BStr[]): void {
   p.bool("q,quiet", "suppress output for setting url of a submodule", (v) => (quiet = v));
   const [path, url, ...more] = p.parse(args);
   if (path === undefined || url === undefined || more.length) throw p.usageError();
-  editGitmodules(repo, mappedName(repo, path), "url", url);
+  const name = mappedName(repo, path);
+  editGitmodules(repo, name, "url", url);
+  submodules(repo).byName(name)!.url = url;
   syncSubmodule(repo, { path }, new Names(repo, null), quiet);
 }
 

@@ -26,9 +26,9 @@ export function fsmonitorDaemon(c: Invocation): number | Promise<number> {
   if (args.length !== 1) throw p.usageError();
   if (threads < 1) throw fatal(`invalid 'ipc-threads' value (${threads})`);
   const what = args[0]!;
-  if (!["start", "run", "stop", "status"].includes(what)) throw fatal(`Unhandled subcommand '${what}'`);
   const obstacle = monitorObstacle(repo);
   if (obstacle !== null) throw monitorFailure(obstacle);
+  if (!["start", "run", "stop", "status"].includes(what)) throw fatal(`Unhandled subcommand '${what}'`);
   if (what === "stop") return stop(repo);
   const top = repo.requireWorkTree();
   const running = daemonListens(repo);
