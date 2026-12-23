@@ -82,6 +82,7 @@ function ask(repo: Repository, remote: BStr, oids: readonly Oid[]): boolean {
     stderr: "inherit",
     traceAs: { cls: "?", env: more },
   });
+  ctx.trace.data("promisor", "fetch_count", oids.length);
   repo.odb.refresh();
   return r.status === 0;
 }
