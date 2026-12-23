@@ -364,6 +364,7 @@ function locate(ctx: Context, opts: SetupOptions): Layout | null {
 }
 
 function checkBareAllowed(ctx: Context, dir: BStr): void {
+  ctx.trace.data("setup", "implicit-bare-repository", dir, false);
   const v = protectedConfig(ctx).get("safe.barerepository");
   if (v !== "explicit") return;
   // A git directory that belongs to a work tree is not an embedded bare repository.

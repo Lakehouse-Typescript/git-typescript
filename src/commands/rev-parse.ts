@@ -107,6 +107,7 @@ class RevParse {
     if (!this.repository) {
       const { ctx } = this.c;
       this.repository = Repository.discover(ctx);
+      if (this.repository.workTree !== null) ctx.trace.repo(this.repository.workTree);
       checkSettings(ctx, this.repository.config);
     }
     return this.repository;

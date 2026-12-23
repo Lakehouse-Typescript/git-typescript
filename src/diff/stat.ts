@@ -5,7 +5,7 @@ import { GREEN, RED, RESET } from "../util/color.js";
 import { quotePath } from "../util/quote.js";
 import { terminalColumns } from "../util/column.js";
 import { displayWidth } from "../util/width.js";
-import { sameContent, sideBytes } from "./content.js";
+import { sameContent, sideBytes, sideSize } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet } from "./driver.js";
 import type { DiffOptions } from "./options.js";
@@ -49,8 +49,8 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
     if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) {
       f.binary = true;
       if (!equal) {
-        f.added = sideBytes(two, repo, cx).length;
-        f.deleted = sideBytes(one, repo, cx).length;
+        f.added = sideSize(two, repo, cx);
+        f.deleted = sideSize(one, repo, cx);
       }
     } else if (pair.rewrite) {
       f.deleted = splitLines(bin(sideBytes(one, repo, cx))).length;

@@ -6,7 +6,7 @@ import { revisions } from "../revision/parse.js";
 import { bin, bytesEqual, splitLines, type BStr } from "../util/bytes.js";
 import { needsQuote, cEscape } from "../util/quote.js";
 import { binaryPatch } from "./binary.js";
-import { sameContent, sideBytes, sideId } from "./content.js";
+import { sameContent, sideBytes, sideId, sideSize } from "./content.js";
 import { DriverSet, wordPattern, type DiffDriver } from "./driver.js";
 import { externalDiff, externalFor, type ExternalProgram } from "./external.js";
 import { hunkRange, type Hunk } from "./hunks.js";
@@ -167,15 +167,14 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
     return true;
   }
   if (binary) {
-    const x = sideBytes(one, repo, cx);
-    const y = sideBytes(two, repo, cx);
-    if (sameContent(one, two, repo, cx) || bytesEqual(x, y)) {
+    const equal = sideSize(one, repo, cx) === sideSize(two, repo, cx) && bytesEqual(sideBytes(one, repo, cx), sideBytes(two, repo, cx));
+    if (equal || sameContent(one, two, repo, cx)) {
       if (must) header();
       return must;
     }
     header();
     const ctx = repo?.ctx ?? cx.ctx;
-    if (opts.binary && ctx) painter.raw(binaryPatch(ctx, x, y, repo?.config.int("core.compression") ?? 1));
+    if (opts.binary && ctx) painter.raw(binaryPatch(ctx, sideBytes(one, repo, cx), sideBytes(two, repo, cx), repo?.config.int("core.compression") ?? 1));
     else painter.raw(`Binary files ${sideA} and ${sideB} differ\n`);
     return true;
   }

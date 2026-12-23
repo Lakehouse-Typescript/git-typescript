@@ -91,6 +91,7 @@ export function init(c: Invocation): number {
   const { repo, existed, shared: isShared } = initRepository(ctx, {
     gitDir: realDirOf(c, abs(named)), workTree, separateDir, template: templateDir, defaultTemplate: defaultTemplateDir(), recordWorkTree, algo, refs, objects, branch, shared: sharedMode, quiet,
   });
+  if (repo.workTree !== null) ctx.trace.repo(repo.workTree);
   if (!quiet) {
     const g = repo.gitDir.endsWith("/") ? repo.gitDir : repo.gitDir + "/";
     ctx.out(`${existed ? "Reinitialized existing" : "Initialized empty"}${isShared ? " shared" : ""} Git repository in ${g}\n`);

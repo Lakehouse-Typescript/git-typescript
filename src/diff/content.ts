@@ -26,6 +26,12 @@ export function sideBytes(s: DiffSide, repo: Repository | null, cx: DiffContext,
   return d;
 }
 
+/** Size of one side, from its object when nobody needs the content. */
+export function sideSize(s: DiffSide, repo: Repository | null, cx: DiffContext): number {
+  const known = s.data || s.worktree || s.read || s.mode === 0 || (s.mode & S_IFMT) === S_IFGITLINK ? undefined : repo?.odb.tryInfo(s.oid)?.size;
+  return known ?? sideBytes(s, repo, cx).length;
+}
+
 export function hashBlob(data: Uint8Array, repo: Repository | null, ctx?: Context): Oid {
   if (repo) return repo.odb.hash("blob", data);
   return ctx ? ctx.platform.hash("sha1", unbin(`blob ${data.length}\0`), data) : "";

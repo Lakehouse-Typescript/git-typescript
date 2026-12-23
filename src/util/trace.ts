@@ -296,11 +296,12 @@ export class Trace {
       this.leave(cat, label);
     }
   }
-  data(cat: string, key: string, value: string | number): void {
+  /** One fact; `repo` is false for those found before there is a repository. */
+  data(cat: string, key: string, value: string | number, repo = true): void {
     if (!this.on) return;
-    const o = { abs: true, rel: Number((this.elapsed() - (this.stack[this.stack.length - 1] ?? 0)).toFixed(6)), cat, repo: true };
+    const o = { abs: true, rel: Number((this.elapsed() - (this.stack[this.stack.length - 1] ?? 0)).toFixed(6)), cat, repo };
     if (this.nesting <= this.maxNesting || !this.event) {
-      this.emit("data", { repo: 1, t_abs: this.elapsed(), t_rel: o.rel, nesting: this.nesting + 1, category: cat, key, value: String(value) }, `${key}:${value}`, null, o);
+      this.emit("data", { ...(repo ? { repo: 1 } : {}), t_abs: this.elapsed(), t_rel: o.rel, nesting: this.nesting + 1, category: cat, key, value: String(value) }, `${key}:${value}`, null, o);
     } else this.skipEvent("data", `${key}:${value}`, o);
   }
   dataJson(cat: string, key: string, value: Json): void {
