@@ -58,6 +58,7 @@ export class RefTransaction {
   private updates: Update[] = [];
   private readonly names = new Set<BStr>();
   private readonly finalNames = new Map<Update, BStr>();
+  /** The first name, in order, that has more than one update. */
   private twice: BStr | null = null;
   private state: "open" | "prepared" | "closed" = "open";
   private session: RefSession | null = null;
@@ -88,7 +89,7 @@ export class RefTransaction {
       this.reject(u, name, u.old ?? undefined, e);
       return this;
     }
-    if (this.names.has(name)) this.twice ??= name;
+    if (this.names.has(name) && (this.twice === null || name < this.twice)) this.twice = name;
     this.names.add(name);
     this.updates.push(u);
     return this;
