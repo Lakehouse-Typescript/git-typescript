@@ -30,7 +30,10 @@ export function mergeInstead(a: Applier, t: Task, current: BStr, present: () => 
   const after = a.applyTo(bin(before), p);
   if (after === null) return null;
   const ours = p.isNew ? present() : current;
-  if (ours === null) return null;
+  if (ours === null) {
+    a.error(`cannot read the current contents of '${name}'`);
+    return null;
+  }
   const write = (text: BStr): Oid => repo.odb.write("blob", unbin(text));
   const [ourId, theirId] = [write(ours), write(after)];
   const result = (): { text: BStr; clean: boolean } | null => {

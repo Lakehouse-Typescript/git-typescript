@@ -295,7 +295,7 @@ export class Applier {
       }
     }
     if (!this.opts.unsafePaths || this.usesIndex) this.checkPath(p);
-    if (newName !== null && this.beyondLink(newName)) return this.error(`affected file '${newName}' is beyond a symbolic link`);
+    if (p.isDelete === false && this.beyondLink(newName!)) return this.error(`affected file '${newName}' is beyond a symbolic link`);
     const text = before.text();
     if (text === null || !this.apply(t, text)) return this.error(`${oldName ?? newName}: patch does not apply`);
     this.remember(t);
@@ -397,6 +397,7 @@ export class Applier {
     let taken = "";
     if (this.usesIndex && !mayExist) {
       const e = this.openIndex().get(name);
+      if (e?.intentToAdd && !opts.cached && !opts.threeWay) return this.error(`${name}: does not match index`);
       if (e && !(e.intentToAdd && opts.cached)) taken = "index";
     }
     if (!taken && !opts.cached) {
@@ -409,7 +410,7 @@ export class Applier {
       if (st && !isDir(st.mode) && !mayExist && !this.files.behindSymlink(name)) taken = "working directory";
     }
     if (!taken) return true;
-    if (opts.threeWay && taken === "index") {
+    if (opts.threeWay) {
       t.collides = true;
       return true;
     }
@@ -469,7 +470,6 @@ export class Applier {
       const ix = this.openIndex();
       const e = ix.get(name);
       if (!e) return this.refuse(`${name}: does not exist in index`);
-      if (this.opts.cached) return bin(this.repo!.odb.read(e.oid, "blob").data);
       let st = this.files.lstat(name);
       if (!st) {
         if (!this.wt!.checkout(e, { force: true })) return null;
