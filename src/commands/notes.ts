@@ -2,7 +2,6 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { badVariable } from "../commit/message.js";
 import { defaultNotesRef, expandNotesRef, isNotesRef } from "../notes.js";
-import { COMBINE } from "../notes/combine.js";
 import { commitNotes } from "../notes/commit.js";
 import { editNote, joinParts, resolveObject, type NotePart, type NoteText } from "../notes/compose.js";
 import { abortNotesMerge, finishNotesMerge, isStrategy, mergeNotes, type MergeStrategy, WORKTREE } from "../notes/merge.js";

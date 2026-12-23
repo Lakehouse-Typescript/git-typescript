@@ -8,7 +8,7 @@ import { protectedConfig } from "../setup.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { formatDate } from "../util/date.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
-import { mkdirs, writeText } from "../util/fsutil.js";
+import { mkdirs } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { versionText } from "../version.js";
 

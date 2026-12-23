@@ -1,6 +1,6 @@
 import type { Config } from "./config/config.js";
 import type { Context } from "./context.js";
-import { fromText, trimBytes, trimEndBytes, type BStr } from "./util/bytes.js";
+import { fromText, trimEndBytes, type BStr } from "./util/bytes.js";
 import { formatTz, parseDate, parseTz, type GitDate } from "./util/date.js";
 import { fatal } from "./util/errors.js";
 

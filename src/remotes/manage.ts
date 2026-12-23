@@ -3,7 +3,6 @@ import type { Repository } from "../repository.js";
 import { innerGit } from "../transport/inner.js";
 import { parseRefspecs, sourcesOf } from "../transport/refspec.js";
 import { isValidRemoteName, remotesOf, type Remote } from "../transport/remote.js";
-import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";

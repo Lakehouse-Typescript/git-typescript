@@ -94,7 +94,7 @@ class Mover {
   }
 
   plan(sources: readonly BStr[], destination: BStr): void {
-    const { repo, ix, o } = this;
+    const { repo, o } = this;
     const from = sources.map((s) => {
       const p = pathArgument(repo, s);
       return s.endsWith("/") ? p.slice(0, -1) : p;

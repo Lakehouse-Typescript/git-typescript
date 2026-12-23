@@ -1,5 +1,5 @@
 import type { Options } from "../cli/options.js";
-import { badVariable, missingValue, parseBool, type Config } from "../config/config.js";
+import { missingValue, parseBool, type Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { splitIdent, type SplitIdent } from "../ident.js";
 import type { Oid } from "../objects/hash.js";

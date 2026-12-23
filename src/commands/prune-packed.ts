@@ -1,7 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { prunePackedObjects } from "../packs/prune.js";
-import { fatal } from "../util/errors.js";
 
 const USAGE = "git prune-packed [-n | --dry-run] [-q | --quiet]";
 

@@ -3,7 +3,6 @@ import { Options } from "../cli/options.js";
 import type { Context } from "../context.js";
 import { Importer } from "../fast-import/importer.js";
 import { Settings } from "../fast-import/settings.js";
-import type { BStr } from "../util/bytes.js";
 import { ExitError, GitError } from "../util/errors.js";
 import { MemoryOutput } from "../util/io.js";
 

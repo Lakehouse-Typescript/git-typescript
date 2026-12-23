@@ -7,7 +7,7 @@ import type { Oid } from "../objects/hash.js";
 import { formatCommit } from "../revision/pretty.js";
 import { reencode, sameEncoding } from "../worktree/convert.js";
 import { commentFor } from "./comment.js";
-import { commentLines, commentPrefix, cutAtScissors, SCISSORS, scissorsNotice, stripSpace, type Cleanup } from "./message.js";
+import { commentLines, commentPrefix, cutAtScissors, scissorsNotice, stripSpace, type Cleanup } from "./message.js";
 import { signOff } from "./signoff.js";
 import { TrailerConfig } from "./trailers.js";
 

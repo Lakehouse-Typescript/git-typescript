@@ -3,7 +3,6 @@ import { runGit } from "../cli/nested.js";
 import { Options } from "../cli/options.js";
 import { splitSignature } from "../commit/signature.js";
 import { isValidRefName } from "../refs/names.js";
-import type { Repository } from "../repository.js";
 import { mergeBasesMany } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";

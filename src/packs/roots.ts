@@ -1,5 +1,4 @@
 import type { Oid } from "../objects/hash.js";
-import type { ObjectType } from "../objects/hash.js";
 import { CacheTree, Index } from "../index/index.js";
 import { isValidRefName } from "../refs/names.js";
 import type { RefStore } from "../refs/store.js";

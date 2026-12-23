@@ -9,7 +9,6 @@ import { isOid, type Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { combineFilters, parseFilter, type FilterSpec } from "../revision/filter.js";
 import { listObjects, unwrapTags, type NamedObject } from "../revision/objects.js";
-import { revisions } from "../revision/parse.js";
 import { expandRevision } from "../revision/ranges.js";
 import { OBJ_COMMIT, packTypeName, type Pack } from "../objects/pack.js";
 import { Chooser } from "../packs/choose.js";

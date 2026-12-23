@@ -5,7 +5,7 @@ import type { Oid } from "../objects/hash.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { formatIdent } from "../ident.js";
-import { sideBytes, sideId } from "./content.js";
+import { sideId } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet, type DiffDriver } from "./driver.js";
 import type { DiffOptions } from "./options.js";

@@ -1,5 +1,3 @@
-import type { Oid } from "../objects/hash.js";
-import type { Repository } from "../repository.js";
 import { trimBytes, type BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
 import { fatal } from "../util/errors.js";

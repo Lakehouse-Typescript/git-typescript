@@ -1,7 +1,7 @@
 import type { FileSystem, Platform, Zlib } from "../platform/types.js";
 import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
-import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
+import { mkdirs, readDirOrEmpty } from "../util/fsutil.js";
 import { join } from "../util/paths.js";
 import { findAlternates } from "./alternates.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";

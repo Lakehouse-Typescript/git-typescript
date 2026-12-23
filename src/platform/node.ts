@@ -22,7 +22,6 @@ import type {
   OpenFlags,
   Platform,
   Processes,
-  SpawnOptions,
   SpawnResult,
   Stat,
   StdioSpec,

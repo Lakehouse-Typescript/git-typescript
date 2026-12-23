@@ -7,7 +7,7 @@ import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { byteCount } from "../util/human.js";
-import { ExitError, fatal } from "../util/errors.js";
+import { ExitError } from "../util/errors.js";
 
 export async function rangeDiff(c: Invocation): Promise<void> {
   const { ctx, repo } = c;

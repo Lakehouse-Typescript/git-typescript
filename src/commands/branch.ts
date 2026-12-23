@@ -9,12 +9,12 @@ import { moveBranch } from "../refs/branch-move.js";
 import { createBranchEverywhere } from "../refs/branch-submodules.js";
 import { branchName, branchPoint, trackSetting } from "../refs/branch.js";
 import { colorOption, containsOption, mergedOption, newRequest, pointsAtOption, sortOption, trackOption, wantsColor } from "../refs/options.js";
-import { follow, isTrackable, setUpTracking, shortBranch, unfollow, type Track } from "../refs/tracking.js";
+import { setUpTracking, shortBranch, unfollow, type Track } from "../refs/tracking.js";
 import { remotesOf } from "../transport/remote.js";
 import { adviceOn, adviceText } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { columnLayout } from "../util/column.js";
-import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
+import { fatal, GitError, strerror } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
 
 const USAGE = [

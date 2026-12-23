@@ -1,4 +1,4 @@
-import { canonicalKey, type Config, type ConfigEntry } from "../config/config.js";
+import type { Config, ConfigEntry } from "../config/config.js";
 import type { Context } from "../context.js";
 import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";

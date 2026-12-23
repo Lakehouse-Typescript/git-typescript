@@ -3,7 +3,7 @@ import type { FullObjectInfo, ObjectInfo } from "../objects/odb.js";
 import { OBJ_OFS_DELTA, OBJ_REF_DELTA, packTypeName, TYPE_CODES, type Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { GitError } from "../util/errors.js";
 import { nameHash } from "./name-hash.js";
 import { searchDeltas } from "./delta-search.js";
 

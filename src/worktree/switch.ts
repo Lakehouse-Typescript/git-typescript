@@ -97,7 +97,6 @@ const SAVED = "CHECKOUT_AUTOSTASH_HEAD";
  * with `merge` that is "changes", without a message, as it may well be local changes.
  */
 export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "merge" | "keepIgnored" | "recurse" | "origin" | "progress">): "done" | "refused" | "changes" | "failed" {
-  const { ctx } = repo;
   const lock = repo.lockIndex();
   try {
     const ix = repo.readIndex();

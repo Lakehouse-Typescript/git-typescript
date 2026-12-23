@@ -27,7 +27,6 @@ export interface ResolveUndo {
   oids: [Oid | null, Oid | null, Oid | null];
 }
 
-const EXT = (s: string): number => (s.charCodeAt(0) << 24) | (s.charCodeAt(1) << 16) | (s.charCodeAt(2) << 8) | s.charCodeAt(3);
 
 /** core.untrackedCache; null leaves things as they are. */
 export function untrackedSetting(config: Config): boolean | null {

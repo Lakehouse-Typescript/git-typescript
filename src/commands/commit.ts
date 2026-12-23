@@ -9,7 +9,6 @@ import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, type GitError } from "../util/errors.js";
-import { PathspecFile } from "../worktree/arguments.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { StatusSettings } from "../worktree/status-settings.js";
 import { checkDiffConfig } from "../diff/config.js";

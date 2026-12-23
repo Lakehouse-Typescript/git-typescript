@@ -1,9 +1,8 @@
 import type { Context } from "../context.js";
-import { Repository } from "../repository.js";
-import { globalSources, loadSources, protectedConfig } from "../setup.js";
+import { globalSources, loadSources } from "../setup.js";
 import { badLine, Config } from "../config/config.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError, strerror } from "../util/errors.js";
+import { fatal, strerror } from "../util/errors.js";
 import { isProgram } from "../util/fsutil.js";
 import { basename, isAbs } from "../util/paths.js";
 import { shQuote, shQuotePretty } from "../util/quote.js";

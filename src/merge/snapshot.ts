@@ -2,7 +2,6 @@ import type { Index } from "../index/index.js";
 import { S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { writeText } from "../util/fsutil.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { stagedPaths } from "./apply.js";
 

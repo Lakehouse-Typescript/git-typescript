@@ -17,7 +17,6 @@ import type { Painter } from "./painter.js";
 import { showSubmoduleChange } from "./submodule.js";
 import { compareText, hunksOf, type TextDiff } from "./text.js";
 import { convertedText } from "./textconv.js";
-import { lineOptions } from "./pickaxe.js";
 import type { DiffPair, DiffSide } from "./types.js";
 import { blankAtEof, isBlankLine } from "./whitespace.js";
 import { byBlanks, type Splitter } from "./tokens.js";

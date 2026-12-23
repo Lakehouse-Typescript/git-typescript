@@ -235,7 +235,7 @@ export class LogPrinter {
   }
 
   private header(c: WalkedCommit, parent: Oid | null, diffFollows: boolean): void {
-    const { s, text, graph } = this;
+    const { s, text } = this;
     const { kind } = s.format;
     const { options: o } = s;
     if (this.shown && !this.terminated) {

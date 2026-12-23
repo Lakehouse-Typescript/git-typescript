@@ -7,7 +7,7 @@ import { modeType } from "../objects/tree.js";
 import { Repository } from "../repository.js";
 import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
 import { revisions } from "../revision/parse.js";
-import { bin, unbin, type BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import { mkdirs, removeTree, writeText } from "../util/fsutil.js";
 import { shQuote } from "../util/quote.js";

@@ -11,7 +11,7 @@ import { PrettyPrinter } from "../revision/pretty.js";
 import type { BStr } from "../util/bytes.js";
 import { parseColor, RESET } from "../util/color.js";
 import { approxidate, relativeDate } from "../util/date.js";
-import { ExitError, fatal } from "../util/errors.js";
+import { fatal } from "../util/errors.js";
 import { versionCompare } from "../util/versioncmp.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 

@@ -7,7 +7,7 @@ import { remotesOf } from "../transport/remote.js";
 import { branchesInUse, busyWith, worktreeUsing } from "../worktree/linked.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { GitError } from "../util/errors.js";
 import type { RawRef } from "./backend.js";
 import { commitBehind } from "./item.js";
 import { refMatcher } from "./filter.js";
