@@ -54,7 +54,7 @@ export class KeyReader {
       ctx.stdout.flush();
       answer = ctx.platform.readKey!();
     } else answer = ask(ctx, prompt);
-    if (answer !== null) ctx.out(answer.replace(/[\r\n]+$/, "") + "\n");
+    if (answer !== null) ctx.out(answer + "\n");
     return answer;
   }
 }

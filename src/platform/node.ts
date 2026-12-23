@@ -534,10 +534,14 @@ export const nodePlatform: Platform = {
       stty("-icanon", "-echo", "min", "1", "time", "0");
       let key = read();
       if (key === "\x1b") {
+        key = "^[";
         stty("min", "0", "time", "1");
         for (let more = read(); more !== ""; more = read()) key += more;
       }
-      return key === "" || key === "\x04" ? null : key;
+      // What was typed ahead was not meant for the next question.
+      stty("min", "0", "time", "0");
+      while (read() !== "");
+      return key === "" ? null : key;
     } finally {
       stty(before);
     }

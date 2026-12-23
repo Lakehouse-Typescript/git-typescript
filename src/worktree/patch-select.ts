@@ -343,7 +343,7 @@ aborted and the hunk is left unchanged.
     const { colors } = this;
     const paint = (text: BStr): Line => {
       const color = text[0] === "-" ? colors.old : text[0] === "+" ? colors.new : colors.context;
-      return { text, shown: color + text.replace(/\n$/, "") + colors.reset + "\n" };
+      return { text, shown: color + text.replace(/\r?\n$/, "") + colors.reset + (text.endsWith("\r\n") ? "\r\n" : "\n") };
     };
     const section: Line = { text: heading.section, shown: heading.section + colors.reset };
     Object.assign(h, { place: heading.place, heading: null, section, lines: lines.map(paint) });
