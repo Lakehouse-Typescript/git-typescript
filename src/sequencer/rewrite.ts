@@ -13,6 +13,8 @@ import type { BStr } from "../util/bytes.js";
 import { ExitError, GitError } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
 import { quotePath } from "../util/quote.js";
+import { repoState } from "../worktree/status.js";
+import { stateBlocks } from "../worktree/status-state.js";
 import { Replay, type WhenEmpty } from "./replay.js";
 
 /** Replacing one commit in the history together with everything that builds on it. */
@@ -153,7 +155,9 @@ export async function replaceCommit(repo: Repository, r: Replacement): Promise<O
 async function editMessage(repo: Repository, message: BStr, what: string, changes: BStr): Promise<BStr | null> {
   const { ctx } = repo;
   const prefix = commentPrefix(repo);
-  const notes = `Please enter the commit message for the ${what} changes. Lines starting\nwith '${prefix}' will be ignored, and an empty message aborts the commit.\n${changes}`;
+  const view = { state: repoState(repo), result: { unmerged: new Map(), unstaged: [], sparse: null }, amend: true };
+  const state = stateBlocks(repo, view).map((b) => `${b.lines.map((l) => (l.hint ? "" : `${l.text}\n`)).join("")}\n`).join("");
+  const notes = `Please enter the commit message for the ${what} changes. Lines starting\nwith '${prefix}' will be ignored, and an empty message aborts the commit.\n${state}${changes}`;
   const file = repo.gitPath("COMMIT_EDITMSG");
   writeText(ctx.fs, file, `${message}\n${commentLines(notes, prefix)}`);
   try {

@@ -2,8 +2,7 @@ import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { readText } from "../util/fsutil.js";
-import type { StatusLook } from "./status-look.js";
-import type { RepoState } from "./status.js";
+import type { RepoState, StatusResult } from "./status.js";
 
 /** A line of status output: the text, and whether it is a hint. */
 export interface StateLine {
@@ -24,8 +23,15 @@ export interface StateBlock {
   bare?: boolean;
 }
 
+/** What there is to know to describe the state. */
+export interface StateView {
+  state: RepoState;
+  result: Pick<StatusResult, "unmerged" | "unstaged" | "sparse">;
+  amend: boolean;
+}
+
 /** What is going on, with advice on how to proceed. Blocks are separated by a blank line. */
-export function stateBlocks(repo: Repository, look: StatusLook): StateBlock[] {
+export function stateBlocks(repo: Repository, look: StateView): StateBlock[] {
   const s = look.state;
   const conflicts = look.result.unmerged.size > 0;
   const blocks: StateBlock[] = [];
@@ -73,7 +79,7 @@ function pickLines(repo: Repository, verb: "cherry-pick" | "revert", oid: BStr, 
   return lines;
 }
 
-function rebaseLines(repo: Repository, look: StatusLook): StateLine[] {
+function rebaseLines(repo: Repository, look: StateView): StateLine[] {
   const s = look.state;
   const line = (text: BStr): StateLine => ({ text, hint: false });
   const hint = (text: BStr): StateLine => ({ text: `  (${text})`, hint: true });
@@ -106,7 +112,7 @@ function rebaseLines(repo: Repository, look: StatusLook): StateLine[] {
 }
 
 /** Stopped to edit a commit, which was then taken back in part. */
-function isSplitting(repo: Repository, look: StatusLook): boolean {
+function isSplitting(repo: Repository, look: StateView): boolean {
   if (look.result.unstaged.length === 0) return false;
   const read = (p: BStr): BStr | null => readText(repo.ctx.fs, repo.gitPath(p))?.split("\n")[0] ?? null;
   const head = repo.head();

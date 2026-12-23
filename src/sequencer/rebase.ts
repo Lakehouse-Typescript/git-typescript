@@ -204,7 +204,10 @@ export class Rebase {
     const melds = t.kind === "fixup" || t.kind === "squash";
     const root = head === o.root;
     if (o.fastForward && !melds && t.kind !== "revert" && (parent === null ? root : parent === head)) {
-      if (!site.move(headTree, tree, "merge")) return { stop: 1, again: true };
+      if (!site.move(headTree, tree, "merge")) {
+        this.state.writeAuthor(repo.commit(oid).author);
+        return { stop: 1, again: true };
+      }
       repo.refs.update("HEAD", oid, head, { message: `${this.action}: fast-forward` });
       return this.afterPick(t, c, true);
     }
@@ -337,7 +340,7 @@ export class Rebase {
     const { single } = chain;
     const emptied = !allowEmpty && tree === (parents[0] === undefined ? repo.algo.emptyTree : repo.node(parents[0]).tree);
     if (!emptied && (more || single !== null)) {
-      const message = more ? chain.text : this.complete(single!);
+      const message = more ? chain.text : single!;
       const made = this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
       if (made === null) return { stop: 1 };
       postRewrite(repo, "amend", [[head, made]]);
