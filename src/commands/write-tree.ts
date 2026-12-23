@@ -10,7 +10,7 @@ export function writeTree(c: Invocation): number {
   new Options(ctx, ["git write-tree [--missing-ok] [--prefix=<prefix>/]"])
     .bool("missing-ok", "allow missing objects", (v) => (missingOk = v))
     .str("prefix", "prefix>/", "write tree object for a subdirectory <prefix>", (v) => (prefix = v), { hint: "<prefix>/" })
-    .flag("ignore-cache-tree", "only useful for debugging", () => {}, { hidden: true })
+    .bool("ignore-cache-tree", "only useful for debugging", () => {}, { hidden: true })
     .parse(c.args);
   const ix = c.repo.readIndex();
   let oid;

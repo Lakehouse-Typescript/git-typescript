@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import type { Repository } from "../repository.js";
 import { filterText, parseFilter } from "../revision/filter.js";
 import { inputSource } from "../server/wire.js";
@@ -30,6 +31,10 @@ export async function fetchPack(c: Invocation & { repo: Repository }): Promise<n
     ctx.err(USAGE);
     return new ExitError(129);
   };
+  if (isUsageRequest(c.args)) {
+    ctx.out(USAGE);
+    return 0;
+  }
   let i = 0;
   for (; i < c.args.length && c.args[i]!.startsWith("-"); i++) {
     const a = c.args[i]!;

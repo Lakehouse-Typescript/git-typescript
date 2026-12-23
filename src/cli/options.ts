@@ -94,8 +94,8 @@ export class Options {
   // ---- declaring
 
   /** Title for the options that follow; "" just separates them. */
-  group(title = ""): this {
-    return this.add({ kind: "group", help: title, apply() {} });
+  group(title = "", t: OptTraits = {}): this {
+    return this.add({ kind: "group", help: title, ...t, apply() {} });
   }
   /** Free text in the usage message. */
   text(t: string): this {
@@ -123,20 +123,20 @@ export class Options {
   }
   /** Value required. `set` gets null for the negative form. */
   str(spec: string, arg: string, help: string, set: (v: BStr | null) => void, t: OptTraits = {}): this {
-    return this.add({ kind: "required", ...Options.names(spec), arg: `<${arg}>`, help, ...t, apply: (v, off) => set(off ? null : v) });
+    return this.add({ kind: "required", ...Options.names(spec), arg: shownArg(arg), help, ...t, apply: (v, off) => set(off ? null : v) });
   }
   /** Value optional: null when it was left out. */
   opt(spec: string, arg: string, help: string, set: (v: BStr | null, off: boolean, how: Spelled) => void, t: OptTraits = {}): this {
-    return this.add({ kind: "optional", ...Options.names(spec), arg: `<${arg}>`, help, ...t, apply: set });
+    return this.add({ kind: "optional", ...Options.names(spec), arg: shownArg(arg), help, ...t, apply: set });
   }
   /** Like str, with access to how the option was spelled. */
   call(spec: string, arg: string, help: string, set: (v: BStr, off: boolean, how: Spelled) => void, t: OptTraits = {}): this {
-    return this.add({ kind: "required", ...Options.names(spec), arg: `<${arg}>`, help, ...t, apply: (v, off, how) => set(v ?? "", off, how) });
+    return this.add({ kind: "required", ...Options.names(spec), arg: shownArg(arg), help, ...t, apply: (v, off, how) => set(v ?? "", off, how) });
   }
   int(spec: string, arg: string, help: string, set: (v: number) => void, t: OptTraits & { unsigned?: boolean; min?: number; max?: number } = {}): this {
     const { unsigned, min, max, ...rest } = t;
     return this.add({
-      kind: "required", ...Options.names(spec), arg: `<${arg}>`, help, ...rest,
+      kind: "required", ...Options.names(spec), arg: shownArg(arg), help, ...rest,
       apply: (v, off, how) => {
         if (off) return set(0);
         set(this.number(v!, how, { unsigned, min, max }));
@@ -229,14 +229,13 @@ export class Options {
     });
     let need = true;
     for (const o of this.opts) {
-      if (o.kind === "sub" && !o.help) continue;
+      if ((o.kind === "sub" && !o.help) || (o.hidden && !all)) continue;
       if (o.kind === "group") {
         out += "\n";
         need = false;
         if (o.help) out += o.help + "\n";
         continue;
       }
-      if (o.hidden && !all) continue;
       if (need) {
         out += "\n";
         need = false;
@@ -261,8 +260,8 @@ export class Options {
         l += o.kind === "optional" ? (o.long ? `[=${a}]` : `[${a}]`) : ` ${a}`;
       }
       const [first, ...more] = o.help.split("\n");
-      l = l.length < OPT_COLUMN ? l.padEnd(OPT_COLUMN) : l + "\n" + " ".repeat(OPT_COLUMN);
-      out += l + (first ?? "") + "\n";
+      if (first) l = l.length < OPT_COLUMN ? l.padEnd(OPT_COLUMN) : l + "\n" + " ".repeat(OPT_COLUMN);
+      out += l + first! + "\n";
       for (const m of more) out += " ".repeat(OPT_COLUMN) + m + "\n";
       if (plainNo && !o.noNeg) out += `    --${o.long!.slice(3)}`.padEnd(OPT_COLUMN) + `opposite of --${o.long}\n`;
     }
@@ -321,7 +320,7 @@ export class Options {
       return new ExitError(0);
     };
     if (args.length === 1 && !f.noHelp) {
-      if (isUsageRequest(args)) throw help();
+      if (isUsageRequest(args)) throw help(args[0] === "--help-all");
       if (args[0] === "--git-completion-helper" || args[0] === "--git-completion-helper-all") {
         this.ctx.out(this.completion(args[0].endsWith("all")));
         throw new ExitError(0);
@@ -511,9 +510,12 @@ export class Options {
   }
 }
 
+/** Hints are put in brackets, except when they already describe a choice. */
+const shownArg = (arg: string): string => (/[()<>[\]|]/.test(arg) ? arg : `<${arg}>`);
+
 /** Only the usage is wanted, which works even when the configuration is broken. */
 export function isUsageRequest(args: readonly BStr[]): boolean {
-  return args.length === 1 && args[0] === "-h";
+  return args.length === 1 && (args[0] === "-h" || args[0] === "--help-all");
 }
 
 export { ExitError, GitError };

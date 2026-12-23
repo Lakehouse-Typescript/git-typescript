@@ -15,7 +15,7 @@ export async function uploadPack(c: Invocation): Promise<void> {
   const o = new Options(ctx, ["git-upload-pack [--[no-]strict] [--timeout=<n>] [--stateless-rpc]\n                [--advertise-refs] <directory>"])
     .bool("stateless-rpc", "quit after a single request/response exchange", (v) => (stateless = v))
     .bool("http-backend-info-refs", "serve up the info/refs for git-http-backend", (v) => (advertiseOnly = v), { hidden: true })
-    .bool("advertise-refs", "alias of --http-backend-info-refs", (v) => (advertiseOnly = v), { aliasOf: "http-backend-info-refs" })
+    .bool("advertise-refs", "alias of --http-backend-info-refs", (v) => (advertiseOnly = v), { aliasOf: "http-backend-info-refs", hidden: true })
     .bool("strict", "do not try <directory>/.git/ if <directory> is no Git directory", (v) => (strict = v))
     .int("timeout", "n", "interrupt transfer after <n> seconds of inactivity", () => {});
   const args = o.parse(c.args);

@@ -25,21 +25,23 @@ const TITLES: [category: string, title: string][] = [
   ["developerinterfaces", "Developer-facing file formats, protocols and other interfaces"],
 ];
 
-type Action = "all" | "guides" | "user-interfaces" | "developer-interfaces" | "config" | "config-for-completion" | "config-sections-for-completion";
+type Action = "all" | "guides" | "user-interfaces" | "developer-interfaces" | "config" | "config-for-completion" | "config-sections-for-completion" | "aliases-for-completion";
 type Format = "man" | "info" | "web";
+
+function aliasesOf(config: Config): [BStr, BStr][] {
+  const list: [BStr, BStr][] = [];
+  for (const e of config.entries) {
+    const name = aliasName(e.key);
+    if (name === null) continue;
+    if (e.value === null) throw missingValue(e);
+    list.push([name, e.value]);
+  }
+  return list.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
 
 function allCommands(ctx: Context, config: Config, o: { external: boolean; aliases: boolean }): string {
   const known = TITLES.flatMap(([cat]) => CATEGORIES[cat]!);
-  const aliases: [BStr, BStr][] = [];
-  if (o.aliases) {
-    for (const e of config.entries) {
-      const name = aliasName(e.key);
-      if (name === null) continue;
-      if (e.value === null) throw missingValue(e);
-      aliases.push([name, e.value]);
-    }
-    aliases.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  }
+  const aliases = o.aliases ? aliasesOf(config) : [];
   const width = Math.max(...known.map((e) => e[0].length));
   let out = "See 'git help <command>' to read about a specific subcommand\n";
   for (const [cat, title] of TITLES) out += `\n${title}\n${table(CATEGORIES[cat]!.toSorted((a, b) => (a[0] < b[0] ? -1 : 1)), width)}`;
@@ -203,6 +205,7 @@ export function help(c: Invocation): number {
   listing("c,config", "config", "print all configuration variable names");
   listing("config-for-completion", "config-for-completion", "", true);
   listing("config-sections-for-completion", "config-sections-for-completion", "", true);
+  listing("aliases-for-completion", "aliases-for-completion", "", true);
   const rest = p.parse(c.args);
   if (action !== "all" && (external !== null || aliases !== null)) throw p.usageFatal("the '--no-[external-commands|aliases]' options can only be used with '--all'");
   if (action !== null && rest.length) throw p.usageFatal(`the '--${action}' option doesn't take any non-option arguments`);
@@ -234,6 +237,9 @@ export function help(c: Invocation): number {
       return 0;
     case "config-sections-for-completion":
       ctx.out(upTo(/\./).map((n) => n + "\n").join(""));
+      return 0;
+    case "aliases-for-completion":
+      ctx.out(aliasesOf(userConfig(ctx).config).map(([name, value]) => `${name}\n${value}\0`).join(""));
       return 0;
     case null:
       if (rest.length) return showPage(ctx, rest[0]!, { format, commandsOnly });

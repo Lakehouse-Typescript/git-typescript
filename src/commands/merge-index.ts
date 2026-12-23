@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { runGit } from "../cli/nested.js";
 import { COMMANDS } from "../cli/registry.js";
 import { modeStr } from "../objects/tree.js";
@@ -10,7 +11,7 @@ const USAGE = "usage: git merge-index [-o] [-q] <merge-program> (-a | [--] [<fil
 export async function mergeIndex(c: Invocation): Promise<number> {
   const { ctx, repo } = c;
   const args = [...c.args];
-  if (args.length === 1 && args[0] === "-h") {
+  if (isUsageRequest(args)) {
     ctx.out(USAGE);
     return 0;
   }

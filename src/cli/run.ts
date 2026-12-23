@@ -7,6 +7,7 @@ import { adviceColor } from "../util/advice.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import { PipeClosed } from "../util/io.js";
 import { Invocation, type CommandFn } from "./command.js";
+import { isUsageRequest } from "./options.js";
 import { choosePager, startPager, type PagerHandle } from "./pager.js";
 import { COMMANDS } from "./registry.js";
 
@@ -58,7 +59,7 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
   const out = ctx.stdout;
   let status = 0;
   try {
-    const help = args.length === 1 && (args[0] === "-h" || args[0] === "--help-all");
+    const help = isUsageRequest(args);
     const completion = args.length === 1 && args[0]!.startsWith("--git-completion-helper");
     let repo: Repository | null = opts.repo ?? null;
     if (!repo && spec.setup !== "none") repo = Repository.discover(ctx, { gently: help || completion || spec.setup === "maybe", enter: true });

@@ -36,6 +36,7 @@ export function showRef(c: Invocation): number {
   p.bool("exists", "check for reference existence without resolving", (v) => (exists = v));
   p.bool("verify", "stricter reference checking, requires exact ref path", (v) => (verify = v));
   p.bool("head", "show the HEAD reference, even if it would be filtered out", (v) => (head = v));
+  p.flag("h", "show the HEAD reference, even if it would be filtered out", () => (head = true), { hidden: true });
   p.bool("d,dereference", "dereference tags into object IDs", (v) => (peel = v));
   p.opt("s,hash", "n", "only show SHA1 hash using <n> digits", (v, off, how) => {
     hashOnly = !off;

@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { MailSplitter } from "../mail/mailbox.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
@@ -11,7 +12,7 @@ export function mailsplit(c: Invocation): number {
     ctx.err(USAGE);
     return new ExitError(129);
   };
-  if (c.args.length === 1 && (c.args[0] === "-h" || c.args[0] === "--help-all")) {
+  if (isUsageRequest(c.args)) {
     ctx.out(USAGE);
     return 0;
   }

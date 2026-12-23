@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { Options, USAGE } from "../cli/options.js";
+import { isUsageRequest, Options, USAGE } from "../cli/options.js";
 import type { Context } from "../context.js";
 import { showCombinedFile } from "../diff/combined.js";
 import { showCommitDiff } from "../diff/commit-diff.js";
@@ -48,7 +48,7 @@ function usage(ctx: Context, text: string): ExitError {
 /** Read the arguments; `own` takes the options that only this command knows. */
 function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) => boolean): RevisionQuery {
   const { ctx, repo } = c;
-  if (c.args.length === 1 && c.args[0] === "-h") {
+  if (isUsageRequest(c.args)) {
     ctx.out(text);
     throw new ExitError(0);
   }

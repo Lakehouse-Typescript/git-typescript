@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { Options, USAGE } from "../cli/options.js";
+import { isUsageRequest, Options, USAGE } from "../cli/options.js";
 import { childEnv } from "../cli/main.js";
 import type { Context } from "../context.js";
 import { protectedConfig } from "../setup.js";
@@ -15,9 +15,9 @@ import { dirname, isAbs } from "../util/paths.js";
 export function credential(c: Invocation): number {
   const { ctx, args } = c;
   const usage = "usage: git credential (fill|approve|reject)\n";
-  if (args.length === 1 && args[0] === "-h") {
+  if (isUsageRequest(args)) {
     ctx.out(usage);
-    return USAGE;
+    return 0;
   }
   if (args.length !== 1) {
     ctx.err(usage);

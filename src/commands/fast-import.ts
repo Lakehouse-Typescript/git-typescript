@@ -32,9 +32,10 @@ function options(ctx: Context, s: Settings, allowUnsafe: () => void): Options {
     .group("Signing")
     .call("signed-commits", "mode", "how to handle signed commits", (v) => s.setSigning("commits", v), one)
     .call("signed-tags", "mode", "how to handle signed tags", (v) => s.setSigning("tags", v), one)
-    .flag("allow-unsafe-features", "allow unsafe features from the stream", allowUnsafe, hidden)
-    .call("export-pack-edges", "file", "print pack edges to <file>", (v) => (s.packEdges = v), { ...one, ...hidden })
-    .call("cat-blob-fd", "n", "write responses to <n> instead of stdout", (v) => s.setCatBlobFd(v), { ...one, ...hidden });
+    .group("Advanced", hidden)
+    .flag("allow-unsafe-features", "allow unsafe mark commands from the stream", allowUnsafe, hidden)
+    .call("export-pack-edges", "file", "dump edge commits to <file>", (v) => (s.packEdges = v), { ...one, ...hidden })
+    .call("cat-blob-fd", "fd", "write some responses to <fd> instead of stdout", (v) => s.setCatBlobFd(v), { ...one, ...hidden });
 }
 
 /**

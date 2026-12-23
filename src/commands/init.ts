@@ -37,7 +37,7 @@ export function init(c: Invocation): number {
   p.str("b,initial-branch", "name", "override the name of the initial branch", (v) => (branch = v));
   p.str("object-format", "hash", "specify the hash algorithm to use", (v) => (format = v));
   p.str("ref-storage-format", "format", "specify the reference storage format to use", (v) => (refFormat = v));
-  p.str("ref-format", "format", "deprecated alias of --ref-storage-format", (v) => (refFormat = v), { hidden: true });
+  p.str("ref-format", "format", "alias of --ref-storage-format", (v) => (refFormat = v), { hidden: true });
   p.str("object-storage-format", "format", "specify the object storage format to use", (v) => (objectStorage = v));
   const args = p.parse(c.args);
 

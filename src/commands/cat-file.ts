@@ -62,6 +62,7 @@ export function catFile(c: Invocation): number | Promise<number> {
   p.group("Batch objects requested on stdin (or --batch-all-objects)");
   batches("batch", "show full <object> or <rev> contents", "contents");
   batches("batch-check", "like --batch, but don't emit <contents>", "check");
+  p.bool("allow-unknown-type", "historical option -- no-op", () => {}, { hidden: true });
   p.flag("z", "stdin is NUL-terminated", () => (nulIn = true), { hidden: true });
   p.flag("Z", "stdin and stdout is NUL-terminated", () => (nulOut = true));
   batches("batch-command", "read commands from stdin", "command");

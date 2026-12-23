@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { branchName } from "../refs/branch.js";
 import { isValidRefName } from "../refs/names.js";
 import { ExitError, fatal } from "../util/errors.js";
@@ -13,7 +14,7 @@ export function checkRefFormat(c: Invocation): number {
     ctx.err(USAGE);
     return new ExitError(129);
   };
-  if (args.length === 1 && args[0] === "-h") {
+  if (isUsageRequest(args)) {
     ctx.out(USAGE);
     return 0;
   }

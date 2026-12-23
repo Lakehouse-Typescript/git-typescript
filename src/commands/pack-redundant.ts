@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { Pack } from "../objects/pack.js";
 import { neededPacks, sharedObjects, type PackContents } from "../packs/redundant.js";
@@ -25,7 +26,7 @@ function* oidsOf({ index }: Pack): Generator<Oid> {
 
 export function packRedundant(c: Invocation): number {
   const { ctx } = c;
-  if (c.args.length === 1 && c.args[0] === "-h") {
+  if (isUsageRequest(c.args)) {
     ctx.out(USAGE);
     return 0;
   }

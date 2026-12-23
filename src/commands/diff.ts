@@ -1,5 +1,5 @@
 import { Invocation } from "../cli/command.js";
-import { Options, USAGE } from "../cli/options.js";
+import { isUsageRequest, Options, USAGE } from "../cli/options.js";
 import type { Config } from "../config/config.js";
 import { showCombined } from "../diff/combined.js";
 import { diffFiles, diffTreeIndex, side } from "../diff/compare.js";
@@ -133,7 +133,7 @@ class RepositoryDiff {
 
   run(): number {
     const { c, d, q, repo } = this;
-    if (c.args.length === 1 && c.args[0] === "-h") throw this.usage();
+    if (isUsageRequest(c.args)) throw this.usage();
     q.parse(c.args);
     const merges = q.log.mergeDiff;
     if (q.log.combinedAllPaths && merges !== "combined" && merges !== "dense") throw fatal("--combined-all-paths makes no sense without -c or --cc");

@@ -741,6 +741,9 @@ function getColorBool(call: Call, slot: BStr, tty: BStr | null): number {
 export function config(c: Invocation): number | Promise<number> {
   const sub = SUBCOMMANDS[c.args[0] ?? ""];
   if (sub) return sub.run(new Call(c, new Options(c.ctx, [sub.usage])));
-  const p = new Options(c.ctx, [LIST, GET, SET, UNSET, RENAME, REMOVE, EDIT, COLORBOOL]);
-  return oldStyle(new Call(c, p));
+  const usage = [LIST, GET, SET, UNSET, RENAME, REMOVE, EDIT, COLORBOOL];
+  const names = new Options(c.ctx, usage);
+  for (const name of Object.keys(SUBCOMMANDS)) names.sub(name, () => {});
+  if (c.args.length === 1 && /^-(h|-help-all|-git-completion-helper.*)$/.test(c.args[0]!)) names.parse(c.args);
+  return oldStyle(new Call(c, new Options(c.ctx, usage)));
 }

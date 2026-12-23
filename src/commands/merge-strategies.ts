@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { refuseUnmerged } from "../commit/unfinished.js";
 import type { Index } from "../index/index.js";
 import { mergeOneFile as settleFile, type FileState } from "../merge/one-file.js";
@@ -15,7 +16,7 @@ import { WorkTree } from "../worktree/worktree.js";
 
 /** Usage text, on standard output when it was asked for. */
 function usage(c: Invocation, text: BStr, status = 129): number {
-  if (c.args[0] === "-h" && c.args.length === 1) {
+  if (isUsageRequest(c.args)) {
     c.ctx.out(text);
     return 0;
   }
@@ -91,7 +92,7 @@ export function mergeRecursive(c: Invocation): number {
 }
 
 export function mergeOurs(c: Invocation): number {
-  if (c.args.length === 1 && c.args[0] === "-h") return usage(c, "usage: git merge-ours <base>... -- HEAD <remote>...\n");
+  if (isUsageRequest(c.args)) return usage(c, "usage: git merge-ours <base>... -- HEAD <remote>...\n");
   const { repo } = c;
   const head = repo.head();
   if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "").replace("refs/heads/", "")}' does not have any commits yet`);
@@ -101,7 +102,7 @@ export function mergeOurs(c: Invocation): number {
 
 /** Strategies that merge file by file take commits after the "--": ours first. */
 function byFile(c: Invocation, run: (i: StrategyInput) => StrategyStatus): number {
-  if (c.args.length === 1 && c.args[0] === "-h") return usage(c, `usage: git ${c.name} \n`);
+  if (isUsageRequest(c.args)) return usage(c, `usage: git ${c.name} \n`);
   const { repo } = c;
   atTop(c);
   const { bases, others } = split(c.args);

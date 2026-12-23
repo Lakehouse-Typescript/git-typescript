@@ -4,7 +4,7 @@ import { fetchArchive, serveArchive, writeForClient } from "../archive/remote.js
 import { commitOfTar } from "../archive/tar.js";
 import { writeArchive } from "../archive/write.js";
 import type { Invocation } from "../cli/command.js";
-import { Options } from "../cli/options.js";
+import { isUsageRequest, Options } from "../cli/options.js";
 import { protectedConfig } from "../setup.js";
 import { Remotes } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
@@ -53,23 +53,28 @@ export async function archive(c: Invocation): Promise<number> {
   }
 }
 
-const UPLOAD_USAGE = ["git upload-archive <repository>"];
+/** For commands without options: shows the usage when asked to, or when the number of arguments is wrong. */
+function checkUsage(c: Invocation, usage: BStr, count: number): void {
+  const asked = isUsageRequest(c.args);
+  if (!asked && c.args.length === count) return;
+  (asked ? c.ctx.stdout : c.ctx.stderr).write(`usage: ${usage}\n`);
+  throw new ExitError(asked ? 0 : 129);
+}
+const UPLOAD_USAGE = "git upload-archive <repository>";
 
 export async function uploadArchive(c: Invocation): Promise<void> {
-  if (c.args.length === 1 && c.args[0] === "-h") new Options(c.ctx, UPLOAD_USAGE).parse(c.args);
+  if (isUsageRequest(c.args)) checkUsage(c, UPLOAD_USAGE, 1);
   await serveArchive(c.ctx, c.args);
 }
 
 export async function uploadArchiveWriter(c: Invocation): Promise<void> {
-  const o = new Options(c.ctx, UPLOAD_USAGE);
-  if (c.args.length !== 1 || c.args[0] === "-h") throw o.usageError();
+  checkUsage(c, UPLOAD_USAGE, 1);
   await writeForClient(c.ctx, c.args[0]!);
 }
 
 export function getTarCommitId(c: Invocation): void {
   const { ctx } = c;
-  const o = new Options(ctx, ["git get-tar-commit-id"]);
-  if (c.args.length) throw o.usageError();
+  checkUsage(c, "git get-tar-commit-id", 0);
   const start = ctx.stdin.read(1024);
   if (start.length < 1024) throw fatal("git get-tar-commit-id: EOF before reading tar header: No such file or directory");
   const commit = commitOfTar(start);

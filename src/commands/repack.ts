@@ -175,7 +175,7 @@ function options(c: Invocation, s: Settings): Options {
       if (v !== null && v !== "incremental") throw o.fail(`unknown value for write-midx: ${v}`);
       s.midx = off ? null : v === null ? "flat" : "layers";
     })
-    .flag("m", "", () => (s.midx = "flat"), { hidden: true })
+    .flag("m", "write a multi-pack index of the resulting packs", () => (s.midx = "flat"), { hidden: true })
     .str("expire-to", "dir", "pack prefix to store a pack containing pruned objects", (v) => (s.expireTo = v))
     .str("filter-to", "dir", "pack prefix to store a pack containing filtered out objects", (v) => (s.filterTo = v))
     .bool("drop-filtered", "delete filtered out objects (requires --filter)", (v) => (s.dropFiltered = v))

@@ -75,7 +75,7 @@ class Updater {
       .bool("unmerged", "refresh even if index contains unmerged entries", (v) => (this.unmerged = v))
       .flag("refresh", "refresh stat information", () => this.refresh(false))
       .flag("really-refresh", "like --refresh, but ignore assume-unchanged setting", () => this.refresh(true))
-      .str("cacheinfo", "mode>,<object>,<path", "add the specified entry to the index", () => {}, { noNeg: true })
+      .str("cacheinfo", "<mode>,<object>,<path>", "add the specified entry to the index", () => {}, { noNeg: true })
       .str("chmod", "(+|-)x", "override the executable bit of the listed files", (v) => {
         if (v !== "+x" && v !== "-x") throw o.fail(`option 'chmod' expects "+x" or "-x"`);
         this.chmod = v[0] as "+" | "-";

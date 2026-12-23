@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { FsckOptions } from "../objects/fsck.js";
 import { hashAlgo, SHA1, type HashAlgo } from "../objects/hash.js";
 import { PackIndexer, type IndexOptions } from "../packs/receive.js";
@@ -17,9 +18,9 @@ export function indexPack(c: Invocation): number {
     ctx.err(USAGE);
     return new ExitError(129);
   };
-  if (c.args.length === 1 && c.args[0] === "-h") {
+  if (isUsageRequest(c.args)) {
     ctx.out(USAGE);
-    return 129;
+    return 0;
   }
   const config = maybeRepo?.config ?? null;
   let packName: BStr | null = null;

@@ -49,7 +49,7 @@ export function readTree(c: Invocation): number {
     .bool("n,dry-run", "don't update the index or the work tree", (v) => (dryRun = v))
     .bool("no-sparse-checkout", "skip applying sparse checkout filter", (v) => (sparse = !v))
     .bool("debug-unpack", "debug unpack-trees", () => {});
-  o.str("super-prefix", "prefix", "", (v) => (superPrefix = v ?? ""), { hidden: true });
+  o.str("super-prefix", "prefix", "prefixed path to initial superproject", (v) => (superPrefix = v ?? ""), { hidden: true });
   recurse.declare(o).bool("q,quiet", "suppress feedback messages", (v) => (quiet = v));
   const args = o.parse(c.args);
   const { repo } = c;

@@ -10,7 +10,7 @@ export function rerere(c: Invocation): number {
   let skipLocked = false;
   const p = new Options(ctx, ["git rerere [clear | forget <pathspec>... | diff | status | remaining | gc]"])
     .bool("rerere-autoupdate", "register clean resolutions in index", (v) => (autoupdate = v))
-    .flag("skip-locked", "do nothing if another process holds the lock", () => (skipLocked = true), { hidden: true });
+    .bool("skip-locked", "skip gc while another process holds the lock", (v) => (skipLocked = v), { hidden: true });
   const [verb, ...rest] = p.parse(c.args);
   if (skipLocked && verb !== "gc") throw fatal("the option '--skip-locked' requires 'gc'");
   switch (verb) {

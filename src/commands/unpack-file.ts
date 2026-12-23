@@ -1,4 +1,5 @@
 import type { Invocation } from "../cli/command.js";
+import { isUsageRequest } from "../cli/options.js";
 import { revisions } from "../revision/parse.js";
 import { toHex, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, isErrno } from "../util/errors.js";
@@ -8,7 +9,7 @@ const USAGE = "usage: git unpack-file <blob>\n";
 
 export function unpackFile(c: Invocation): number {
   const { ctx } = c;
-  if (c.args[0] === "-h" && c.args.length === 1) {
+  if (isUsageRequest(c.args)) {
     ctx.out(USAGE);
     return 0;
   }
