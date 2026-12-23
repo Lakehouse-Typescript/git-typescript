@@ -44,7 +44,7 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   if (s.shallow) {
     s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: !o.cloning, shallowFile: s.shallow.path });
     if (!s.connected) {
-      repo.ctx.error("remote did not send all necessary objects");
+      if (!o.cloning) repo.ctx.error("remote did not send all necessary objects");
       s.shallow.abort();
       return { refs: chosen, packs: s.packs, connected: false, failed: "objects" };
     }

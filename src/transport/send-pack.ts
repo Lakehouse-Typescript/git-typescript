@@ -1,5 +1,5 @@
 import { signBuffer, signingKeyId } from "../commit/signature.js";
-import { isNullOid, type Oid } from "../objects/hash.js";
+import { isNullOid, isOid, type Oid } from "../objects/hash.js";
 import type { ByteSink } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -214,41 +214,48 @@ class PushSession {
   /** Read what became of the pack and of each ref. */
   private async readReport(reader: PacketReader): Promise<boolean> {
     const { ctx } = this.repo;
-    const first = await reader.line();
-    if (first.text === null) return false;
+    const unpacked = await reader.line();
+    if (unpacked.text === null) return false;
     this.o.onReport?.();
     let good = true;
-    if (!first.text.startsWith("unpack ")) {
-      ctx.error(`unable to parse remote unpack status: ${first.text}`);
+    if (!unpacked.text.startsWith("unpack ")) {
+      ctx.error(`unable to parse remote unpack status: ${unpacked.text}`);
       good = false;
-    } else if (first.text !== "unpack ok") {
-      ctx.error(`remote unpack failed: ${first.text.slice(7)}`);
+    } else if (unpacked.text !== "unpack ok") {
+      ctx.error(`remote unpack failed: ${unpacked.text.slice(7)}`);
       good = false;
     }
     let last: PushUpdate | null = null;
-    let fresh = false;
+    /** The next option is the first after a status line. */
+    let first = true;
     for (;;) {
       const { text } = await reader.line();
       if (text === null) return good;
       const [verb = "", name = "", ...rest] = text.split(" ");
+      if (!text.includes(" ")) {
+        ctx.error(`invalid status line from remote: ${text}`);
+        return false;
+      }
       if (verb === "option") {
+        const starts = first;
+        first = false;
         if (!last || last.status !== "ok") {
-          if (fresh) ctx.error("'option' without a matching 'ok/ng' directive");
+          if (!starts) continue;
+          ctx.error("'option' without a matching 'ok/ng' directive");
+          good = false;
           continue;
         }
-        if (name === "fall-through") continue;
         const value = rest.join(" ");
         let r = last.reports[last.reports.length - 1];
-        if (!r || !fresh) last.reports.push((r = {}));
-        fresh = true;
-        if (name === "refname") r.name = value;
-        else if (name === "old-oid") r.old = value;
-        else if (name === "new-oid") r.new = value;
+        if (!r || starts) last.reports.push((r = {}));
+        if (name === "refname" && value !== "") r.name = value;
+        else if (name === "old-oid" && isOid(value, this.greeting.algo)) r.old = value;
+        else if (name === "new-oid" && isOid(value, this.greeting.algo)) r.new = value;
         else if (name === "forced-update") r.forced = true;
         continue;
       }
-      fresh = false;
-      if ((verb !== "ok" && verb !== "ng") || name === "") {
+      first = true;
+      if (verb !== "ok" && verb !== "ng") {
         ctx.error(`invalid ref status from remote: ${verb}`);
         return false;
       }
@@ -259,7 +266,7 @@ class PushSession {
         continue;
       }
       last = u;
-      if (u.status !== "waiting" && u.status !== "ok") {
+      if (u.status !== "waiting" && u.status !== "ok" && u.status !== "refused") {
         ctx.warning(`remote reported status on unexpected ref: ${name}`);
         last = null;
         continue;

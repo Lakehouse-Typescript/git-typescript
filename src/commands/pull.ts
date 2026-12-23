@@ -132,6 +132,7 @@ export async function pull(c: Invocation): Promise<number> {
     mergeLate: h.list(MERGE.slice(MERGE.indexOf("ff") + 1)),
     rebaseArgs: h.list(["stat", "strategy", "strategy-option", "gpg-sign", "signoff"]),
     verifySignatures: h.last("verify-signatures") === "--verify-signatures",
+    wantsSignature: h.last("verify-signatures") !== null,
     action: ["pull", ...c.args].join(" "),
     fetch: h.list(FETCH),
   };

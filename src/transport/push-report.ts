@@ -51,7 +51,7 @@ export class PushTable {
   }
 
   private one(u: PushUpdate): void {
-    if (u.status === "ok" && u.reports.length) for (const r of u.reports) this.line(u, r);
+    if ((u.status === "ok" || u.status === "refused") && u.reports.length) for (const r of u.reports) this.line(u, r);
     else this.line(u, {});
   }
 

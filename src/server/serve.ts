@@ -198,26 +198,27 @@ async function objectInfo(r: Request): Promise<void> {
   const { odb, algo } = r.repo;
   const w = new PacketWriter(r.trace);
   const names: BStr[] = [];
-  const attrs = new Set<"size" | "type">();
-  let problem: BStr | null = null;
+  const attrs = new Set<BStr>();
+  // The rest is answered in spite of errors.
+  const complain = (why: BStr): void => {
+    r.wire.write(w.take());
+    r.wire.write(unbin(pkt(`ERR object-info: ${why}`)));
+  };
   for await (const a of r.args) {
-    if (problem) continue;
     if (a === "size" || a === "type") attrs.add(a);
     else if (a.startsWith("oid ")) names.push(a.slice(4));
-    else problem = `object-info: unexpected line: '${a}'`;
+    else complain(`unexpected line: '${a}'`);
   }
-  for (const a of ["size", "type"] as const) if (attrs.has(a) && !problem) w.line(a);
-  for (const oid of problem ? [] : names) {
+  if (names.length) for (const a of ["size", "type"]) if (attrs.has(a)) w.line(a);
+  for (const name of names) {
+    const oid = name.slice(0, algo.hexsz);
     if (oid.length !== algo.hexsz || !isHex(oid)) {
-      problem = `object-info: protocol error, expected to get oid, not '${oid}'`;
-      break;
+      complain(`protocol error, expected to get oid, not '${name}'`);
+      continue;
     }
     const i = odb.tryInfo(oid);
-    const cols = i ? [attrs.has("size") && ` ${i.size}`, attrs.has("type") && ` ${i.type}`].filter((x) => x !== false) : [" "];
-    w.line(oid + (attrs.size ? cols.join("") : ""));
+    w.line(name + (i ? `${attrs.has("size") ? ` ${i.size}` : ""}${attrs.has("type") ? ` ${i.type}` : ""}` : " "));
   }
-  r.wire.write(w.take());
-  if (problem) r.wire.write(unbin(pkt(`ERR ${problem}`)));
   r.wire.write(w.flush().take());
 }
 

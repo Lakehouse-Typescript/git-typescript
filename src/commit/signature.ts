@@ -1,10 +1,11 @@
 import { badVariable, expandUser } from "../config/config.js";
 import { splitIdent } from "../ident.js";
 import { parseHeaders } from "../objects/commit.js";
-import type { HashAlgo } from "../objects/hash.js";
+import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { Context } from "../context.js";
 import type { SpawnOptions, SpawnResult } from "../platform/types.js";
 import type { Repository } from "../repository.js";
+import { revisions } from "../revision/parse.js";
 import { bin, EMPTY, unbin, type BStr } from "../util/bytes.js";
 import { strftime } from "../util/date.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
@@ -301,6 +302,17 @@ export function checkCommitSignature(repo: Repository, commit: BStr): SignatureC
 }
 
 /** Print a verdict the way verify-commit and verify-tag do. */
+/** Refuse a commit without a good signature by somebody who is trusted. */
+export function requireSignature(repo: Repository, commit: Oid, verbosity: number): void {
+  const c = checkCommitSignature(repo, bin(repo.odb.read(commit, "commit").data));
+  const id = revisions(repo).abbrev(commit);
+  const good = c.result === "G" || c.result === "U";
+  if (good && !meetsTrust(c, minTrustLevel(repo) ?? "marginal")) throw fatal(`Commit ${id} has an untrusted GPG signature, allegedly by ${c.signer}.`);
+  if (c.result === "B") throw fatal(`Commit ${id} has a bad GPG signature allegedly by ${c.signer}.`);
+  if (!good) throw fatal(`Commit ${id} does not have a GPG signature.`);
+  if (verbosity >= 0) repo.ctx.out(`Commit ${id} has a good GPG signature by ${c.signer}\n`);
+}
+
 export function reportSignature(repo: Repository, c: SignatureCheck & { payload: BStr }, o: { verbose?: boolean; raw?: boolean } = {}): void {
   const { ctx } = repo;
   if (o.verbose) ctx.out(c.payload);

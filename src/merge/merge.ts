@@ -3,7 +3,7 @@ import { EditorError, launchEditor } from "../commit/editor.js";
 import { printStat } from "./stat.js";
 import { autoMaintenance } from "../commit/maintenance.js";
 import { cleanupMessage, commentLines, commentPrefix, scissorsNotice, type Cleanup } from "../commit/message.js";
-import { checkCommitSignature, meetsTrust, minTrustLevel } from "../commit/signature.js";
+import { requireSignature } from "../commit/signature.js";
 import { signOff } from "../commit/signoff.js";
 import { TrailerConfig } from "../commit/trailers.js";
 import { diffFiles } from "../diff/compare.js";
@@ -15,7 +15,7 @@ import { mergeBases, octopusBases, reduceHeads, walkCommits } from "../revision/
 import { mergeMessage } from "../revision/merge-message.js";
 import { revisions } from "../revision/parse.js";
 import { PrettyPrinter } from "../revision/pretty.js";
-import { bin, type BStr } from "../util/bytes.js";
+import type { BStr } from "../util/bytes.js";
 import { advise } from "../util/advice.js";
 import { fatal } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
@@ -96,7 +96,7 @@ export class Merge {
     if (r.fastForward === "never") throw fatal("Non-fast-forward commit does not make sense into an empty head");
     const [source] = sources;
     if (!source || sources.length > 1) throw fatal("Can merge only exactly one commit into empty head");
-    if (r.verifySignatures) this.verify(source);
+    if (r.verifySignatures) requireSignature(repo, source.commit, r.verbosity);
     if (!this.moveTo(repo.algo.emptyTree, repo.node(source.commit).tree, null)) throw fatal("read-tree failed");
     repo.refs.update("HEAD", source.commit, null, { message: "initial pull" });
     return 0;
@@ -128,17 +128,6 @@ export class Merge {
     return { ix, wt: this.wt };
   }
 
-  private verify(s: MergeSource): void {
-    const { repo } = this;
-    const c = checkCommitSignature(repo, bin(repo.odb.read(s.commit, "commit").data));
-    const id = revisions(repo).abbrev(s.commit);
-    const trusted = meetsTrust(c, minTrustLevel(repo) ?? "marginal");
-    if ((c.result === "G" || c.result === "U") && !trusted) throw fatal(`Commit ${id} has an untrusted GPG signature, allegedly by ${c.signer}.`);
-    if (c.result === "B") throw fatal(`Commit ${id} has a bad GPG signature allegedly by ${c.signer}.`);
-    if (c.result !== "G" && c.result !== "U") throw fatal(`Commit ${id} does not have a GPG signature.`);
-    this.say(`Commit ${id} has a good GPG signature by ${c.signer}\n`);
-  }
-
   // ---- the usual case
 
   async run(head: Oid): Promise<number> {
@@ -146,7 +135,7 @@ export class Merge {
     const { ctx } = repo;
     const { others, headNeeded } = this.reduce(head);
     this.others = others;
-    if (r.verifySignatures && others.length) for (const s of sources) this.verify(s);
+    if (r.verifySignatures && others.length) for (const s of sources) requireSignature(repo, s.commit, r.verbosity);
     for (const s of sources) ctx.env[`GITHEAD_${s.commit}`] = s.name;
     this.action = reflogAction(repo, `merge ${others.map((s) => s.name).join(" ")}`);
     ctx.env["GIT_REFLOG_ACTION"] = this.action;

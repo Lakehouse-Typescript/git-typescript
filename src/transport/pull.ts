@@ -1,5 +1,6 @@
 import { missingValue, parseBool } from "../config/config.js";
 import { fetchedSources } from "../merge/heads.js";
+import { requireSignature } from "../commit/signature.js";
 import { hasLocalChanges } from "../merge/autostash.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -30,6 +31,8 @@ export interface PullOptions {
   dryRun: boolean;
   ff: "allow" | "only" | "never" | null;
   verifySignatures: boolean;
+  /** An unborn branch takes even --no-verify-signatures for a wish to check. */
+  wantsSignature: boolean;
   /** For the reflogs, unless the environment says something else. */
   action: BStr;
   /** Arguments for the other commands. Those for merge come around --ff. */
@@ -278,6 +281,7 @@ class Pull {
   private intoUnborn(heads: readonly Oid[]): number {
     const { repo } = this;
     if (heads.length > 1) throw fatal("Cannot merge multiple branches into empty head.", "INVALID_ARGUMENT");
+    if (this.o.wantsSignature) requireSignature(repo, heads[0]!, this.o.verbosity);
     if (!this.moveFiles(repo.algo.emptyTree, heads[0]!)) return 1;
     repo.refs.update("HEAD", heads[0]!, repo.refs.oid("HEAD"), { message: "initial pull" });
     return 0;

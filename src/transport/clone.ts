@@ -281,9 +281,17 @@ class Clone {
       b.close();
       if (b.header.filter) throw fatal("cannot clone from filtered bundle", "UNSUPPORTED");
     } else if (found && o.local !== false) {
+      const { depth, since, not } = o.history;
+      const ignored = (on: boolean, name: string): void => {
+        if (on) ctx.warning(`${name} is ignored in local clones; use file:// instead.`);
+      };
+      ignored(depth !== undefined, "--depth");
+      ignored(since !== undefined, "--shallow-since");
+      ignored(!!not?.length, "--shallow-exclude");
+      ignored(o.filter !== null, "--filter");
       checkOwner(ctx, found.path, null, null);
       const near = openLocal(ctx, found.path);
-      if (near.shallow.size) {
+      if (ctx.fs.stat(`${near.commonDir}/shallow`)) {
         near.close();
         if (this.rejectsShallow) throw fatal("source repository is shallow, reject to clone.", "REMOTE_ERROR");
         if (o.local) ctx.warning("source repository is shallow, ignoring --local");
@@ -293,16 +301,7 @@ class Clone {
         ctx.warning("falling back to non-local clone because of non-default object storage format");
       } else this.near = near;
     }
-    if (this.near) {
-      const { depth, since, not } = o.history;
-      const ignored = (on: boolean, name: string): void => {
-        if (on) ctx.warning(`${name} is ignored in local clones; use file:// instead.`);
-      };
-      ignored(depth !== undefined, "--depth");
-      ignored(since !== undefined, "--shallow-since");
-      ignored(!!not?.length, "--shallow-exclude");
-      ignored(o.filter !== null, "--filter");
-    } else if (o.local) ctx.warning("--local is ignored");
+    if (!this.near && o.local) ctx.warning("--local is ignored");
   }
 
   private get rejectsShallow(): boolean {

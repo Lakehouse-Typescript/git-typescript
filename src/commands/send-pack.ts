@@ -3,7 +3,7 @@ import { Options } from "../cli/options.js";
 import type { Repository } from "../repository.js";
 import { inputSource } from "../server/wire.js";
 import { protectedConfig } from "../setup.js";
-import { StdioChannel } from "../transport/channel.js";
+import { StdioChannel, type Channel } from "../transport/channel.js";
 import { openSession, type Session } from "../transport/native.js";
 import { preferredVersion } from "../transport/connect.js";
 import { PacketReader, PacketTrace, PacketWriter } from "../transport/pktline.js";
@@ -71,27 +71,44 @@ export async function sendPack(c: Invocation & { repo: Repository }): Promise<nu
     session = await openSession(ctx, url, { config, service: "git-receive-pack", program: o.program, version: version === 2 ? 0 : version, verbose: o.verbosity > 0, cwd: repo.top, who });
   }
   const { channel, greeting } = session;
-  const theirs = greeting.refs;
-  const specs = o.mirror ? ["+refs/*:refs/*"] : o.all ? ["refs/heads/*"] : refs.length ? refs : [":"];
-  const parsed = parseRefspecs(specs, "push");
-  const sources = findSources(repo, parsed);
-  const updates = sources && matchPush(repo, theirs, parsed, sources, { mirror: o.mirror, force: o.force });
-  if (!updates) return 255;
-  checkPush(repo, updates, { leases: o.leases, ifIncludes: o.ifIncludes, tracking: remote?.fetchSpecs ?? [], canDelete: greeting.caps.has("delete-refs") });
-  const sends = !o.dryRun && updates.some((u) => u.status === "none");
-  const sent = await run(repo, channel, greeting, updates, { who, url, quiet: o.verbosity < 0, progress: o.progress, thin: o.thin, dryRun: o.dryRun, atomic: o.atomic, signed: o.signed, pushOptions: o.options });
-  if (!sent && !theirs.length && !updates.length) return 128;
-  if (o.helper) for (const line of helperStatus(theirs, updates)) ctx.out(line);
-  if (!channel.stateless) {
-    if (!sends || updates.some((u) => u.status === "atomic")) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
-    await channel.finish();
+  try {
+    const theirs = greeting.refs;
+    const specs = o.mirror ? ["+refs/*:refs/*"] : o.all ? ["refs/heads/*"] : refs.length ? refs : [":"];
+    const parsed = parseRefspecs(specs, "push");
+    const sources = findSources(repo, parsed);
+    const updates = sources && matchPush(repo, theirs, parsed, sources, { mirror: o.mirror, force: o.force });
+    if (!updates) {
+      await hangUp(channel);
+      return 255;
+    }
+    checkPush(repo, updates, { leases: o.leases, ifIncludes: o.ifIncludes, tracking: remote?.fetchSpecs ?? [], canDelete: greeting.caps.has("delete-refs") });
+    const sends = !o.dryRun && updates.some((u) => u.status === "none");
+    const sent = await run(repo, channel, greeting, updates, { who, url, quiet: o.verbosity < 0, progress: o.progress, thin: o.thin, dryRun: o.dryRun, atomic: o.atomic, signed: o.signed, pushOptions: o.options });
+    if (!sent && !theirs.length && !updates.length) {
+      await hangUp(channel);
+      return 128;
+    }
+    if (o.helper) for (const line of helperStatus(theirs, updates)) ctx.out(line);
+    if (!channel.stateless) {
+      if (!sends || updates.some((u) => u.status === "atomic")) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
+      await channel.finish();
+    }
+    const status = await channel.close();
+    const ok = sent && status === 0 && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
+    if (!o.helper) new PushTable(repo, url, { verbose: o.verbosity !== 0, porcelain: false, updates }).print();
+    if (!o.dryRun && remote) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, remote, u, o.verbosity > 0);
+    if (ok && !o.helper && updates.every((u) => u.status === "up-to-date")) ctx.err("Everything up-to-date\n");
+    return !sent ? 255 : ok ? 0 : 1;
+  } catch (e) {
+    await hangUp(channel).catch(() => {});
+    throw e;
   }
-  const status = await channel.close();
-  const ok = sent && status === 0 && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
-  if (!o.helper) new PushTable(repo, url, { verbose: o.verbosity !== 0, porcelain: false, updates }).print();
-  if (!o.dryRun && remote) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, remote, u, o.verbosity > 0);
-  if (ok && !o.helper && updates.every((u) => u.status === "up-to-date")) ctx.err("Everything up-to-date\n");
-  return ok ? 0 : 1;
+}
+
+/** Leave without having asked for anything. */
+async function hangUp(channel: Channel): Promise<void> {
+  await channel.finish();
+  await channel.close();
 }
 
 /** Refspecs on standard input: one a line, or one a packet. */
