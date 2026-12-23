@@ -1,7 +1,7 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { trimEndBytes, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, strerror } from "../util/errors.js";
 import { exists, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { basename, isAbs, normalizeAbs } from "../util/paths.js";
 
@@ -25,8 +25,12 @@ export interface LinkedWorktree {
 
 /** Text of a one-line file, or null. */
 function line(repo: Repository, path: BStr): BStr | null {
-  const t = readText(repo.ctx.fs, path);
-  return t === null ? null : trimEndBytes(t);
+  try {
+    const t = readText(repo.ctx.fs, path);
+    return t === null ? null : trimEndBytes(t);
+  } catch {
+    return null;
+  }
 }
 
 /** Path of the ".git" file a linked work tree is registered with; null when the record is broken. */
@@ -46,7 +50,11 @@ export function pruneVerdict(repo: Repository, id: BStr, expire: number): PruneV
   const st = fs.stat(dir);
   if (!st || (st.mode & 0o170000) !== 0o040000) return { prune: true, reason: "not a valid directory" };
   if (exists(fs, dir + "/locked")) return { prune: false, path: null };
-  if (!fs.stat(dir + "/gitdir")) return { prune: true, reason: "gitdir file does not exist" };
+  try {
+    if (readText(fs, dir + "/gitdir") === null) return { prune: true, reason: "gitdir file does not exist" };
+  } catch (e) {
+    return { prune: true, reason: `unable to read gitdir file (${strerror(e)})` };
+  }
   const path = registeredGitFile(repo, id);
   if (path === null) return { prune: true, reason: "invalid gitdir file" };
   if (!exists(fs, path)) {
@@ -79,7 +87,7 @@ function describe(repo: Repository, id: BStr | null, path: BStr, expire: number)
     // A damaged HEAD is shown as missing.
   }
   if (id !== null) {
-    w.locked = line(repo, gitDir + "/locked");
+    w.locked = line(repo, gitDir + "/locked")?.replace(/^[ \t\n\r]+/, "") ?? null;
     if (w.locked === null) {
       const v = pruneVerdict(repo, id, expire);
       if (v.prune) w.prunable = v.reason;
@@ -140,17 +148,21 @@ export function worktreeUsing(repo: Repository, ref: BStr, o: { ignoreCurrent?: 
   return branchesInUse(repo, o).get(ref) ?? null;
 }
 
-/** Fail when a branch is taken by another work tree. */
+/** Fail when a work tree is on a branch, or has left it only for a rebase or bisect that goes on. */
 export function refuseIfUsed(repo: Repository, ref: BStr, o: { ignoreCurrent?: boolean } = {}): void {
-  const w = worktreeUsing(repo, ref, o);
+  const all = listWorktrees(repo);
+  if (o.ignoreCurrent && all.some((w) => w.current && w.branch === ref)) return;
+  const has = (w: LinkedWorktree): boolean => !w.bare && (w.branch === ref || (w.detached && busyWith(repo, w, ref) !== null));
+  const w = all.find((x) => !(x.current && o.ignoreCurrent) && has(x));
   if (w) throw fatal(`'${ref.replace(/^refs\/heads\//, "")}' is already used by worktree at '${w.path}'`);
 }
 
 /** The work tree a user means by a path or by its unique last components. */
 export function findWorktree(repo: Repository, list: readonly LinkedWorktree[], arg: BStr): LinkedWorktree | null {
+  if (arg === "") return null;
   if (!isAbs(arg)) {
     const want = arg.replace(/\/+$/, "");
-    const hits = list.filter((w) => want !== "" && (w.path === want || w.path.endsWith("/" + want)));
+    const hits = list.filter((w) => w.path === want || w.path.endsWith("/" + want));
     if (hits.length === 1) return hits[0]!;
   }
   const real = (p: BStr): BStr => {

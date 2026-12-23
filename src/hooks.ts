@@ -9,7 +9,8 @@ import { shQuote } from "./util/quote.js";
 export interface HookOptions {
   /** Input for the hooks, built only when one exists. Each gets all of it. */
   stdin?: BStr | Uint8Array | (() => BStr);
-  env?: Record<string, BStr>;
+  /** Changes to the environment; undefined takes a variable away. */
+  env?: Record<string, BStr | undefined>;
   /** Where standard output goes; hooks write to stderr by default so that they cannot spoil ours. */
   stdout?: StdioSpec;
   /** Set to receive what the hooks printed. */
@@ -24,9 +25,16 @@ export function findHook(repo: Repository, name: string): BStr | null {
 }
 
 /** Environment every hook sees. */
-export function hookEnv(repo: Repository, extra: Record<string, BStr> = {}): Record<string, BStr> {
-  const env = { ...repo.ctx.env, ...extra };
+export function hookEnv(repo: Repository, extra: Record<string, BStr | undefined> = {}): Record<string, BStr> {
+  const env = { ...repo.ctx.env };
   if (repo.layout.explicit || repo.workTree === null || repo.gitDir !== repo.workTree + "/.git") env["GIT_DIR"] ??= repo.gitDir;
+  return changedEnv(env, extra);
+}
+function changedEnv(env: Record<string, BStr>, changes: Record<string, BStr | undefined> = {}): Record<string, BStr> {
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) delete env[name];
+    else env[name] = value;
+  }
   return env;
 }
 
@@ -59,7 +67,7 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
 }
 
 function surroundings({ ctx, repo }: HookHost, opts: HookOptions): { cwd: BStr; env: Record<string, BStr> } {
-  return repo ? { cwd: repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) } : { cwd: ctx.cwd, env: { ...ctx.env, ...opts.env } };
+  return repo ? { cwd: repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) } : { cwd: ctx.cwd, env: changedEnv({ ...ctx.env }, opts.env) };
 }
 
 function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): number {
