@@ -101,6 +101,8 @@ export function detectRenames(pairs: DiffPair[], opts: DiffOptions, cx: DiffCont
     if (t) {
       // A rewritten file may turn out to be closest to its own past.
       if (t.from?.pair.broken && t.from.side.path === t.side.path) out.push(rejoin(t.from.pair, pair));
+      // Only trees with several entries of one name get here.
+      else if (t.from && t.from.side.path === t.side.path && t.from.side.mode === t.side.mode && sideId(t.from.side, opts.repo, cx) === sideId(t.side, opts.repo, cx)) continue;
       else if (t.from) out.push({ one: t.from.side, two: t.side, status: pair.status === "U" ? "U" : "R", score: t.score, source: t.from.count });
       else out.push(pair);
       continue;

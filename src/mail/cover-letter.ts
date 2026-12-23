@@ -98,15 +98,13 @@ export class CoverLetter {
   private stat(out: Output): void {
     const { repo, diff, context } = this.series;
     if (this.origin === null) return;
-    const { formats, statWidth } = diff;
+    const { formats } = diff;
     diff.formats = new Set<DiffFormat>(["stat", "summary"]);
-    diff.statWidth = 72;
     try {
       const cx = { ...context, out };
       showDiff(diffcore(diffTrees(repo, repo.node(this.origin).tree, this.head.tree, diff), diff, cx), diff, cx);
     } finally {
       diff.formats = formats;
-      diff.statWidth = statWidth;
     }
     out.write("\n");
   }

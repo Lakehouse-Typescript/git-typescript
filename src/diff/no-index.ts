@@ -2,6 +2,7 @@ import type { Context } from "../context.js";
 import { isDir, isLnk, S_IFMT, type Stat } from "../platform/types.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
+import type { LooseFiles } from "../worktree/loose-files.js";
 import type { Pathspec } from "../worktree/pathspec.js";
 import type { DiffOptions } from "./options.js";
 import { baseName } from "./rename.js";
@@ -28,6 +29,7 @@ export class FileComparison {
   constructor(
     private readonly ctx: Context,
     private readonly opts: DiffOptions,
+    private readonly files: () => LooseFiles,
   ) {
     this.nullOid = opts.repo?.algo.nullOid ?? "0".repeat(40);
   }
@@ -94,7 +96,7 @@ export class FileComparison {
     const link = isLnk(stat.mode);
     const mode = link ? 0o120000 : stat.mode & 0o100 ? 0o100755 : 0o100644;
     if (isPipe(stat)) return { ...none, mode, hashed: this.nullOid, data: ctx.fs.readFile(path) };
-    return { ...none, mode, file: name, read: () => (link ? unbin(ctx.fs.readlink(path)) : ctx.fs.readFile(path)) };
+    return { ...none, mode, file: name, read: () => (link ? unbin(ctx.fs.readlink(path)) : this.files().clean(name, ctx.fs.readFile(path), true)) };
   }
 
   private add(a: Place, b: Place): void {

@@ -4,7 +4,7 @@ import { isDir, S_IFDIR, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { GitError, fatal } from "../util/errors.js";
+import { ExitError, GitError, fatal } from "../util/errors.js";
 import { submoduleDirt, submoduleIgnoreRule } from "../submodule/dirty.js";
 import { refuseSymlinks } from "../submodule/repo.js";
 import type { WorkTree } from "../worktree/worktree.js";
@@ -251,6 +251,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
   const want = (path: BStr, mode: number): boolean => !spec || spec.matches(path, (mode & S_IFMT) === S_IFGITLINK);
   const old: { path: BStr; mode: number; oid: Oid }[] = [];
   const cacheTree = ix.cacheTree;
+  if (!o.cached && !ix.treesFit()) throw new ExitError(128);
   // Directories whose tree id is already known to be equal need no visit when only the index counts.
   const same = new Set<BStr>();
   const folded = new Set<BStr>();
@@ -364,7 +365,7 @@ export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | 
   if (s.worktree && wt) {
     const st = wt.lstat(s.path);
     if (!st) throw new GitError("NOT_FOUND", `unable to read ${s.path}`);
-    return (s.data = wt.readBlob(s.path, st, { entry: null }));
+    return (s.data = wt.readBlob(s.path, st, { check: true }));
   }
   if (!repo) throw new GitError("OBJECT_NOT_FOUND", `unable to read ${s.path}`);
   return (s.data = repo.odb.read(s.oid, "blob").data);

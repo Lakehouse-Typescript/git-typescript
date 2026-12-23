@@ -117,7 +117,7 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
   const widths = names.map((n) => displayWidth(n));
   const count = opts.statCount || files.length;
   const ctx = opts.repo?.ctx ?? cx.ctx;
-  const columns = opts.fitTerminal && ctx ? terminalColumns(ctx) : 80;
+  const room = opts.statWidth || (opts.fitTerminal && ctx ? terminalColumns(ctx) - displayWidth(lead) : 80);
   let shownMax = 0;
   let most = 0;
   let digits = 1;
@@ -134,7 +134,7 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
     } else most = Math.max(most, f.added + f.deleted);
   }
   digits = Math.max(digits, String(most).length);
-  const width = Math.max((opts.statWidth || columns) - displayWidth(lead), 16 + 6 + digits);
+  const width = Math.max(room, 16 + 6 + digits);
   let graph = most + 4 > words ? most : words - 4;
   if (opts.statGraphWidth && opts.statGraphWidth < graph) graph = opts.statGraphWidth;
   let name = opts.statNameWidth > 0 && opts.statNameWidth < shownMax ? opts.statNameWidth : shownMax;
@@ -155,8 +155,8 @@ export function showStat(files: readonly FileStat[], opts: DiffOptions, cx: Show
     let dots = "";
     if (w > name) {
       dots = "...";
-      const room = Math.max(name - 3, 0);
-      while (w > room && text !== "") {
+      const fits = Math.max(name - 3, 0);
+      while (w > fits && text !== "") {
         const n = charLength(text);
         w -= displayWidth(text.slice(0, n));
         text = text.slice(n);

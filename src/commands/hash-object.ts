@@ -5,12 +5,12 @@ import { refuseMalformed } from "../objects/store.js";
 import { bytesSource, openSource, type Source } from "../packs/big-files.js";
 import type { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
-import { unbin, type BStr } from "../util/bytes.js";
+import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
 import { relative, resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
-import { Attributes } from "../worktree/attributes.js";
-import { Converter, isCrlfText, type ConverterHost } from "../worktree/convert.js";
+import type { ConverterHost } from "../worktree/convert.js";
+import { hostWithoutRepository, LooseFiles } from "../worktree/loose-files.js";
 
 export function hashObject(c: Invocation): void {
   const { ctx } = c;
@@ -47,7 +47,7 @@ export function hashObject(c: Invocation): void {
   }
 
   const repo = write ? c.repo : c.maybeRepo;
-  const maker = new ObjectMaker(repo, repo ?? { ctx, config: protectedConfig(ctx), workTree: null, gitDir: ctx.cwd, odb: plainHasher(c) }, { type, write, literally });
+  const maker = new ObjectMaker(repo, repo ?? hostWithoutRepository(ctx, protectedConfig(ctx)), { type, write, literally });
   const add = (data: Uint8Array, as: BStr | null): void => ctx.out(maker.make(data, filters ? as : null) + "\n");
   const top = repo?.workTree ?? ctx.cwd;
   /** Where a file is in the work tree; attributes are looked up there. */
@@ -84,21 +84,15 @@ export function hashObject(c: Invocation): void {
   }
 }
 
-/** Object names outside of a repository. */
-function plainHasher({ ctx }: Invocation): ConverterHost["odb"] {
-  return { hash: (type, data) => ctx.platform.hash(SHA1.name, unbin(`${type} ${data.length}\0`), data) };
-}
-
 class ObjectMaker {
-  private readonly converter: Converter;
+  private readonly files: LooseFiles;
 
   constructor(
     private readonly repo: Repository | null,
     private readonly host: ConverterHost,
     private readonly o: { type: BStr; write: boolean; literally: boolean },
   ) {
-    const { ctx } = host;
-    this.converter = new Converter(host, new Attributes(repo ?? { ctx, config: host.config }));
+    this.files = new LooseFiles(host, repo);
   }
 
   /** Name of the object with this content, stored when asked for. `path` tells which filters to use. */
@@ -107,24 +101,16 @@ class ObjectMaker {
     if (!isObjectType(type)) throw fatal(`invalid object type "${type}"`, "INVALID_ARGUMENT");
     if (type === "blob") {
       if (this.repo?.bigFiles.isBig(data.length) && this.keeps(path)) return this.large(this.repo, bytesSource(data));
-      if (path !== null) data = this.converter.toGit(path, data, { check: write, indexHasCrlf: () => this.hasCrlf(path) });
+      if (path !== null) data = this.files.clean(path, data, write);
     } else if (!literally) refuseMalformed(this.host.ctx, this.repo?.algo ?? SHA1, type, data);
     return this.repo && write ? this.repo.odb.write(type, data) : this.host.odb.hash(type as ObjectType, data);
   }
 
   /** Whether nothing happens to the content of a file at `path`. */
   keeps(path: BStr | null): boolean {
-    return this.o.type === "blob" && (path === null || this.converter.isIdentity(path));
+    return this.o.type === "blob" && (path === null || this.files.converter.isIdentity(path));
   }
   large(repo: Repository, from: Source): Oid {
     return this.o.write ? repo.bigFiles.store(from) : repo.bigFiles.hash(from);
-  }
-
-  /** Whether the version in the index has CRLF line ends already. */
-  private hasCrlf(path: BStr): boolean {
-    const e = this.repo?.readIndex().get(path);
-    if (!e) return false;
-    const d = this.repo!.odb.tryRead(e.oid)?.data;
-    return d !== undefined && isCrlfText(d);
   }
 }

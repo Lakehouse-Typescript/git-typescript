@@ -19,6 +19,7 @@ import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
+import { hostWithoutRepository, LooseFiles } from "../worktree/loose-files.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
 import { COMMON_DIFF_HELP, completeDiffOptions } from "./diff-usage.js";
@@ -84,7 +85,9 @@ function compareFiles(c: Invocation, guessed: boolean): number {
     }
     return Pathspec.parse({ ctx, prefix: "", workTree: null }, limits, { reject: ["top", "attr"], anyTree: true });
   };
-  const compare = (o: DiffOptions): void => runDiff(new FileComparison(ctx, o).compare(first, second, limit), o, cx);
+  let loose: LooseFiles | undefined;
+  const files = (): LooseFiles => (loose ??= new LooseFiles(repo ?? hostWithoutRepository(ctx, config), repo));
+  const compare = (o: DiffOptions): void => runDiff(new FileComparison(ctx, o, files).compare(first, second, limit), o, cx);
   compare(d);
   const status = diffStatus(d);
   if (status || !(d.has("summary") || d.has("dirstat"))) return status;

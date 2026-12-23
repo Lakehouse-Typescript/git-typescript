@@ -163,6 +163,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   const measure = new RevisionQuery(repo, { diff: new DiffOptions(repo), objects: true });
   const others = new DiffOptions(repo);
   others.textconv = true;
+  others.indentHeuristic = diff.indentHeuristic;
   const words: Word[] = [];
   let reverse = false;
   let after: BStr[] | null = null;
@@ -187,6 +188,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   if (!named) throw p.usageError();
   const query = RevisionQuery.parse(repo, [...named.revs, "--"], { diff: others, objects: true, fallback: repo.bare && contents === null ? "HEAD" : undefined });
   diff.textconv = others.textconv;
+  diff.indentHeuristic = others.indentHeuristic;
   if (query.log.date) o.date = query.log.date;
   if (query.log.encoding !== undefined) o.encoding = query.log.encoding || null;
   o.digits = abbrev === 0 ? repo.algo.hexsz : abbrev;

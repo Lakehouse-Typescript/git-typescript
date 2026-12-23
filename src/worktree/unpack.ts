@@ -80,6 +80,7 @@ const DIRECTORY = Symbol("directory");
 
 const isTree = (e: TreeEntry): boolean => (e.mode & S_IFMT) === MODE_TREE;
 const isLink = (mode: number): boolean => (mode & S_IFMT) === S_IFGITLINK;
+const samePlace = (a: IndexEntry, b: IndexEntry): boolean => a.path === b.path && a.stage === b.stage;
 const file = (s: Slot): TreeEntry | null => (s === DIRECTORY ? null : s);
 
 class Unpacker {
@@ -125,6 +126,14 @@ class Unpacker {
     if (this.failures.length) return { ok: false, failures: this.grouped() };
     if (o.dryRun) return { ok: true };
     this.reportLeft();
+    if (this.out.some((e, i, all) => i > 0 && samePlace(e, all[i - 1]!))) {
+      // A damaged tree can have a name more than once.
+      this.out = this.out.filter((e, i, all) => i + 1 === all.length || !samePlace(e, all[i + 1]!));
+      if (!o.reset) {
+        good = false;
+        root.children.clear();
+      }
+    }
     ix.setRows(this.out, this.out.some(isFolded));
     ix.cacheTree = good || root.children.size ? root : null;
     if (!good) ix.recallTrees();

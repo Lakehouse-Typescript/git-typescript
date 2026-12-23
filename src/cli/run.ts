@@ -82,6 +82,11 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     ctx.signLocks = () => repo?.config.bool("core.lockfilepid", false) ?? false;
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
+    if (repo?.prefix && ctx.env["GIT_DIR"] && ctx.env["GIT_WORK_TREE"]) {
+      // Programs start at the top of the work tree, where relative paths would name something else.
+      ctx.env["GIT_DIR"] = repo.gitDir;
+      ctx.env["GIT_WORK_TREE"] = repo.workTree!;
+    }
     if (repo) traceSetup(repo);
     const page = (): void => paging.apply(() => repo?.config ?? userConfig(ctx).config);
     const consult = (): void => {

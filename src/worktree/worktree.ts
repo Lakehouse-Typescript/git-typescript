@@ -65,6 +65,8 @@ export class WorkTree {
   /** Where files being written take their attributes from first; "checkout" while moving to another tree. */
   writing: AttrDirection = "checkin";
 
+  private ownIndex: Index | undefined;
+
   constructor(
     readonly repo: Repository,
     private indexSource?: () => Index | null,
@@ -95,8 +97,12 @@ export class WorkTree {
     this.indexSource = () => ix;
     this.resetAttributes();
   }
+  private index(): Index {
+    return (this.ownIndex ??= this.indexSource?.() ?? this.repo.readIndex());
+  }
   /** Forget cached .gitattributes, after they may have changed. */
   resetAttributes(): void {
+    this.ownIndex = undefined;
     this.converters.clear();
   }
 
@@ -341,14 +347,14 @@ export class WorkTree {
     return this.repo.ctx.fs.readFile(this.abs(path));
   }
 
-  /** Blob content for a file, after clean filters. */
+  /** Blob content for a file, after clean filters. `entry` is the one of the index, null when there is none; it is looked up when left out. */
   readBlob(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; check?: boolean } = {}): Uint8Array {
     const raw = this.readRaw(path, st);
     if ((st.mode & S_IFMT) === S_IFLNK) return raw;
-    const e = opts.entry;
     return this.converter().toGit(path, raw, {
       check: opts.check,
       indexHasCrlf: () => {
+        const e = opts.entry === undefined ? this.index().get(path) : opts.entry;
         if (!e || (e.mode & S_IFMT) !== S_IFREG) return false;
         const o = this.repo.odb.tryRead(e.oid);
         return o !== null && isCrlfText(o.data);

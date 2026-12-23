@@ -796,12 +796,20 @@ export class Index {
   }
   private fill(lock: LockFile, failure?: BStr): void {
     this.refuseNull(failure);
+    if (this.repo.ctx.envBool("GIT_TEST_CHECK_CACHE_TREE", false) && !this.treesFit()) throw new GitError("INVALID_ARGUMENT", failure ?? "unable to write new index file");
     this.version ||= firstVersion(this.repo);
     this.share();
     this.beforeWrite?.(this);
     lock.write(this.encode());
     this.repo.adjustShared(lock.lockPath, false);
     if (this.repo.fsyncs("index")) lock.sync();
+  }
+
+  /** False after a complaint when the remembered trees have more files than the index: one of them has several entries of the same name. */
+  treesFit(): boolean {
+    if (!this.cacheTree || this.cacheTree.count <= this.list.length) return true;
+    this.repo.ctx.error("corrupted cache-tree has entries not present in index");
+    return false;
   }
 
   /** Take care of the shared file of a split index. */
