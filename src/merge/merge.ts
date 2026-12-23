@@ -222,6 +222,7 @@ export class Merge {
     if (!u.ok) {
       reportFailures(repo, u.failures, null);
       ctx.out("Nope.\n");
+      ctx.stdout.flush();
       this.reload();
       return null;
     }

@@ -1,16 +1,17 @@
 import type { Index } from "../index/index.js";
-import { S_IFMT, S_IFREG } from "../platform/types.js";
+import { isDir, S_IFLNK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { stagedPaths } from "./apply.js";
 
+type Saved = { mode: number; data: Uint8Array } | { link: string } | "missing" | "other";
+
 /** Index and changed files at one moment, for undoing an attempt that failed. */
 export class Snapshot {
   private readonly ix: Index;
-  /** Tracked files that differed from the index; null for a missing one. */
-  private readonly changed = new Map<BStr, { mode: number; data: Uint8Array } | null>();
-
+  /** Tracked files that differed from the index. */
+  private readonly changed = new Map<BStr, Saved>();
   private readonly dirty: boolean;
 
   constructor(private readonly repo: Repository) {
@@ -19,13 +20,20 @@ export class Snapshot {
     wt.refresh(ix);
     for (const e of ix.rows) {
       if (e.upToDate || !wt.isModified(ix, e)) continue;
-      const st = wt.lstat(e.path);
-      if (!st) this.changed.set(e.path, null);
-      else if ((st.mode & S_IFMT) === S_IFREG) this.changed.set(e.path, { mode: st.mode, data: repo.ctx.fs.readFile(wt.abs(e.path)) });
+      this.changed.set(e.path, this.save(wt, e.path));
     }
     this.ix = ix;
     const head = repo.head();
     this.dirty = this.changed.size > 0 || stagedPaths(repo, ix, head === null ? null : repo.node(head).tree).length > 0;
+  }
+
+  private save(wt: WorkTree, path: BStr): Saved {
+    const { fs } = this.repo.ctx;
+    const st = wt.lstat(path);
+    if (!st) return "missing";
+    const type = st.mode & S_IFMT;
+    if (type === S_IFREG) return { mode: st.mode, data: fs.readFile(wt.abs(path)) };
+    return type === S_IFLNK ? { link: fs.readlink(wt.abs(path)) } : "other";
   }
 
   restore(): void {
@@ -39,8 +47,14 @@ export class Snapshot {
       const old = changed.get(e.path);
       if (old === undefined) {
         if (!e.skipWorktree && wt.isModified(ix, e)) wt.checkout(e, { force: true });
-      } else if (old === null) wt.remove(e.path);
-      else {
+      } else if (old === "missing") wt.remove(e.path);
+      else if (old === "other") {
+        // Strategies do not touch directories in place of files.
+      } else if ("link" in old) {
+        wt.remove(e.path);
+        wt.makeParents(e.path);
+        fs.symlink(old.link, wt.abs(e.path));
+      } else {
         wt.makeParents(e.path);
         fs.writeFile(wt.abs(e.path), old.data);
         fs.chmod(wt.abs(e.path), old.mode & 0o7777);
@@ -61,6 +75,7 @@ export class Snapshot {
     const ix = this.ix.clone();
     for (const path of this.changed.keys()) {
       const st = wt.lstat(path);
+      if (st && isDir(st.mode)) continue;
       if (st) ix.add(wt.entryFor(ix, path, st));
       else ix.remove(path);
     }
