@@ -4,7 +4,6 @@ import { cleanupMessage, commentLines, commentPrefix } from "../commit/message.j
 import { SigningError } from "../commit/signature.js";
 import { diffTrees } from "../diff/compare.js";
 import { DiffOptions } from "../diff/options.js";
-import { mergeOptions } from "../merge/options.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { isAncestor } from "../revision/graph.js";

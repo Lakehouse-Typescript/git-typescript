@@ -1,13 +1,13 @@
 import type { Context } from "../context.js";
 import { isFolded, type Index, type IndexEntry } from "../index/index.js";
 import { MODE_EXEC, MODE_FILE, modeType } from "../objects/tree.js";
-import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
+import { S_IFDIR, S_IFLNK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { submodules } from "../submodule/modules.js";
 import { checkDotGit } from "../submodule/repo.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { PathRules } from "../util/path-safety.js";
 import { Ignore } from "./ignore.js";
 import type { Pathspec } from "./pathspec.js";
