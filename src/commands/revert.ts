@@ -2,7 +2,9 @@ import type { Invocation } from "../cli/command.js";
 import { isUsageRequest, Options } from "../cli/options.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
+import { checkSummaryConfig } from "../diff/config.js";
 import { PickOptions } from "../sequencer/options.js";
+import { configuredCleanup } from "../sequencer/message.js";
 import type { PickKind } from "../sequencer/pick.js";
 import { Sequence, type ResumeMode } from "../sequencer/sequence.js";
 import type { BStr } from "../util/bytes.js";
@@ -65,11 +67,11 @@ async function run(c: Invocation, kind: PickKind): Promise<number> {
   const o = new PickOptions();
   const x: { mode: ResumeMode | null; empty: Empty | null } = { mode: null, empty: null };
   const p = declare(c, kind, o, x);
+  config.bool("commit.gpgsign");
   if (!isUsageRequest(c.args)) {
     warnAutoComment(repo);
-    o.reference = config.bool("revert.reference", false);
-    const cleanup = config.get("commit.cleanup");
-    if (cleanup !== null) o.cleanup = cleanup;
+    if (kind === "revert") o.reference = config.bool("revert.reference", false);
+    o.cleanup = configuredCleanup(repo);
   }
   const args = p.parse(c.args, { keepUnknown: true });
   const verb = kind === "pick" ? "cherry-pick" : "revert";
@@ -87,6 +89,7 @@ async function run(c: Invocation, kind: PickKind): Promise<number> {
     return new Sequence(repo, kind, o).resume(x.mode);
   }
   if (args.length === 0) throw p.usageError();
+  checkSummaryConfig(config);
   if (o.fastForward) refuse(verb, "--ff", [[o.signOff, "--signoff"], [o.noCommit, "--no-commit"], [o.recordOrigin, "-x"], [o.edit === true, "--edit"]]);
   if (kind === "revert" && o.edit === null && !o.noCommit && ctx.stdin.isTTY) o.edit = true;
   return new Sequence(repo, kind, o).start(args, () => p.usageError());

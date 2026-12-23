@@ -73,6 +73,13 @@ const DRIVER: Record<string, Check> = {
   trustexitcode: truth,
 };
 
+/** For commands that show a summary of what they did. */
+export function checkSummaryConfig(c: Config): void {
+  checkDiffConfig(c, true);
+  const ui = c.entry("color.ui");
+  if (ui) color(ui, c);
+}
+
 /** `porcelain`: for the commands people use, which honour more settings. */
 export function checkDiffConfig(c: Config, porcelain: boolean): void {
   for (const e of c.entries) {

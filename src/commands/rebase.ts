@@ -3,6 +3,8 @@ import { Options } from "../cli/options.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { TrailerConfig } from "../commit/trailers.js";
 import { parseBool } from "../config/config.js";
+import { checkDiffConfig } from "../diff/config.js";
+import { configuredCleanup } from "../sequencer/message.js";
 import { resumeRebase, type RebaseAction } from "../sequencer/rebase-resume.js";
 import { RebaseOptions } from "../sequencer/rebase-state.js";
 import type { Context } from "../context.js";
@@ -150,6 +152,8 @@ interface Defaults {
 
 function configure(repo: Repository, g: Given): Defaults {
   const { config } = repo;
+  checkDiffConfig(config, false);
+  configuredCleanup(repo);
   g.stat = config.bool("rebase.stat", false);
   g.autostash = config.bool("rebase.autostash", false);
   g.forkPoint = config.bool("rebase.forkpoint") === false ? false : null;
@@ -190,9 +194,11 @@ export async function rebase(c: Invocation): Promise<number> {
   const p = declare(c, g);
   const defaults = c.args.length === 1 && c.args[0] === "-h" ? null : configure(repo, g);
   if (defaults) warnAutoComment(repo);
+  if (exists(ctx.fs, repo.gitPath("rebase-apply/applying"))) throw fatal("It looks like 'git am' is in progress. Cannot rebase.");
+  const running = (["apply", "merge"] as const).find((b) => exists(ctx.fs, repo.gitPath(`rebase-${b}`)));
+  if (running) g.backend = running;
   const args = p.parse(c.args);
   if (args.length > (g.root ? 1 : 2) || (g.action !== null && c.args.length !== 1)) throw p.usageError();
-  if (exists(ctx.fs, repo.gitPath("rebase-apply/applying"))) throw fatal("It looks like 'git am' is in progress. Cannot rebase.");
   if (g.action !== null) return resumeRebase(repo, g.action);
   if (g.keepBase && g.onto !== null) throw together("--keep-base", "--onto");
   if (g.keepBase && g.root) throw together("--keep-base", "--root");

@@ -5,7 +5,7 @@ import { clearOperationState } from "../commit/create.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
 import { parseBool } from "../config/config.js";
-import { checkDiffConfig } from "../diff/config.js";
+import { checkSummaryConfig } from "../diff/config.js";
 import { refuseUnfinished, refuseUnmerged } from "../commit/unfinished.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { fetchedSources, mergeSource, notMergeable, upstreamNames, type MergeSource } from "../merge/heads.js";
@@ -106,7 +106,8 @@ export async function merge(c: Invocation): Promise<number> {
   const x: Extra = { cleanup: null, edit: null, commit: null, abort: false, quit: false, resume: false };
   const p = declare(c, r, x);
   if (!isUsageRequest(c.args)) {
-    checkDiffConfig(config, true);
+    checkSummaryConfig(config);
+    config.bool("commit.gpgsign");
     configure(repo, r);
     warnAutoComment(repo);
     x.cleanup = config.get("commit.cleanup");

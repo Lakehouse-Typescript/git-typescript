@@ -99,6 +99,7 @@ export class Picker {
       if (kind === "pick") this.remember(kind, oid);
       const status = await commitNested(repo, {
         edit: o.edit ?? false, allowEmpty: allowed, allowEmptyMessage: o.allowEmptyMessage, sign: o.sign,
+        ...(o.edit ? {} : { file: repo.gitPath("MERGE_MSG"), cleanup: tidying(o) }),
         env: { GIT_REFLOG_ACTION: this.action },
       });
       site.forget();

@@ -1,6 +1,6 @@
 import { runGit } from "../cli/nested.js";
 import { createCommit, postRewrite, reflogAction } from "../commit/create.js";
-import { commentPrefix, type Cleanup } from "../commit/message.js";
+import { cleanupMode, commentPrefix, type Cleanup } from "../commit/message.js";
 import { deferMaintenance } from "../commit/maintenance.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffTrees } from "../diff/compare.js";
@@ -25,7 +25,7 @@ import { commitDirectly, commitNested, type DirectCommit, type NestedCommit } fr
 import { finishRebase } from "./rebase-finish.js";
 import { mergeStep } from "./rebase-merge.js";
 import type { RebaseOptions, RebaseState } from "./rebase-state.js";
-import { labelOf, namedCommit, revertMessage, withTrailers, type NamedCommit } from "./message.js";
+import { configuredCleanup, labelOf, namedCommit, revertMessage, withTrailers, type NamedCommit } from "./message.js";
 import { Site, usesTrees } from "./site.js";
 import { SquashChain } from "./squash.js";
 import { readRefs, TODO, TodoEditor, writeRefs } from "./todo-edit.js";
@@ -115,7 +115,7 @@ export class Rebase {
   private putBack(t: TodoItem): void {
     this.list = [t, ...this.list];
     this.save();
-    if (t.oid !== null) this.repo.refs.update("REBASE_HEAD", t.oid, undefined, { noDeref: true, skipLog: true });
+    if (t.oid !== null) this.setCurrent(t.oid);
   }
 
   /** Work the list off. `skipped` counts the lines that were left out at the start, blank ones too. */
@@ -129,13 +129,22 @@ export class Rebase {
       if (t.kind === "comment") continue;
       if (!o.quiet) repo.ctx.err(`Rebasing (${this.done}/${this.total})${o.verbose ? "\n" : "\r"}`);
       for (const f of ["message", "author-script", "stopped-sha", "amend", "patch"]) state.remove(f);
-      if (repo.refs.readRaw("REBASE_HEAD")) repo.refs.delete("REBASE_HEAD", undefined, { noDeref: true, skipLog: true });
+      this.setCurrent(null);
       const r = await this.step(t);
       if (r === null) continue;
       if (r.again) this.reschedule(t);
       return r.stop;
     }
+    this.setCurrent(null);
     return finishRebase(this);
+  }
+
+  /** Let REBASE_HEAD name the commit being worked on. */
+  private setCurrent(oid: Oid | null): void {
+    const { refs } = this.repo;
+    const how = { noDeref: true, skipLog: true };
+    if (oid !== null) refs.update("REBASE_HEAD", oid, undefined, how);
+    else if (refs.readRaw("REBASE_HEAD")) refs.delete("REBASE_HEAD", undefined, how);
   }
 
   private reschedule(t: TodoItem): void {
@@ -235,7 +244,10 @@ export class Rebase {
     return this.afterPick(t, c, false);
   }
 
-  private get cleanup(): Cleanup {
+  /** How messages are tidied that nobody edits. */
+  get cleanup(): Cleanup {
+    const mode = configuredCleanup(this.repo, { warn: false });
+    if (mode !== null) return cleanupMode(mode, false);
     return this.o.signOff && !this.o.trailers.length ? "whitespace" : "verbatim";
   }
   /** The message with the trailers that were asked for. */
@@ -324,11 +336,11 @@ export class Rebase {
     } else {
       writeMergeMessage(repo, chain.text);
       this.state.write("message", chain.text);
-      repo.refs.update("REBASE_HEAD", t.oid!, undefined, { noDeref: true, skipLog: true });
+      this.setCurrent(t.oid);
       const file = !more && single === null ? repo.gitPath("SQUASH_MSG") : chain.file;
       const status = await this.nested(t.kind, { edit: true, amend: true, allowEmpty, file }, author);
       if (status !== 0) return this.stopWith(t, namedCommit(repo, t.oid!), 1, true);
-      repo.refs.delete("REBASE_HEAD", undefined, { noDeref: true, skipLog: true });
+      this.setCurrent(null);
     }
     if (!more) chain.forget();
     this.record(t.oid!);
@@ -356,8 +368,8 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
 
   private async empty(t: TodoItem, c: NamedCommit, text: BStr): Promise<StepResult> {
     this.leaveMessage(t, c, text);
-    this.repo.refs.update("REBASE_HEAD", c.oid, undefined, { noDeref: true, skipLog: true });
-    await this.nested(t.kind, { edit: false, allowEmpty: false, hushed: true });
+    this.setCurrent(c.oid);
+    await this.nested(t.kind, { edit: false, allowEmpty: false, hushed: true, file: this.repo.gitPath("MERGE_MSG"), cleanup: "verbatim" });
     return this.stopWith(t, c, 1, false);
   }
 
@@ -391,7 +403,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const c = repo.commit(oid);
     state.writeAuthor(c.author);
     state.write("stopped-sha", `${oid}\n`);
-    repo.refs.update("REBASE_HEAD", oid, undefined, { noDeref: true, skipLog: true });
+    this.setCurrent(oid);
     const out = new MemoryOutput();
     const { parents, tree } = repo.node(oid);
     if (parents.length < 2) {
@@ -479,7 +491,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       }
     }
     const head = this.head();
-    if (!site.move(repo.node(head).tree, repo.node(to).tree, "rebase")) return { stop: 1, again: true };
+    if (!site.move(repo.node(head).tree, repo.node(to).tree, "reset")) return { stop: 1, again: true };
     if (to !== head) repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")} '${name}'` });
     else repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")}: '${name}'` });
     return null;

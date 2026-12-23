@@ -2,6 +2,7 @@ import { messageOf } from "../commit/draft.js";
 import { commentPrefix } from "../commit/message.js";
 import { signOff } from "../commit/signoff.js";
 import { addTrailers, parseTrailers, TrailerConfig } from "../commit/trailers.js";
+import { missingValue } from "../config/config.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
@@ -11,6 +12,16 @@ import type { BStr } from "../util/bytes.js";
 /** Texts about the commits that are applied. */
 
 /** A commit as messages name it. */
+/** What commit.cleanup says; null without a useful value. */
+export function configuredCleanup(repo: Repository, o: { warn: boolean } = { warn: true }): BStr | null {
+  const e = repo.config.entry("commit.cleanup");
+  if (e === null) return null;
+  if (e.value === null) throw missingValue(e);
+  if (["verbatim", "whitespace", "strip", "scissors"].includes(e.value)) return e.value;
+  if (o.warn) repo.ctx.warning(`invalid commit message cleanup mode '${e.value}'`);
+  return null;
+}
+
 export interface NamedCommit {
   oid: Oid;
   /** Abbreviated id. */
