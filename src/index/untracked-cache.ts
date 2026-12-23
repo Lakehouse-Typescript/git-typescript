@@ -79,7 +79,7 @@ export class UntrackedCache {
     if (this.doubtful) this.root?.forgetAll();
     const w = new ByteWriter();
     const places = this.places.map((p) => p + "\0").join("");
-    varint(w, places.length);
+    w.varint(places.length);
     w.str(places);
     for (const f of [this.exclude, this.excludesFile]) writeStat(w, f.stat);
     w.u32(this.flags);
@@ -92,14 +92,14 @@ export class UntrackedCache {
     const visit = (d: CachedDir): void => {
       all.push(d);
       const dirs = [...d.dirs.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
-      varint(blocks, d.untracked.length);
-      varint(blocks, dirs.length);
+      blocks.varint(d.untracked.length);
+      blocks.varint(dirs.length);
       blocks.str(d.name + "\0");
       for (const n of d.untracked) blocks.str(n + "\0");
       dirs.forEach(visit);
     };
     visit(this.root);
-    varint(w, all.length);
+    w.varint(all.length);
     w.bytes(blocks.done());
     const bits = (has: (d: CachedDir) => boolean): Ewah => {
       const b = new Bits();
@@ -129,12 +129,6 @@ export class UntrackedCache {
       return null;
     }
   }
-}
-
-function varint(w: ByteWriter, n: number): void {
-  const out = [n & 0x7f];
-  while ((n = Math.floor(n / 128)) > 0) out.unshift(0x80 | (--n & 0x7f));
-  for (const x of out) w.byte(x);
 }
 
 function writeStat(w: ByteWriter, st: StatData): void {

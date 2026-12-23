@@ -1,14 +1,17 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
-import type { PackRefsOptions } from "../refs/backend.js";
+import { StorageError, type PackRefsOptions } from "../refs/backend.js";
 import type { BStr } from "../util/bytes.js";
 
 export const PACK_SYNOPSIS = "[--all] [--no-prune] [--auto] [--include <pattern>] [--exclude <pattern>]";
 
-export const packRefs = (c: Invocation): void => optimize(c, "git pack-refs", c.args);
+/** Exit status when others keep the refs locked. */
+const NOT_PACKED = 255;
+
+export const packRefs = (c: Invocation): number | void => optimize(c, "git pack-refs", c.args);
 
 /** pack-refs, also known as `git refs optimize`. */
-export function optimize(c: Invocation, name: string, args: readonly BStr[]): void {
+export function optimize(c: Invocation, name: string, args: readonly BStr[]): number | void {
   const o: PackRefsOptions = {};
   const include: BStr[] = (o.include = []);
   const exclude: BStr[] = (o.exclude = []);
@@ -23,5 +26,11 @@ export function optimize(c: Invocation, name: string, args: readonly BStr[]): vo
   p.str("include", "pattern", "references to include", pattern(include));
   p.str("exclude", "pattern", "references to exclude", pattern(exclude));
   if (p.parse(args).length) throw p.usageError();
-  c.repo.refs.pack(o);
+  try {
+    c.repo.refs.pack(o);
+  } catch (e) {
+    if (!(e instanceof StorageError)) throw e;
+    c.ctx.error(e.message);
+    return NOT_PACKED;
+  }
 }

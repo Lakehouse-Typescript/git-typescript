@@ -211,6 +211,14 @@ export class ByteWriter {
     this.length += 8;
     return this;
   }
+  /** Seven bits a byte, most significant first, each further byte adding one: as offsets in packs. */
+  varint(v: number): this {
+    const out = [v & 0x7f];
+    while ((v = Math.floor(v / 128)) > 0) out.push(0x80 | (--v & 0x7f));
+    this.grow(out.length);
+    for (let i = out.length - 1; i >= 0; i--) this.buf[this.length++] = out[i]!;
+    return this;
+  }
   /** Overwrite four bytes written earlier, for lengths known only afterwards. */
   patchU32(at: number, v: number): this {
     putU32(this.buf, at, v);

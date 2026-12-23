@@ -39,6 +39,8 @@ export class ObjectView {
     readonly oid: Oid,
     /** Ref that led here, for messages. */
     readonly ref: BStr,
+    /** Types that tags looked at so far gave to their objects. */
+    private readonly claims: Map<Oid, BStr> | null = null,
   ) {}
 
   private missing(): Error {
@@ -112,7 +114,7 @@ export class ObjectView {
     const oid = this.header("object");
     const type = this.header("type");
     if (oid === null || type === null) throw fatal(`parse_object_buffer failed on ${this.oid} for ${this.ref}`, "OBJECT_CORRUPT");
-    return { view: new ObjectView(this.repo, oid, this.ref), type };
+    return { view: new ObjectView(this.repo, oid, this.ref, this.claims), type };
   }
   /** The object after all tags; complains and gives null when one of them lies about its target. */
   follow(): ObjectView | null {
@@ -137,11 +139,18 @@ export class ObjectView {
     let v: ObjectView = this;
     while (v.type === "tag") {
       const next = v.target();
+      const before = this.claims?.get(next.view.oid) ?? next.type;
+      if (before !== next.type) {
+        this.repo.ctx.error(`object ${next.view.oid} is a ${before}, not a ${next.type}`);
+        this.repo.ctx.error(`bad tag pointer to ${next.view.oid} in ${v.oid}`);
+        throw fatal(`parse_object_buffer failed on ${v.oid} for ${this.ref}`, "OBJECT_CORRUPT");
+      }
       const type = this.repo.odb.typeOf(next.view.oid);
       if (type !== next.type) {
         if (type !== null) this.repo.ctx.error(`object ${next.view.oid} is a ${next.type}, not a ${type}`);
         throw fatal("bad tag", "OBJECT_CORRUPT");
       }
+      this.claims?.set(next.view.oid, type);
       v = next.view;
     }
     return v;
@@ -168,8 +177,9 @@ export class RefItem {
     readonly oid: Oid,
     readonly symref: BStr | null = null,
     readonly kind: RefKind = refKind(name),
+    claims: Map<Oid, BStr> | null = null,
   ) {
-    this.object = new ObjectView(repo, oid, name);
+    this.object = new ObjectView(repo, oid, name, claims);
   }
 
   get peeled(): ObjectView | null {

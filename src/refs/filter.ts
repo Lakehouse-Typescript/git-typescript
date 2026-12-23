@@ -62,11 +62,12 @@ export function listRefs(repo: Repository, f: RefFilter): RefItem[] {
   const patterns = f.patterns ?? [];
   const wanted = patterns.length ? refMatcher(patterns, { short: f.shortPatterns ?? false, ignoreCase: f.ignoreCase ?? false }) : null;
   const unwanted = f.exclude?.length ? refMatcher(f.exclude, { short: f.shortPatterns ?? false, ignoreCase: f.ignoreCase ?? false }) : null;
+  const claims = new Map<Oid, BStr>();
   const points = f.pointsAt?.length ? new Set(f.pointsAt) : null;
   const take = (name: BStr, oid: Oid, symref: BStr | null, kind: RefKind): void => {
     if (wanted && !wanted(name)) return;
     if (unwanted?.(name)) return;
-    const x = new RefItem(repo, name, oid, symref, kind);
+    const x = new RefItem(repo, name, oid, symref, kind, claims);
     if (points && !pointsAt(x, points)) return;
     out.push(x);
   };

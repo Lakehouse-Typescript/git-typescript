@@ -1,5 +1,5 @@
 import type { Oid } from "../objects/hash.js";
-import type { BStr } from "../util/bytes.js";
+import { trimEndBytes, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import type { Verifier } from "./verify.js";
 
@@ -23,6 +23,9 @@ export class RefRejected extends GitError {
   }
 }
 
+/** The storage as a whole cannot be used, whatever the ref. */
+export class StorageError extends GitError {}
+
 export interface RefRecord {
   name: BStr;
   oid: Oid | null;
@@ -41,6 +44,13 @@ export interface ReflogEntry {
   time: number;
   tz: number;
   message: BStr;
+  /** Number of the entry where storage counts them; keeps its place when a log is rewritten. */
+  at?: number;
+}
+
+/** Collapse whitespace so that a message fits on one reflog line. */
+export function cleanReflogMessage(msg: BStr): BStr {
+  return trimEndBytes(msg.replace(/[ \t\n\v\f\r]+/g, " "));
 }
 
 /** One change to one stored ref, with symbolic refs already followed and the expected value checked. */
@@ -48,7 +58,7 @@ export interface RefChange {
   name: BStr;
   /** null deletes; undefined leaves the value alone (verify or log only). */
   value?: RawRef | null;
-  /** Reflog entry to add. */
+  /** Reflog entry to add. With `value` null it only matters where the log outlives the ref. */
   log?: ReflogEntry;
   /** Create the reflog even where the configuration would not. */
   forceLog?: boolean;

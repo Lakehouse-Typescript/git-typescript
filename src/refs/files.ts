@@ -7,7 +7,7 @@ import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, re
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { askHook, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { askHook, cleanReflogMessage, RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
 import { PackedRefs, type PackedEdit, type PackedRef } from "./packed.js";
 import { isPseudoRef, isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
@@ -66,11 +66,6 @@ export function parseReflogLine(line: BStr, hexsz: number): ReflogEntry | null {
     tz: parseTz(m[3]!),
     message: tab < 0 ? "" : line.slice(tab + 1),
   };
-}
-
-/** Collapse whitespace so that a message fits on one reflog line. */
-export function cleanReflogMessage(msg: BStr): BStr {
-  return trimEndBytes(msg.replace(/[ \t\n\v\f\r]+/g, " "));
 }
 
 /** Rewritten logs have a tab even where there is no message. */
@@ -285,7 +280,7 @@ export class FilesBackend implements RefBackend {
       },
       commit: () => {
         try {
-          for (const c of changes) if (c.log) this.addLog(c);
+          for (const c of changes) if (c.log && c.value !== null) this.addLog(c);
           packing?.commit();
           if (dropped) this.o.hook?.("committed", dropped);
           for (const c of changes) {
@@ -530,12 +525,12 @@ export class FilesBackend implements RefBackend {
   }
 
   /** Replace a whole log. */
-  private writeLog(name: BStr, entries: ReflogEntry[]): void {
+  private writeLog(name: BStr, entries: ReflogEntry[], tab = true): void {
     const path = this.logPath(name);
     if (isDirectory(this.fs, path)) removeEmptyDirs(this.fs, path);
     mkdirs(this.fs, dirname(path), (d) => this.o.adjust?.(d, true));
     const lock = LockFile.take(this.o.ctx, path, { shown: this.o.show(path) });
-    lock.write(entries.map((e) => formatReflogLine(e, true)).join(""));
+    lock.write(entries.map((e) => formatReflogLine(e, tab)).join(""));
     lock.commit();
     this.o.adjust?.(path, false);
   }
@@ -583,7 +578,7 @@ export class FilesBackend implements RefBackend {
         packing.rollback();
       }
     }
-    for (const [name, entries] of logs) this.writeLog(name, entries);
+    for (const [name, entries] of logs) this.writeLog(name, entries, false);
   }
 
   destroy(): void {

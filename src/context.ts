@@ -74,6 +74,12 @@ export class Context implements ConfigEnvironment {
     this.onProgress = init.onProgress ?? null;
   }
 
+  /** Bring what was written to an open file onto the disk. */
+  sync(fd: number): void {
+    this.trace.count("fsync", "hardware-flush");
+    this.fs.fsync(fd);
+  }
+
   /** The same invocation seen from another directory or with other variables; output, traces and clean-up are shared. */
   derive(o: { cwd?: BStr; env?: Env; stdin?: Input; stdout?: Output; stderr?: Output }): Context {
     const c = Object.create(this) as Context;

@@ -350,10 +350,16 @@ export class Repository {
     return (this.refStore ??= this.openRefs(this.gitDir));
   }
 
+  /** Where shared refs are kept. */
+  get refDir(): BStr {
+    const { refPayload } = this.layout;
+    return refPayload === null ? this.commonDir : resolve(this.commonDir, refPayload);
+  }
+
   /** Refs as seen from another worktree of this repository. */
   openRefs(gitDir: BStr): RefStore {
     const { refPayload, refFormat } = this.layout;
-    const base = refPayload === null ? this.commonDir : resolve(this.commonDir, refPayload);
+    const base = this.refDir;
     const own = refPayload === null ? gitDir : gitDir === this.commonDir ? base : `${base}/worktrees/${basename(gitDir)}`;
     return new RefStore(this.refBackend(refFormat, own, base), {
       algo: this.algo,

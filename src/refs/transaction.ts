@@ -2,7 +2,7 @@ import type { Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import { askHook, RefRejected, type RawRef, type RefChange, type RefSession, type RejectReason } from "./backend.js";
+import { askHook, RefRejected, StorageError, type RawRef, type RefChange, type RefSession, type RejectReason } from "./backend.js";
 import { isPseudoRef, isSafeRefName, isValidRefName } from "./names.js";
 import { NameRoom } from "./room.js";
 import type { RefStore, RefStoreOptions } from "./store.js";
@@ -151,7 +151,7 @@ export class RefTransaction {
   private lockAll(initial: boolean): void {
     const room = new NameRoom(this.refs.backend, this.names, initial);
     const session = (this.session = this.refs.backend.begin({ initial, blocker: (n) => room.blocker(n) }));
-    const head = this.refs.symref("HEAD");
+    let head: BStr | null | undefined;
     const steps: Step[] = [];
     const missing: Step[] = [];
     const refused = new Set<Update>();
@@ -166,16 +166,18 @@ export class RefTransaction {
       const { update } = s;
       const prefix = `cannot lock ref '${update.name}': `;
       try {
-        if (s.name === head && !s.chain.some((c) => c.name === "HEAD")) {
-          if (room.has("HEAD")) throw new RefRejected("refname conflict", `multiple updates for 'HEAD' (including one via its referent '${s.name}') are not allowed`);
-          s.sideLog = true;
-        }
         let raw: RawRef | null;
         try {
           raw = session.lock(s.name, !!s.old);
         } catch (e) {
+          if (e instanceof StorageError) throw e;
           if (e instanceof RefRejected) throw new RefRejected(e.reason, prefix + e.message);
           throw e instanceof GitError ? new GitError(e.code, prefix + e.message, { cause: e.cause }) : e;
+        }
+        if (head === undefined) head = this.refs.symref("HEAD");
+        if (s.name === head && !s.chain.some((c) => c.name === "HEAD")) {
+          if (room.has("HEAD")) throw new RefRejected("refname conflict", `multiple updates for 'HEAD' (including one via its referent '${s.name}') are not allowed`);
+          s.sideLog = true;
         }
         if (raw === null) {
           if (s.old) throw new RefRejected("reference does not exist", `${prefix}unable to resolve reference '${s.name}'`);
@@ -248,8 +250,10 @@ export class RefTransaction {
       if (u.keepLog) c.keepLog = true;
       out.push(c);
       if (!u.new || u.skipLog) {
-        if (u.new === null && !u.skipLog && s.had !== null) {
-          const log = { old: s.had, new: zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
+        if (u.new === null && !u.skipLog && (s.had !== null || s.replacesSymref)) {
+          const log = { old: s.had ?? zero, new: zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
+          if (s.replacesSymref) c.log = log;
+          if (s.had === null) continue;
           for (const via of s.chain) out.push({ name: via.name, log });
           if (s.sideLog) out.push({ name: "HEAD", log });
         }

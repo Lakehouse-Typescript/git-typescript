@@ -45,7 +45,7 @@ export class LockFile {
     this.ctx.fs.write(this.fd, typeof data === "string" ? unbin(data) : data);
   }
   sync(): void {
-    this.ctx.fs.fsync(this.fd);
+    this.ctx.sync(this.fd);
   }
   closeFile(): void {
     if (this.fd < 0) return;

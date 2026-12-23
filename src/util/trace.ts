@@ -283,6 +283,14 @@ export class Trace {
     this.event = e;
   }
 
+  private readonly counters = new Map<string, number>();
+  /** Counters are reported at the end. */
+  count(cat: string, name: string): void {
+    if (!this.on) return;
+    const key = `${cat}/${name}`;
+    this.counters.set(key, (this.counters.get(key) ?? 0) + 1);
+  }
+
   private ended = false;
   end(code: number): void {
     if (!this.on || this.ended) return;
@@ -291,6 +299,10 @@ export class Trace {
     this.nesting = 0;
     const t = this.elapsed();
     this.emit("exit", { t_abs: t, code }, `code:${code}`, `exit elapsed:${t.toFixed(6)} code:${code}`, { abs: true });
+    for (const [key, count] of this.counters) {
+      const [category, name] = key.split("/") as [string, string];
+      this.emit("counter", { category, name, count }, `name:${name} value:${count}`, `counter ${key} value:${count}`, { cat: category });
+    }
     this.emit("atexit", { t_abs: t, code }, `code:${code}`, `atexit elapsed:${t.toFixed(6)} code:${code}`, { abs: true });
   }
 }
