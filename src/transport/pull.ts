@@ -290,7 +290,7 @@ class Pull {
       const ix = repo.readIndex();
       const wt = new WorkTree(repo, () => ix);
       wt.refresh(ix);
-      const r = unpackTrees(repo, ix, wt, { trees: [from, repo.node(to).tree], merge: true, update: true, command: "merge" });
+      const r = unpackTrees(repo, ix, wt, { trees: [from, repo.node(to).tree], merge: true, update: true, command: "merge", origin: { treeish: to } });
       if (!r.ok) {
         reportFailures(repo, r.failures, "merge");
         return false;

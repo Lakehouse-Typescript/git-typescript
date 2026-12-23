@@ -14,6 +14,7 @@ import { adviceOn } from "../util/advice.js";
 import { removeFile } from "../util/fsutil.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
+import { originOfHead } from "../worktree/origin.js";
 import { detachedAdvice } from "../worktree/switch.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
@@ -532,7 +533,7 @@ class Clone {
     try {
       const ix = repo.readIndex();
       const wt = new WorkTree(repo, () => ix);
-      const r = unpackTrees(repo, ix, wt, { trees: [repo.node(commit).tree], merge: true, update: true, command: "clone" });
+      const r = unpackTrees(repo, ix, wt, { trees: [repo.node(commit).tree], merge: true, update: true, command: "clone", origin: originOfHead(repo) });
       if (!r.ok) {
         reportFailures(repo, r.failures, "clone");
         throw fatal("unable to checkout working tree", "FATAL");

@@ -10,7 +10,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { exists, mkdirs, readOrNull, readText, removeTree, writeText } from "../util/fsutil.js";
 import { basename, dirname } from "../util/paths.js";
-import { originOf } from "./origin.js";
+import { originOfHead } from "./origin.js";
 import { listWorktrees, refuseIfUsed, type LinkedWorktree } from "./linked.js";
 import { deleteRecord, recordDir, usesRelativeLinks, writeLinks } from "./linked-links.js";
 import { moveHead, resetFiles } from "./reset.js";
@@ -182,7 +182,7 @@ function fill(repo: Repository, w: NewWorktree): number {
   const lock = repo.lockIndex();
   try {
     const ix = repo.readIndex();
-    if (!resetFiles(repo, ix, commit, "hard", { origin: commit === null ? undefined : originOf(repo, w.name, commit), progress: w.progress })) throw fatal("Could not reset index file to revision 'HEAD'.");
+    if (!resetFiles(repo, ix, commit, "hard", { origin: originOfHead(repo), progress: w.progress })) throw fatal("Could not reset index file to revision 'HEAD'.");
     ix.writeTo(lock);
   } finally {
     lock.rollback();

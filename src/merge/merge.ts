@@ -20,6 +20,7 @@ import { bin, type BStr } from "../util/bytes.js";
 import { advise } from "../util/advice.js";
 import { fatal } from "../util/errors.js";
 import { readText, writeText } from "../util/fsutil.js";
+import type { SmudgeMeta } from "../worktree/convert.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { refuseStaged, stagedPaths } from "./apply.js";
@@ -103,13 +104,13 @@ export class Merge {
   }
 
   /** Two-way move of index and files. */
-  private moveTo(from: Oid, to: Oid, command: string | null): boolean {
+  private moveTo(from: Oid, to: Oid, command: string | null, origin: SmudgeMeta = {}): boolean {
     const { repo } = this;
     const lock = repo.lockIndex();
     try {
       const { ix, wt } = this.reload();
       wt.refresh(ix);
-      const u = unpackTrees(repo, ix, wt, { trees: [from, to], merge: true, update: true, command: command ?? "merge", stopEarly: command === null, keepIgnored: !this.r.overwriteIgnored });
+      const u = unpackTrees(repo, ix, wt, { trees: [from, to], merge: true, update: true, command: command ?? "merge", stopEarly: command === null, keepIgnored: !this.r.overwriteIgnored, origin });
       if (!u.ok) {
         reportFailures(repo, u.failures, command);
         return false;
@@ -202,7 +203,7 @@ export class Merge {
     const revs = revisions(repo);
     this.say(`Updating ${revs.abbrev(head)}..${revs.abbrev(to.commit)}\n`);
     if (r.autostash) await mergeAutostash.create(repo);
-    if (!this.moveTo(repo.node(head).tree, repo.node(to.commit).tree, "merge")) {
+    if (!this.moveTo(repo.node(head).tree, repo.node(to.commit).tree, "merge", { treeish: to.commit })) {
       await mergeAutostash.finish(repo);
       return 1;
     }
