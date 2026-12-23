@@ -130,7 +130,7 @@ export class Committer {
       untrackedMs: result.untrackedMs,
       ...o,
     });
-    const out = this.long(staging, look, () => statusPatches(repo, look, staging.ix, staging.wt, null));
+    const out = this.long(staging, look, () => statusPatches(repo, look, staging.ix, staging.wt));
     out.print();
     return out.committable;
   }
@@ -261,7 +261,7 @@ export class Committer {
       const help = draftHelp(draft, { whence: plan.whence, cleanup: plan.cleanup, emptyOk: r.allowEmptyMessage, people: this.people(author, showsDate) });
       const status = this.long(staging, look, () => {
         if (plan.cleanup !== "scissors") out.write(scissorsNotice(draft.comment));
-        statusPatches(repo, look, staging.ix, staging.wt, null, { color: "never" });
+        statusPatches(repo, look, staging.ix, staging.wt, { color: "never" });
       });
       look.quiet = true;
       status.print();

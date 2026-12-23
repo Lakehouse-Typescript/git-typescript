@@ -60,7 +60,7 @@ export function status(c: Invocation): number {
     look.column = s.column();
     new LongStatus(repo, look, {
       submoduleSummary: (staged) => statusSummary(repo, look, staged),
-      patches: () => statusPatches(repo, look, ix, wt, pathspec),
+      patches: () => statusPatches(repo, look, ix, wt),
     }).print();
   }
   return 0;
