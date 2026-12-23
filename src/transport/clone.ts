@@ -256,6 +256,7 @@ class Clone {
       const s = this.select(theirs);
       this.rememberSpecs(s);
       if (o.filter) makePartial(this.repo, this.origin, filterText(o.filter));
+      if (o.bundleUri !== null || this.repo.config.bool("transfer.bundleuri", false)) await this.takeBundles(t);
       if (!this.near) await this.fetch(t, s);
       const refs = theirs.filter((r) => r.name !== "HEAD" || r.target === undefined || s.head);
       if (!refs.length || !s.wanted.length) ctx.warning("You appear to have cloned an empty repository.");
@@ -382,6 +383,20 @@ class Clone {
       else if (s.head && s.head.name !== "HEAD") file.add(`remote.${origin}.fetch`, `+${s.head.name}:${this.placeOf(s.head.name)}`);
     }
     if (o.mirror) file.edit(`remote.${origin}.mirror`, "true", { all: true });
+    repo.reloadConfig();
+  }
+
+  /** Bundles can spare the server work. The clone works without them. */
+  private async takeBundles(t: Transport): Promise<void> {
+    const { ctx, o, repo } = this;
+    const { bundleUri: uri } = o;
+    const { BundleFetch } = await import("../bundle/fetch.js");
+    const bundles = new BundleFetch(repo);
+    if (uri === null) {
+      const list = await t.recommendedBundles?.();
+      if (list?.bundles.length && !(await bundles.fromList(list))) ctx.warning("failed to fetch advertised bundles");
+    } else if (!(await bundles.fromUri(uri))) ctx.warning(`failed to fetch objects from bundle URI '${uri}'`);
+    else if (bundles.ordered) repo.configFile.edit("fetch.bundleuri", uri, { all: true });
     repo.reloadConfig();
   }
 

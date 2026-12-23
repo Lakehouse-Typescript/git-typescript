@@ -226,6 +226,10 @@ async function objectInfo(r: Request): Promise<void> {
 async function bundleUris(r: Request): Promise<void> {
   for await (const a of r.args) throw fatal(`bundle-uri: unexpected argument: '${a}'`);
   const w = new PacketWriter(r.trace);
-  for (const e of r.repo.config.entries) if (e.key.startsWith("bundle.")) w.line(`${e.key}=${e.value ?? ""}`);
+  for (const { key, value } of r.repo.config.entries) {
+    if (!key.startsWith("bundle.")) continue;
+    if (value) w.line(`${key}=${value}`);
+    else r.repo.ctx.warning(`config '${key}' has no value`);
+  }
   r.wire.write(w.flush().take());
 }

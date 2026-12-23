@@ -7,7 +7,7 @@ import { fatal } from "../util/errors.js";
 import { CookieJar } from "./cookies.js";
 import { challenges, Login, type Method } from "./login.js";
 import { netrcLogin } from "./netrc.js";
-import { proxyFor } from "./proxy.js";
+import { type NamedProxy, proxyFor } from "./proxy.js";
 import { httpSettings, type HttpSettings } from "./settings.js";
 import { HttpTrace } from "./trace.js";
 
@@ -82,7 +82,7 @@ export class HttpClient {
   private readonly login: Login;
   /** Try what works without a name, such as a Kerberos ticket. */
   private nameless: boolean;
-  private readonly proxy: HttpProxy | null;
+  private readonly proxy: NamedProxy | null;
   private readonly proxyWho = new Credential();
   private readonly proxyLogin: Login;
   private readonly jar: CookieJar | null;
@@ -111,7 +111,7 @@ export class HttpClient {
     this.proxyLogin = new Login(ctx, s.proxyAuthMethod === "anyauth" ? undefined : [s.proxyAuthMethod as Method]);
     if (this.proxy) {
       this.proxyWho.protocol = this.proxy.kind;
-      this.proxyWho.host = this.proxy.host;
+      this.proxyWho.host = this.proxy.written;
       this.proxyWho.username = this.proxy.user ?? null;
       this.proxyWho.password = this.proxy.password ?? null;
       this.proxy.tls = s.proxyTls;

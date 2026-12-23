@@ -211,8 +211,13 @@ export class HttpChannel implements Channel {
     if ((this.at.o.verbose ?? 0) > 0) this.at.ctx.err(`POST ${this.service} (${size})\n`);
   }
 
+  /** Read what is left of the last answer; its connection is free for the next request only then. */
+  private unread: (() => Promise<void>) | null = null;
+
   private async post(body: Uint8Array | (() => ByteSource), packed: boolean): Promise<ByteSource> {
     const { service, wanted, at } = this;
+    await this.unread?.();
+    this.unread = null;
     try {
       const a = await at.client.ask({
         url: at.base + service,
@@ -227,10 +232,15 @@ export class HttpChannel implements Channel {
         plain: body === FLUSH,
         retry: service !== "git-receive-pack" && body instanceof Uint8Array,
       });
+      let more = true;
       const read = async (): Promise<Uint8Array | null> => {
         const c = await a.body.read().catch((e: unknown) => this.lost(e));
         this.answered ||= c !== null;
+        more = c !== null;
         return c;
+      };
+      this.unread = async () => {
+        while (more) more = (await a.body.read().catch(() => null)) !== null;
       };
       return { read, close: () => a.body.close() };
     } catch (e) {

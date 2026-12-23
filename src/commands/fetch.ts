@@ -162,6 +162,11 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
   const shared: PassedOn = {
     dryRun: o.dryRun, prune: o.prune, pruneTags: o.pruneTags, updateHeadOk: o.updateHeadOk, force: o.force, keep: o.keep, recurse: o.recurse, tags: o.tags, verbosity: o.verbosity, family: o.family, writeHead: o.writeHead && !o.dryRun, porcelain: o.porcelain,
   };
+  const bundles = config.get("fetch.bundleuri");
+  if (bundles) {
+    const { BundleFetch } = await import("../bundle/fetch.js");
+    if (!(await new BundleFetch(repo).fromUri(bundles))) ctx.warning(`failed to fetch bundles from '${bundles}'`);
+  }
   let status = 0;
   let news: Oid[] = [];
   if (remote) {

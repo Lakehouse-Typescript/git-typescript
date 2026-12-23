@@ -1,8 +1,10 @@
+import type { BundleList } from "../bundle/list.js";
 import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { askBundles } from "./ask-bundles.js";
 import { traceGreeting, type Party } from "./capability.js";
 import { LinkChannel, type Channel } from "./channel.js";
 import { connect, preferredVersion, type ConnectOptions } from "./connect.js";
@@ -117,6 +119,11 @@ export class NativeTransport implements Transport {
   async objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]> {
     const { channel, greeting } = await this.use("git-upload-pack");
     return askObjectInfo(this.by, channel, greeting, oids, fields);
+  }
+
+  async recommendedBundles(): Promise<BundleList | null> {
+    const { channel, greeting } = await this.use("git-upload-pack");
+    return greeting.version >= 2 && greeting.caps.has("bundle-uri") ? askBundles(this.by.ctx, channel, this.url) : null;
   }
 
   async openArchiver(): Promise<Channel> {

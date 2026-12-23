@@ -1,3 +1,4 @@
+import type { BundleList } from "../bundle/list.js";
 import { isBundle } from "../bundle/header.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
@@ -53,6 +54,8 @@ export interface Transport {
   /** Only find out which commits below `tips` the other end has too. Null after a warning when it cannot tell. */
   negotiate(tips: readonly Oid[], include?: readonly Oid[]): Promise<Oid[] | null>;
   /** Facts about objects without fetching them, in the order asked; null for objects the other end does not have. */
+  /** Bundles that the server would like us to get before we fetch from it. */
+  recommendedBundles?(): Promise<BundleList | null>;
   objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]>;
   /** Get hold of the program that makes archives. */
   openArchiver(): Promise<Channel>;

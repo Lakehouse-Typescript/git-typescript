@@ -1,3 +1,4 @@
+import type { BundleList } from "../bundle/list.js";
 import { childEnv } from "../cli/main.js";
 import { hashAlgo, isNullOid, SHA1, type HashAlgo, type Oid } from "../objects/hash.js";
 import type { ByteSource, ChildProcess, StdioSpec } from "../platform/types.js";
@@ -376,6 +377,10 @@ export class HelperTransport implements Transport {
     const direct = await this.connected("git-upload-pack");
     if (!direct) throw fatal("object-info requires protocol v2", "UNSUPPORTED");
     return direct.objectInfo(oids, fields);
+  }
+
+  async recommendedBundles(): Promise<BundleList | null> {
+    return (await this.connected("git-upload-pack"))?.recommendedBundles() ?? null;
   }
 
   async openArchiver(): Promise<Channel> {

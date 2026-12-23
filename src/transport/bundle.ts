@@ -1,5 +1,5 @@
 import { Bundle } from "../bundle/header.js";
-import { RECEIVING, unpackBundle } from "../bundle/unpack.js";
+import { fsckOnFetch, RECEIVING, unpackBundle } from "../bundle/unpack.js";
 import type { HashAlgo } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -7,7 +7,6 @@ import type { Party } from "./capability.js";
 import { noSubservice } from "./pktline.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { RemoteRef } from "./remote-refs.js";
-import { readFsckSettings } from "./take-pack.js";
 import type { Transport, TransportOptions } from "./transport.js";
 
 /** Fetches from a file made by `git bundle`. */
@@ -51,9 +50,7 @@ export class BundleTransport implements Transport {
     // The pack can only be read once.
     this.bundle = null;
     try {
-      const { config } = repo;
-      const strict = config.bool("fetch.fsckobjects") ?? config.bool("transfer.fsckobjects") ?? false;
-      const ok = await unpackBundle(repo, bundle, { progress: o.progress && !o.quiet ? RECEIVING : null, fsck: strict ? readFsckSettings(repo, "fetch") : null });
+      const ok = await unpackBundle(repo, bundle, { progress: o.progress && !o.quiet ? RECEIVING : null, fsck: fsckOnFetch(repo) });
       return { refs, packs: [], connected: false, ...(ok ? {} : { failed: "status" }) };
     } finally {
       bundle.close();

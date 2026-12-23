@@ -1,3 +1,4 @@
+import type { BundleList } from "../bundle/list.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { EMPTY, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
@@ -120,6 +121,9 @@ export class HttpTransport implements Transport {
   }
   async objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]> {
     return (await this.reach("git-upload-pack")).objectInfo(oids, fields);
+  }
+  async recommendedBundles(): Promise<BundleList | null> {
+    return (await this.reach("git-upload-pack")).recommendedBundles?.() ?? null;
   }
   async openArchiver(): Promise<Channel> {
     const { by, at, o } = this;

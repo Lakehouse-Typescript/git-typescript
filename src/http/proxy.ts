@@ -4,8 +4,13 @@ import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { urlDecode } from "../transport/url.js";
 
+export interface NamedProxy extends HttpProxy {
+  /** Host and port as the user wrote them. */
+  written: BStr;
+}
+
 /** The proxy that configuration or environment name for an address; null to go there directly. */
-export function proxyFor(ctx: Context, url: BStr, configured: BStr | null): HttpProxy | null {
+export function proxyFor(ctx: Context, url: BStr, configured: BStr | null): NamedProxy | null {
   const m = /^([a-z]+):\/\/(?:[^/@]*@)?(\[[^\]]*\]|[^/:?#]*)(?::([0-9]*))?/i.exec(url);
   const scheme = (m?.[1] ?? "").toLowerCase();
   const address = configured ?? named(ctx, scheme);
@@ -61,13 +66,13 @@ function numbers(host: BStr): number[] | null {
 const KINDS = ["http", "https", "socks4", "socks4a", "socks5", "socks5h"];
 
 /** Take the address of a proxy apart. */
-function parseProxy(address: BStr): HttpProxy {
+function parseProxy(address: BStr): NamedProxy {
   const bad = (why: string): Error => fatal(`Invalid proxy URL '${address}': ${why}`, "INVALID_ARGUMENT");
   const m = /^(?:([^:/]*):\/\/)?(?:([^/@]*)@)?(\[[^\]]*\]|[^/:?#]*)(?::([0-9]*))?([^]*)$/.exec(address)!;
   const kind = (m[1] ?? "http").toLowerCase();
   if (!KINDS.includes(kind)) throw bad(`unsupported proxy scheme '${m[1]}'`);
   const host = m[3]!;
-  const proxy: HttpProxy = { kind: kind as HttpProxy["kind"], host, port: Number(m[4] || (kind === "https" ? 443 : 1080)) };
+  const proxy: NamedProxy = { kind: kind as HttpProxy["kind"], host, written: m[4] === undefined ? host : `${host}:${m[4]}`, port: Number(m[4] || (kind === "https" ? 443 : 1080)) };
   if (m[2] !== undefined) {
     const colon = m[2].indexOf(":");
     proxy.user = urlDecode(colon < 0 ? m[2] : m[2].slice(0, colon));

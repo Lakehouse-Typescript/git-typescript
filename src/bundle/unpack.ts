@@ -2,7 +2,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { inputSource } from "../server/wire.js";
 import { checkConnected } from "../transport/connected.js";
-import { asChild, takePack } from "../transport/take-pack.js";
+import { asChild, readFsckSettings, takePack } from "../transport/take-pack.js";
 import { EMPTY, type BStr } from "../util/bytes.js";
 import type { FsckOptions } from "../objects/fsck.js";
 import type { Bundle, BundleHeader } from "./header.js";
@@ -25,10 +25,20 @@ export function reportLack(repo: Repository, lack: Lack): void {
   else ctx.err(`error: Repository lacks these prerequisite commits:\n${lack.missing.map((x) => `error: ${x} \n`).join("")}`);
 }
 
+type FsckChoice = { text: BStr; load(): FsckOptions };
+
+/** How the user wants objects from elsewhere to be checked, if at all. */
+export function fsckOnFetch(repo: Repository): FsckChoice | null {
+  const { config } = repo;
+  return (config.bool("fetch.fsckobjects") ?? config.bool("transfer.fsckobjects")) ? readFsckSettings(repo, "fetch") : null;
+}
+
 export interface UnpackBundleOptions {
   /** Show progress, the reception under this title. */
   progress?: BStr | null;
-  fsck?: { text: BStr; load(): FsckOptions } | null;
+  fsck?: FsckChoice | null;
+  /** Say nothing when objects are missing that the bundle needs. */
+  maybe?: boolean;
 }
 
 /** Take the objects of a bundle. False when something is wrong, which has been reported. */
@@ -36,7 +46,7 @@ export async function unpackBundle(repo: Repository, bundle: Bundle, o: UnpackBu
   const { header } = bundle;
   const lack = await findLack(repo, header);
   if (lack) {
-    reportLack(repo, lack);
+    if (!o.maybe) reportLack(repo, lack);
     return false;
   }
   const argv = ["git", "index-pack", "--fix-thin", "--stdin"];
