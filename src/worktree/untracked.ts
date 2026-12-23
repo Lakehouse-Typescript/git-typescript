@@ -61,7 +61,7 @@ export function listUntracked(repo: Repository, ix: Index, o: UntrackedOptions =
   return { untracked: sort(w.untracked), ignored: sort(w.ignored) };
 }
 
-class Walker {
+export class Walker {
   untracked: BStr[] = [];
   ignored: BStr[] = [];
   dirsSeen = 0;
@@ -107,6 +107,13 @@ class Walker {
       }
       throw e;
     }
+  }
+
+  /** Everything in a directory but .git. */
+  list(dir: BStr): { path: BStr; dir: boolean }[] {
+    return this.read(dir)
+      .filter((e) => e.name !== ".git")
+      .map((e) => ({ path: dir + e.name, dir: this.kind(dir + e.name, e.kind) === "dir" }));
   }
 
   private kind(path: BStr, k: EntryKind): EntryKind {

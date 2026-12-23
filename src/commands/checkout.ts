@@ -5,6 +5,7 @@ import { badBranchName, branchName, newBranchName } from "../refs/branch.js";
 import type { Track } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { looksLikePath, refuseBoth } from "../revision/arguments.js";
+import { RecurseOption } from "../submodule/recurse-option.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { PathspecFile } from "../worktree/arguments.js";
@@ -50,6 +51,7 @@ class Request {
   skipUnmerged = false;
   /** Just "-b <name>" was given. */
   readonly bare: boolean;
+  readonly recurse = new RecurseOption();
   readonly hunks = new PatchOptions();
   readonly from = new PathspecFile();
   readonly options: Options;
@@ -98,9 +100,7 @@ class Request {
 
   private declareShared(o: Options): void {
     o.bool("q,quiet", "suppress progress reporting", (v) => (this.quiet = v));
-    o.opt("recurse-submodules", "checkout", "control recursive updating of submodules", (v, off) => {
-      if (!off && v !== null && truth(v) === null) throw fatal(`bad recurse-submodules argument: ${v}`);
-    });
+    this.recurse.declare(o);
     o.bool("progress", "force progress reporting", () => {});
     o.bool("m,merge", "perform a 3-way merge with the new branch", (v) => (this.merge = v));
     o.str("conflict", "style", "conflict style (merge, diff3, or zdiff3)", (v) => {
@@ -179,8 +179,6 @@ class Request {
     }
   }
 }
-
-const truth = (v: BStr): boolean | null => (/^(true|yes|on|1)$/i.test(v) ? true : /^(false|no|off|0|)$/i.test(v) ? false : null);
 
 export async function checkout(c: Invocation): Promise<number> {
   const r = new Request(c, "checkout");
@@ -289,6 +287,7 @@ function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: read
     style: r.style,
     skipUnmerged: r.force || r.skipUnmerged,
     ignoreSparse: r.ignoreSparse,
+    recurse: r.recurse.on(repo),
     report,
   };
   const good = restorePaths(repo, paths, o);
@@ -335,9 +334,10 @@ async function go(repo: Repository, r: Request, at: Named | null, guessed: Split
     force,
     merge: r.merge,
     keepIgnored: !r.overwriteIgnored,
-headOnly: !at && !guessed && keepsFiles(repo, r),
+    headOnly: !at && !guessed && keepsFiles(repo, r),
     stay: !making && !r.detach && !guessed && (at === null || (at.name === "HEAD" && at.branch === null)),
     explain: !r.detach && !making,
+    recurse: r.recurse.on(repo),
   });
 }
 
@@ -356,7 +356,7 @@ function destination(repo: Repository, r: Request, at: Named | null, guessed: Sp
   }
   if (branch !== null) {
     const force = r.forceCreate !== null;
-    if (commit === null) return { name: branch, branch, commit, orphan: {} };
+    if (commit === null) return { name: branch, branch, commit, orphan: {}, note: "checkout -b" };
     return { name: branch, branch, commit, create: { start: at?.name ?? "HEAD", force, track: r.track ?? undefined, createReflog: r.createReflog, quiet: r.quiet } };
   }
   if (commit === null) throw fatal("You are on a branch yet to be born");

@@ -7,8 +7,8 @@ import { fatal } from "../util/errors.js";
 export class RecurseOption {
   private asked: boolean | null = null;
 
-  declare(o: Options): Options {
-    return o.opt("recurse-submodules", "checkout", "control recursive updating of submodules", (v, no) => {
+  declare(o: Options, value = "checkout"): Options {
+    return o.opt("recurse-submodules", value, "control recursive updating of submodules", (v, no) => {
       const b = no ? false : v === null ? true : parseBool(v);
       if (b === null) throw fatal(`bad recurse-submodules argument: ${v}`);
       this.asked = b;

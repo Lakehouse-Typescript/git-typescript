@@ -32,6 +32,8 @@ export interface Destination {
   create?: CreateBranchOptions & { start: BStr };
   /** The branch gets no commit; only HEAD names it. Files come from `commit` all the same. */
   orphan?: { createReflog?: boolean };
+  /** For the reflog, instead of "moving from ... to ...". */
+  note?: BStr;
 }
 export interface SwitchOptions {
   quiet?: boolean;
@@ -47,6 +49,8 @@ export interface SwitchOptions {
   stay?: boolean;
   /** Explain what a detached HEAD is. */
   explain?: boolean;
+  /** Move submodules too. */
+  recurse?: boolean;
 }
 
 /** "abbrev subject", as after "HEAD is now at". */
@@ -76,19 +80,20 @@ Turn off this advice by setting config variable advice.detachedHead to false
 }
 
 /** Bring index and files to `to`, keeping local changes unless forced. False, with nothing changed, when they are in the way. */
-export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored">): boolean {
+export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "keepIgnored" | "recurse">): boolean {
   const { ctx } = repo;
   const lock = repo.lockIndex();
   try {
     const ix = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
+    wt.recurse = o.recurse ?? false;
     const tree = (oid: Oid | null): Oid | null => (oid === null ? null : repo.node(oid).tree);
     const how: Partial<UnpackOptions> = o.force ? { trees: [tree(to)], reset: "untracked" } : { trees: [tree(from), tree(to)], keepIgnored: o.keepIgnored };
     if (!o.force) {
       wt.refresh(ix);
       if (reportUnmerged(repo, ix)) return false;
     }
-    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout" });
+    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force });
     if (!r.ok) {
       reportFailures(repo, r.failures, o.force ? null : "checkout");
       if (o.force) throw new ExitError(128);
@@ -154,7 +159,7 @@ class Switch {
     const existed = to.branch !== null && refs.oid(`refs/heads/${to.branch}`) !== null;
     if (to.create && to.branch !== null) createBranch(repo, to.branch, to.create.start, { ...to.create, inUse: true });
     const was = this.oldRef === null ? (this.old ?? "(invalid)") : shortBranch(this.oldRef);
-    const message = ctx.env["GIT_REFLOG_ACTION"] || `checkout: moving from ${was} to ${to.branch ?? to.name}`;
+    const message = ctx.env["GIT_REFLOG_ACTION"] || (to.note ?? `checkout: moving from ${was} to ${to.branch ?? to.name}`);
     if (o.stay) {
       // HEAD is fine already.
     } else if (to.branch === null) {

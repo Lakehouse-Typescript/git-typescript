@@ -57,18 +57,18 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
 }
 
 /** Bring index and files to `to` for one of the modes that touch files. False, with nothing changed, when that would lose something. */
-export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "hard" | "merge" | "keep"): boolean {
+export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "hard" | "merge" | "keep", recurse = false): boolean {
   const wt = new WorkTree(repo, () => ix);
+  wt.recurse = recurse;
   const tree = to === null ? null : repo.node(to).tree;
   const head = repo.head();
   if (mode === "keep" && head === null) {
     repo.ctx.error("You do not have a valid HEAD.");
     return false;
   }
-  if (mode !== "hard") wt.refresh(ix);
   const how: Partial<UnpackOptions> =
     mode === "hard" ? { reset: "untracked" } : mode === "keep" ? { trees: [repo.node(head!).tree, tree], keepMissing: true } : { dropUnmerged: true };
-  const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset" });
+  const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset", stopEarly: true });
   if (!r.ok) {
     reportFailures(repo, r.failures, null);
     return false;

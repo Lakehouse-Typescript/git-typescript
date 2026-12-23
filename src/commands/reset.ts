@@ -4,6 +4,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { refuseBoth, requirePath } from "../revision/arguments.js";
 import { revisions } from "../revision/parse.js";
+import { RecurseOption } from "../submodule/recurse-option.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
@@ -22,6 +23,7 @@ export async function reset(c: Invocation): Promise<number> {
   let mode: ResetMode | null = null;
   let patch = false;
   let noteMissing = false;
+  const recurse = new RecurseOption();
   const hunks = new PatchOptions();
   const from = new PathspecFile();
   const o = new Options(ctx, [
@@ -37,11 +39,8 @@ export async function reset(c: Invocation): Promise<number> {
     .flag("soft", "reset only HEAD", () => (mode = "soft"))
     .flag("hard", "reset HEAD, index and working tree", () => (mode = "hard"))
     .flag("merge", "reset HEAD, index and working tree", () => (mode = "merge"))
-    .flag("keep", "reset HEAD but keep local changes", () => (mode = "keep"))
-    .opt("recurse-submodules", "reset", "control recursive updating of submodules", (v, off) => {
-      if (!off && v !== null && !/^(true|yes|on|1|false|no|off|0|)$/i.test(v)) throw fatal(`bad recurse-submodules argument: ${v}`);
-    })
-    .bool("p,patch", "select hunks interactively", (v) => (patch = v));
+    .flag("keep", "reset HEAD but keep local changes", () => (mode = "keep"));
+  recurse.declare(o, "reset").bool("p,patch", "select hunks interactively", (v) => (patch = v));
   hunks.declareAdvance(o);
   hunks.declareContext(o);
   o.bool("N,intent-to-add", "record only the fact that removed paths will be added later", (v) => (noteMissing = v));
@@ -79,9 +78,9 @@ export async function reset(c: Invocation): Promise<number> {
         resetEntries(repo, ix, target.tree, { spec, noteMissing });
         if (wt && refresh) {
           const r = wt.refresh(ix);
-          if (!quiet) reportRefresh(ctx, ix, r, "Unstaged changes after reset:");
+          reportRefresh(ctx, ix, r, quiet ? null : "Unstaged changes after reset:");
         }
-      } else if (!resetFiles(repo, ix, target.commit, kind)) throw fatal(`Could not reset index file to revision '${rev}'.`);
+      } else if (!resetFiles(repo, ix, target.commit, kind, recurse.on(repo))) throw fatal(`Could not reset index file to revision '${rev}'.`);
       ix.writeTo(lock);
     } finally {
       lock.rollback();

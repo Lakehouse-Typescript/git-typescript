@@ -4,6 +4,7 @@ import { FileMerger, blobToMerge } from "../merge/driver.js";
 import type { Merge3Options } from "../merge/merge3.js";
 import { conflictStyle } from "../merge/options.js";
 import type { Oid } from "../objects/hash.js";
+import { S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
@@ -30,6 +31,8 @@ export interface RestoreOptions {
   skipUnmerged?: boolean;
   /** Include paths outside the sparse checkout. */
   ignoreSparse?: boolean;
+  /** Move submodules too. */
+  recurse?: boolean;
   /** Say how much was done. */
   report?: boolean;
 }
@@ -48,7 +51,7 @@ class Restorer {
   private readonly spec: Pathspec;
   private writes: IndexEntry[] = [];
   private readonly conflicts: BStr[] = [];
-  private readonly removals: BStr[] = [];
+  private readonly removals: { path: BStr; link: boolean }[] = [];
   private failed = false;
 
   constructor(
@@ -58,6 +61,7 @@ class Restorer {
     private readonly o: RestoreOptions,
   ) {
     this.wt = new WorkTree(repo, () => ix);
+    this.wt.recurse = o.recurse ?? false;
     this.spec = Pathspec.parse(repo, paths, {}, () => this.wt.converter().attributes);
   }
 
@@ -70,7 +74,8 @@ class Restorer {
       listTree(repo, o.tree, (path, mode, oid) => {
         const old = ix.get(path);
         if (old?.skipWorktree && !o.ignoreSparse && !o.staged) return;
-        if (!this.spec.selects({ path, mode }, used)) return;
+        if (!this.spec.selects({ path, mode })) return;
+        this.spec.selects({ path, mode }, used);
         const same = old !== null && !old.intentToAdd && old.oid === oid && old.mode === mode;
         if (same && o.staged) fromTree.set(path, old);
         else {
@@ -82,7 +87,7 @@ class Restorer {
       }, "", (dir) => this.spec.mayContain(dir));
     }
     const unmerged = new Set<BStr>();
-    const gone: BStr[] = [];
+    const gone: IndexEntry[] = [];
     for (const e of ix.entries) {
       if (e.skipWorktree && !o.ignoreSparse) continue;
       if (o.tree === null) {
@@ -91,7 +96,7 @@ class Restorer {
         else unmerged.add(e.path);
       } else if (!o.overlay && !fromTree.has(e.path) && this.spec.selects(e, used)) {
         if (e.stage !== 0) unmerged.add(e.path);
-        else gone.push(e.path);
+        else gone.push(e);
       }
     }
     if (o.merge) this.reopen(unmerged, used);
@@ -100,9 +105,9 @@ class Restorer {
     if (missing.length) return false;
     for (const path of unmerged) this.planUnmerged(path);
     if (this.failed) return false;
-    this.removals.push(...gone);
+    this.removals.push(...gone.map((e) => ({ path: e.path, link: (e.mode & S_IFMT) === S_IFGITLINK })));
     if (o.staged && o.tree !== null) {
-      for (const path of gone) ix.remove(path);
+      for (const e of gone) ix.remove(e.path);
       ix.addMany([...fromTree.values()].filter((e) => ix.get(e.path) !== e));
     }
     this.writes.push(...fromTree.values());
@@ -129,7 +134,7 @@ class Restorer {
     if (o.stage) {
       const e = o.stage === 2 ? ours : theirs;
       if (e) this.writes.push(e);
-      else if (!o.overlay) this.removals.push(path);
+      else if (!o.overlay) this.removals.push({ path, link: false });
       else if (!o.skipUnmerged) refuse(`does not have ${o.stage === 2 ? "our" : "their"} version`);
     } else if (o.merge) {
       if (ours && theirs) this.conflicts.push(path);
@@ -143,11 +148,11 @@ class Restorer {
     if (!o.worktree) return true;
     let good = true;
     let count = 0;
-    for (const path of this.removals) good = wt.remove(path) && good;
+    for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
     for (const e of this.writes) {
       const st = wt.lstat(e.path);
       if (st && wt.isUnchanged(ix, e, st)) continue;
-      if (wt.checkout(e, { force: true })) count++;
+      if (wt.checkout(e, { force: true })) count += o.recurse && (e.mode & S_IFMT) === S_IFGITLINK ? 0 : 1;
       else good = false;
     }
     if (this.conflicts.length) good = this.mergeAgain() && good;
