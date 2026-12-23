@@ -4,8 +4,8 @@ import { Repository } from "../repository.js";
 import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
-import { MemoryOutput } from "../util/io.js";
-import { badBranchName, branchName, branchPoint, newBranchName, trackSetting, writeBranch, type CreateBranchOptions } from "./branch.js";
+import { MemoryOutput, type Output } from "../util/io.js";
+import { branchName, branchPoint, newBranchName, trackSetting, writeBranch, type CreateBranchOptions } from "./branch.js";
 import { setUpTracking } from "./tracking.js";
 
 interface Target {
@@ -23,8 +23,7 @@ export function createBranchEverywhere(repo: Repository, text: BStr, start: BStr
 /** The same with the commit and the branch to follow already known. `dryRun` only finds out whether it would work. */
 export function createBranchBelow(repo: Repository, text: BStr, commit: Oid, start: BStr, ref: BStr | null, o: CreateBranchOptions, dryRun = false): void {
   const track = trackSetting(repo, o.track);
-  const name = branchName(repo, text);
-  if (name === null) throw badBranchName(repo, `'${text}' is not a valid branch name`);
+  const name = branchName(repo, text) ?? text;
   const subs = targets(repo, commit);
   for (const s of subs) {
     if (s.repo) continue;
@@ -33,6 +32,7 @@ export function createBranchBelow(repo: Repository, text: BStr, commit: Oid, sta
     });
   }
   const failed = (s: Target): Error => fatal(`submodule '${s.path}': cannot create branch '${name}'`);
+  if (subs.length) repo.ctx.stdout.flush();
   for (const s of subs) {
     if (!inside(repo, s, true, (sub) => createBranchBelow(sub, name, s.oid, s.oid, ref, o, true))) throw failed(s);
   }
@@ -66,12 +66,22 @@ function targets(repo: Repository, commit: Oid): Target[] {
   return out;
 }
 
+/** Holds output back until it is flushed, as a program does with its stdout but not with its stderr. */
+class Held extends MemoryOutput {
+  constructor(private readonly to: Output) {
+    super();
+  }
+  override flush(): void {
+    this.to.write(this.bytes());
+    this.clear();
+  }
+}
+
 /** Work in a submodule, with what it prints shown under its name. False when it failed. */
 function inside(repo: Repository, s: Target, silent: boolean, f: (sub: Repository) => void): boolean {
   const { ctx } = repo;
-  const [out, err] = [new MemoryOutput(), new MemoryOutput()];
-  const own = s.repo!.ctx.derive({ stdout: out, stderr: err });
-  const named = (text: BStr): BStr => text.replace(/[^\n]*\n|[^\n]+$/g, (l) => `submodule '${s.path}': ${l}`);
+  const said = new MemoryOutput();
+  const own = s.repo!.ctx.derive({ stdout: new Held(said), stderr: said });
   let ok = true;
   try {
     f(Repository.discover(own));
@@ -82,8 +92,11 @@ function inside(repo: Repository, s: Target, silent: boolean, f: (sub: Repositor
       if (e.advice !== null) own.hint(e.advice);
     } else if (!(e instanceof ExitError)) throw e;
   }
-  ctx.stdout.flush();
-  ctx.err(named(err.text()));
-  if (!silent) ctx.out(named(out.text()));
+  own.stdout.flush();
+  const named = said.text().replace(/[^\n]*\n|[^\n]+$/g, (l) => `submodule '${s.path}': ${l}`);
+  if (!ok) {
+    ctx.stdout.flush();
+    ctx.err(named);
+  } else if (!silent) ctx.out(named);
   return ok;
 }

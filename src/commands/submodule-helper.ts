@@ -3,7 +3,6 @@ import { Options, USAGE } from "../cli/options.js";
 import { createBranchBelow } from "../refs/branch-submodules.js";
 import { branchPoint, type CreateBranchOptions } from "../refs/branch.js";
 import { trackOption } from "../refs/options.js";
-import { isTrackable } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { parseFilter } from "../revision/filter.js";
 import { revisions } from "../revision/parse.js";
@@ -298,8 +297,7 @@ function createBranch(c: Invocation, args: BStr[]): void {
   if (name === undefined || start === undefined || follow === undefined || more.length) throw p.usageError();
   if (!dryRun && !o.quiet) ctx.out(`creating branch '${name}'\n`);
   const { commit } = branchPoint(c.repo, start);
-  const m = revisions(c.repo).findRef(follow);
-  createBranchBelow(c.repo, name, commit, start, m !== null && isTrackable(c.repo, m.ref) ? m.ref : null, o, dryRun);
+  createBranchBelow(c.repo, name, commit, start, follow, o, dryRun);
 }
 
 function setUrl(c: Invocation, args: BStr[]): void {
