@@ -29,7 +29,8 @@ export async function reflog(c: Invocation): Promise<number> {
 }
 
 function show(c: Invocation, args: BStr[]): Promise<number> {
-  return runBuiltin(c.ctx, "log", ["-g", "--abbrev-commit", "--pretty=oneline", ...args]);
+  const rest = new Options(c.ctx, [SHOW]).parse(args, { keepDashDash: true, keepUnknown: true });
+  return runBuiltin(c.ctx, "log", ["-g", "--abbrev-commit", "--pretty=oneline", ...rest]);
 }
 
 function list(c: Invocation, args: BStr[]): number {

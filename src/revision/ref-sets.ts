@@ -17,6 +17,7 @@ export class RefSets {
   /**
    * The refs `args[i]` selects: null when it is not such an option. `last` is the
    * index of the last argument used; `refs` is null for options that select nothing.
+   * Names lack what the option stands for: "main" with --branches.
    */
   option(args: readonly BStr[], i: number): { refs: RefRecord[] | null; last: number } | null {
     const a = args[i]!;
@@ -60,11 +61,12 @@ export class RefSets {
       p = pattern.startsWith("refs/") && full ? pattern : dir + pattern;
       if (!/[*?[]/.test(pattern)) p = p.replace(/\/*$/, "") + "/*";
     }
-    return this.repo.refs.list(dir).filter((r) => {
-      if (p !== null && !wildmatch(p, r.name)) return false;
+    const out: RefRecord[] = [];
+    for (const r of this.repo.refs.list(dir)) {
+      if (p !== null && !wildmatch(p, r.name)) continue;
       const name = full ? r.name : r.name.slice(dir.length);
-      if (exclude.some((x) => wildmatch(x, name))) return false;
-      return !hidden?.hides(r.name);
-    });
+      if (!exclude.some((x) => wildmatch(x, name)) && !hidden?.hides(r.name)) out.push({ ...r, name });
+    }
+    return out;
   }
 }

@@ -579,8 +579,9 @@ export class HistoryWalk {
     let current: ReflogStep | null = null;
     const entries = function* (w: HistoryWalk): Generator<Entry> {
       for (const step of log) {
-        const node = w.repo.tryNode(step.entry.new);
-        if (!node) continue;
+        const oid = step.entry.new;
+        if (!w.repo.knownNode(oid) && w.repo.odb.tryInfo(oid)?.type !== "commit") continue;
+        const node = w.repo.node(oid);
         current = step;
         const e = new Entry(node);
         if (s.since !== null && step.entry.time < s.since) continue;
