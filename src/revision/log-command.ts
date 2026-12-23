@@ -1,0 +1,211 @@
+import type { Invocation } from "../cli/command.js";
+import { Options } from "../cli/options.js";
+import { DiffOptions } from "../diff/options.js";
+import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
+import { prepareDiff } from "../diff/run.js";
+import { mailmap } from "../mailmap.js";
+import type { DisplayNotes } from "../notes.js";
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import type { DateMode } from "../util/date.js";
+import { fatal } from "../util/errors.js";
+import { Decorations, decorationFilter } from "./decorations.js";
+import type { MergeDiff } from "./log-options.js";
+import { parseDate } from "./log-options.js";
+import { LogPrinter, withUpcoming, type LogDiff, type LogSetup } from "./log-print.js";
+import { parsePretty } from "./pretty.js";
+import { RevisionQuery, type RevisionOptions } from "./rev-list.js";
+
+/** What log, show and whatchanged have in common: options, settings and the printer they lead to. */
+
+export interface LogDefaults {
+  /** Revisions are shown one by one unless a range is given. */
+  noWalk?: boolean;
+  /** Changes to show when no option asks for some. */
+  format?: "patch" | "raw";
+  /** How merges are shown when no option says so. */
+  merges: MergeDiff;
+  /** List commits without changes. */
+  always: boolean;
+  objects?: boolean;
+  unknown?: RevisionOptions["unknown"];
+}
+
+type Decorate = "no" | "short" | "full" | "auto";
+
+export class LogCommand {
+  readonly repo: Repository;
+  readonly diff: DiffOptions;
+  readonly query: RevisionQuery;
+  readonly context: ShowContext;
+  readonly setup: LogSetup;
+  readonly lineRanges: BStr[] = [];
+  private readonly notes: DisplayNotes | null;
+  private quiet = false;
+  private source = false;
+  private mailmap = true;
+  private decorate: Decorate | null = null;
+  private readonly include: BStr[] = [];
+  private readonly exclude: BStr[] = [];
+  private allRefs = false;
+
+  constructor(
+    readonly c: Invocation,
+    private readonly d: LogDefaults,
+  ) {
+    const repo = (this.repo = c.repo);
+    const { config } = repo;
+    this.mailmap = config.bool("log.mailmap", true);
+    const diff = (this.diff = new DiffOptions(repo));
+    diff.loadUiConfig(config);
+    diff.extDiff = false;
+    diff.abbrev = -1;
+    const rest = this.table().parse(c.args, { keepDashDash: true, keepUnknown: true, noHelp: false });
+    this.query = new RevisionQuery(repo, {
+      fallback: "HEAD",
+      diff,
+      noWalk: d.noWalk ?? false,
+      objects: d.objects ?? false,
+      ...(d.unknown ? { unknown: d.unknown } : {}),
+    });
+    this.applyConfig();
+    this.query.parse(rest);
+    const { log } = this.query;
+    this.notes = this.wantsNotes() ? log.notes.open(repo) : null;
+    const { notes } = this;
+    if (notes) this.query.filter.notes = (oid) => notes.format(oid, true);
+    if (this.mailmap) this.query.filter.mailmap = mailmap(repo);
+    this.context = this.settleDiff();
+    this.setup = this.printerSetup();
+  }
+
+  private table(): Options {
+    const usage = ["git log [<options>] [<revision-range>] [[--] <path>...]", "git show [<options>] <object>..."];
+    return new Options(this.c.ctx, usage)
+      .group()
+      .bool("q,quiet", "suppress diff output", (v) => (this.quiet = v))
+      .bool("source", "show source", (v) => (this.source = v))
+      .bool("use-mailmap", "use mail map file", (v) => (this.mailmap = v))
+      .bool("mailmap", "alias of --use-mailmap", (v) => (this.mailmap = v))
+      .flag("clear-decorations", "clear all previously-defined decoration filters", () => {
+        this.include.length = this.exclude.length = 0;
+        this.allRefs = true;
+      })
+      .str("decorate-refs", "pattern", "only decorate refs that match <pattern>", (v) => (v === null ? (this.include.length = 0) : this.include.push(v)))
+      .str("decorate-refs-exclude", "pattern", "do not decorate refs that match <pattern>", (v) => (v === null ? (this.exclude.length = 0) : this.exclude.push(v)))
+      .opt("decorate", "...", "decorate options", (v, off) => {
+        const w = off ? "no" : v === null ? "short" : decorateStyle(v);
+        if (w === null) throw fatal(`invalid --decorate option: ${v}`, "INVALID_ARGUMENT");
+        this.decorate = w;
+      })
+      .call("L", "range:file", "trace the evolution of line range <start>,<end> or function :<funcname> in <file>", (v) => this.lineRanges.push(v), { noNeg: true });
+  }
+
+  private applyConfig(): void {
+    const { config } = this.repo;
+    const { log } = this.query;
+    log.showSignature = config.bool("log.showsignature", false);
+    log.abbrevCommit = config.bool("log.abbrevcommit", false);
+    log.encodeEmailHeaders = config.bool("format.encodeemailheaders", true);
+    const format = config.get("format.pretty");
+    if (format !== null) log.format = parsePretty(this.repo, format);
+  }
+
+  private wantsNotes(): boolean {
+    const { log } = this.query;
+    return log.notes.show ?? (!log.formatGiven || log.notesByDefault);
+  }
+
+  private settleDiff(): ShowContext {
+    const { diff, query, d } = this;
+    const { log } = query;
+    if (this.quiet) diff.addFormat("no-output");
+    if (log.mergePatch && !diff.formats.size) diff.addFormat("patch");
+    if (!diff.formats.size && d.format) diff.addFormat(d.format);
+    diff.recursive = true;
+    if (log.showTrees) diff.showTrees = true;
+    return prepareDiff(this.repo, diff, log.fullDiff ? [] : query.pathArgs);
+  }
+
+  private printerSetup(): LogSetup {
+    const { repo, query, diff, context } = this;
+    const { log } = query;
+    const out = context.out;
+    const color = diff.useColor(out);
+    const format = log.format ?? { kind: "medium" };
+    const user = format.kind === "user" || format.kind === "reference";
+    const selective = diff.pickaxe !== null || diff.filter !== null || diff.follow;
+    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective;
+    const merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
+    const logDiff: LogDiff | null = wanted
+      ? {
+          options: diff,
+          context,
+          merges,
+          root: log.root || repo.config.bool("log.showroot", true),
+          always: log.always || (this.d.always && !selective),
+          allPaths: log.combinedAllPaths,
+        }
+      : null;
+    return {
+      out,
+      options: log,
+      format,
+      date: log.date ?? (format.kind === "reference" ? undefined : this.configuredDate()),
+      color,
+      mailmap: this.mailmap,
+      decorations: this.decorations(user, log.formatGiven),
+      decorate: this.decorateStyle(user, log.formatGiven) !== "no",
+      source: this.source,
+      parents: query.parents,
+      children: query.children,
+      notes: this.notes,
+      email: { encodeHeaders: log.encodeEmailHeaders ?? true, subjectPrefix: `[${repo.config.get("format.subjectprefix") ?? "PATCH"}] ` },
+      highlight: query.filter.highlighter(),
+      diff: logDiff,
+      nul: diff.nul,
+    };
+  }
+
+  private configuredDate(): DateMode | undefined {
+    const v = this.repo.config.get("log.date");
+    return v === null ? undefined : parseDate(this.repo, v);
+  }
+
+  private decorateStyle(user: boolean, formatGiven: boolean): Decorate {
+    let how = this.decorate;
+    if (how === null) {
+      const v = this.repo.config.get("log.decorate");
+      how = v === null ? "auto" : (decorateStyle(v) ?? "auto");
+      if (formatGiven && user) how = "no";
+    }
+    if (how === "auto") how = this.repo.ctx.stdout.isTTY ? "short" : "no";
+    return how;
+  }
+  private decorations(user: boolean, formatGiven: boolean): Decorations {
+    const filter = decorationFilter(this.repo, { include: this.include, exclude: this.exclude, all: this.allRefs });
+    return new Decorations(this.repo, filter, this.decorateStyle(user, formatGiven) === "full");
+  }
+
+  printer(): LogPrinter {
+    return new LogPrinter(this.repo, this.setup);
+  }
+
+  /** Print what the walk finds. */
+  run(p: LogPrinter = this.printer()): void {
+    if (this.query.log.graph) for (const [w, next] of withUpcoming(this.query.walk())) p.show(w, next);
+    else for (const w of this.query.walk()) p.show(w);
+  }
+
+  /** The status to exit with. */
+  status(): number {
+    warnRenameLimit(this.diff);
+    return diffStatus(this.diff);
+  }
+}
+
+function decorateStyle(v: BStr): Decorate | null {
+  if (/^(true|yes|on|1|)$/i.test(v)) return "short";
+  if (/^(false|no|off|0)$/i.test(v)) return "no";
+  return v === "short" || v === "full" || v === "auto" ? v : null;
+}

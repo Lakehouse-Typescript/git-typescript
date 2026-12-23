@@ -71,6 +71,14 @@ export interface WalkSettings {
   reverse: boolean;
 }
 
+/** What a graph has to know about a commit. */
+export interface GraphLinks {
+  /** Parents that get a line. */
+  readonly edges: readonly Oid[];
+  /** None of the parents is listed, not even one that gets no line because of --first-parent. */
+  readonly root: boolean;
+}
+
 export interface WalkHooks {
   /** Compare the tree of a commit with that of a parent, or with nothing. */
   compare(c: CommitNode, parent: CommitNode | null): TreeChange;
@@ -203,8 +211,8 @@ export class HistoryWalk {
           // The history behind excluded commits may be missing.
           if (!node) continue;
           this.entries.set(p, (known = this.make(node)));
-          this.hiddenParents(known).forEach((x) => this.hide(x));
         }
+        this.hiddenParents(known).forEach((x) => this.hide(x));
         this.enqueue(known);
       }
       return;
@@ -599,7 +607,7 @@ export class HistoryWalk {
         }
         if (s.maxCountOldest > 0) {
           last.push(e);
-          if (last.length > s.maxCountOldest) last.shift();
+          if (last.length > s.maxCountOldest) for (const p of last.shift()!.parents) this.entry(p).flags |= CHILD_SHOWN;
           continue;
         }
         yield this.show(e, border);
@@ -640,6 +648,18 @@ export class HistoryWalk {
         else kids.set(p, [e.node.oid]);
       }
     }
+  }
+
+  /** The place of a commit in a graph. */
+  links(e: Entry): GraphLinks {
+    const { s } = this;
+    const listed = (p: Oid): boolean => {
+      const e = this.entry(p);
+      return (s.boundary && e.has(CHILD_SHOWN)) || this.wanted(e);
+    };
+    const parents = e.parents.filter(listed);
+    const first = e.parents[0];
+    return { edges: s.firstParent ? parents.filter((p) => p === first) : parents, root: !parents.length };
   }
 
   /** Hide commits from the output without touching what is reachable from them. */

@@ -2,6 +2,7 @@ import { formatTrailers, TrailerConfig, type TrailerFormat } from "../commit/tra
 import { checkCommitSignature, type SignatureCheck } from "../commit/signature.js";
 import { splitIdent, type SplitIdent } from "../ident.js";
 import { mailmap } from "../mailmap.js";
+import type { DisplayNotes } from "../notes.js";
 import { splitMessage } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import type { ReflogEntry } from "../refs/backend.js";
@@ -16,6 +17,7 @@ import { reencode, sameEncoding } from "../worktree/convert.js";
 import { decorationColors, defaultDecorations, type Decorations, type DecorationStyle } from "./decorations.js";
 import { Describer } from "./describe.js";
 import { mailbox, mimeHeaders, nonAscii, subjectHeader } from "./email.js";
+import type { MatchHighlighter } from "./message-filter.js";
 import { revisions } from "./parse.js";
 
 export type PrettyKind = "raw" | "medium" | "short" | "full" | "fuller" | "oneline" | "reference" | "email" | "mboxrd" | "user";
@@ -62,6 +64,8 @@ export interface PrettyOptions {
   source?: boolean;
   series?: boolean;
   email?: EmailOptions;
+  /** Marks what a search has found. */
+  highlight?: MatchHighlighter;
 }
 
 /** What a history walk knows about a commit beyond the object. */
@@ -803,6 +807,13 @@ export class PrettyPrinter {
     return abbrev === null ? oid : revisions(this.repo).abbrev(oid, abbrev ?? null);
   }
 
+  /** Notes of a commit in the output encoding, with headings or, for %N, without. */
+  notes(from: DisplayNotes, oid: Oid, raw: boolean): BStr {
+    const plain = this.encoding === "" || sameEncoding(this.encoding, UTF8);
+    // Formats are converted as a whole.
+    return from.format(oid, raw, plain || raw ? undefined : (s) => reencode(s, UTF8, this.encoding) ?? s);
+  }
+
   /** Everything after the "commit <id>" line. Built-in formats end with a newline, the others do not. */
   print(oid: Oid, x: CommitExtras = {}): BStr {
     if (this.template) {
@@ -827,8 +838,12 @@ export class PrettyPrinter {
     const lines = messageLines(v.message, this.format.kind === "short");
     if (!lines.length) return "";
     let out = "\n";
-    for (const l of lines) out += "    " + (stops ? expandTabs(l, stops) : l) + "\n";
+    for (const l of lines) out += "    " + this.line(l, stops) + "\n";
     return out;
+  }
+  private line(l: BStr, stops: number): BStr {
+    const paint = (s: BStr): BStr => this.o.highlight?.paint("message", s) ?? s;
+    return stops ? expandTabs(l, stops, paint) : paint(l);
   }
 
   private person(i: SplitIdent): { name: BStr; email: BStr } {
@@ -839,17 +854,19 @@ export class PrettyPrinter {
     const { kind } = this.format;
     let out = "";
     if (v.parents.length > 1) out += "Merge:" + v.parents.map((p) => " " + this.short(p)).join("") + "\n";
-    const line = (label: BStr, i: SplitIdent | null): void => {
+    const line = (label: BStr, what: "author" | "committer"): void => {
+      const i = v[what];
       if (!i) return;
       const { name, email } = this.person(i);
-      out += `${label}${name} <${email}>\n`;
+      const who = `${name} <${email}>`;
+      out += `${label}${this.o.highlight?.paint(what, who) ?? who}\n`;
     };
     const date = (i: SplitIdent): BStr => formatDate(i.date ?? { time: 0, tz: 0 }, this.date, this.repo.ctx.clock);
     const wide = kind === "fuller";
-    line(wide ? "Author:     " : "Author: ", v.author);
+    line(wide ? "Author:     " : "Author: ", "author");
     if (kind === "medium" && v.author) out += `Date:   ${date(v.author)}\n`;
     if (wide && v.author) out += `AuthorDate: ${date(v.author)}\n`;
-    if (kind === "full" || wide) line(wide ? "Commit:     " : "Commit: ", v.committer);
+    if (kind === "full" || wide) line(wide ? "Commit:     " : "Commit: ", "committer");
     if (wide && v.committer) out += `CommitDate: ${date(v.committer)}\n`;
     return out;
   }
@@ -876,7 +893,7 @@ export class PrettyPrinter {
     out += (e.headers ?? "") + "\n" + inBody;
     const quote = this.format.kind === "mboxrd";
     const tabs = this.o.expandTabs ?? 0;
-    for (const l of rest) out += (tabs ? expandTabs(l, tabs) : quote && /^>*From /.test(l) ? ">" + l : l) + "\n";
+    for (const l of rest) out += (quote && /^>*From /.test(l) ? ">" : "") + this.line(l, tabs) + "\n";
     return out;
   }
 }
@@ -904,7 +921,7 @@ function emailSubject(message: BStr, keepLines: boolean): { subject: BStr; rest:
   return { subject, rest: lines.slice(n) };
 }
 
-function expandTabs(line: BStr, stops: number): BStr {
+function expandTabs(line: BStr, stops: number, paint: (s: BStr) => BStr): BStr {
   let out = "";
   let col = 0;
   let from = 0;
@@ -914,11 +931,11 @@ function expandTabs(line: BStr, stops: number): BStr {
     if (/[\x00-\x1f\x7f]|\xc2[\x80-\x9f]/.test(part) || !isUtf8(part)) break;
     col += displayWidth(part);
     const gap = stops - (col % stops);
-    out += part + " ".repeat(gap);
+    out += paint(part) + " ".repeat(gap);
     col += gap;
     from = tab + 1;
   }
-  return out + line.slice(from);
+  return out + paint(line.slice(from));
 }
 
 /** One commit in the given format, without the "commit <id>" line that log adds. */

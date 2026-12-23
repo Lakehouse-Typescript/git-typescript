@@ -3,6 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { splitIdent } from "../ident.js";
 import type { BStr } from "../util/bytes.js";
+import { RESET } from "../util/color.js";
 import { fatal } from "../util/errors.js";
 import { posixRegExp } from "../util/regex.js";
 import { reencode } from "../worktree/convert.js";
@@ -62,6 +63,12 @@ export class MessageFilter {
     return (this.allMatch ? re.message.every(hit) : re.message.some(hit)) !== this.invert;
   }
 
+  highlighter(): MatchHighlighter | null {
+    if (!this.active) return null;
+    this.prepare();
+    return new MatchHighlighter(this.repo, this.compiled!);
+  }
+
   private person(patterns: readonly RegExp[], line: BStr): boolean {
     const id = splitIdent(line);
     let who = line;
@@ -71,6 +78,46 @@ export class MessageFilter {
     }
     return patterns.some((r) => r.test(who));
   }
+}
+
+/** Colors what the message filters matched. */
+export class MatchHighlighter {
+  private readonly match: BStr;
+  private readonly rest: BStr;
+  private readonly patterns: Record<"author" | "committer" | "message", readonly RegExp[]>;
+
+  constructor(repo: Repository, patterns: Record<"author" | "committer" | "message", readonly RegExp[]>) {
+    const { config } = repo;
+    this.match = config.color("color.grep.matchselected", config.color("color.grep.match", "\x1b[1;31m"));
+    this.rest = config.color("color.grep.selected", "");
+    const all = (l: readonly RegExp[]): RegExp[] => l.map((r) => new RegExp(r.source, r.flags.replace("g", "") + "g"));
+    this.patterns = { author: all(patterns.author), committer: all(patterns.committer), message: all(patterns.message) };
+  }
+
+  paint(what: "author" | "committer" | "message", line: BStr): BStr {
+    const patterns = this.patterns[what];
+    let out = "";
+    let at = 0;
+    while (at < line.length) {
+      let from = -1;
+      let to = -1;
+      for (const r of patterns) {
+        r.lastIndex = at;
+        const m = r.exec(line);
+        if (!m || m[0] === "") continue;
+        const end = m.index + m[0].length;
+        if (from < 0 || m.index < from || (m.index === from && end > to)) [from, to] = [m.index, end];
+      }
+      if (from < 0) break;
+      out += wrap(this.rest, line.slice(at, from)) + wrap(this.match, line.slice(from, to));
+      at = to;
+    }
+    return at === 0 ? line : out + wrap(this.rest, line.slice(at));
+  }
+}
+
+function wrap(color: BStr, s: BStr): BStr {
+  return color === "" ? s : color + s + RESET;
 }
 
 function lineMatch(r: RegExp, text: BStr): boolean {

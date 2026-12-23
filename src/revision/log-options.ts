@@ -49,6 +49,8 @@ export class LogOptions {
   graphIndent: boolean | null = null;
   encodeEmailHeaders: boolean | null = null;
   mergeDiff: MergeDiff | null = null;
+  /** Asking for merges one by one also keeps those that a path limit would drop. */
+  wholeHistory = false;
   /** The merge option also turns on patches. */
   mergePatch = false;
   combinedAllPaths = false;
@@ -117,8 +119,7 @@ export class LogOptions {
       }
       case "--diff-merges": {
         const v = optionValue(args, i, name)!;
-        this.mergeDiff = mergeDiffFor(this.repo, v.value, name);
-        this.mergePatch = false;
+        this.setMergeDiff(mergeDiffFor(this.repo, v.value, name), false);
         return v.last;
       }
     }
@@ -156,18 +157,12 @@ export class LogOptions {
       case "--no-graph-indent": this.graphIndent = false; break;
       case "--encode-email-headers": this.encodeEmailHeaders = true; break;
       case "--no-encode-email-headers": this.encodeEmailHeaders = false; break;
-      case "-m":
-        this.mergeDiff = mergeDiffFor(this.repo, "on", a);
-        this.mergePatch = false;
-        break;
-      case "-c": this.imply("combined"); break;
-      case "--cc": this.imply("dense"); break;
-      case "--dd": this.imply("first-parent"); break;
-      case "--remerge-diff": this.imply("remerge"); break;
-      case "--no-diff-merges":
-        this.mergeDiff = "off";
-        this.mergePatch = false;
-        break;
+      case "-m": this.setMergeDiff(mergeDiffFor(this.repo, "on", a), false); break;
+      case "-c": this.setMergeDiff("combined", true); break;
+      case "--cc": this.setMergeDiff("dense", true); break;
+      case "--dd": this.setMergeDiff("first-parent", true); break;
+      case "--remerge-diff": this.setMergeDiff("remerge", true); break;
+      case "--no-diff-merges": this.setMergeDiff("off", false); break;
       case "--combined-all-paths": this.combinedAllPaths = true; break;
       case "--always": this.always = true; break;
       case "--no-commit-id": this.noCommitId = true; break;
@@ -179,9 +174,10 @@ export class LogOptions {
     }
     return true;
   }
-  private imply(d: MergeDiff): void {
+  private setMergeDiff(d: MergeDiff, patch: boolean): void {
     this.mergeDiff = d;
-    this.mergePatch = true;
+    this.mergePatch = patch;
+    if (d === "separate" || d === "first-parent" || d === "remerge") this.wholeHistory = true;
   }
 
   setFormat(spec: BStr): void {

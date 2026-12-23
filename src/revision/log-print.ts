@@ -1,0 +1,235 @@
+import { showCommitDiff } from "../diff/commit-diff.js";
+import type { DiffOptions } from "../diff/options.js";
+import type { ShowContext } from "../diff/output.js";
+import type { DisplayNotes } from "../notes.js";
+import type { Oid } from "../objects/hash.js";
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import { RESET } from "../util/color.js";
+import type { DateMode } from "../util/date.js";
+import type { Output } from "../util/io.js";
+import { decorationColors, type Decorations } from "./decorations.js";
+import { LaneGraph, type Upcoming } from "./graph-draw.js";
+import { graphStyle, GraphText } from "./graph-text.js";
+import type { LogOptions, MergeDiff } from "./log-options.js";
+import { signatureLines } from "./log-signature.js";
+import type { MatchHighlighter } from "./message-filter.js";
+import { PrettyPrinter, type CommitExtras, type EmailOptions, type PrettyFormat } from "./pretty.js";
+import type { WalkedCommit } from "./rev-list.js";
+
+/** Prints commits the way log, show and their relatives do: name, message, notes and changes. */
+
+export interface LogSetup {
+  out: Output;
+  options: LogOptions;
+  format: PrettyFormat;
+  date: DateMode | undefined;
+  color: boolean;
+  mailmap: boolean;
+  decorations: Decorations;
+  /** Show them next to the commit's name. */
+  decorate: boolean;
+  /** Also show which argument led to a commit. */
+  source: boolean;
+  parents: boolean;
+  children: boolean;
+  notes: DisplayNotes | null;
+  email?: EmailOptions;
+  highlight: MatchHighlighter | null;
+  diff: LogDiff | null;
+  /** Ends records instead of a newline. */
+  nul: boolean;
+}
+
+export interface LogDiff {
+  options: DiffOptions;
+  context: ShowContext;
+  merges: MergeDiff;
+  /** Show what a first commit adds. */
+  root: boolean;
+  /** Commits without changes are listed too. */
+  always: boolean;
+  allPaths: boolean;
+  /** Replaces the usual comparison of a commit; false leaves it to the usual one. */
+  special?: (c: WalkedCommit, header: (parent: Oid | null) => void) => boolean | null;
+}
+
+export class LogPrinter {
+  private readonly pretty: PrettyPrinter;
+  private readonly graph: LaneGraph | null;
+  private readonly text: GraphText;
+  private readonly eol: BStr;
+  /** Records end with something, instead of having it between them. */
+  private readonly terminated: boolean;
+  private shown = false;
+  /** The last message ended in the middle of a line. */
+  private openLine = false;
+
+  constructor(
+    readonly repo: Repository,
+    private readonly s: LogSetup,
+  ) {
+    const { options: o, format } = s;
+    this.pretty = new PrettyPrinter(repo, format, {
+      ...(s.date ? { date: s.date } : {}),
+      abbrev: o.abbrev,
+      color: s.color,
+      encoding: o.encoding,
+      expandTabs: o.expandTabs,
+      mailmap: s.mailmap,
+      decorations: s.decorations,
+      notes: s.notes !== null,
+      source: true,
+      ...(s.email ? { email: s.email } : {}),
+      ...(s.highlight && s.color ? { highlight: s.highlight } : {}),
+    });
+    this.graph = o.graph ? new LaneGraph(graphStyle(repo, { color: s.color, limit: o.graphLaneLimit, indent: o.graphIndent })) : null;
+    this.text = new GraphText(this.graph, s.diff?.options.linePrefix ?? "", (t) => s.out.write(t));
+    this.eol = s.nul ? "\0" : "\n";
+    this.terminated = format.terminator ?? false;
+  }
+
+  /** `next` tells the graph about the commit after this one. Returns whether anything was printed. */
+  show(c: WalkedCommit, next: Upcoming | null = null): boolean {
+    const { diff } = this.s;
+    this.graph?.next(c.oid, c.links ?? { edges: c.shown, root: false }, c.mark === "" ? "*" : c.boundary ? "o" : c.mark, next);
+    let done = false;
+    if (diff) done = this.changes(c, diff);
+    if (!done && (!diff || diff.always)) {
+      this.header(c, null, this.combined(c));
+      done = true;
+    }
+    if (done) this.finish();
+    return done;
+  }
+
+  private combined(c: WalkedCommit): boolean {
+    const merges = this.s.diff?.merges;
+    return parentsOf(c).length > 1 && (merges === "combined" || merges === "dense");
+  }
+
+  private changes(c: WalkedCommit, diff: LogDiff): boolean {
+    const { options, context, merges } = diff;
+    const user = options.linePrefix;
+    const header = (parent: Oid | null): void => this.header(c, parent, true);
+    try {
+      options.linePrefix = this.text.padding();
+      const special = diff.special?.(c, header) ?? null;
+      if (special !== null) return special;
+      if (merges === "remerge") return false;
+      return showCommitDiff(this.repo, c.oid, parentsOf(c), options, context, { merges, root: diff.root, allPaths: diff.allPaths, always: false, header });
+    } finally {
+      options.linePrefix = user;
+    }
+  }
+
+  private finish(): void {
+    this.text.newLine();
+  }
+
+  private short(oid: Oid): BStr {
+    return this.s.options.abbrevCommit ? this.pretty.short(oid) : oid;
+  }
+
+  /** The line that names the commit. */
+  private title(c: WalkedCommit, parent: Oid | null): BStr {
+    const { s } = this;
+    const { kind } = s.format;
+    if (kind === "user" || kind === "reference") return "";
+    if (kind === "email" || kind === "mboxrd") return `From ${c.oid} Mon Sep 17 00:00:00 2001\n`;
+    const mark = this.graph || c.mark === "" ? "" : c.mark + " ";
+    let t = (kind === "oneline" ? "" : "commit ") + mark + this.short(c.oid);
+    if (s.parents) for (const p of s.diff ? parentsOf(c) : c.shown) t += " " + this.short(p);
+    if (s.children) for (const p of c.children ?? []) t += " " + this.short(p);
+    if (parent !== null) t += ` (from ${this.short(parent)})`;
+    if (s.color) t = decorationColors(this.repo).commit + t + RESET;
+    if (s.source && c.source !== undefined) t += "\t" + c.source;
+    if (s.decorate) t += s.decorations.format(c.oid, s.color);
+    if (kind !== "oneline") return t + "\n";
+    return t + " ";
+  }
+
+  private header(c: WalkedCommit, parent: Oid | null, diffFollows: boolean): void {
+    const { s, text, graph } = this;
+    const { kind } = s.format;
+    const { options: o } = s;
+    if (this.shown && !this.terminated) {
+      if (graph && !this.openLine && !s.nul) text.gap(this.eol);
+      else s.out.write(this.eol);
+    }
+    this.shown = true;
+    text.begin();
+    let t = this.title(c, parent);
+    const oneline = kind === "oneline";
+    if (c.reflog && t !== "" && kind !== "email" && kind !== "mboxrd") {
+      const { selector, entry } = c.reflog;
+      const message = entry.message.replace(/\n+$/, "");
+      if (oneline) {
+        text.write(`${t}${selector}: ${message}${this.terminated && s.nul ? "" : "\n"}`);
+        this.openLine = false;
+        return;
+      }
+      t += `Reflog: ${selector} (${entry.who})\nReflog message: ${message}\n`;
+    }
+    text.write(t);
+    if (o.showSignature) text.write(signatureLines(this.repo, c, s.color));
+    const body = this.body(c);
+    const bare = body === "";
+    if (o.logSize) text.write(`log size ${body.length}\n`);
+    text.write(body);
+    this.openLine = body !== "" ? !body.endsWith("\n") : this.openLine;
+    text.rest();
+    if (this.terminated && !bare) {
+      if (s.nul && !diffFollows) s.out.write("\0");
+      else text.write("\n");
+    }
+    if (!diffFollows || bare || (oneline && !this.combined(c)) || !this.printsChanges()) return;
+    const d = s.diff!.options;
+    text.separate(!this.combined(c) && d.has("patch") && d.has("stat") ? "---" : "");
+  }
+  private printsChanges(): boolean {
+    const d = this.s.diff!.options;
+    return d.formats.size > 0 && !(d.formats.size === 1 && d.has("no-output"));
+  }
+
+  private body(c: WalkedCommit): BStr {
+    const { s } = this;
+    const user = s.format.kind === "user" || s.format.kind === "reference";
+    const x: CommitExtras = {
+      parents: parentsOf(c),
+      mark: c.mark === "" ? ">" : c.mark,
+      ...(c.source === undefined ? {} : { source: c.source }),
+      ...(c.reflog ? { reflog: c.reflog } : {}),
+      ...(s.notes ? { notes: () => this.pretty.notes(s.notes!, c.oid, true) } : {}),
+    };
+    let body = this.pretty.print(c.oid, x);
+    if (!s.notes || user) return body;
+    const notes = this.pretty.notes(s.notes, c.oid, false);
+    if (notes === "") return body;
+    const { kind } = s.format;
+    if (kind === "email" || kind === "mboxrd") body += "---\n";
+    return body + (kind === "oneline" ? "\n" : "") + notes;
+  }
+}
+
+/** Parents after simplification, once the commit has been read. */
+function parentsOf(c: WalkedCommit): readonly Oid[] {
+  return c.unread ? c.parents : c.shown;
+}
+
+/** Looks ahead for the graph, which draws a commit depending on what follows. */
+export function* withUpcoming(steps: Iterable<WalkedCommit>): Generator<[WalkedCommit, Upcoming | null]> {
+  const it = steps[Symbol.iterator]();
+  const take = (): WalkedCommit | null => {
+    const r = it.next();
+    return r.done ? null : r.value;
+  };
+  let a = take();
+  let b = a && take();
+  while (a) {
+    const c: WalkedCommit | null = b && take();
+    yield [a, b && { oid: b.oid, root: !b.boundary && (b.links?.root ?? false), last: c === null }];
+    a = b;
+    b = c;
+  }
+}

@@ -17,12 +17,16 @@ import { expandRevision, type RevisionItem } from "./ranges.js";
 import { RefSets } from "./ref-sets.js";
 import { ReflogWalk, type ReflogStep } from "./reflog-walk.js";
 import { TreeComparer } from "./tree-same.js";
-import { HistoryWalk, type Entry, type Start, type Step, type WalkHooks, type WalkSettings } from "./walk.js";
+import { HistoryWalk, type Entry, type GraphLinks, type Start, type Step, type WalkHooks, type WalkSettings } from "./walk.js";
 
 /** A commit as a history command sees it. */
 export interface WalkedCommit extends CommitNode {
   /** Parents after history simplification. */
   readonly shown: readonly Oid[];
+  /** Listed as the border only: its parents were not known at the time, so `shown` is empty. */
+  readonly unread: boolean;
+  /** With --graph. */
+  readonly links?: GraphLinks;
   /** ">" or "<" for --left-right, "=" or "+" for --cherry-mark, "-" for boundary commits, "^" for hidden ones. */
   readonly mark: "" | "<" | ">" | "=" | "+" | "-" | "^";
   readonly boundary: boolean;
@@ -506,7 +510,7 @@ export class RevisionQuery {
       s.simplifyMerges = s.ancestry = true;
       s.simplifyHistory = false;
     }
-    if (s.ancestryPath) s.simplifyHistory = false;
+    if (s.ancestryPath || log.wholeHistory) s.simplifyHistory = false;
     if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
     s.prune = !this.paths.empty || this.simplifyByDecoration;
     if (this.exclude.length || s.sort !== "none" || s.simplifyMerges || s.ancestryPath) s.limited = true;
@@ -635,8 +639,9 @@ export class RevisionQuery {
   private present(w: HistoryWalk, step: Step): WalkedCommit {
     const e: Entry = step.entry;
     const { oid, tree, parents, date, generation } = e.node;
-    const c = { oid, tree, parents, date, generation, shown: e.parents, mark: this.mark(e, step.boundary), boundary: step.boundary, left: e.left, twin: e.twin, source: e.source ?? undefined };
-    const extra: { children?: readonly Oid[]; reflog?: ReflogStep } = {};
+    const c = { oid, tree, parents, date, generation, shown: e.parents, unread: e.unread, mark: this.mark(e, step.boundary), boundary: step.boundary, left: e.left, twin: e.twin, source: e.source ?? undefined };
+    const extra: { children?: readonly Oid[]; reflog?: ReflogStep; links?: GraphLinks } = {};
+    if (this.log.graph) extra.links = w.links(e);
     if (w.children) extra.children = w.children.get(oid) ?? [];
     if (step.reflog) extra.reflog = step.reflog;
     return Object.assign(c, extra);
