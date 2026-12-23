@@ -6,14 +6,12 @@ import { introduce } from "./capability.js";
 import { FIRST_WINDOW, growWindow, MAX_IN_VAIN, skipRest } from "./fetch-classic.js";
 import type { FetchSession } from "./fetch-common.js";
 import type { Negotiator } from "./negotiate.js";
-import { PacketWriter } from "./pktline.js";
+import { hungUp, PacketWriter, type PacketReader } from "./pktline.js";
 import type { RemoteRef } from "./remote-refs.js";
 import { readShallowLines, ShallowChange } from "./shallow.js";
 import { demultiplex, RemoteText } from "./sideband.js";
 
 /** Fetching with protocol version 2: every request stands alone. */
-
-const NUMBER = { flush: 1, delim: 2, end: 4, eof: 0 };
 
 export interface PackAddress {
   checksum: Oid;
@@ -128,16 +126,23 @@ export function writeCommand(s: FetchSession, w: PacketWriter): void {
   w.mark("delim");
 }
 
+/** The next line or marker of an answer that has not ended yet. */
+async function nextLine(reader: PacketReader): Promise<{ text: BStr | null; mark: string | null }> {
+  const l = await reader.line();
+  if (l.mark === "eof") throw hungUp();
+  return l;
+}
+
 /** Read one answer to our commits; whether the pack comes with it. */
 async function readAcknowledgements(s: FetchSession, n: Negotiator, common: Set<Oid>, talk: { inVain: number }): Promise<boolean> {
   const { reader } = s.channel;
-  const head = await reader.line();
+  const head = await nextLine(reader);
   if (head.text !== "acknowledgments") throw fatal(head.text === null ? "expected 'acknowledgments'" : `expected 'acknowledgments', received '${head.text}'`, "PROTOCOL_ERROR");
   let ready = false;
   for (;;) {
-    const l = await reader.line();
+    const l = await nextLine(reader);
     if (l.text === null) {
-      if (l.mark !== "flush" && l.mark !== "delim") throw fatal(`error processing acks: ${NUMBER[l.mark!]}`, "PROTOCOL_ERROR");
+      if (l.mark !== "flush" && l.mark !== "delim") throw fatal("error processing acks: 4", "PROTOCOL_ERROR");
       if (ready && l.mark !== "delim") throw fatal("expected packfile to be sent after 'ready'", "PROTOCOL_ERROR");
       if (!ready && l.mark !== "flush") throw fatal("expected no other sections to be sent after no 'ready'", "PROTOCOL_ERROR");
       return ready;
@@ -158,7 +163,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
   const { reader } = s.channel;
   const { repo, o } = s;
   const elsewhere: PackAddress[] = [];
-  const next = async (): Promise<BStr | null> => (await reader.line()).text;
+  const next = async (): Promise<BStr | null> => (await nextLine(reader)).text;
   const section = async (mark: string): Promise<BStr | null> => {
     if (mark !== "delim") throw fatal("expected DELIM", "PROTOCOL_ERROR");
     return next();
@@ -173,7 +178,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
   if (title === "wanted-refs") {
     const byName = new Map(wants.map((r) => [r.name, r]));
     for (;;) {
-      const l = await reader.line();
+      const l = await nextLine(reader);
       if (l.text === null) {
         title = await section(l.mark!);
         break;
@@ -187,7 +192,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
   }
   if (title === "packfile-uris") {
     for (;;) {
-      const l = await reader.line();
+      const l = await nextLine(reader);
       if (l.text === null) {
         title = await section(l.mark!);
         break;

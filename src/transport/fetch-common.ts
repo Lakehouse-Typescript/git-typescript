@@ -5,7 +5,7 @@ import type { ByteSource } from "../platform/types.js";
 import { alternateTips } from "../refs/alternates.js";
 import type { Repository } from "../repository.js";
 import { CommitQueue } from "../revision/graph.js";
-import type { BStr } from "../util/bytes.js";
+import { EMPTY, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
@@ -224,8 +224,12 @@ export class FetchSession {
     const { config, ctx } = repo;
     const strict = config.bool("fetch.fsckobjects") ?? config.bool("transfer.fsckobjects") ?? false;
     const limit = config.int("fetch.unpacklimit") ?? config.int("transfer.unpacklimit") ?? 100;
-    const start = await readPackHead(source);
-    if (typeof start === "string") throw fatal("protocol error: bad pack header", "PROTOCOL_ERROR");
+    await this.channel.finish();
+    let start = await readPackHead(source);
+    if (typeof start === "string") {
+      if (!o.keep) throw fatal("protocol error: bad pack header", "PROTOCOL_ERROR");
+      start = { head: EMPTY, version: 0, count: 0 };
+    }
     const store = o.keep || (limit > 0 && start.count >= limit);
     const index = store || o.promisor || strict;
     const keep = store && (o.lock || limit > 0) ? `fetch-pack ${ctx.platform.pid()} on ${ctx.platform.hostname()}` : null;
@@ -258,8 +262,8 @@ export class FetchSession {
     }
     const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars ? "Unpacking objects" : null, resolving: null };
     const got = await asChild(ctx, argv, () => takePack(this.view, start.head, source, options, titles));
+    if (!got) throw fatal(index ? (o.lock ? "fetch-pack: invalid index-pack output" : "index-pack failed") : "unpack-objects failed", "PROTOCOL_ERROR");
     if (ended()) throw fatal("error in sideband demultiplexer", "PROTOCOL_ERROR");
-    if (!got) throw fatal(index ? "fetch-pack: invalid index-pack output" : "unpack-objects failed", "PROTOCOL_ERROR");
     repo.odb.refresh();
     this.connected &&= got.connected;
     if (got.base !== null) this.packs.push({ base: got.base, checksum: got.pack!, kept: got.kept });

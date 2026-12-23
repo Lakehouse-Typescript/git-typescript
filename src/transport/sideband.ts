@@ -52,6 +52,12 @@ export class RemoteText {
     this.line = "";
   }
 
+  /** What the other side says before it hangs up. */
+  last(data: Uint8Array): void {
+    this.finish();
+    this.ctx.err(`remote: ${this.dress(bin(data))}\n`);
+  }
+
   private dress(line: BStr): BStr {
     const m = this.colors.size ? /^([ \t\v\f]*)(hint|warning|success|error)(?![A-Za-z0-9])/i.exec(line) : null;
     if (!m) return this.mask(line);
@@ -87,7 +93,7 @@ function passable(ctx: Context, config: Config, url: BStr | null): RegExp | null
       }
     }
   }
-  return new RegExp(`${finals === "" ? "" : `(\\x1b\\[[0-9;:]*[${finals}])|`}[\\x00-\\x08\\x0b-\\x1f\\x7f]`, "g");
+  return new RegExp(`${finals === "" ? "" : `(\\x1b\\[[0-9;:]*[${finals}])|`}[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]`, "g");
 }
 
 export interface Demultiplexed extends ByteSource {
@@ -123,14 +129,14 @@ export function demultiplex(ctx: Context, reader: PacketReader, show: RemoteText
         else {
           const data = p.subarray(1);
           switch (p[0]) {
-            case undefined: stop(`${who}: protocol error: no band designator\n`); break;
+            case undefined: stop(`${who}: protocol error: missing sideband designator\n`); break;
             case 1:
               if (data.length) return data;
               break;
             case 2: show.write(data); break;
             case 3:
-              show.write(data);
-              stop("\n");
+              show.last(data);
+              stop("");
               break;
             default: stop(`${who}: protocol error: bad band #${p[0]}\n`);
           }

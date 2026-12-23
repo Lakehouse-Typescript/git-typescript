@@ -46,8 +46,8 @@ export class ShallowChange {
     repo.resetGrafts();
     const ends = new Set(repo.shallow);
     for (const o of change.unshallow) {
-      if (!repo.odb.has(o, true)) throw fatal(`object not found: ${o}`, "PROTOCOL_ERROR");
-      if (!ends.delete(o)) throw fatal(`no shallow found: ${o}`, "PROTOCOL_ERROR");
+      if (!repo.odb.has(o, true)) throw fatal(`object not found: unshallow ${o}`, "PROTOCOL_ERROR");
+      if (!ends.delete(o)) throw fatal(`no shallow found: unshallow ${o}`, "PROTOCOL_ERROR");
     }
     for (const o of change.shallow) ends.add(o);
     lock.write(shallowText([...ends].sort()));

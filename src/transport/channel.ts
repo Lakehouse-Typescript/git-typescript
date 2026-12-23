@@ -11,7 +11,9 @@ export interface Channel {
   /** Where the answer to the last request is read from. */
   readonly reader: PacketReader;
   send(request: Uint8Array): Promise<void>;
-  /** No more requests; returns the status of the program at the other end, if there is one. */
+  /** There will be no more requests. */
+  finish(): Promise<void>;
+  /** Hang up; returns the status of the program at the other end, if there is one. */
   close(): Promise<number>;
 }
 
@@ -34,6 +36,9 @@ export class LinkChannel implements Channel {
       if ((e as { code?: string }).code !== "EPIPE") throw e;
     }
   }
+  async finish(): Promise<void> {
+    await this.sink.end().catch(() => {});
+  }
   close(): Promise<number> {
     return this.link.close();
   }
@@ -54,6 +59,9 @@ export class StdioChannel implements Channel {
     for (let at = 0; at < request.length; at += MAX_DATA) w.data(request.subarray(at, at + MAX_DATA));
     this.ctx.stdout.write(w.flush().take());
     this.ctx.stdout.flush();
+    return Promise.resolve();
+  }
+  finish(): Promise<void> {
     return Promise.resolve();
   }
   close(): Promise<number> {
