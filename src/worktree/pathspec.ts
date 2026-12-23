@@ -1,0 +1,284 @@
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
+import { isAbs } from "../util/paths.js";
+import { wildmatch } from "../util/wildmatch.js";
+import type { Attributes, AttrValue } from "./attributes.js";
+
+type AttrTest = { name: BStr; want: AttrValue | null };
+
+export interface PathspecItem {
+  original: BStr;
+  /** Pattern relative to the work tree, magic removed. */
+  match: BStr;
+  exclude: boolean;
+  icase: boolean;
+  literal: boolean;
+  glob: boolean;
+  /** Set when the item cannot contain wildcards, so prefix comparison is enough. */
+  plain: boolean;
+  /** Leading part that must match exactly even with icase. */
+  prefixLen: number;
+  attrs: AttrTest[];
+  dirOnly: boolean;
+}
+
+const MAGIC = new Set(["top", "literal", "icase", "glob", "exclude"]);
+
+export interface PathspecOptions {
+  /** Do not treat a missing argument list as "everything below the current directory". */
+  preferFull?: boolean;
+  preferCwd?: boolean;
+  /** Magic the command cannot handle. */
+  reject?: string[];
+  command?: string;
+}
+
+function parseAttr(spec: BStr): AttrTest[] {
+  const out: AttrTest[] = [];
+  for (const w of spec.split(" ")) {
+    if (w === "") continue;
+    let name = w;
+    let want: AttrValue | null = true;
+    if (w[0] === "-") [name, want] = [w.slice(1), false];
+    else if (w[0] === "!") [name, want] = [w.slice(1), null];
+    else if (w.includes("=")) [name, want] = [w.slice(0, w.indexOf("=")), w.slice(w.indexOf("=") + 1).replace(/\\(.)/g, "$1")];
+    if (!/^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(name)) throw fatal(`invalid attribute name ${name}`);
+    out.push({ name, want });
+  }
+  return out;
+}
+
+export class Pathspec {
+  private constructor(
+    readonly items: PathspecItem[],
+    private readonly attributes: (() => Attributes) | null,
+  ) {}
+
+  static readonly ALL = new Pathspec([], null);
+
+  static parse(repo: Repository, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = null): Pathspec {
+    const { ctx } = repo;
+    const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
+    const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
+    const noglobAll = ctx.envBool("GIT_NOGLOB_PATHSPECS", false);
+    const icaseAll = ctx.envBool("GIT_ICASE_PATHSPECS", false);
+    if (globAll && noglobAll) throw fatal("global 'glob' and 'noglob' pathspec settings are incompatible");
+    if (literalAll && (globAll || noglobAll || icaseAll)) throw fatal("global 'literal' pathspec setting is incompatible with all other global pathspec settings");
+    if (args.length === 0) {
+      if (!opts.preferCwd || repo.prefix === "") return Pathspec.ALL;
+      args = ["."];
+    }
+    const items: PathspecItem[] = [];
+    for (const original of args) {
+      let rest = original;
+      let top = false;
+      let exclude = false;
+      let icase = icaseAll;
+      let literal = literalAll;
+      let glob = globAll;
+      let attrs: AttrTest[] = [];
+      let noglob = noglobAll;
+      if (original === "") throw fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths");
+      if (!literalAll && original[0] === ":") {
+        if (original[1] === "(") {
+          const end = matchingParen(original);
+          if (end < 0) throw fatal(`Missing ')' at the end of pathspec magic in '${original}'`);
+          for (const m of splitMagic(original.slice(2, end))) {
+            if (m === "") continue;
+            if (m.startsWith("attr:")) {
+              if (attrs.length) throw fatal("Only one 'attr:' specification is allowed.");
+              attrs = parseAttr(m.slice(5));
+              if (!attrs.length) throw fatal("attr spec must not be empty");
+              continue;
+            }
+            if (m.startsWith("prefix:")) continue;
+            if (!MAGIC.has(m)) throw fatal(`Invalid pathspec magic '${m}' in '${original}'`);
+            if (m === "top") top = true;
+            else if (m === "literal") literal = true;
+            else if (m === "icase") icase = true;
+            else if (m === "glob") glob = true;
+            else exclude = true;
+          }
+          rest = original.slice(end + 1);
+        } else {
+          let i = 1;
+          for (; i < original.length && original[i] !== ":"; i++) {
+            const c = original[i]!;
+            if (c === "/") top = true;
+            else if (c === "!" || c === "^") exclude = true;
+            else if (/[!"#%&',\-;<=>@_`~]/.test(c)) throw fatal(`Unimplemented pathspec magic '${c}' in '${original}'`);
+            else break;
+          }
+          if (original[i] === ":") i++;
+          rest = original.slice(i);
+          if (rest === "" && !exclude && !top) {
+            // ":" alone means "no pathspec".
+            if (args.length > 1) continue;
+            return Pathspec.ALL;
+          }
+        }
+        if (literal && glob) throw fatal(`${original}: 'literal' and 'glob' are incompatible`);
+        for (const r of opts.reject ?? []) {
+          const used = (r === "exclude" && exclude) || (r === "icase" && icase) || (r === "glob" && glob) || (r === "literal" && literal) || (r === "top" && top) || (r === "attr" && attrs.length > 0);
+          if (used) throw fatal(`${original}: pathspec magic not supported by this command: '${r}'`);
+        }
+      }
+      if (noglob && !glob) literal = true;
+      const trailing = rest.endsWith("/") && rest !== "/";
+      let match: BStr;
+      let prefixLen = 0;
+      if (top && !isAbs(rest)) {
+        const n = normalize(rest);
+        if (n === null) throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
+        match = n;
+      } else {
+        let p: BStr | null;
+        if (repo.workTree === null) p = isAbs(rest) ? null : normalize(rest);
+        else p = globAwarePath(repo, rest);
+        if (p === null) throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
+        match = p;
+        if (repo.prefix !== "" && match.startsWith(repo.prefix)) prefixLen = repo.prefix.length;
+      }
+      if (trailing && match !== "" && !match.endsWith("/")) match += "/";
+      const plain = literal || !/[*?[\\]/.test(match.slice(prefixLen));
+      items.push({ original, match, exclude, icase, literal, glob, plain, prefixLen, attrs, dirOnly: match.endsWith("/") });
+    }
+    if (items.length && items.every((i) => i.exclude)) {
+      items.push({ original: "", match: repo.workTree !== null && !opts.preferFull ? repo.prefix.replace(/\/$/, "") : "", exclude: false, icase: false, literal: false, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false });
+    }
+    return new Pathspec(items, attributes);
+  }
+
+  get empty(): boolean {
+    return this.items.length === 0;
+  }
+
+  private itemMatches(it: PathspecItem, path: BStr, isDir: boolean): boolean {
+    const m = it.match;
+    let hit = false;
+    if (m === "") hit = true;
+    else {
+      const eq = (a: BStr, b: BStr): boolean => (it.icase ? a.slice(0, it.prefixLen) === b.slice(0, it.prefixLen) && a.toLowerCase() === b.toLowerCase() : a === b);
+      const bare = it.dirOnly ? m.slice(0, -1) : m;
+      if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/")) hit = true;
+      else if (it.dirOnly && isDir && eq(path, bare)) hit = true;
+      else if (!it.plain) {
+        if (it.prefixLen && path.slice(0, it.prefixLen) !== m.slice(0, it.prefixLen)) return false;
+        hit = wildmatch(m.slice(it.prefixLen), path.slice(it.prefixLen), { pathname: it.glob, ignoreCase: it.icase });
+      }
+    }
+    if (hit && it.attrs.length) {
+      const a = this.attributes?.().all(path);
+      return it.attrs.every((t) => (a?.get(t.name) ?? null) === t.want);
+    }
+    return hit;
+  }
+
+  /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
+  matches(path: BStr, isDir = false, used?: Set<number>): boolean {
+    if (this.items.length === 0) return true;
+    let yes = false;
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i]!;
+      if (it.exclude) continue;
+      if (yes && !used) break;
+      if (this.itemMatches(it, path, isDir)) {
+        yes = true;
+        used?.add(i);
+      }
+    }
+    if (!yes) return false;
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i]!;
+      if (it.exclude && this.itemMatches(it, path, isDir)) {
+        used?.add(i);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether something below a directory (no trailing slash) might be selected. */
+  mayContain(dir: BStr): boolean {
+    if (this.items.length === 0 || dir === "") return true;
+    for (const it of this.items) {
+      if (it.exclude) continue;
+      const m = it.match;
+      if (m === "" || it.attrs.length) return true;
+      const d = it.icase ? dir.toLowerCase() : dir;
+      const x = it.icase ? m.toLowerCase() : m;
+      const bare = x.endsWith("/") ? x.slice(0, -1) : x;
+      if (d === bare || d.startsWith(bare + "/") || x.startsWith(d + "/")) return true;
+      if (!it.plain) {
+        const g = x.search(/[*?[\\]/);
+        const lead = x.slice(0, g);
+        if (d.startsWith(lead) || lead.startsWith(d + "/")) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Longest directory that holds everything selected, "" when unknown. */
+  commonDir(): BStr {
+    let common: BStr | null = null;
+    for (const it of this.items) {
+      if (it.exclude) continue;
+      if (it.icase) return "";
+      const g = it.plain ? it.match : it.match.slice(0, it.match.search(/[*?[\\]/));
+      const dir = g.slice(0, g.lastIndexOf("/") + 1);
+      if (common === null) common = dir;
+      else {
+        let n = 0;
+        while (n < common.length && common[n] === dir[n]) n++;
+        common = common.slice(0, common.lastIndexOf("/", n - 1) + 1);
+      }
+    }
+    return (common ?? "").replace(/\/$/, "");
+  }
+
+  /** Items that matched nothing, as `git add` and `ls-files --error-unmatch` report them. */
+  unused(used: Set<number>): PathspecItem[] {
+    return this.items.filter((it, i) => !it.exclude && !used.has(i) && it.original !== "");
+  }
+}
+
+function matchingParen(s: BStr): number {
+  for (let i = 2; i < s.length; i++) {
+    if (s[i] === "\\") i++;
+    else if (s[i] === ")") return i;
+  }
+  return -1;
+}
+
+function splitMagic(s: BStr): BStr[] {
+  const out: BStr[] = [];
+  let cur = "";
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "\\" && i + 1 < s.length) cur += s[i]! + s[++i]!;
+    else if (s[i] === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += s[i];
+  }
+  out.push(cur);
+  return out;
+}
+
+/** Fold "." and ".." in a relative path; null when it climbs out. */
+export function normalize(p: BStr): BStr | null {
+  const out: BStr[] = [];
+  for (const c of p.split("/")) {
+    if (c === "" || c === ".") continue;
+    if (c === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+    } else out.push(c);
+  }
+  return out.join("/");
+}
+
+function globAwarePath(repo: Repository, rest: BStr): BStr | null {
+  if (isAbs(rest)) return repo.tryRepoPath(rest)?.replace(/\/$/, "") ?? null;
+  return normalize(repo.prefix + rest);
+}

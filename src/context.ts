@@ -1,0 +1,151 @@
+import type { ConfigEnvironment } from "./config/config.js";
+import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
+import type { BStr } from "./util/bytes.js";
+import { clockFor, type Clock } from "./util/date.js";
+import { fatal } from "./util/errors.js";
+import { Input, MemoryOutput, type Output } from "./util/io.js";
+import { resolve } from "./util/paths.js";
+import { Trace, type ChildTrace } from "./util/trace.js";
+
+export type Env = Record<string, BStr>;
+
+export interface ContextInit {
+  platform: Platform;
+  /** Environment variables, as byte strings. */
+  env?: Env;
+  cwd: BStr;
+  stdin?: Input;
+  stdout?: Output;
+  stderr?: Output;
+}
+
+/**
+ * The surroundings of one git invocation. Nothing in the library reads
+ * process-wide state, so many of these can live side by side.
+ */
+export class Context implements ConfigEnvironment {
+  readonly platform: Platform;
+  readonly fs: FileSystem;
+  env: Env;
+  cwd: BStr;
+  stdin: Input;
+  stdout: Output;
+  stderr: Output;
+  readonly clock: Clock;
+  readonly trace: Trace;
+  /** Work to do when the invocation ends, e.g. removing lock files. */
+  private readonly atExit: (() => void)[] = [];
+
+  constructor(init: ContextInit) {
+    this.platform = init.platform;
+    this.fs = init.platform.fs;
+    this.env = { ...(init.env ?? {}) };
+    this.cwd = init.cwd;
+    this.stdin = init.stdin ?? Input.fromBytes(new Uint8Array(0));
+    this.stdout = init.stdout ?? new MemoryOutput();
+    this.stderr = init.stderr ?? new MemoryOutput();
+    // Read through `this`, so that later changes to env.TZ count.
+    this.clock = {
+      now: () => clockFor(this.platform, this.env).now(),
+      offset: (t) => clockFor(this.platform, this.env).offset(t),
+    };
+    this.trace = new Trace(this);
+  }
+
+  home(): BStr | null {
+    return this.env["HOME"] ?? null;
+  }
+  homeOf(user: BStr): BStr | null {
+    return this.platform.homeOf(user);
+  }
+
+  /** Absolute form of a path given by the user. */
+  abs(p: BStr): BStr {
+    return resolve(this.cwd, p);
+  }
+
+  // ---- messages
+
+  out(s: BStr): void {
+    this.stdout.write(s);
+  }
+  err(s: BStr): void {
+    this.stderr.write(s);
+  }
+  private report(prefix: string, msg: BStr): void {
+    this.stderr.write(`${prefix}${msg}\n`);
+  }
+  warning(msg: BStr): void {
+    this.report("warning: ", msg);
+  }
+  error(msg: BStr): void {
+    this.trace.error(msg);
+    this.report("error: ", msg);
+  }
+  hint(msg: BStr): void {
+    for (const l of msg.replace(/\n$/, "").split("\n")) this.stderr.write(l === "" ? "hint:\n" : `hint: ${l}\n`);
+  }
+
+  // ---- child processes
+
+  /** Run to completion. Our own buffered output is written first so that the order is right. */
+  run(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string; hook?: string } } = {}): SpawnResult {
+    const p = this.platform.processes;
+    if (!p) throw fatal(`cannot run ${argv[0]}: this platform has no processes`, "UNSUPPORTED");
+    this.stdout.flush();
+    this.stderr.flush();
+    const t = this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
+    const out = opts.stdout ?? "pipe";
+    const err = opts.stderr ?? "inherit";
+    const r = p.runSync(argv, {
+      cwd: this.cwd,
+      env: this.env,
+      ...opts,
+      stdin: opts.stdin === "inherit" && this.stdin.fd !== null ? { fd: this.stdin.fd } : (opts.stdin ?? "ignore"),
+      stdout: out === "inherit" ? (this.stdout.fd !== null ? { fd: this.stdout.fd } : "pipe") : out,
+      stderr: err === "inherit" ? (this.stderr.fd !== null ? { fd: this.stderr.fd } : "pipe") : err,
+    });
+    t.exit(0, r.status);
+    if (out === "inherit" && this.stdout.fd === null) this.stdout.write(r.stdout);
+    if (err === "inherit" && this.stderr.fd === null) this.stderr.write(r.stderr);
+    return r;
+  }
+
+  /** Announce a child process in the traces. */
+  traceChild(argv: readonly BStr[], o: { cls?: string; shell?: boolean; hook?: string } = {}): ChildTrace {
+    this.trace.argv("", "run_command", argv);
+    return this.trace.child(argv, o);
+  }
+
+  get canSpawn(): boolean {
+    return this.platform.processes !== undefined;
+  }
+
+  // ---- clean-up
+
+  onExit(f: () => void): () => void {
+    this.atExit.push(f);
+    return () => {
+      const i = this.atExit.indexOf(f);
+      if (i >= 0) this.atExit.splice(i, 1);
+    };
+  }
+  runExitHandlers(): void {
+    for (const f of this.atExit.splice(0).reverse()) {
+      try {
+        f();
+      } catch {
+        // clean-up must never hide the real outcome
+      }
+    }
+  }
+
+  envBool(name: string, fallback: boolean): boolean {
+    const v = this.env[name];
+    if (v === undefined) return fallback;
+    const l = v.toLowerCase();
+    if (["true", "yes", "on"].includes(l) || /^-?[1-9]\d*$/.test(l)) return true;
+    if (["false", "no", "off", "", "0"].includes(l)) return false;
+    throw fatal(`bad boolean environment value '${v}' for '${name}'`, "CONFIG_INVALID");
+  }
+}

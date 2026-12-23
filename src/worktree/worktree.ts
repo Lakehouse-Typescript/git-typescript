@@ -1,0 +1,431 @@
+import type { Repository } from "../repository.js";
+import { fillStat, makeEntry, sizeForIndex, type Index, type IndexEntry } from "../index/index.js";
+import { isDir, S_IFDIR, S_IFGITLINK, S_IFLNK, S_IFMT, S_IFREG, type Stat } from "../platform/types.js";
+import type { Oid } from "../objects/hash.js";
+import { MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE } from "../objects/tree.js";
+import { unbin, type BStr } from "../util/bytes.js";
+import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
+import { mkdirs, removeTree } from "../util/fsutil.js";
+import { dirname } from "../util/paths.js";
+import { Attributes, type AttrDirection } from "./attributes.js";
+import { Converter, type SmudgeMeta } from "./convert.js";
+import { isGitDir, readGitFile } from "../setup.js";
+
+export interface CheckoutOptions {
+  /** Overwrite what is there. */
+  force?: boolean;
+  /** Do not write files whose content is already right. */
+  refreshStat?: boolean;
+  meta?: SmudgeMeta;
+  /** Write into this directory (with trailing slash) instead of the work tree. */
+  prefix?: BStr;
+  quiet?: boolean;
+}
+
+/** The files side of a repository: comparing, hashing and writing them. */
+export class WorkTree {
+  readonly root: BStr;
+  private readonly trustMode: boolean;
+  private readonly trustCtime: boolean;
+  private readonly checkMinimal: boolean;
+  private readonly symlinks: boolean;
+  private readonly converters = new Map<AttrDirection, Converter>();
+
+  constructor(
+    readonly repo: Repository,
+    private readonly indexSource?: () => Index | null,
+  ) {
+    this.root = repo.requireWorkTree();
+    const c = repo.config;
+    this.trustMode = c.bool("core.filemode", true);
+    this.trustCtime = c.bool("core.trustctime", true);
+    this.checkMinimal = c.get("core.checkstat")?.toLowerCase() === "minimal";
+    this.symlinks = c.bool("core.symlinks", true);
+  }
+
+  converter(direction: AttrDirection = "checkin"): Converter {
+    let c = this.converters.get(direction);
+    if (!c) {
+      const a = this.indexSource ? new Attributes(this.repo, direction, this.indexSource) : new Attributes(this.repo, direction);
+      this.converters.set(direction, (c = new Converter(this.repo, a)));
+    }
+    return c;
+  }
+  /** Forget cached .gitattributes, after they may have changed. */
+  resetAttributes(): void {
+    for (const c of this.converters.values()) c.close();
+    this.converters.clear();
+  }
+
+  abs(path: BStr): BStr {
+    return this.root === "/" ? "/" + path : `${this.root}/${path}`;
+  }
+
+  private lastLinkFree = "";
+  /** Whether a parent of `path` is a symlink or a file, so that `path` is not really there. */
+  behindSymlink(path: BStr): boolean {
+    const dir = path.slice(0, path.lastIndexOf("/") + 1);
+    if (dir === "" || dir === this.lastLinkFree || this.lastLinkFree.startsWith(dir)) return false;
+    for (let s = dir.indexOf("/"); s >= 0; s = dir.indexOf("/", s + 1)) {
+      const up = dir.slice(0, s + 1);
+      if (this.lastLinkFree.startsWith(up)) continue;
+      const st = this.repo.ctx.fs.lstat(this.abs(dir.slice(0, s)));
+      if (!st || !isDir(st.mode)) return st !== null;
+    }
+    this.lastLinkFree = dir;
+    return false;
+  }
+  forgetDirs(): void {
+    this.lastLinkFree = "";
+  }
+
+  lstat(path: BStr): Stat | null {
+    if (path.includes("/") && this.behindSymlink(path)) return null;
+    return this.repo.ctx.fs.lstat(this.abs(path));
+  }
+
+  /** Mode git would record for a file, trusting the old entry where the file system cannot tell. */
+  modeFor(st: Stat, old?: IndexEntry | null): number {
+    const t = st.mode & S_IFMT;
+    if (t === S_IFREG) {
+      if (!this.symlinks && old && (old.mode & S_IFMT) === S_IFLNK) return MODE_LINK;
+      if (!this.trustMode) return old && (old.mode & S_IFMT) === S_IFREG ? old.mode : MODE_FILE;
+      return st.mode & 0o100 ? MODE_EXEC : MODE_FILE;
+    }
+    if (t === S_IFLNK) return MODE_LINK;
+    if (t === S_IFDIR) return MODE_GITLINK;
+    return MODE_FILE;
+  }
+
+  /** Commit checked out in a nested repository, or null when there is none. */
+  gitlinkHead(path: BStr): Oid | null {
+    const r = this.nested(path);
+    if (!r) return null;
+    try {
+      return r.refs.oid("HEAD");
+    } catch {
+      return null;
+    }
+  }
+  /** Repository at a submodule path, when it is populated. */
+  nested(path: BStr): Repository | null {
+    const dir = this.abs(path);
+    const { ctx } = this.repo;
+    const dot = dir + "/.git";
+    const st = ctx.fs.stat(dot);
+    if (!st) return null;
+    let gitDir: BStr | null = null;
+    try {
+      gitDir = isDir(st.mode) ? (isGitDir(ctx, dot) ? dot : null) : readGitFile(ctx, dot);
+    } catch {
+      return null;
+    }
+    return gitDir === null ? null : this.openNested(dir, gitDir);
+  }
+  openNested: (dir: BStr, gitDir: BStr) => Repository | null = (dir) => openSubrepo(this.repo, dir);
+
+  // ---- comparing with the index
+
+  /** Whether the stat data recorded in an entry still fits. */
+  statMatches(e: IndexEntry, st: Stat): boolean {
+    if (e.mtimeSec !== st.mtimeSec % 0x100000000) return false;
+    if (e.mtimeNsec !== st.mtimeNsec && e.mtimeNsec !== 0) return false;
+    if (e.size !== sizeForIndex(st.size)) return false;
+    if (this.checkMinimal) return true;
+    if (this.trustCtime && (e.ctimeSec !== st.ctimeSec % 0x100000000 || (e.ctimeNsec !== st.ctimeNsec && e.ctimeNsec !== 0))) return false;
+    return e.uid === st.uid % 0x100000000 && e.gid === st.gid % 0x100000000 && e.ino === st.ino % 0x100000000;
+  }
+
+  /** The entry was written so close to the index that a later edit could go unnoticed. */
+  isRacy(ix: Index, e: IndexEntry): boolean {
+    if ((e.mode & S_IFMT) === S_IFGITLINK || ix.timeSec === 0) return false;
+    return ix.timeSec < e.mtimeSec || (ix.timeSec === e.mtimeSec && ix.timeNsec <= e.mtimeNsec);
+  }
+
+  typeChanged(e: IndexEntry, st: Stat): boolean {
+    const want = e.mode & S_IFMT;
+    const have = st.mode & S_IFMT;
+    if (want === S_IFGITLINK) return have !== S_IFDIR;
+    if (want === S_IFLNK && !this.symlinks) return have !== S_IFREG;
+    return want !== have;
+  }
+  modeChanged(e: IndexEntry, st: Stat): boolean {
+    return (e.mode & S_IFMT) === S_IFREG && this.trustMode && ((e.mode ^ st.mode) & 0o100) !== 0;
+  }
+
+  /** Compare the bytes, after conversion, with what the entry names. */
+  contentMatches(e: IndexEntry, st: Stat): boolean {
+    if ((e.mode & S_IFMT) === S_IFGITLINK) {
+      const h = this.gitlinkHead(e.path);
+      return h === null || h === e.oid;
+    }
+    try {
+      return this.hashFile(e.path, st, { entry: e }) === e.oid;
+    } catch (err) {
+      if (isErrno(err, "EACCES", "ENOENT")) return false;
+      throw err;
+    }
+  }
+
+  /** Whether the file differs from its entry. `st` may be passed when known; null means missing. */
+  isModified(ix: Index, e: IndexEntry, st: Stat | null = this.lstat(e.path), opts: { ignoreValid?: boolean } = {}): boolean {
+    if (!opts.ignoreValid) {
+      if (e.skipWorktree || e.assumeValid || e.upToDate) return false;
+    }
+    if (!st) return true;
+    if (e.intentToAdd) return true;
+    if (this.typeChanged(e, st) || this.modeChanged(e, st)) return true;
+    if ((e.mode & S_IFMT) === S_IFGITLINK) return !this.contentMatches(e, st);
+    if (this.statMatches(e, st) && !this.isRacy(ix, e)) return false;
+    // The size alone settles it when no conversion can be involved.
+    if (e.size !== 0 && e.size !== sizeForIndex(st.size) && this.converter().isIdentity(e.path)) return true;
+    return !this.contentMatches(e, st);
+  }
+
+  /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
+  refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): { modified: BStr[]; missing: BStr[]; unmerged: BStr[] } {
+    const out = { modified: [] as BStr[], missing: [] as BStr[], unmerged: [] as BStr[] };
+    let lastUnmerged = "";
+    for (const e of ix.entries) {
+      if (e.stage !== 0) {
+        if (lastUnmerged !== e.path && (!opts.paths || opts.paths(e.path))) out.unmerged.push(e.path);
+        lastUnmerged = e.path;
+        continue;
+      }
+      if (opts.paths && !opts.paths(e.path)) continue;
+      if ((e.mode & S_IFMT) === S_IFDIR || e.upToDate) continue;
+      if (!opts.ignoreValid && (e.assumeValid || e.skipWorktree)) continue;
+      if (opts.ignoreValid && e.skipWorktree) continue;
+      const st = this.lstat(e.path);
+      if (!st) {
+        out.missing.push(e.path);
+        continue;
+      }
+      if (e.intentToAdd) {
+        out.modified.push(e.path);
+        continue;
+      }
+      const same = this.statMatches(e, st) && !this.typeChanged(e, st) && !this.modeChanged(e, st);
+      if (same && !this.isRacy(ix, e)) {
+        e.upToDate = true;
+        continue;
+      }
+      if (this.isModified(ix, e, st, { ignoreValid: true })) {
+        out.modified.push(e.path);
+        continue;
+      }
+      if (!same || (e.mode & S_IFMT) !== S_IFGITLINK) {
+        if (!same) ix.changed = true;
+        fillStat(e, st);
+      }
+      if (opts.ignoreValid) e.assumeValid = false;
+      e.upToDate = true;
+    }
+    return out;
+  }
+
+  /**
+   * Before writing: an entry changed within the timestamp of the index would
+   * look clean forever, so forget its size and force a real comparison.
+   */
+  markRacy(ix: Index): void {
+    for (const e of ix.entries) {
+      if (e.stage !== 0 || e.upToDate || e.size === 0 || !this.isRacy(ix, e)) continue;
+      const st = this.lstat(e.path);
+      if (st && this.statMatches(e, st) && !this.contentMatches(e, st)) e.size = 0;
+    }
+  }
+
+  // ---- hashing and adding
+
+  /** Bytes of a file or link as they stand. */
+  readRaw(path: BStr, st: Stat): Uint8Array {
+    if ((st.mode & S_IFMT) === S_IFLNK) return unbin(this.repo.ctx.fs.readlink(this.abs(path)));
+    return this.repo.ctx.fs.readFile(this.abs(path));
+  }
+
+  /** Blob content for a file, after clean filters. */
+  readBlob(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; check?: boolean } = {}): Uint8Array {
+    const raw = this.readRaw(path, st);
+    if ((st.mode & S_IFMT) === S_IFLNK) return raw;
+    const e = opts.entry;
+    return this.converter().toGit(path, raw, {
+      check: opts.check,
+      indexHasCrlf: () => {
+        if (!e || (e.mode & S_IFMT) !== S_IFREG) return false;
+        const o = this.repo.odb.tryRead(e.oid);
+        if (!o) return false;
+        const d = o.data;
+        for (let i = d.indexOf(13); i >= 0; i = d.indexOf(13, i + 1)) if (d[i + 1] === 10) return true;
+        return false;
+      },
+    });
+  }
+
+  hashFile(path: BStr, st: Stat, opts: { entry?: IndexEntry | null; write?: boolean; check?: boolean } = {}): Oid {
+    const data = this.readBlob(path, st, opts);
+    return opts.write ? this.repo.odb.write("blob", data) : this.repo.odb.hash("blob", data);
+  }
+
+  /** Build the entry for the current state of a file, storing its blob. */
+  entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; chmod?: boolean } = {}): IndexEntry {
+    const old = ix.get(path) ?? ix.get(path, 2);
+    const mode = this.modeFor(st, old);
+    const e = makeEntry(path, mode, this.repo.algo.emptyBlob);
+    if (mode === MODE_GITLINK) {
+      const h = this.gitlinkHead(path);
+      if (h === null) throw new GitError("INVALID_ARGUMENT", `'${path}' does not have a commit checked out`);
+      e.oid = h;
+    } else if (opts.intent) {
+      e.intentToAdd = true;
+      if (opts.write !== false) this.repo.odb.write("blob", new Uint8Array(0));
+      return e;
+    } else {
+      const type = st.mode & S_IFMT;
+      if (type !== S_IFREG && type !== S_IFLNK) throw new GitError("INVALID_ARGUMENT", `${path}: can only add regular files, symbolic links or git-directories`);
+      e.oid = this.hashFile(path, st, { entry: old, write: opts.write ?? true, check: true });
+    }
+    fillStat(e, st);
+    e.upToDate = true;
+    if (opts.chmod !== undefined && (e.mode & S_IFMT) === S_IFREG) e.mode = opts.chmod ? MODE_EXEC : MODE_FILE;
+    return e;
+  }
+
+  // ---- writing files
+
+  private made = new Set<BStr>();
+  /** Create the directories a file needs, removing files that stand in the way when forced. */
+  makeParents(path: BStr, force = true, root = this.root + "/"): void {
+    const { fs } = this.repo.ctx;
+    const dir = dirname(path);
+    if (dir === "." || this.made.has(root + dir)) return;
+    let at = -1;
+    for (;;) {
+      at = dir.indexOf("/", at + 1);
+      const d = at < 0 ? dir : dir.slice(0, at);
+      const abs = root + d;
+      if (!this.made.has(abs)) {
+        const st = fs.lstat(abs);
+        if (!st) {
+          mkdirs(fs, abs);
+        } else if (!isDir(st.mode)) {
+          if (!force) throw new GitError("WOULD_OVERWRITE", `cannot create directory at '${d}': File exists`);
+          fs.unlink(abs);
+          mkdirs(fs, abs);
+        }
+        this.made.add(abs);
+      }
+      if (at < 0) break;
+    }
+  }
+  forgetMade(): void {
+    this.made.clear();
+    this.forgetDirs();
+  }
+
+  /** Write one entry to disk and record its stat data. */
+  checkout(e: IndexEntry, opts: CheckoutOptions = {}): boolean {
+    const { fs } = this.repo.ctx;
+    const root = opts.prefix !== undefined ? this.repo.ctx.abs(opts.prefix + "x").slice(0, -1) : this.root + "/";
+    const abs = root + e.path;
+    const type = e.mode & S_IFMT;
+    const st = opts.prefix === undefined && this.behindSymlink(e.path) ? null : fs.lstat(abs);
+    if (st) {
+      if (!opts.force) {
+        if (!opts.quiet) this.repo.ctx.err(`${e.path} already exists, no checkout\n`);
+        return false;
+      }
+      if (isDir(st.mode)) {
+        if (type === S_IFGITLINK) return true;
+        removeTree(fs, abs);
+        this.forgetMade();
+      } else fs.unlink(abs);
+    }
+    this.makeParents(e.path, true, root);
+    try {
+      if (type === S_IFGITLINK) {
+        mkdirs(fs, abs);
+      } else {
+        const data = this.repo.odb.tryRead(e.oid);
+        if (!data || data.type !== "blob") {
+          this.repo.ctx.error(`unable to read sha1 file of ${e.path} (${e.oid})`);
+          return false;
+        }
+        this.writeBlob(abs, e.path, e.mode, data.data, { ...opts.meta, blob: e.oid });
+      }
+    } catch (err) {
+      if (err instanceof GitError) throw err;
+      this.repo.ctx.error(`unable to create file ${e.path}: ${strerror(err)}`);
+      return false;
+    }
+    const now = opts.prefix === undefined || opts.refreshStat ? fs.lstat(abs) : null;
+    if (now) {
+      fillStat(e, now);
+      e.upToDate = true;
+    }
+    return true;
+  }
+
+  /** Put blob content at an absolute path as a file or symlink, converted for `path`. */
+  writeBlob(abs: BStr, path: BStr, mode: number, data: Uint8Array, meta?: SmudgeMeta): void {
+    const { fs } = this.repo.ctx;
+    if ((mode & S_IFMT) === S_IFLNK && this.symlinks) {
+      let target = "";
+      for (const c of data) target += String.fromCharCode(c);
+      fs.symlink(target, abs);
+      return;
+    }
+    const out = (mode & S_IFMT) === S_IFLNK ? data : this.converter("checkout").toWorktree(path, data, meta);
+    fs.writeFile(abs, out, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
+  }
+
+  /** Delete a tracked file and the directories it leaves empty. */
+  remove(path: BStr, opts: { keepDirs?: boolean } = {}): boolean {
+    const { fs } = this.repo.ctx;
+    if (this.behindSymlink(path)) return true;
+    const abs = this.abs(path);
+    const st = fs.lstat(abs);
+    if (!st) return true;
+    if (isDir(st.mode)) {
+      try {
+        fs.rmdir(abs);
+      } catch {
+        return false;
+      }
+    } else {
+      try {
+        fs.unlink(abs);
+      } catch (e) {
+        this.repo.ctx.warning(`unable to unlink '${path}': ${strerror(e)}`);
+        return false;
+      }
+    }
+    if (!opts.keepDirs) this.removeEmptyParents(path);
+    return true;
+  }
+  removeEmptyParents(path: BStr): void {
+    const { fs, cwd } = this.repo.ctx;
+    let d = dirname(path);
+    while (d !== "." && d !== "") {
+      const abs = this.abs(d);
+      // Never pull the ground from under the user's shell.
+      if (cwd === abs) return;
+      try {
+        fs.rmdir(abs);
+      } catch {
+        return;
+      }
+      this.made.delete(abs);
+      this.forgetDirs();
+      d = dirname(d);
+    }
+  }
+}
+
+/** Set by the submodule layer; opens the repository checked out at `dir`. */
+export let openSubrepo: (parent: Repository, dir: BStr) => Repository | null = () => null;
+export function setSubrepoOpener(f: typeof openSubrepo): void {
+  openSubrepo = f;
+}
+
+export { MODE_TREE, fatal };

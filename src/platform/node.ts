@@ -1,0 +1,386 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as zlib from "node:zlib";
+import * as crypto from "node:crypto";
+import * as cp from "node:child_process";
+import * as tty from "node:tty";
+import type { Readable, Writable } from "node:stream";
+import { bin, fromText, isAscii, toText, unbin, type BStr } from "../util/bytes.js";
+import { offsetFor } from "./timezone.js";
+import { inflateRaw } from "./zlib/inflate.js";
+import { nodeNetwork } from "./node-net.js";
+import type {
+  ByteSink,
+  ByteSource,
+  ChildProcess,
+  DirEntry,
+  FileSystem,
+  HashName,
+  OpenFlags,
+  Platform,
+  Processes,
+  SpawnOptions,
+  SpawnResult,
+  Stat,
+  StdioSpec,
+  SyncPipe,
+  Zlib,
+} from "./types.js";
+
+const native = (p: BStr): string | Buffer => (isAscii(p) ? p : Buffer.from(p, "latin1"));
+
+const E9 = 1_000_000_000n;
+function convert(s: fs.BigIntStats): Stat {
+  return {
+    mode: Number(s.mode),
+    size: Number(s.size),
+    mtimeSec: Number(s.mtimeNs / E9),
+    mtimeNsec: Number(s.mtimeNs % E9),
+    ctimeSec: Number(s.ctimeNs / E9),
+    ctimeNsec: Number(s.ctimeNs % E9),
+    dev: Number(s.dev),
+    ino: Number(s.ino),
+    uid: Number(s.uid),
+    gid: Number(s.gid),
+    nlink: Number(s.nlink),
+  };
+}
+
+const BIG = { bigint: true, throwIfNoEntry: false } as const;
+
+function statOrNull(call: () => fs.BigIntStats | undefined): Stat | null {
+  try {
+    const s = call();
+    return s ? convert(s) : null;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw e;
+  }
+}
+
+const retryWait = new Int32Array(new SharedArrayBuffer(4));
+/** A non-blocking pipe or terminal may ask to be tried again. */
+function retry<T>(call: () => T): T {
+  for (;;) {
+    try {
+      return call();
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "EAGAIN" && code !== "EINTR") throw e;
+      Atomics.wait(retryWait, 0, 0, 2);
+    }
+  }
+}
+
+export const nodeFs: FileSystem = {
+  stat: (p) => statOrNull(() => fs.statSync(native(p), BIG)),
+  lstat: (p) => statOrNull(() => fs.lstatSync(native(p), BIG)),
+  readFile: (p) => fs.readFileSync(native(p)),
+  writeFile: (p, data, opts) => fs.writeFileSync(native(p), data, { flag: opts?.flag ?? "w", mode: opts?.mode ?? 0o666 }),
+  readdir(p): DirEntry[] {
+    const list = fs.readdirSync(native(p) as string, { withFileTypes: true, encoding: "latin1" as BufferEncoding });
+    const out: DirEntry[] = new Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i]!;
+      out[i] = {
+        name: d.name,
+        kind: d.isFile() ? "file" : d.isDirectory() ? "dir" : d.isSymbolicLink() ? "symlink" : "other",
+      };
+    }
+    return out;
+  },
+  mkdir: (p, mode) => void fs.mkdirSync(native(p), { mode: mode ?? 0o777 }),
+  rmdir: (p) => fs.rmdirSync(native(p)),
+  unlink: (p) => fs.unlinkSync(native(p)),
+  rename: (a, b) => fs.renameSync(native(a), native(b)),
+  link: (a, b) => fs.linkSync(native(a), native(b)),
+  symlink: (t, p) => fs.symlinkSync(native(t), native(p)),
+  readlink: (p) => fs.readlinkSync(native(p), "latin1" as BufferEncoding),
+  chmod: (p, m) => fs.chmodSync(native(p), m),
+  utimes: (p, a, m) => fs.utimesSync(native(p), a, m),
+  realpath: (p) => fs.realpathSync.native(native(p), "latin1" as BufferEncoding),
+  access(p, mode) {
+    try {
+      fs.accessSync(native(p), mode);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  open: (p, flags: OpenFlags, mode) => fs.openSync(native(p), flags, mode ?? 0o666),
+  close: (fd) => fs.closeSync(fd),
+  read: (fd, buf, off, len, pos) => retry(() => fs.readSync(fd, buf, off, len, pos)),
+  write(fd, buf, offset = 0, length = buf.length - offset, position = null) {
+    let done = 0;
+    while (done < length) {
+      done += retry(() => fs.writeSync(fd, buf, offset + done, length - done, position === null ? null : position + done));
+    }
+    return done;
+  },
+  ftruncate: (fd, size) => fs.ftruncateSync(fd, size),
+  fstat: (fd) => convert(fs.fstatSync(fd, { bigint: true })),
+  fsync: (fd) => fs.fsyncSync(fd),
+};
+
+/** Below this the pure TypeScript inflater beats crossing into zlib. */
+const SMALL = 512;
+
+const nodeZlib: Zlib = {
+  inflate(input, size) {
+    if (size !== undefined && size <= SMALL) return inflateRaw(input, size);
+    // zlib would copy a huge tail around for nothing, so hand it a window first.
+    const cap = size === undefined ? input.length : Math.min(input.length, size + (size >>> 6) + 1024);
+    const attempt = (view: Uint8Array): { data: Uint8Array; consumed: number } => {
+      const r = zlib.inflateSync(view, {
+        info: true,
+        chunkSize: size === undefined ? 65536 : Math.max(64, size + 1),
+        maxOutputLength: size === undefined ? undefined : size + 1,
+      } as zlib.ZlibOptions) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      return { data: r.buffer, consumed: r.engine.bytesWritten };
+    };
+    if (cap < input.length) {
+      try {
+        return attempt(input.subarray(0, cap));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "Z_BUF_ERROR") throw e;
+      }
+    }
+    return attempt(input);
+  },
+  inflatePrefix: (input, count) => inflateRaw(input, undefined, count).data,
+  deflate: (data, level) => zlib.deflateSync(data, { level: level ?? -1 }),
+  gzip: (data, level) => zlib.gzipSync(data, { level: level ?? 6 }),
+  gunzip: (data) => zlib.gunzipSync(data),
+};
+
+function envFor(env: Record<string, BStr> | undefined): NodeJS.ProcessEnv {
+  if (!env) return process.env;
+  const out: NodeJS.ProcessEnv = {};
+  for (const k in env) out[toText(k)] = toText(env[k]!);
+  return out;
+}
+
+const SIGNO = os.constants.signals as Record<string, number>;
+
+function stdioFor(spec: StdioSpec | undefined, dflt: "inherit" | "pipe" | "ignore"): "inherit" | "pipe" | "ignore" | number {
+  if (spec === undefined) return dflt;
+  if (typeof spec === "string") return spec;
+  if (spec instanceof Uint8Array) return "pipe";
+  return spec.fd;
+}
+
+function shellWrap(argv: readonly BStr[], opts: SpawnOptions): BStr[] {
+  if (!opts.shell || !/[|&;<>()$`\\"' \t\n*?[#~=%]/.test(argv[0]!)) return [...argv];
+  const cmd = argv.length > 1 ? `${argv[0]} "$@"` : argv[0]!;
+  return ["/bin/sh", "-c", cmd, argv[0]!, ...argv.slice(1)];
+}
+
+function sourceOf(stream: Readable): ByteSource {
+  const it = stream[Symbol.asyncIterator]();
+  return {
+    async read() {
+      const r = await it.next();
+      return r.done ? null : (r.value as Uint8Array);
+    },
+    close: () => void stream.destroy(),
+  };
+}
+
+export function sinkOf(stream: Writable): ByteSink {
+  let failure: Error | null = null;
+  stream.on("error", (e) => (failure = e));
+  return {
+    write: (data) =>
+      new Promise((resolve, reject) => {
+        if (failure) return reject(failure);
+        stream.write(data, (e) => (e ? reject(e) : resolve()));
+      }),
+    end: () =>
+      new Promise((resolve) => {
+        if (failure || stream.destroyed) return resolve();
+        stream.end(() => resolve());
+        stream.once("error", () => resolve());
+      }),
+  };
+}
+
+export const nodeProcesses: Processes = {
+  openPipe(argv0, opts): SyncPipe {
+    const argv = shellWrap(argv0, opts);
+    const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+      cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
+      env: envFor(opts.env),
+      stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit")],
+    });
+    const gone = new Promise<number>((resolve) => {
+      child.once("exit", (code, sig) => resolve(sig ? 128 + (SIGNO[sig] ?? 0) : (code ?? -1)));
+      child.once("error", () => resolve(-1));
+    });
+    child.on("error", () => {});
+    child.stdin!.on("error", () => {});
+    if (child.pid === undefined) throw Object.assign(new Error(`cannot run ${argv[0]}`), { code: "ENOENT" });
+    child.unref();
+    type Handle = { fd: number; setBlocking(on: boolean): number; unref(): void };
+    const input = (child.stdin as unknown as { _handle: Handle })._handle;
+    const output = child.stdout ? (child.stdout as unknown as { _handle: Handle })._handle : null;
+    for (const h of output ? [input, output] : [input]) {
+      h.setBlocking(true);
+      h.unref();
+    }
+    return {
+      pid: child.pid,
+      fd: input.fd,
+      write(data) {
+        for (let at = 0; at < data.length; ) at += retry(() => fs.writeSync(input.fd, data, at, data.length - at));
+      },
+      read(n) {
+        const out = Buffer.allocUnsafe(n);
+        let got = 0;
+        while (output && got < n) {
+          const r = retry(() => fs.readSync(output.fd, out, got, n - got, null));
+          if (r === 0) break;
+          got += r;
+        }
+        return out.subarray(0, got);
+      },
+      end: () => void child.stdin!.destroy(),
+      kill: (signal) => void child.kill((signal ?? "SIGTERM") as NodeJS.Signals),
+      wait() {
+        child.ref();
+        return gone;
+      },
+    };
+  },
+  runSync(argv0, opts): SpawnResult {
+    const argv = shellWrap(argv0, opts);
+    const input = opts.stdin instanceof Uint8Array ? opts.stdin : undefined;
+    const r = cp.spawnSync(toText(argv[0]!), argv.slice(1).map(toText), {
+      cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
+      env: envFor(opts.env),
+      input,
+      argv0: opts.argv0 === undefined ? undefined : toText(opts.argv0),
+      maxBuffer: Infinity,
+      stdio: [
+        stdioFor(opts.stdin, "ignore"),
+        stdioFor(opts.stdout, "pipe"),
+        stdioFor(opts.stderr, "inherit"),
+        ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore")),
+      ],
+    });
+    // An early exit of the child while we still feed it is its business, not an error.
+    const err = r.error && (r.error as NodeJS.ErrnoException).code !== "EPIPE" ? (r.error as NodeJS.ErrnoException).code : undefined;
+    return {
+      status: r.signal ? 128 + (SIGNO[r.signal] ?? 0) : (r.status ?? -1),
+      signal: r.signal,
+      stdout: r.stdout ?? new Uint8Array(0),
+      stderr: r.stderr ?? new Uint8Array(0),
+      ...(err ? { error: err } : {}),
+    };
+  },
+  spawn(argv0, opts): ChildProcess {
+    const argv = shellWrap(argv0, opts);
+    const child = cp.spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+      cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
+      env: envFor(opts.env),
+      argv0: opts.argv0 === undefined ? undefined : toText(opts.argv0),
+      stdio: [
+        stdioFor(opts.stdin, "pipe"),
+        stdioFor(opts.stdout, "pipe"),
+        stdioFor(opts.stderr, "inherit"),
+        ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore")),
+      ],
+    });
+    const done = new Promise<{ status: number; signal: string | null }>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (status, signal) => resolve({ status: signal ? 128 + (SIGNO[signal] ?? 0) : (status ?? -1), signal }));
+    });
+    done.catch(() => {});
+    if (opts.stdin instanceof Uint8Array) {
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(opts.stdin);
+    }
+    return {
+      pid: child.pid ?? -1,
+      stdin: child.stdin && !(opts.stdin instanceof Uint8Array) ? sinkOf(child.stdin) : null,
+      stdout: child.stdout ? sourceOf(child.stdout) : null,
+      stderr: child.stderr ? sourceOf(child.stderr) : null,
+      wait: () => done,
+      kill: (signal) => void child.kill((signal ?? "SIGTERM") as NodeJS.Signals),
+    };
+  },
+};
+
+function passwd(match: (f: string[]) => boolean): { name: BStr; gecos: BStr; home: BStr } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync("/etc/passwd", "latin1");
+  } catch {
+    return null;
+  }
+  for (const line of text.split("\n")) {
+    const f = line.split(":");
+    if (f.length >= 6 && match(f)) return { name: f[0]!, gecos: f[4]!.split(",")[0]!.replace(/&/g, f[0]!), home: f[5]! };
+  }
+  return null;
+}
+
+const oneShot = (crypto as { hash?: (a: string, d: Uint8Array, e: "hex") => string }).hash;
+
+export const nodePlatform: Platform = {
+  name: "node",
+  fs: nodeFs,
+  zlib: nodeZlib,
+  hash(algo: HashName, ...parts) {
+    if (parts.length === 1 && oneShot) return oneShot(algo, parts[0]!, "hex");
+    const h = crypto.createHash(algo);
+    for (const p of parts) h.update(p);
+    return h.digest("hex");
+  },
+  createHash(algo) {
+    const h = crypto.createHash(algo);
+    return {
+      update(d) {
+        h.update(d);
+        return this;
+      },
+      digest: () => h.digest("hex"),
+    };
+  },
+  hmac: (algo, key, data) => crypto.createHmac(algo, key).update(data).digest("hex"),
+  randomBytes: (n) => crypto.randomBytes(n),
+  now: () => Date.now(),
+  tzOffset(epochSec, tz) {
+    const system = (s: number): number => -new Date(s * 1000).getTimezoneOffset();
+    return offsetFor(epochSec, tz, system);
+  },
+  pid: () => process.pid,
+  uid: () => process.geteuid?.() ?? 0,
+  umask: () => process.umask(),
+  hostname: () => os.hostname(),
+  user() {
+    const uid = String(process.getuid?.() ?? -1);
+    const found = passwd((f) => f[2] === uid);
+    if (found) return found;
+    try {
+      const u = os.userInfo();
+      return { name: fromText(u.username), gecos: "", home: fromText(u.homedir) };
+    } catch {
+      return null;
+    }
+  },
+  homeOf: (user) => passwd((f) => f[0] === user)?.home ?? null,
+  cpus: () => os.availableParallelism(),
+  sleep(ms) {
+    if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  },
+  processes: nodeProcesses,
+  network: nodeNetwork,
+  isatty: (fd) => tty.isatty(fd),
+  columns() {
+    if (process.stdout.isTTY) return process.stdout.columns ?? null;
+    return null;
+  },
+};
+
+export { bin, unbin };

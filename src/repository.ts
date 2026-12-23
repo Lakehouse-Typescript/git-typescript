@@ -1,0 +1,558 @@
+import { Config, type IncludeContext } from "./config/config.js";
+import type { Context } from "./context.js";
+import { identFor, type Ident, type IdentOptions } from "./ident.js";
+import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
+import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
+import { ObjectDatabase } from "./objects/odb.js";
+import { parseTree, type TreeEntry } from "./objects/tree.js";
+import { S_IFDIR, S_IFMT } from "./platform/types.js";
+import { FilesBackend } from "./refs/files.js";
+import { openReftable } from "./refs/reftable.js";
+import type { RefBackend } from "./refs/backend.js";
+import { RefStore } from "./refs/store.js";
+import { globalSources, setup, type Layout, type SetupOptions } from "./setup.js";
+import type { BStr } from "./util/bytes.js";
+import { fatal, GitError } from "./util/errors.js";
+import { readText } from "./util/fsutil.js";
+import { isAbs, isInside, join, normalizeAbs, relative } from "./util/paths.js";
+import { runHook, type HookOptions } from "./hooks.js";
+import { Index } from "./index/index.js";
+
+/** What history walks need to know about a commit. */
+export interface CommitNode {
+  readonly oid: Oid;
+  readonly tree: Oid;
+  /** Parents after grafts, replacements and shallow cuts. */
+  readonly parents: readonly Oid[];
+  readonly date: number;
+  /** Topological level from the commit-graph; 0 when unknown. */
+  readonly generation: number;
+}
+
+/** A fast source of CommitNode data, such as the commit-graph file. */
+export interface CommitSource {
+  get(oid: Oid): CommitNode | null;
+}
+
+export class Repository {
+  readonly gitDir: BStr;
+  readonly commonDir: BStr;
+  readonly workTree: BStr | null;
+  readonly algo: HashAlgo;
+
+  constructor(
+    readonly ctx: Context,
+    readonly layout: Layout,
+  ) {
+    this.gitDir = layout.gitDir;
+    this.commonDir = layout.commonDir;
+    this.workTree = layout.workTree;
+    this.algo = layout.algo;
+  }
+
+  /** Find the repository around ctx.cwd. */
+  static discover(ctx: Context, opts?: SetupOptions & { gently?: false }): Repository;
+  static discover(ctx: Context, opts: SetupOptions): Repository | null;
+  static discover(ctx: Context, opts: SetupOptions = {}): Repository | null {
+    const l = setup(ctx, opts);
+    return l ? new Repository(ctx, l) : null;
+  }
+
+  get bare(): boolean {
+    return this.layout.bare;
+  }
+  /** Directory we were started in, relative to the work tree and ending in "/", or "". */
+  get prefix(): BStr {
+    return this.layout.prefix ?? "";
+  }
+
+  // ---- paths
+
+  /** File in the git directory, sent to the common directory where worktrees share it. */
+  gitPath(p: BStr): BStr {
+    if (this.gitDir === this.commonDir) return `${this.gitDir}/${p}`;
+    return `${isShared(p) ? this.commonDir : this.gitDir}/${p}`;
+  }
+  /** The same path the way git prints it, e.g. ".git/index". */
+  shownGitPath(p: BStr): BStr {
+    return this.show(this.gitPath(p));
+  }
+  show(abs: BStr): BStr {
+    if (isInside(this.gitDir, abs)) {
+      const rest = abs.slice(this.gitDir.length + 1);
+      const g = this.layout.shownGitDir;
+      return rest === "" ? g : g === "." ? rest : `${g}/${rest}`;
+    }
+    return abs;
+  }
+  /** Absolute path of a file named relative to the work tree. */
+  abs(path: BStr): BStr {
+    return `${this.requireWorkTree()}/${path}`;
+  }
+  requireWorkTree(): BStr {
+    if (this.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
+    return this.workTree;
+  }
+  /** Work-tree path for something the user typed in ctx.cwd; throws when it lies outside. */
+  toRepoPath(arg: BStr): BStr {
+    const top = this.requireWorkTree();
+    const p = this.tryRepoPath(arg);
+    if (p === null) throw fatal(`${arg}: '${arg}' is outside repository at '${top}'`, "INVALID_ARGUMENT");
+    return p;
+  }
+  tryRepoPath(arg: BStr): BStr | null {
+    const top = this.requireWorkTree();
+    const base = join(top, this.prefix);
+    let abs = isAbs(arg) ? normalizeAbs(arg) : normalizeAbs(`${base}/${arg}`);
+    if (!isInside(top, abs) && isAbs(arg)) {
+      // The work tree may be reached through a symlink.
+      const parts = abs.split("/");
+      for (let i = parts.length; i > 0; i--) {
+        const lead = parts.slice(0, i).join("/") || "/";
+        try {
+          if (this.ctx.fs.realpath(lead) === top) {
+            abs = join(top, parts.slice(i).join("/"));
+            break;
+          }
+        } catch {
+          // keep shortening
+        }
+      }
+    }
+    if (!isInside(top, abs)) return null;
+    const p = abs.slice(top === "/" ? 1 : top.length + 1);
+    return arg.endsWith("/") && p !== "" ? p + "/" : p;
+  }
+  /** Repo path the way the user sees it from their directory. */
+  relPath(path: BStr): BStr {
+    if (this.prefix === "") return path;
+    const dirOnly = path.endsWith("/");
+    const r = relative("/" + this.prefix.slice(0, -1), "/" + (dirOnly ? path.slice(0, -1) : path));
+    return dirOnly ? r + "/" : r;
+  }
+
+  // ---- configuration
+
+  private cfg: Config | null = null;
+  get config(): Config {
+    return (this.cfg ??= this.loadConfig());
+  }
+  /** Read the files again after they changed. */
+  reloadConfig(): void {
+    this.cfg = null;
+    this.shared = undefined;
+  }
+  get configPath(): BStr {
+    return this.commonDir + "/config";
+  }
+  get worktreeConfigEnabled(): boolean {
+    const v = this.layout.extensions.get("worktreeconfig");
+    return v !== undefined && (v === null || /^(true|yes|on|1)$/i.test(v));
+  }
+
+  private loadConfig(): Config {
+    const inc: IncludeContext = { gitDir: this.gitDir, branch: () => this.branchForConfig() };
+    const c = new Config();
+    const sources: { scope: "system" | "global" | "local" | "worktree"; path: BStr; shown: BStr }[] = [
+      ...globalSources(this.ctx),
+      { scope: "local", path: this.configPath, shown: this.show(this.configPath) },
+    ];
+    if (this.worktreeConfigEnabled) {
+      const p = this.gitDir + "/config.worktree";
+      sources.push({ scope: "worktree", path: p, shown: this.show(p) });
+    }
+    let urls: BStr[] | null = null;
+    c.remoteUrlSource = () => {
+      if (!urls) {
+        urls = [];
+        const plain = new Config();
+        plain.remoteUrlSource = () => [];
+        for (const s of sources) plain.loadFile(s, this.ctx, inc);
+        urls = plain.entries.filter((e) => /^remote\.[^]*\.url$/.test(e.key) && e.value !== null).map((e) => e.value!);
+      }
+      return urls;
+    };
+    for (const s of sources) c.loadFile(s, this.ctx, inc);
+    c.loadCommandLine(this.ctx.env);
+    return c;
+  }
+
+  private branchForConfig(): BStr | null {
+    if (this.layout.refFormat === "files") {
+      const t = readText(this.ctx.fs, this.gitDir + "/HEAD");
+      const m = t && /^ref:\s*refs\/heads\/([^\n]*)/.exec(t);
+      return m ? m[1]!.trimEnd() : null;
+    }
+    const s = this.refs.symref("HEAD");
+    return s?.startsWith("refs/heads/") ? s.slice(11) : null;
+  }
+
+  // ---- shared repositories
+
+  private shared: number | undefined;
+  /** 0 when umask decides, otherwise the permission bits to add (or, when negative, the exact mode). */
+  get sharedMode(): number {
+    if (this.shared !== undefined) return this.shared;
+    const e = this.config.entry("core.sharedrepository");
+    this.shared = e ? parseSharedMode(e.value) : 0;
+    return this.shared;
+  }
+  adjustShared(path: BStr, isDirectory: boolean): void {
+    const m = this.sharedMode;
+    if (m === 0) return;
+    const st = this.ctx.fs.lstat(path);
+    if (!st || (st.mode & S_IFMT) === 0o120000) return;
+    let mode = st.mode & 0o7777;
+    let tweak = m < 0 ? -m : m;
+    if (!(mode & 0o200)) tweak &= ~0o222;
+    if (mode & 0o100) tweak |= (tweak & 0o444) >> 2;
+    mode = m < 0 ? (mode & ~0o777) | tweak : mode | tweak;
+    if (isDirectory) {
+      mode |= (mode & 0o444) >> 2;
+      if (m !== 0) mode |= 0o2000;
+    }
+    if (mode !== (st.mode & 0o7777)) this.ctx.fs.chmod(path, mode);
+  }
+
+  // ---- objects
+
+  private db: ObjectDatabase | null = null;
+  get objectDir(): BStr {
+    const o = this.ctx.env["GIT_OBJECT_DIRECTORY"];
+    return o ? this.ctx.abs(o) : this.commonDir + "/objects";
+  }
+  get odb(): ObjectDatabase {
+    if (!this.db) {
+      const { ctx } = this;
+      const level = this.config.int("core.loosecompression") ?? this.config.int("core.compression") ?? 1;
+      const db = new ObjectDatabase(ctx.platform, this.objectDir, this.algo, {
+        looseLevel: level,
+        fsyncLoose: this.fsyncs("loose-object"),
+        adjust: (p, d) => this.adjustShared(p, d),
+        onError: (m) => ctx.error(m),
+        fetchMissing: (oids) => this.promisorFetch?.(oids) ?? false,
+      });
+      const alt = ctx.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"];
+      if (alt) db.extraAlternates = splitAlternates(alt).map((p) => ctx.abs(p));
+      if (!ctx.env["GIT_NO_REPLACE_OBJECTS"] && this.config.bool("core.usereplacerefs", true)) db.replacements = () => this.replaceMap();
+      this.db = db;
+    }
+    return this.db;
+  }
+  /** Installed by the transport layer for partial clones. */
+  promisorFetch: ((oids: Oid[]) => boolean) | null = null;
+
+  private replacements: Map<Oid, Oid> | null = null;
+  get replaceBase(): BStr {
+    const b = this.ctx.env["GIT_REPLACE_REF_BASE"];
+    return b ? (b.endsWith("/") ? b : b + "/") : "refs/replace/";
+  }
+  private replaceMap(): Map<Oid, Oid> {
+    if (!this.replacements) {
+      const m = (this.replacements = new Map<Oid, Oid>());
+      const base = this.replaceBase;
+      for (const r of this.refs.list(base)) {
+        const from = r.name.slice(base.length);
+        if (from.length === this.algo.hexsz && /^[0-9a-f]+$/.test(from) && r.oid) m.set(from, r.oid);
+        else this.ctx.warning(`bad replace ref name: ${r.name}`);
+      }
+    }
+    return this.replacements;
+  }
+  forgetReplacements(): void {
+    this.replacements = null;
+    this.nodes.clear();
+  }
+
+  fsyncs(component: string): boolean {
+    const v = this.config.get("core.fsync");
+    let on = new Set(["pack", "pack-metadata", "commit-graph"]);
+    const groups: Record<string, string[]> = {
+      objects: ["loose-object", "pack"],
+      "derived-metadata": ["pack-metadata", "commit-graph"],
+      committed: ["loose-object", "pack"],
+      added: ["loose-object", "pack", "index"],
+      all: ["loose-object", "pack", "pack-metadata", "commit-graph", "index", "reference"],
+    };
+    if (this.ctx.env["GIT_TEST_FSYNC"] === "0" || this.ctx.env["GIT_TEST_FSYNC"] === "false") return false;
+    for (const w of (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+      if (w === "none") on = new Set();
+      else if (w.startsWith("-")) for (const g of groups[w.slice(1)] ?? [w.slice(1)]) on.delete(g);
+      else for (const g of groups[w] ?? [w]) on.add(g);
+    }
+    if (this.config.bool("core.fsyncobjectfiles")) on.add("loose-object");
+    return on.has(component);
+  }
+
+  // ---- refs
+
+  private refStore: RefStore | null = null;
+  get refs(): RefStore {
+    return (this.refStore ??= this.openRefs(this.gitDir));
+  }
+
+  /** Refs as seen from another worktree of this repository. */
+  openRefs(gitDir: BStr): RefStore {
+    const { ctx } = this;
+    const common = {
+      ctx,
+      gitDir,
+      commonDir: this.commonDir,
+      algo: this.algo,
+      show: (p: BStr) => this.show(p),
+      shouldLog: (n: BStr) => this.shouldLog(n),
+      lockTimeout: () => this.config.int("core.filesreflocktimeout", 100),
+      packedLockTimeout: () => this.config.int("core.packedrefstimeout", 1000),
+      peel: (oid: Oid) => this.peelTag(oid),
+      adjust: (p: BStr, d: boolean) => this.adjustShared(p, d),
+      fsync: false,
+      symlinks: () => this.config.bool("core.prefersymlinkrefs", false),
+    };
+    const backend: RefBackend = this.layout.refFormat === "reftable" ? openReftable(common, this) : new FilesBackend({ ...common, fsync: this.db !== null && this.fsyncs("reference") });
+    return new RefStore(backend, {
+      algo: this.algo,
+      identity: () => {
+        const i = this.reflogIdent();
+        return { who: `${i.name} <${i.email}>`, time: i.date.time, tz: i.date.tz };
+      },
+      hook: (state, lines) => {
+        const r = runHook(this, "reference-transaction", [state], { stdin: lines });
+        return r === null || r === 0;
+      },
+    });
+  }
+
+  private shouldLog(name: BStr): boolean {
+    const v = this.config.entry("core.logallrefupdates");
+    if (v) {
+      if (v.value?.toLowerCase() === "always") return true;
+      if (!this.config.bool("core.logallrefupdates")) return false;
+    } else if (this.bare) {
+      return false;
+    }
+    return name === "HEAD" || /^refs\/(heads|remotes|notes)\//.test(name);
+  }
+
+  // ---- people
+
+  ident(role: "author" | "committer", opts?: IdentOptions): Ident {
+    return identFor(this.ctx, this.config, role, opts);
+  }
+  reflogIdent(): Ident {
+    return identFor(this.ctx, this.config, "committer", { strict: false });
+  }
+
+  // ---- typed object access
+
+  private readonly nodes = new Map<Oid, CommitNode>();
+  /** Set by the commit-graph reader. */
+  commitSource: CommitSource | null | undefined = undefined;
+  private graftMap: Map<Oid, Oid[]> | null = null;
+
+  /** Parent overrides from info/grafts and the shallow file. */
+  get grafts(): Map<Oid, Oid[]> {
+    if (!this.graftMap) {
+      const m = (this.graftMap = new Map<Oid, Oid[]>());
+      const g = readText(this.ctx.fs, this.ctx.env["GIT_GRAFT_FILE"] ? this.ctx.abs(this.ctx.env["GIT_GRAFT_FILE"]!) : this.gitPath("info/grafts"));
+      for (const l of g?.split("\n") ?? []) {
+        if (l === "" || l.startsWith("#")) continue;
+        const [c, ...p] = l.trim().split(/\s+/);
+        if (c && [c, ...p].every((x) => x.length === this.algo.hexsz && /^[0-9a-f]+$/.test(x))) m.set(c, p);
+        else this.ctx.error(`bad graft data: ${l}`);
+      }
+      for (const c of this.shallow) m.set(c, []);
+    }
+    return this.graftMap;
+  }
+  private shallowSet: Set<Oid> | null = null;
+  get shallowPath(): BStr {
+    const e = this.ctx.env["GIT_SHALLOW_FILE"];
+    return e ? this.ctx.abs(e) : this.commonDir + "/shallow";
+  }
+  /** Commits whose parents were cut off by a shallow clone. */
+  get shallow(): Set<Oid> {
+    if (!this.shallowSet) {
+      const e = this.ctx.env["GIT_SHALLOW_FILE"];
+      const t = e === "" ? null : readText(this.ctx.fs, this.shallowPath);
+      this.shallowSet = new Set((t ?? "").split("\n").filter((l) => l !== ""));
+      for (const s of this.shallowSet) if (!/^[0-9a-f]{40,64}$/.test(s)) throw fatal(`bad shallow line: ${s}`);
+    }
+    return this.shallowSet;
+  }
+  resetGrafts(): void {
+    this.graftMap = null;
+    this.shallowSet = null;
+    this.nodes.clear();
+  }
+
+  /** Commit links for walking; null when the object is missing. */
+  tryNode(oid: Oid): CommitNode | null {
+    const have = this.nodes.get(oid);
+    if (have) return have;
+    const graft = this.grafts.get(oid);
+    let node: CommitNode | null = null;
+    if (!graft) node = this.commitSource?.get(oid) ?? null;
+    if (!node) {
+      const o = this.odb.tryRead(oid);
+      if (!o) return null;
+      if (o.type !== "commit") throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a commit`);
+      const l = parseCommitLinks(o.data, this.algo, oid);
+      node = { oid, tree: l.tree, parents: graft ?? l.parents, date: l.date, generation: 0 };
+    }
+    this.nodes.set(oid, node);
+    return node;
+  }
+  node(oid: Oid): CommitNode {
+    const n = this.tryNode(oid);
+    if (!n) throw new GitError("OBJECT_NOT_FOUND", `Could not read ${oid}\nfatal: Failed to traverse parents of commit ${oid}`);
+    return n;
+  }
+
+  commit(oid: Oid): CommitData {
+    return parseCommit(this.odb.read(oid, "commit").data, oid);
+  }
+  tree(oid: Oid): TreeEntry[] {
+    if (oid === this.algo.emptyTree) return [];
+    return parseTree(this.odb.read(oid, "tree").data, this.algo);
+  }
+  blob(oid: Oid): Uint8Array {
+    return this.odb.read(oid, "blob").data;
+  }
+
+  /** Follow tags once per level; null when `oid` is not a tag. */
+  peelTag(oid: Oid): Oid | null {
+    let cur = oid;
+    let moved = false;
+    for (;;) {
+      const i = this.odb.tryInfo(cur);
+      if (!i || i.type !== "tag") return moved ? cur : null;
+      cur = parseTag(this.odb.read(cur, "tag").data, cur).object;
+      moved = true;
+    }
+  }
+
+  /** Peel to a type: tags to their target, commits to their tree. Null when impossible. */
+  peelTo(oid: Oid, want: ObjectType): Oid | null {
+    let cur = oid;
+    for (;;) {
+      const o = this.odb.tryInfo(cur);
+      if (!o) return null;
+      if (o.type === want) return cur;
+      if (o.type === "tag") cur = parseTag(this.odb.read(cur, "tag").data, cur).object;
+      else if (o.type === "commit" && want === "tree") return this.commit(cur).tree;
+      else return null;
+    }
+  }
+
+  /** Entry at a path inside a tree-ish, or null. */
+  treeEntry(treeish: Oid, path: BStr): TreeEntry | null {
+    let tree = this.peelTo(treeish, "tree");
+    if (tree === null) return null;
+    const parts = path.split("/").filter((p) => p !== "");
+    if (parts.length === 0) return { mode: S_IFDIR, name: "", oid: tree };
+    for (let i = 0; ; i++) {
+      const e: TreeEntry | undefined = this.tree(tree).find((x) => x.name === parts[i]);
+      if (!e) return null;
+      if (i === parts.length - 1) return path.endsWith("/") && (e.mode & S_IFMT) !== S_IFDIR ? null : e;
+      if ((e.mode & S_IFMT) !== S_IFDIR) return null;
+      tree = e.oid;
+    }
+  }
+
+  writeCommit(c: Parameters<typeof encodeCommit>[0]): Oid {
+    return this.odb.write("commit", encodeCommit(c));
+  }
+
+  // ---- HEAD
+
+  /** Commit checked out, or null on an unborn branch. */
+  head(): Oid | null {
+    return this.refs.oid("HEAD");
+  }
+  /** Full ref name of the current branch, or null when detached. */
+  headRef(): BStr | null {
+    return this.refs.resolve("HEAD")?.chain.length ? this.refs.resolve("HEAD")!.name : null;
+  }
+
+  // ---- index and hooks
+
+  get indexPath(): BStr {
+    const e = this.ctx.env["GIT_INDEX_FILE"];
+    return e ? this.ctx.abs(e) : this.gitDir + "/index";
+  }
+  readIndex(): Index {
+    return Index.read(this, this.indexPath);
+  }
+
+  hook(name: string, args: BStr[] = [], opts: HookOptions = {}): number | null {
+    return runHook(this, name, args, opts);
+  }
+
+  close(): void {
+    this.db?.close();
+  }
+}
+
+const SHARED_TOP = new Set(["branches", "common", "config", "description", "gc.pid", "hooks", "info", "lost-found", "logs", "modules", "objects", "packed-refs", "refs", "remotes", "rr-cache", "shallow", "svn", "worktrees"]);
+
+/** Whether linked worktrees use the main repository's copy of a git-directory path. */
+export function isShared(p: BStr): boolean {
+  const top = p.split("/", 1)[0]!;
+  if (top === "info") return !/^info\/sparse-checkout(\/|$|\.lock$)/.test(p);
+  if (top === "logs") return p !== "logs/HEAD" && p !== "logs/HEAD.lock" && !/^logs\/refs\/(bisect|rewritten|worktree)(\/|$)/.test(p);
+  if (top === "refs") return !/^refs\/(bisect|rewritten|worktree)(\/|$)/.test(p);
+  if (top === "common") return true;
+  return SHARED_TOP.has(top) || SHARED_TOP.has(p.replace(/\.lock$/, ""));
+}
+
+export function parseSharedMode(v: BStr | null): number {
+  if (v === null) return 0o660;
+  const s = v.toLowerCase();
+  if (s === "umask") return 0;
+  if (s === "group") return 0o660;
+  if (s === "all" || s === "world" || s === "everybody") return 0o664;
+  if (/^0?[0-7]+$/.test(v)) {
+    const n = parseInt(v, 8);
+    if (n === 0) return 0;
+    if (n === 1) return 0o660;
+    if (n === 2) return 0o664;
+    if ((n & 0o600) !== 0o600) throw fatal(`problem with core.sharedRepository filemode value (0${n.toString(8).padStart(3, "0")}).\nThe owner of files must always have read and write permissions.`, "CONFIG_INVALID");
+    return -(n & 0o666);
+  }
+  if (["true", "yes", "on"].includes(s)) return 0o660;
+  if (["false", "no", "off", ""].includes(s)) return 0;
+  throw fatal(`bad boolean config value '${v}' for 'core.sharedrepository'`, "CONFIG_INVALID");
+}
+
+/** GIT_ALTERNATE_OBJECT_DIRECTORIES: colon-separated, entries may be C-quoted. */
+export function splitAlternates(s: BStr): BStr[] {
+  const out: BStr[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '"') {
+      let j = i + 1;
+      let v = "";
+      while (j < s.length && s[j] !== '"') {
+        if (s[j] === "\\") {
+          const o = /^[0-7]{3}/.exec(s.slice(j + 1));
+          if (o) {
+            v += String.fromCharCode(parseInt(o[0], 8));
+            j += 4;
+            continue;
+          }
+          j++;
+        }
+        v += s[j++];
+      }
+      out.push(v);
+      i = j + 1;
+      if (s[i] === ":") i++;
+      continue;
+    }
+    let e = s.indexOf(":", i);
+    if (e < 0) e = s.length;
+    if (e > i) out.push(s.slice(i, e));
+    i = e + 1;
+  }
+  return out;
+}

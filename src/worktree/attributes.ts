@@ -1,0 +1,258 @@
+import type { Repository } from "../repository.js";
+import type { Index } from "../index/index.js";
+import type { Oid } from "../objects/hash.js";
+import { bin, type BStr } from "../util/bytes.js";
+import { readText } from "../util/fsutil.js";
+import { unquoteC } from "../util/quote.js";
+import { hasGlob, wildmatch } from "../util/wildmatch.js";
+
+/** true: set, false: unset with "-", string: value. Absent from a map: unspecified. */
+export type AttrValue = true | false | BStr;
+
+interface Rule {
+  macro: BStr | null;
+  pattern: BStr;
+  dirOnly: boolean;
+  /** Pattern without a slash: compare with the last path component. */
+  base: boolean;
+  glob: boolean;
+  attrs: [BStr, AttrValue | null][];
+}
+
+const validName = (n: BStr): boolean => /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(n);
+
+function parseAttrs(text: BStr, warn: (m: string) => void, where: string): [BStr, AttrValue | null][] | null {
+  const out: [BStr, AttrValue | null][] = [];
+  for (const w of text.split(/[ \t\r]+/)) {
+    if (w === "") continue;
+    let name = w;
+    let v: AttrValue | null = true;
+    const eq = w.indexOf("=");
+    if (eq > 0) {
+      name = w.slice(0, eq);
+      v = w.slice(eq + 1);
+    } else if (w[0] === "-") {
+      name = w.slice(1);
+      v = false;
+    } else if (w[0] === "!") {
+      name = w.slice(1);
+      v = null;
+    }
+    if (!validName(name) || name.startsWith("builtin_")) {
+      warn(`${name} is not a valid attribute name: ${where}`);
+      return null;
+    }
+    out.push([name, v]);
+  }
+  return out;
+}
+
+export function parseAttributes(text: BStr, source: BStr, macrosOk: boolean, warn: (m: string) => void): Rule[] {
+  const rules: Rule[] = [];
+  if (text.startsWith("\xef\xbb\xbf")) text = text.slice(3);
+  let no = 0;
+  for (const line0 of text.split("\n")) {
+    no++;
+    if (line0.length >= 2048) {
+      warn(`ignoring overly long attributes line ${no}`);
+      continue;
+    }
+    const line = line0.replace(/^[ \t\r]+/, "");
+    if (line === "" || line[0] === "#") continue;
+    let pattern: BStr;
+    let rest: BStr;
+    const q = line[0] === '"' ? unquoteC(line) : null;
+    if (q) {
+      pattern = q.value;
+      rest = line.slice(q.end);
+    } else {
+      const m = /^[^ \t\r]+/.exec(line)!;
+      pattern = m[0];
+      rest = line.slice(pattern.length);
+    }
+    const where = `${source}:${no}`;
+    let macro: BStr | null = null;
+    if (pattern.startsWith("[attr]")) {
+      if (!macrosOk) {
+        warn(`${pattern.slice(6) || pattern} not allowed: ${where}`);
+        continue;
+      }
+      macro = pattern.slice(6);
+      if (macro === "") {
+        const m = /^[ \t\r]*([^ \t\r]+)/.exec(rest);
+        if (!m) continue;
+        macro = m[1]!;
+        rest = rest.slice(m[0].length);
+      }
+      if (!validName(macro) || macro.startsWith("builtin_")) {
+        warn(`${macro} is not a valid attribute name: ${where}`);
+        continue;
+      }
+    } else if (pattern[0] === "!") {
+      warn("Negative patterns are ignored in git attributes\nUse '\\!' for literal leading exclamation.");
+      continue;
+    }
+    const attrs = parseAttrs(rest, warn, where);
+    if (!attrs) continue;
+    if (macro !== null) {
+      rules.push({ macro, pattern: "", dirOnly: false, base: false, glob: false, attrs });
+      continue;
+    }
+    const dirOnly = pattern.endsWith("/");
+    if (dirOnly) pattern = pattern.slice(0, -1);
+    const base = !pattern.includes("/");
+    if (pattern[0] === "/") pattern = pattern.slice(1);
+    rules.push({ macro: null, pattern, dirOnly, base, glob: hasGlob(pattern), attrs });
+  }
+  return rules;
+}
+
+const BUILTIN: Rule[] = [
+  { macro: "binary", pattern: "", dirOnly: false, base: false, glob: false, attrs: [["diff", false], ["merge", false], ["text", false]] },
+];
+
+export type AttrDirection = "checkin" | "checkout" | "index";
+
+/** Answers "which attributes does this path have", reading .gitattributes files on the way. */
+export class Attributes {
+  private readonly dirs = new Map<BStr, Rule[]>();
+  private readonly outer: Rule[] = [];
+  private readonly info: Rule[];
+  private readonly icase: boolean;
+  private readonly source: Oid | null;
+  private readonly memo = new Map<BStr, Map<BStr, AttrValue>>();
+
+  constructor(
+    readonly repo: Repository,
+    /** Where .gitattributes files are looked up first. */
+    readonly direction: AttrDirection = "checkin",
+    private readonly index: () => Index | null = lazyIndex(repo),
+    treeish: Oid | null = null,
+  ) {
+    const { ctx, config } = repo;
+    this.icase = config.bool("core.ignorecase", false);
+    const load = (p: BStr | null, shown = p): Rule[] => {
+      if (!p) return [];
+      const t = readText(ctx.fs, p);
+      return t === null ? [] : parseAttributes(t, shown!, true, (m) => ctx.warning(m));
+    };
+    this.outer.push(...BUILTIN);
+    if (!ctx.envBool("GIT_ATTR_NOSYSTEM", false)) this.outer.push(...load(ctx.env["GIT_ATTR_SYSTEM"] ?? "/etc/gitattributes"));
+    const g = config.path("core.attributesfile", ctx);
+    if (ctx.env["GIT_ATTR_GLOBAL"]) this.outer.push(...load(ctx.env["GIT_ATTR_GLOBAL"]!));
+    else if (g !== null) this.outer.push(...load(g));
+    else if (ctx.env["XDG_CONFIG_HOME"]) this.outer.push(...load(`${ctx.env["XDG_CONFIG_HOME"]}/git/attributes`));
+    else if (ctx.home()) this.outer.push(...load(`${ctx.home()}/.config/git/attributes`));
+    this.info = load(repo.gitPath("info/attributes"));
+    this.source = treeish;
+  }
+
+  private fromTree(tree: Oid, dir: BStr): BStr | null {
+    const e = this.repo.treeEntry(tree, `${dir}.gitattributes`);
+    return e && (e.mode & 0o170000) === 0o100000 ? bin(this.repo.blob(e.oid)) : null;
+  }
+  private fromIndex(dir: BStr): BStr | null {
+    const ix = this.index();
+    const p = `${dir}.gitattributes`;
+    const e = ix?.get(p) ?? ix?.get(p, 2) ?? null;
+    if (!e || (e.mode & 0o170000) !== 0o100000) return null;
+    const o = this.repo.odb.tryRead(e.oid);
+    return o ? bin(o.data) : null;
+  }
+  private fromFile(dir: BStr): BStr | null {
+    if (this.repo.workTree === null) return null;
+    const p = `${this.repo.workTree}/${dir}.gitattributes`;
+    const st = this.repo.ctx.fs.lstat(p);
+    if (!st) return null;
+    if ((st.mode & 0o170000) === 0o120000) {
+      this.repo.ctx.warning(`unable to access '${dir}.gitattributes': Too many levels of symbolic links`);
+      return null;
+    }
+    return readText(this.repo.ctx.fs, p);
+  }
+
+  private rulesIn(dir: BStr): Rule[] {
+    let r = this.dirs.get(dir);
+    if (!r) {
+      let t: BStr | null;
+      if (this.source !== null) t = this.fromTree(this.source, dir);
+      else if (this.repo.workTree === null) t = null;
+      else if (this.direction === "index") t = this.fromIndex(dir);
+      else if (this.direction === "checkout") t = this.fromIndex(dir) ?? this.fromFile(dir);
+      else t = this.fromFile(dir) ?? this.fromIndex(dir);
+      r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", (m) => this.repo.ctx.warning(m));
+      this.dirs.set(dir, r);
+    }
+    return r;
+  }
+
+  private matches(r: Rule, rel: BStr, base: BStr, isDir: boolean): boolean {
+    if (r.dirOnly && !isDir) return false;
+    const t = r.base ? base : rel;
+    if (!r.glob) return this.icase ? r.pattern.toLowerCase() === t.toLowerCase() : r.pattern === t;
+    return wildmatch(r.pattern, t, { pathname: !r.base, ignoreCase: this.icase });
+  }
+
+  /** All attributes of a path; directories are given with a trailing slash. */
+  all(path: BStr): Map<BStr, AttrValue> {
+    const memo = this.memo.get(path);
+    if (memo) return memo;
+    const isDir = path.endsWith("/");
+    const p = isDir ? path.slice(0, -1) : path;
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    const seen = new Map<BStr, AttrValue | null>();
+    const macros = new Map<BStr, [BStr, AttrValue | null][]>();
+    const layers: { rules: Rule[]; dir: BStr }[] = [{ rules: this.info, dir: "" }];
+    for (let end = p.lastIndexOf("/"); end >= 0; end = end > 0 ? p.lastIndexOf("/", end - 1) : -1) {
+      layers.push({ rules: this.rulesIn(p.slice(0, end + 1)), dir: p.slice(0, end + 1) });
+      if (end === 0) break;
+    }
+    layers.push({ rules: this.rulesIn(""), dir: "" }, { rules: this.outer, dir: "" });
+    // Later definitions win, so collect macros from the strongest layer down.
+    for (const l of layers) {
+      for (let i = l.rules.length - 1; i >= 0; i--) {
+        const r = l.rules[i]!;
+        if (r.macro !== null && !macros.has(r.macro)) macros.set(r.macro, r.attrs);
+      }
+    }
+    const apply = (attrs: [BStr, AttrValue | null][]): void => {
+      for (let i = attrs.length - 1; i >= 0; i--) {
+        const [n, v] = attrs[i]!;
+        if (seen.has(n)) continue;
+        seen.set(n, v);
+        const m = macros.get(n);
+        if (m && v === true) apply(m);
+      }
+    };
+    for (const l of layers) {
+      const rel = p.slice(l.dir.length);
+      for (let i = l.rules.length - 1; i >= 0; i--) {
+        const r = l.rules[i]!;
+        if (r.macro === null && this.matches(r, rel, base, isDir)) apply(r.attrs);
+      }
+    }
+    const out = new Map<BStr, AttrValue>();
+    for (const [k, v] of seen) if (v !== null) out.set(k, v);
+    if (this.memo.size > 20000) this.memo.clear();
+    this.memo.set(path, out);
+    return out;
+  }
+
+  get(path: BStr, name: BStr): AttrValue | undefined {
+    return this.all(path).get(name);
+  }
+}
+
+export function lazyIndex(repo: Repository): () => Index | null {
+  let ix: Index | null | undefined;
+  return () => {
+    if (ix === undefined) {
+      try {
+        ix = repo.readIndex();
+      } catch {
+        ix = null;
+      }
+    }
+    return ix;
+  };
+}

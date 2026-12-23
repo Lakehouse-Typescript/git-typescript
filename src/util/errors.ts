@@ -1,0 +1,98 @@
+/** Stable, machine-readable reasons. Messages may change, codes do not. */
+export type GitErrorCode =
+  | "FATAL"
+  | "USAGE"
+  | "NOT_A_REPOSITORY"
+  | "OBJECT_NOT_FOUND"
+  | "OBJECT_CORRUPT"
+  | "OBJECT_TYPE_MISMATCH"
+  | "REF_NOT_FOUND"
+  | "REF_INVALID"
+  | "REF_CONFLICT"
+  | "REVISION_NOT_FOUND"
+  | "REVISION_AMBIGUOUS"
+  | "INDEX_CORRUPT"
+  | "INDEX_CONFLICT"
+  | "LOCKED"
+  | "CONFIG_INVALID"
+  | "CONFIG_NOT_FOUND"
+  | "MERGE_CONFLICT"
+  | "WOULD_OVERWRITE"
+  | "NOTHING_TO_COMMIT"
+  | "HOOK_REJECTED"
+  | "REMOTE_ERROR"
+  | "AUTH_REQUIRED"
+  | "PUSH_REJECTED"
+  | "PROTOCOL_ERROR"
+  | "UNSUPPORTED"
+  | "ABORTED"
+  | "NOT_FOUND"
+  | "INVALID_ARGUMENT";
+
+export class GitError extends Error {
+  override readonly name: string = "GitError";
+  /** What `git` would exit with for this failure. */
+  readonly exitCode: number;
+  constructor(
+    readonly code: GitErrorCode,
+    message: string,
+    options: { exitCode?: number; cause?: unknown } = {},
+  ) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.exitCode = options.exitCode ?? 128;
+  }
+}
+
+/** Ends a command with a status and no further message. */
+export class ExitError extends Error {
+  override readonly name = "ExitError";
+  constructor(readonly status: number) {
+    super(`exit ${status}`);
+  }
+}
+
+/** A failure that ends the command as "fatal: <message>" with status 128. */
+export function fatal(message: string, code: GitErrorCode = "FATAL"): GitError {
+  return new GitError(code, message);
+}
+
+export function isErrno(e: unknown, ...codes: string[]): boolean {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === "string" && codes.includes(c);
+}
+
+/** File missing, or a parent of it is not a directory. */
+export function isMissing(e: unknown): boolean {
+  return isErrno(e, "ENOENT", "ENOTDIR");
+}
+
+const STRERROR: Record<string, string> = {
+  ENOENT: "No such file or directory",
+  ENOTDIR: "Not a directory",
+  EISDIR: "Is a directory",
+  EACCES: "Permission denied",
+  EPERM: "Operation not permitted",
+  EEXIST: "File exists",
+  ENOTEMPTY: "Directory not empty",
+  ENOSPC: "No space left on device",
+  EROFS: "Read-only file system",
+  ELOOP: "Too many levels of symbolic links",
+  ENAMETOOLONG: "File name too long",
+  EINVAL: "Invalid argument",
+  EXDEV: "Invalid cross-device link",
+  EMFILE: "Too many open files",
+  EPIPE: "Broken pipe",
+  ECONNREFUSED: "Connection refused",
+  EBADF: "Bad file descriptor",
+  EIO: "Input/output error",
+  ENXIO: "No such device or address",
+  ETXTBSY: "Text file busy",
+  ENOEXEC: "Exec format error",
+};
+
+/** The C library's wording for a system error, as git prints it. */
+export function strerror(e: unknown): string {
+  const c = (e as { code?: unknown } | null)?.code;
+  if (typeof c === "string") return STRERROR[c] ?? c;
+  return e instanceof Error ? e.message : String(e);
+}

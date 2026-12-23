@@ -1,0 +1,578 @@
+import type { Platform } from "../platform/types.js";
+import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
+import { fatal, GitError, isErrno, isMissing } from "../util/errors.js";
+import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
+import { join, normalizeAbs, isAbs } from "../util/paths.js";
+import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
+import { BaseCache, Pack } from "./pack.js";
+
+export interface ObjectInfo {
+  type: ObjectType;
+  size: number;
+}
+
+export interface FullObjectInfo extends ObjectInfo {
+  diskSize: number;
+  deltaBase: Oid;
+  where: "loose" | "packed" | "cached";
+  pack?: Pack;
+  offset?: number;
+}
+
+export interface OdbOptions {
+  /** zlib level for loose objects; git's default is 1. */
+  looseLevel?: number;
+  fsyncLoose?: boolean;
+  /** Permission fix-up for shared repositories. */
+  adjust?: (path: BStr, isDirectory: boolean) => void;
+  onError?: (message: string) => void;
+  /** Fetches missing objects of a partial clone; true when something new may be available. */
+  fetchMissing?: (oids: Oid[]) => boolean;
+}
+
+/** Splits "<type> <size>\0" off an inflated loose object. */
+export function parseLooseHeader(b: Uint8Array): { type: BStr; size: number; at: number } | null {
+  const nul = b.indexOf(0);
+  if (nul < 0 || nul > 64) return null;
+  const m = /^([^ ]*) (0|[1-9]\d*)$/.exec(bin(b, 0, nul));
+  if (!m) return null;
+  return { type: m[1]!, size: Number(m[2]), at: nul + 1 };
+}
+
+/** One "objects" directory. */
+class Store {
+  packs: Pack[] | null = null;
+  private readonly looseDirs = new Map<string, Set<string>>();
+  constructor(
+    private readonly odb: ObjectDatabase,
+    readonly dir: BStr,
+    readonly local: boolean,
+  ) {}
+
+  loosePath(oid: Oid): BStr {
+    return `${this.dir}/${oid.slice(0, 2)}/${oid.slice(2)}`;
+  }
+
+  scan(): Pack[] {
+    if (this.packs) return this.packs;
+    return (this.packs = this.rescan([]));
+  }
+
+  rescan(old: Pack[]): Pack[] {
+    const { platform, algo, cache } = this.odb;
+    const known = new Map(old.map((p) => [p.idxPath, p]));
+    const dir = this.dir + "/pack";
+    const names = new Set(readDirOrEmpty(platform.fs, dir).map((e) => e.name));
+    const out: Pack[] = [];
+    for (const n of names) {
+      if (!n.endsWith(".idx") || !names.has(n.slice(0, -4) + ".pack")) continue;
+      const path = dir + "/" + n;
+      const have = known.get(path);
+      if (have) {
+        out.push(have);
+        continue;
+      }
+      const st = platform.fs.stat(path.slice(0, -4) + ".pack");
+      if (st) out.push(new Pack(platform.fs, platform.zlib, algo, path, st.mtimeSec + st.mtimeNsec / 1e9, this.local, cache));
+    }
+    out.sort((a, b) => b.mtime - a.mtime || (a.idxPath < b.idxPath ? -1 : 1));
+    return out;
+  }
+
+  /** Names (without the directory part) under one of the 256 fan-out directories. */
+  loose(two: string, fresh = false): Set<string> {
+    let s = this.looseDirs.get(two);
+    if (!s || fresh) {
+      s = new Set();
+      const want = this.odb.algo.hexsz - 2;
+      for (const e of readDirOrEmpty(this.odb.platform.fs, `${this.dir}/${two}`)) {
+        if (e.name.length === want && /^[0-9a-f]+$/.test(e.name)) s.add(e.name);
+      }
+      this.looseDirs.set(two, s);
+    }
+    return s;
+  }
+  noteLoose(oid: Oid): void {
+    this.looseDirs.get(oid.slice(0, 2))?.add(oid.slice(2));
+  }
+  forgetLoose(): void {
+    this.looseDirs.clear();
+  }
+}
+
+export class ObjectDatabase {
+  readonly cache = new BaseCache();
+  private stores: Store[] | null = null;
+  private lastPack: Pack | null = null;
+  /** Objects that exist only in this process, such as the empty tree. */
+  private readonly virtual = new Map<Oid, RawObject>();
+  /** Replacement map from refs/replace, installed by the repository. */
+  replacements: (() => Map<Oid, Oid>) | null = null;
+  /** Extra alternates, e.g. a quarantine or GIT_ALTERNATE_OBJECT_DIRECTORIES. */
+  extraAlternates: BStr[] = [];
+  options: OdbOptions;
+
+  constructor(
+    readonly platform: Platform,
+    readonly dir: BStr,
+    readonly algo: HashAlgo,
+    options: OdbOptions = {},
+  ) {
+    this.options = options;
+    this.virtual.set(algo.emptyTree, { type: "tree", data: new Uint8Array(0) });
+    this.virtual.set(algo.emptyBlob, { type: "blob", data: new Uint8Array(0) });
+  }
+
+  private error(msg: string): void {
+    this.options.onError?.(msg);
+  }
+
+  // ---- stores and alternates
+
+  private all(): Store[] {
+    if (this.stores) return this.stores;
+    const out: Store[] = [new Store(this, this.dir, true)];
+    this.stores = out;
+    const seen = new Set([this.dir]);
+    const add = (dir: BStr, depth: number): void => {
+      const st = this.platform.fs.stat(dir);
+      if (!st || (st.mode & 0o170000) !== 0o040000) {
+        this.error(`object directory ${dir} does not exist; check .git/objects/info/alternates`);
+        return;
+      }
+      if (seen.has(dir)) return;
+      seen.add(dir);
+      out.push(new Store(this, dir, false));
+      link(dir, depth + 1);
+    };
+    const link = (dir: BStr, depth: number): void => {
+      const text = readText(this.platform.fs, dir + "/info/alternates");
+      if (text === null) return;
+      if (depth > 5) {
+        this.error(`${dir}: ignoring alternate object stores, nesting too deep`);
+        return;
+      }
+      for (const line of text.split("\n")) {
+        if (line === "" || line.startsWith("#")) continue;
+        if (!isAbs(line) && depth > 0) {
+          this.error(`${dir}: ignoring relative alternate object store ${line}`);
+          continue;
+        }
+        add(normalizeAbs(isAbs(line) ? line : dir + "/" + line), depth);
+      }
+    };
+    for (const d of this.extraAlternates) add(normalizeAbs(d), 0);
+    link(this.dir, 0);
+    return out;
+  }
+
+  /** Directories searched, ours first. */
+  directories(): BStr[] {
+    return this.all().map((s) => s.dir);
+  }
+
+  /** Pick up packs and loose objects that appeared since the last look. */
+  refresh(): void {
+    if (!this.stores) return;
+    for (const s of this.stores) {
+      if (s.packs) s.packs = s.rescan(s.packs);
+      s.forgetLoose();
+    }
+    this.lastPack = null;
+  }
+
+  /** Forget everything, e.g. after alternates changed. */
+  reset(): void {
+    this.close();
+    this.stores = null;
+  }
+
+  close(): void {
+    for (const s of this.stores ?? []) for (const p of s.packs ?? []) p.close();
+    this.lastPack = null;
+  }
+
+  packs(): Pack[] {
+    const out: Pack[] = [];
+    for (const s of this.all()) out.push(...s.scan());
+    return out;
+  }
+
+  // ---- lookup
+
+  private inPacks(oid: Oid): { pack: Pack; offset: number } | null {
+    const last = this.lastPack;
+    if (last) {
+      const offset = last.index.offset(oid);
+      if (offset >= 0 && !last.bad.has(offset)) return { pack: last, offset };
+    }
+    for (const s of this.all()) {
+      for (const pack of s.scan()) {
+        if (pack === last) continue;
+        let offset: number;
+        try {
+          offset = pack.index.offset(oid);
+        } catch (e) {
+          if (!(e instanceof GitError) && !isMissing(e)) throw e;
+          if (e instanceof GitError) this.error(e.message);
+          s.packs = s.packs!.filter((p) => p !== pack);
+          return this.inPacks(oid);
+        }
+        if (offset >= 0 && !pack.bad.has(offset)) {
+          this.lastPack = pack;
+          return { pack, offset };
+        }
+      }
+    }
+    return null;
+  }
+
+  findPacked(oid: Oid): { pack: Pack; offset: number } | null {
+    return this.inPacks(oid);
+  }
+
+  private inLoose(oid: Oid): BStr | null {
+    for (const s of this.all()) {
+      const p = s.loosePath(oid);
+      if (this.platform.fs.lstat(p)) return p;
+    }
+    return null;
+  }
+
+  loosePath(oid: Oid): BStr {
+    return this.all()[0]!.loosePath(oid);
+  }
+
+  findLoose(oid: Oid): BStr | null {
+    return this.inLoose(oid);
+  }
+
+  /** Follow refs/replace, as every ordinary reader does. */
+  replaced(oid: Oid): Oid {
+    const map = this.replacements?.();
+    if (!map || map.size === 0) return oid;
+    let cur = oid;
+    for (let i = 0; i < 5; i++) {
+      const next = map.get(cur);
+      if (next === undefined) return cur;
+      cur = next;
+    }
+    throw fatal(`replace depth too high for object ${oid}`);
+  }
+
+  /**
+   * Whether the object exists here. `quick` accepts a stale view: it skips the
+   * second look at the disk that catches a concurrent repack.
+   */
+  has(oid: Oid, quick = false): boolean {
+    if (this.virtual.has(oid)) return true;
+    if (this.inPacks(oid) || this.inLoose(oid)) return true;
+    if (quick) return false;
+    this.refresh();
+    return this.inPacks(oid) !== null;
+  }
+
+  tryInfo(oid: Oid, replace = true): FullObjectInfo | null {
+    if (replace) oid = this.replaced(oid);
+    for (let round = 0; ; round++) {
+      const v = this.virtual.get(oid);
+      const at = this.inPacks(oid);
+      if (at) {
+        try {
+          const i = at.pack.typeAndSize(at.offset);
+          const self = at;
+          return {
+            ...i,
+            where: "packed",
+            pack: at.pack,
+            offset: at.offset,
+            get diskSize() {
+              return self.pack.endOf(self.offset) - self.offset;
+            },
+            get deltaBase() {
+              return self.pack.info(self.offset).deltaBase;
+            },
+          };
+        } catch (e) {
+          this.markBad(at.pack, at.offset, oid, e);
+          round = -1;
+          continue;
+        }
+      }
+      const path = this.inLoose(oid);
+      if (path) {
+        const raw = this.platform.fs.readFile(path);
+        const h = this.looseHead(raw, oid, path);
+        if (h) {
+          if (!isObjectType(h.type)) throw fatal("invalid object type", "OBJECT_CORRUPT");
+          return { type: h.type, size: h.size, where: "loose", diskSize: raw.length, deltaBase: this.algo.nullOid };
+        }
+        return null;
+      }
+      if (v) return { type: v.type, size: v.data.length, where: "cached", diskSize: 0, deltaBase: this.algo.nullOid };
+      if (round === 0) {
+        this.refresh();
+        continue;
+      }
+      if (round === 1 && this.options.fetchMissing?.([oid])) {
+        this.refresh();
+        continue;
+      }
+      return null;
+    }
+  }
+
+  private looseHead(raw: Uint8Array, oid: Oid, path: BStr): { type: BStr; size: number } | null {
+    let head: Uint8Array;
+    try {
+      head = this.platform.zlib.inflatePrefix(raw, 48);
+    } catch (e) {
+      this.error(`inflate: data stream error (${(e as Error).message})`);
+      this.error(`unable to unpack ${oid} header`);
+      void path;
+      return null;
+    }
+    const h = parseLooseHeader(head);
+    if (!h) {
+      this.error(`unable to parse ${oid} header`);
+      return null;
+    }
+    return h;
+  }
+
+  private markBad(pack: Pack, offset: number, oid: Oid, e: unknown): void {
+    if (isErrno(e, "EMFILE", "ENFILE", "EIO")) throw e;
+    this.error(`failed to read object ${oid} at offset ${offset} from ${pack.packPath}`);
+    pack.bad.add(offset);
+    if (this.lastPack === pack) this.lastPack = null;
+  }
+
+  info(oid: Oid): FullObjectInfo {
+    const i = this.tryInfo(oid);
+    if (!i) throw new GitError("OBJECT_NOT_FOUND", `unable to get object info for ${oid}`);
+    return i;
+  }
+
+  typeOf(oid: Oid): ObjectType | null {
+    return this.tryInfo(oid)?.type ?? null;
+  }
+
+  /** The object, or null when it is nowhere to be found. Corrupt objects throw. */
+  tryRead(oid: Oid, replace = true): RawObject | null {
+    const asked = oid;
+    if (replace) oid = this.replaced(oid);
+    for (let round = 0; ; round++) {
+      const at = this.inPacks(oid);
+      if (at) {
+        try {
+          return at.pack.read(at.offset);
+        } catch (e) {
+          this.markBad(at.pack, at.offset, oid, e);
+          round = -1;
+          continue;
+        }
+      }
+      const path = this.inLoose(oid);
+      if (path) return this.readLoose(path, oid);
+      const v = this.virtual.get(oid);
+      if (v) return v;
+      if (round === 0) {
+        this.refresh();
+        continue;
+      }
+      if (round === 1 && this.options.fetchMissing?.([oid])) {
+        this.refresh();
+        continue;
+      }
+      if (oid !== asked) throw fatal(`replacement ${oid} not found for ${asked}`, "OBJECT_NOT_FOUND");
+      return null;
+    }
+  }
+
+  readLoose(path: BStr, oid: Oid): RawObject {
+    const raw = this.platform.fs.readFile(path);
+    const corrupt = (): GitError => fatal(`loose object ${oid} (stored in ${path}) is corrupt`, "OBJECT_CORRUPT");
+    if (raw.length === 0) {
+      this.error(`object file ${path} is empty`);
+      throw corrupt();
+    }
+    let data: Uint8Array;
+    let consumed: number;
+    try {
+      ({ data, consumed } = this.platform.zlib.inflate(raw));
+    } catch (e) {
+      const h = this.looseHead(raw, oid, path);
+      if (h) {
+        if ((e as { code?: string }).code !== "Z_BUF_ERROR") this.error(`inflate: data stream error (${(e as Error).message})`);
+        this.error(`corrupt loose object '${oid}'`);
+      }
+      throw corrupt();
+    }
+    const h = parseLooseHeader(data);
+    if (!h || !isObjectType(h.type)) {
+      this.error(`unable to parse ${oid} header`);
+      throw corrupt();
+    }
+    if (consumed < raw.length) {
+      this.error(`garbage at end of loose object '${oid}'`);
+      throw corrupt();
+    }
+    if (data.length - h.at !== h.size) {
+      this.error(`corrupt loose object '${oid}'`);
+      throw corrupt();
+    }
+    return { type: h.type, data: data.subarray(h.at) };
+  }
+
+  read(oid: Oid, want?: ObjectType): RawObject {
+    const o = this.tryRead(oid);
+    if (!o) throw new GitError("OBJECT_NOT_FOUND", `unable to read ${want ?? "object"} ${oid}`);
+    if (want && o.type !== want) throw new GitError("OBJECT_TYPE_MISMATCH", `object ${oid} is a ${o.type}, not a ${want}`);
+    return o;
+  }
+
+  // ---- writing
+
+  hash(type: string, data: Uint8Array): Oid {
+    return this.platform.hash(this.algo.name, unbin(`${type} ${data.length}\0`), data);
+  }
+
+  write(type: string, data: Uint8Array): Oid {
+    const head = unbin(`${type} ${data.length}\0`);
+    const oid = this.platform.hash(this.algo.name, head, data);
+    if (this.freshen(oid)) return oid;
+    this.writeLoose(oid, concat([head, data]));
+    return oid;
+  }
+
+  /** Touch an existing copy so that a concurrent prune keeps it. */
+  freshen(oid: Oid): boolean {
+    const now = this.platform.now() / 1000;
+    const at = this.inPacks(oid);
+    if (at) {
+      if (at.pack.has("mtimes")) return false;
+      try {
+        this.platform.fs.utimes(at.pack.packPath, now, now);
+      } catch {
+        return !at.pack.local ? true : false;
+      }
+      return true;
+    }
+    const path = this.inLoose(oid);
+    if (!path) return false;
+    try {
+      this.platform.fs.utimes(path, now, now);
+      return true;
+    } catch {
+      return isDirReadable(this.platform, path);
+    }
+  }
+
+  private tmpCounter = 0;
+  tmpName(prefix: string): BStr {
+    return `${prefix}${toHex(this.platform.randomBytes(4))}${(this.tmpCounter++).toString(36)}`;
+  }
+
+  writeLoose(oid: Oid, full: Uint8Array): void {
+    const { fs, zlib } = this.platform;
+    const packed = zlib.deflate(full, this.options.looseLevel ?? 1);
+    const dir = `${this.dir}/${oid.slice(0, 2)}`;
+    const path = `${dir}/${oid.slice(2)}`;
+    const tmp = `${dir}/${this.tmpName("tmp_obj_")}`;
+    let fd: number;
+    try {
+      fd = fs.open(tmp, "wx", 0o444);
+    } catch (e) {
+      if (!isErrno(e, "ENOENT")) throw this.writeFailure(e);
+      try {
+        mkdirs(fs, dir, (d) => this.options.adjust?.(d, true));
+        fd = fs.open(tmp, "wx", 0o444);
+      } catch (e2) {
+        throw this.writeFailure(e2);
+      }
+    }
+    try {
+      fs.write(fd, packed);
+      if (this.options.fsyncLoose) fs.fsync(fd);
+    } finally {
+      fs.close(fd);
+    }
+    this.options.adjust?.(tmp, false);
+    fs.rename(tmp, path);
+    this.all()[0]!.noteLoose(oid);
+  }
+
+  private writeFailure(e: unknown): GitError {
+    if (isErrno(e, "EACCES", "EPERM", "EROFS")) {
+      return new GitError("FATAL", `insufficient permission for adding an object to repository database ${this.dir}`, { cause: e });
+    }
+    return new GitError("FATAL", `unable to create temporary file: ${(e as Error).message}`, { cause: e });
+  }
+
+  /** Make an object readable in this process without storing it. */
+  addVirtual(type: ObjectType, data: Uint8Array): Oid {
+    const oid = this.hash(type, data);
+    if (!this.virtual.has(oid)) this.virtual.set(oid, { type, data });
+    return oid;
+  }
+
+  // ---- enumeration
+
+  /** Full names that begin with the hex digits given, sorted. */
+  expand(hex: string): Oid[] {
+    hex = hex.toLowerCase();
+    const out = new Set<Oid>();
+    for (const s of this.all()) {
+      for (const p of s.scan()) {
+        try {
+          p.index.prefix(hex, out);
+        } catch (e) {
+          if (!(e instanceof GitError)) throw e;
+        }
+      }
+      if (hex.length >= 2) {
+        const rest = hex.slice(2);
+        for (const n of s.loose(hex.slice(0, 2))) if (n.startsWith(rest)) out.add(hex.slice(0, 2) + n);
+      }
+    }
+    for (const o of this.virtual.keys()) if (o.startsWith(hex) && o.length === hex.length) out.add(o);
+    return [...out].sort();
+  }
+
+  /** Loose objects, in name order, of our own directory (or all with `alternates`). */
+  *looseObjects(alternates = false): Generator<{ oid: Oid; path: BStr }> {
+    for (const s of alternates ? this.all() : [this.all()[0]!]) {
+      for (let i = 0; i < 256; i++) {
+        const two = (i < 16 ? "0" : "") + i.toString(16);
+        for (const n of [...s.loose(two, true)].sort()) yield { oid: two + n, path: `${s.dir}/${two}/${n}` };
+      }
+    }
+  }
+
+  /** Every object name once, in no particular order. */
+  *allObjects(): Generator<Oid> {
+    const seen = new Set<Oid>();
+    for (const { oid } of this.looseObjects(true)) {
+      if (seen.has(oid)) continue;
+      seen.add(oid);
+      yield oid;
+    }
+    for (const p of this.packs()) {
+      const idx = p.index;
+      for (let i = 0; i < idx.count; i++) {
+        const oid = idx.oidAt(i);
+        if (seen.has(oid)) continue;
+        seen.add(oid);
+        yield oid;
+      }
+    }
+  }
+
+  packDir(): BStr {
+    return join(this.dir, "pack");
+  }
+}
+
+function isDirReadable(p: Platform, path: BStr): boolean {
+  return p.fs.access(path, 4);
+}

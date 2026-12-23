@@ -1,0 +1,22 @@
+{
+  "name": "git-typescript",
+  "version": "0.1.0",
+  "description": "Git in TypeScript: a typed library, a command line and a server, for Node.js and the browser.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.15.0" },
+  "sideEffects": false,
+  "bin": { "git-ts": "bin/git-ts.cjs" },
+  "files": ["dist/", "bin/", "src/", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.15.0",
+    "esbuild": ">=0.24.0",
+    "typescript": ">=5.7.0"
+  }
+}

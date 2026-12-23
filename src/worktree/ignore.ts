@@ -1,0 +1,195 @@
+import type { Repository } from "../repository.js";
+import type { Index } from "../index/index.js";
+import { bin, type BStr } from "../util/bytes.js";
+import { readText } from "../util/fsutil.js";
+import { hasGlob, wildmatch } from "../util/wildmatch.js";
+
+export interface IgnorePattern {
+  /** Line as written, for check-ignore -v. */
+  original: BStr;
+  pattern: BStr;
+  negative: boolean;
+  dirOnly: boolean;
+  base: boolean;
+  glob: boolean;
+  /** Directory the pattern belongs to, with a trailing slash. */
+  dir: BStr;
+  source: BStr;
+  line: number;
+}
+
+/** Trailing spaces go unless escaped with a backslash. */
+function trimTrailing(s: BStr): BStr {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === " ") {
+    let b = 0;
+    while (s[end - 2 - b] === "\\") b++;
+    if (b % 2 === 1) break;
+    end--;
+  }
+  return s.slice(0, end);
+}
+
+export function parseIgnoreLine(line: BStr, dir: BStr, source: BStr, no: number): IgnorePattern | null {
+  if (line.endsWith("\r")) line = line.slice(0, -1);
+  if (line === "" || line[0] === "#") return null;
+  const original = trimTrailing(line);
+  let p = original;
+  let negative = false;
+  if (p[0] === "!") {
+    negative = true;
+    p = p.slice(1);
+  }
+  if (p === "") return null;
+  let dirOnly = false;
+  if (p.endsWith("/")) {
+    dirOnly = true;
+    p = p.slice(0, -1);
+  }
+  const base = !p.includes("/");
+  if (p[0] === "/") p = p.slice(1);
+  return { original, pattern: p, negative, dirOnly, base, glob: hasGlob(p), dir, source, line: no };
+}
+
+export function parseIgnore(text: BStr, dir: BStr, source: BStr): IgnorePattern[] {
+  if (text.startsWith("\xef\xbb\xbf")) text = text.slice(3);
+  const out: IgnorePattern[] = [];
+  text.split("\n").forEach((l, i) => {
+    const p = parseIgnoreLine(l, dir, source, i + 1);
+    if (p) out.push(p);
+  });
+  return out;
+}
+
+export interface IgnoreOptions {
+  /** Read .gitignore files, info/exclude and core.excludesFile. */
+  standard?: boolean;
+  /** Name of per-directory files, when not the standard one. */
+  perDirectory?: BStr;
+  /** Patterns from the command line, strongest last. */
+  extra?: IgnorePattern[];
+  /** Lists from --exclude-from, weaker than per-directory files. */
+  files?: IgnorePattern[];
+  index?: () => Index | null;
+}
+
+/** Decides whether untracked paths are ignored. */
+export class Ignore {
+  private readonly outer: IgnorePattern[] = [];
+  private readonly cmdline: IgnorePattern[];
+  private readonly dirs = new Map<BStr, IgnorePattern[]>();
+  private readonly icase: boolean;
+  private readonly names: BStr[] = [];
+  /** Verdicts for directories, since an ignored directory settles everything below. */
+  private readonly dirVerdict = new Map<BStr, IgnorePattern | null>();
+
+  constructor(
+    readonly repo: Repository,
+    private readonly opts: IgnoreOptions = { standard: true },
+  ) {
+    const { ctx, config } = repo;
+    this.icase = config.bool("core.ignorecase", false);
+    this.cmdline = opts.extra ?? [];
+    if (opts.standard) {
+      this.names.push(".gitignore");
+      const g = config.path("core.excludesfile", ctx);
+      const xdg = ctx.env["XDG_CONFIG_HOME"];
+      const p = g ?? (xdg ? `${xdg}/git/ignore` : ctx.home() ? `${ctx.home()}/.config/git/ignore` : null);
+      if (p) this.load(ctx.abs(p), g !== null ? (config.get("core.excludesfile") as BStr).startsWith("~") ? p : p : p);
+      this.load(repo.gitPath("info/exclude"), repo.shownGitPath("info/exclude"));
+    }
+    if (opts.files) this.outer.push(...opts.files);
+    if (opts.perDirectory) this.names.push(opts.perDirectory);
+  }
+
+  private load(path: BStr, shown: BStr): void {
+    const t = readText(this.repo.ctx.fs, path);
+    if (t !== null) this.outer.push(...parseIgnore(t, "", shown));
+  }
+
+  private rulesIn(dir: BStr): IgnorePattern[] {
+    let r = this.dirs.get(dir);
+    if (!r) {
+      r = [];
+      for (const n of this.names) {
+        const rel = dir + n;
+        let t: BStr | null = null;
+        if (this.repo.workTree !== null) {
+          const p = `${this.repo.workTree}/${rel}`;
+          const st = this.repo.ctx.fs.lstat(p);
+          if (st && (st.mode & 0o170000) === 0o120000 && n === ".gitignore") {
+            this.repo.ctx.warning(`unable to access '${rel}': Too many levels of symbolic links`);
+          } else if (st) t = readText(this.repo.ctx.fs, p);
+        }
+        if (t === null) {
+          // Sparse checkouts still honour ignore files that were not written out.
+          const e = this.opts.index?.()?.get(rel);
+          if (e && e.skipWorktree) t = bin(this.repo.blob(e.oid));
+        }
+        if (t !== null) r.push(...parseIgnore(t, dir, rel));
+      }
+      this.dirs.set(dir, r);
+    }
+    return r;
+  }
+
+  private last(list: IgnorePattern[], path: BStr, base: BStr, isDir: boolean): IgnorePattern | null {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const r = list[i]!;
+      if (r.dirOnly && !isDir) continue;
+      const t = r.base ? base : path.slice(r.dir.length);
+      if (r.glob ? wildmatch(r.pattern, t, { pathname: !r.base, ignoreCase: this.icase }) : this.icase ? r.pattern.toLowerCase() === t.toLowerCase() : r.pattern === t) return r;
+    }
+    return null;
+  }
+
+  /** Verdict of the patterns for exactly this path, not looking at its parents. */
+  private own(path: BStr, isDir: boolean): IgnorePattern | null {
+    const slash = path.lastIndexOf("/");
+    const base = path.slice(slash + 1);
+    const hit = this.last(this.cmdline, path, base, isDir);
+    if (hit) return hit;
+    for (let end = slash; ; ) {
+      const dir = path.slice(0, end + 1);
+      const h = this.last(this.rulesIn(dir), path, base, isDir);
+      if (h) return h;
+      if (dir === "") break;
+      end = path.lastIndexOf("/", end - 1);
+    }
+    return this.last(this.outer, path, base, isDir);
+  }
+
+  private dirMatch(dir: BStr): IgnorePattern | null {
+    const memo = this.dirVerdict.get(dir);
+    if (memo !== undefined) return memo;
+    const s = dir.lastIndexOf("/");
+    let v: IgnorePattern | null = null;
+    if (s > 0) {
+      const up = this.dirMatch(dir.slice(0, s));
+      if (up && !up.negative) v = up;
+    }
+    v ??= this.own(dir, true);
+    this.dirVerdict.set(dir, v);
+    return v;
+  }
+
+  /** The pattern that decides about a path (maybe a negative one), or null. */
+  match(path: BStr, isDir: boolean): IgnorePattern | null {
+    if (path.endsWith("/")) {
+      path = path.slice(0, -1);
+      isDir = true;
+    }
+    if (isDir) return this.dirMatch(path);
+    const s = path.lastIndexOf("/");
+    if (s > 0) {
+      const up = this.dirMatch(path.slice(0, s));
+      if (up && !up.negative) return up;
+    }
+    return this.own(path, false);
+  }
+
+  ignored(path: BStr, isDir: boolean): boolean {
+    const m = this.match(path, isDir);
+    return m !== null && !m.negative;
+  }
+}

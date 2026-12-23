@@ -1,0 +1,93 @@
+import type { Context } from "../context.js";
+import { Repository } from "../repository.js";
+import { protectedConfig } from "../setup.js";
+import type { BStr } from "../util/bytes.js";
+import { ExitError, fatal, GitError } from "../util/errors.js";
+import { PipeClosed } from "../util/io.js";
+import { Invocation, type CommandFn } from "./command.js";
+import { choosePager, startPager, type PagerHandle } from "./pager.js";
+import { COMMANDS } from "./registry.js";
+
+export interface RunOptions {
+  /** From -p (true), -P (false), or neither. */
+  pager?: boolean | null;
+  /** Reuse an open repository instead of looking for one. */
+  repo?: Repository;
+}
+
+/** Turn whatever a command threw into messages and an exit status. */
+export function reportFailure(ctx: Context, e: unknown): number {
+  if (e instanceof PipeClosed) return 141;
+  if (e instanceof ExitError) return e.status;
+  if (e instanceof GitError) {
+    ctx.trace.error(e.message);
+    try {
+      ctx.stdout.flush();
+    } catch {
+      // the message matters more
+    }
+    ctx.err(`fatal: ${e.message}\n`);
+    return e.exitCode;
+  }
+  const detail = e instanceof Error ? (ctx.env["GIT_TS_DEBUG"] ? (e.stack ?? e.message) : e.message) : String(e);
+  ctx.err(`fatal: ${detail}\n`);
+  return 128;
+}
+
+/** Run a built-in command inside this process, sharing its surroundings. Failures come back as a status. */
+export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
+  const spec = COMMANDS[name];
+  if (!spec) throw new GitError("NOT_FOUND", `'${name}' is not a git command`);
+  let pager: PagerHandle | null = null;
+  const out = ctx.stdout;
+  let status = 0;
+  try {
+    const help = args.length === 1 && (args[0] === "-h" || args[0] === "--help-all");
+    const completion = args.length === 1 && args[0]!.startsWith("--git-completion-helper");
+    let repo: Repository | null = opts.repo ?? null;
+    if (!repo && spec.setup !== "none") repo = Repository.discover(ctx, { gently: help || completion || spec.setup === "maybe" });
+    if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
+    if (repo?.workTree) ctx.trace.repo(repo.workTree);
+    let want = opts.pager ?? null;
+    if (want === null && !spec.ownPager && !help) want = pagerConfig(ctx, repo, name);
+    if (want === true) {
+      const cmd = choosePager(ctx, repo?.config ?? protectedConfig(ctx), typeof pagerOverride.get(ctx) === "string" ? (pagerOverride.get(ctx) as BStr) : null);
+      if (cmd !== null) pager = startPager(ctx, cmd);
+    }
+    if (spec.workTree && !help && !completion && repo && repo.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
+    ctx.trace.command(name);
+    const mod = await spec.load();
+    const f = mod[spec.fn] as CommandFn | undefined;
+    if (!f) throw new GitError("UNSUPPORTED", `'${name}' is not available yet`);
+    status = (await f(new Invocation(ctx, name, args, repo))) ?? 0;
+    ctx.stdout.flush();
+  } catch (e) {
+    status = reportFailure(ctx, e);
+    try {
+      ctx.stdout.flush();
+    } catch (f) {
+      if (f instanceof PipeClosed && status === 0) status = 141;
+    }
+  }
+  if (pager) {
+    await pager.finish();
+    ctx.stdout = out;
+    if (status === 141) status = 0;
+  }
+  return status;
+}
+
+const pagerOverride = new WeakMap<Context, BStr | null>();
+
+/** pager.<cmd>: a boolean, or the program to use. */
+export function pagerConfig(ctx: Context, repo: Repository | null, name: string): boolean | null {
+  const c = repo?.config ?? null;
+  const e = c?.entry(`pager.${name}`);
+  if (!e) return null;
+  const v = e.value;
+  if (v === null || /^(true|yes|on|1)$/i.test(v)) return true;
+  if (/^(false|no|off|0|)$/i.test(v)) return false;
+  pagerOverride.set(ctx, v);
+  return true;
+}
+export { pagerOverride };
