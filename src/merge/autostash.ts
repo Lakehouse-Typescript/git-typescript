@@ -93,7 +93,8 @@ apply the local changes later by running "git stash pop".
 /** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. With `tidy` false the traces of that merge stay. */
 export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boolean; labels?: readonly [BStr, BStr, BStr]; tidy?: boolean } = {}): Promise<void> {
   const { ctx } = repo;
-  const run = async (args: BStr[]): Promise<boolean> => (await runGit(ctx, ["stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status === 0;
+  const run = async (args: BStr[]): Promise<number> => (await runGit(ctx, ["stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status;
+  let broken = false;
   if (!o.keep) {
     const labels = o.labels ? [`--label-ours=${o.labels[0]}`, `--label-theirs=${o.labels[1]}`, `--label-base=${o.labels[2]}`] : [];
     const applied = await run(["apply", ...labels, oid]);
@@ -101,16 +102,18 @@ export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boo
       repo.refs.setNote("AUTO_MERGE", null);
       removeFile(ctx.fs, repo.gitPath("MERGE_LABELS"));
     }
-    if (applied) {
+    broken = applied > 1;
+    if (applied === 0) {
       ctx.err("Applied autostash.\n");
       return;
     }
   }
-  if (!(await run(["store", "-m", "autostash", "-q", oid]))) {
+  if ((await run(["store", "-m", "autostash", "-q", oid])) !== 0) {
     ctx.error(`cannot store ${oid}`);
     return;
   }
-  ctx.err(o.keep ? KEPT : CONFLICTS);
+  if (broken) ctx.error("could not apply autostash; your changes are safe in the stash");
+  else ctx.err(o.keep ? KEPT : CONFLICTS);
 }
 
 const REF = "MERGE_AUTOSTASH";
@@ -118,8 +121,7 @@ const REF = "MERGE_AUTOSTASH";
 /** The stash that belongs to the merge in progress. */
 export const mergeAutostash = {
   async create(repo: Repository): Promise<void> {
-    const oid = await createAutostash(repo);
-    if (oid !== null) repo.refs.update(REF, oid, undefined, { noDeref: true });
+    await createAutostash(repo, (oid) => repo.refs.update(REF, oid, undefined, { noDeref: true }));
   },
   exists: (repo: Repository): boolean => repo.refs.oid(REF) !== null,
   /** Forget it, for the caller to look after. */
