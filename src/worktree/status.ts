@@ -137,7 +137,9 @@ export function commitReason(repo: Repository): "commit" | "merge" | "cherry-pic
   const has = (p: BStr): boolean => exists(repo.ctx.fs, repo.gitPath(p));
   if (has("MERGE_HEAD")) return "merge";
   if (!has("CHERRY_PICK_HEAD")) return "commit";
-  return isDirectory(repo.ctx.fs, repo.gitPath("rebase-merge")) ? "rebase" : "cherry-pick";
+  // A command run by a rebase may pick commits of its own.
+  const own = isDirectory(repo.ctx.fs, repo.gitPath("rebase-merge")) && repo.refs.oid("REBASE_HEAD") === repo.refs.oid("CHERRY_PICK_HEAD");
+  return own ? "rebase" : "cherry-pick";
 }
 
 export function repoState(repo: Repository): RepoState {
