@@ -104,7 +104,7 @@ function configure(repo: Repository, r: MergeRequest): void {
 }
 
 export async function merge(c: Invocation): Promise<number> {
-  const { ctx, repo } = c;
+  const { repo } = c;
   const { config } = repo;
   const r = new MergeRequest();
   const x: Extra = { cleanup: null, edit: null, commit: null, abort: false, quit: false, resume: false };

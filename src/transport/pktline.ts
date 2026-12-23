@@ -1,5 +1,5 @@
 import type { Context } from "../context.js";
-import type { ByteSink, ByteSource } from "../platform/types.js";
+import type { ByteSource } from "../platform/types.js";
 import { bin, ByteWriter, concat, EMPTY, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 
@@ -263,19 +263,4 @@ export function sourceFrom(data: Uint8Array): ByteSource {
     },
     close() {},
   };
-}
-
-/** A sink that remembers what it was given. */
-export class MemorySink implements ByteSink {
-  readonly parts: Uint8Array[] = [];
-  write(data: Uint8Array): Promise<void> {
-    this.parts.push(data);
-    return Promise.resolve();
-  }
-  end(): Promise<void> {
-    return Promise.resolve();
-  }
-  bytes(): Uint8Array {
-    return this.parts.length ? concat(this.parts) : EMPTY;
-  }
 }

@@ -1,7 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
 import { checkConnected } from "./connected.js";
 import type { Channel } from "./channel.js";
 import { agreeOnAbilities, fetchClassic } from "./fetch-classic.js";

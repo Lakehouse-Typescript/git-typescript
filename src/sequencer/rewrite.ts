@@ -134,7 +134,6 @@ export interface Replacement {
 
 /** Make a commit in place of another one. */
 export async function replaceCommit(repo: Repository, r: Replacement): Promise<Oid> {
-  const { ctx } = repo;
   const failed = new HistoryError(`failed writing ${r.what} commit`);
   let { message } = r;
   if (r.edit !== undefined) {

@@ -127,7 +127,6 @@ function groupSizes(total: number, max: number, decay: number): number[] {
 
 export class PseudoMergePlan {
   private constructor(
-    private readonly repo: Repository,
     private readonly source: BitSource,
     private readonly groups: readonly CommitNode[][],
   ) {}
@@ -172,7 +171,7 @@ export class PseudoMergePlan {
         }
       }
     }
-    return groups.length === 0 ? null : new PseudoMergePlan(repo, source, groups);
+    return groups.length === 0 ? null : new PseudoMergePlan(source, groups);
   }
 
   get count(): number {

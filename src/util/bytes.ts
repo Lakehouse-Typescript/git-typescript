@@ -11,7 +11,6 @@ const NodeBuffer: BufferCtor | undefined = (globalThis as { Buffer?: BufferCtor 
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const EMPTY = new Uint8Array(0);
 
@@ -55,16 +54,6 @@ export function toText(s: BStr): string {
 
 export function textBytes(s: string): Uint8Array {
   return encoder.encode(s);
-}
-
-export function isValidUtf8(s: BStr): boolean {
-  if (!nonAscii.test(s)) return true;
-  try {
-    strictDecoder.decode(unbin(s));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -271,16 +260,4 @@ export function trimEndBytes(s: BStr): BStr {
 /** Space, tab, newline or carriage return. */
 export function isSpaceCode(c: number): boolean {
   return c === 32 || c === 9 || c === 10 || c === 13;
-}
-
-/** Index of the first item for which `less` is false, over sorted data. */
-export function lowerBound(n: number, less: (i: number) => boolean): number {
-  let lo = 0;
-  let hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (less(mid)) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }

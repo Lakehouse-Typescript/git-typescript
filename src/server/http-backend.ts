@@ -11,7 +11,7 @@ import { unbin, type BStr } from "../util/bytes.js";
 import { formatDate } from "../util/date.js";
 import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
-import { Input, type Output } from "../util/io.js";
+import { Input } from "../util/io.js";
 import { requestedVersion } from "./protocol.js";
 import { receivePack } from "./receive-pack.js";
 import { RefView } from "./ref-view.js";

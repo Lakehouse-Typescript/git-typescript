@@ -1,4 +1,4 @@
-import { eventDisabled, hookJobs, hookScript, listHooks, type Hook, type HookHost } from "./hook-list.js";
+import { eventDisabled, hookJobs, listHooks, type Hook, type HookHost } from "./hook-list.js";
 import type { Repository } from "./repository.js";
 import type { ChildProcess, StdioSpec } from "./platform/types.js";
 import { toHex, unbin, type BStr } from "./util/bytes.js";
@@ -18,11 +18,6 @@ export interface HookOptions {
   onOutput?: (out: Uint8Array) => void;
   /** From -j: overrules the configuration. */
   jobs?: number | null;
-}
-
-/** Path of a runnable hook script, or null. */
-export function findHook(repo: Repository, name: string): BStr | null {
-  return hookScript({ ctx: repo.ctx, config: repo.config, repo }, name);
 }
 
 /** Environment every hook sees. */

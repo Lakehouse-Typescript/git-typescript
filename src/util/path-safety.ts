@@ -32,10 +32,6 @@ export function isNtfsDotFile(name: BStr, which: DotFile): boolean {
   return tilde >= 0 && /^~[1-9]\d*$/.test(core.slice(tilde)) && core.slice(0, tilde) === hashed.slice(0, tilde);
 }
 
-export function isDotFile(name: BStr, which: DotFile): boolean {
-  return isHfsDotFile(name, which) || isNtfsDotFile(name, which);
-}
-
 const SUSPICIOUS = /git|~|\\|^\/|\/\/|\/$|^$|(?:^|\/)\.{1,2}(?:\/|$)/i;
 
 const MAX_LENGTH = 1073740799;

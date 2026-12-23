@@ -121,7 +121,6 @@ class PatchSession {
   readonly colors: DiffColors;
   /** Chosen hunks go in backwards. */
   private readonly reverse: boolean;
-  private files: FileChange[] = [];
 
   constructor(
     private readonly repo: Repository,
@@ -170,7 +169,6 @@ class PatchSession {
   async run(paths: readonly BStr[]): Promise<void> {
     const { ctx } = this.repo;
     const { files, binaries, conflicts } = await this.changes(paths);
-    this.files = files;
     if (!files.length) {
       if (!conflicts) this.complain(binaries ? "Only binary files changed." : "No changes.");
       return;

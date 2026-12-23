@@ -7,7 +7,7 @@ import { PacketReader, PacketWriter } from "../transport/pktline.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, strerror } from "../util/errors.js";
 import type { Output } from "../util/io.js";
-import { locate, notServed, openFound, type Found } from "./served-repo.js";
+import { locate, openFound, type Found } from "./served-repo.js";
 import { runService } from "./service.js";
 import { limited, streamWire, TimedOut } from "./wire.js";
 

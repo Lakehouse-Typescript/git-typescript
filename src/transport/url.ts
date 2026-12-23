@@ -148,14 +148,3 @@ export function anonymizeUrl(url: BStr): BStr {
   if (slash >= 0 && slash < at) return url;
   return url.slice(0, s + 3) + url.slice(at + 1);
 }
-
-/** The scheme's name as used in protocol.<name>.allow. */
-export function protocolOf(url: BStr): BStr {
-  const h = helperPrefix(url);
-  if (h) return h.name;
-  if (isUrl(url)) {
-    const s = url.slice(0, url.indexOf("://")).toLowerCase();
-    return NATIVE[s] ?? s;
-  }
-  return isLocalPath(url) ? "file" : "ssh";
-}

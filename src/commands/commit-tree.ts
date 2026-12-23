@@ -2,7 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { createCommit } from "../commit/create.js";
 import { SigningError } from "../commit/signature.js";
-import type { ObjectType, Oid } from "../objects/hash.js";
+import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";

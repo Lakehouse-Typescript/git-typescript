@@ -140,9 +140,6 @@ function userFormat(spec: BStr): PrettyFormat | null {
   return m ? { kind: "user", text: spec.slice(m[0].length), terminator: m[1] === "t" } : null;
 }
 
-/** Formats that are one line per commit. */
-export const isOneline = (f: PrettyFormat): boolean => f.kind === "oneline" || f.kind === "reference";
-
 /** Name of the encoding that log output is converted to. */
 export function outputEncoding(repo: Repository): BStr {
   return repo.config.get("i18n.logoutputencoding") ?? repo.config.get("i18n.commitencoding") ?? "UTF-8";

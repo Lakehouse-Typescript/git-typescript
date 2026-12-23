@@ -1,7 +1,7 @@
 import type { BundleList } from "../bundle/list.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { EMPTY, type BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { GitError } from "../util/errors.js";
 import { traceGreeting, type Party } from "./capability.js";
 import type { Channel } from "./channel.js";
 import { preferredVersion } from "./connect.js";

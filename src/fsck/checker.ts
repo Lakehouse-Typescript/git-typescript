@@ -2,7 +2,7 @@ import type { Repository } from "../repository.js";
 import { runGit } from "../cli/nested.js";
 
 import type { ObjectType, Oid, RawObject } from "../objects/hash.js";
-import { GitError, isMissing } from "../util/errors.js";
+import { isMissing } from "../util/errors.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { mkdirs, readDirOrEmpty } from "../util/fsutil.js";
 import { Progress } from "../util/progress.js";

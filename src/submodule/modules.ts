@@ -237,11 +237,6 @@ export function isActiveSubmodule(repo: Repository, path: BStr, name: BStr | nul
   return c.has(`submodule.${name}.url`);
 }
 
-/** Name for a gitlink that .gitmodules does not mention, when its directory holds a repository. */
-export function submoduleName(repo: Repository, path: BStr): BStr | null {
-  return submodules(repo).byPath(path)?.name ?? null;
-}
-
 /** Whether .gitmodules can be changed: checked out, or never committed. */
 export function gitmodulesWritable(repo: Repository): boolean {
   if (exists(repo.ctx.fs, repo.requireWorkTree() + "/.gitmodules")) return true;

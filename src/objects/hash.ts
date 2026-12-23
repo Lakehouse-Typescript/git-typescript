@@ -51,7 +51,6 @@ export function isOid(s: string, algo: HashAlgo): boolean {
   return s.length === algo.hexsz && /^[0-9a-f]+$/.test(s);
 }
 
-export const OBJECT_TYPES: readonly ObjectType[] = ["commit", "tree", "blob", "tag"];
 export function isObjectType(s: string): s is ObjectType {
   return s === "commit" || s === "tree" || s === "blob" || s === "tag";
 }

@@ -9,7 +9,7 @@ import type { CommitNode, Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { RevisionItem } from "../revision/ranges.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { isCrlfText } from "../worktree/convert.js";
 import { WorkTree } from "../worktree/worktree.js";

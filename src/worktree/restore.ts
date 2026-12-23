@@ -1,4 +1,4 @@
-import { copyStat, isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { copyStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { listTree } from "../diff/compare.js";
 import { FileMerger, blobToMerge } from "../merge/driver.js";
 import type { Merge3Options } from "../merge/merge3.js";

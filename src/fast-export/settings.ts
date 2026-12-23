@@ -11,7 +11,6 @@ export const SIGNATURE_MODES: ReadonlyMap<BStr, SignatureMode> = new Map([
   ["abort", "abort"], ["verbatim", "verbatim"], ["ignore", "verbatim"], ["warn-verbatim", "warn-verbatim"], ["warn", "warn-verbatim"], ["warn-strip", "warn-strip"], ["strip", "strip"],
 ]);
 export const FILTERED_MODES: ReadonlyMap<BStr, FilteredMode> = new Map([["abort", "abort"], ["drop", "drop"], ["rewrite", "rewrite"]]);
-export const REENCODE_MODES: ReadonlyMap<BStr, ReencodeMode> = new Map([["abort", "abort"], ["yes", "yes"], ["true", "yes"], ["on", "yes"], ["no", "no"], ["false", "no"], ["off", "no"]]);
 
 export interface ExportSettings {
   progress: number;

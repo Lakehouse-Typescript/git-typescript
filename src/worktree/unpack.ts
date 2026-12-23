@@ -202,7 +202,7 @@ class Unpacker {
    * the last tree, and fills `node` accordingly.
    */
   private walk(dir: BStr, trees: (Oid | null | typeof DIRECTORY)[], lo: number, hi: number, known: CacheTree | null, node: CacheTree): boolean {
-    const { o, rows: entries } = this;
+    const { rows: entries } = this;
     const from = this.out.length;
     const n = trees.length;
     const last = trees[n - 1]!;
