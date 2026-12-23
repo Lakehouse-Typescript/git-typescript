@@ -78,13 +78,13 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
       continue;
     }
     const sub = list.byPath(link.path);
-    if (!sub || !isActiveSubmodule(repo, link.path, sub.name)) {
-      if (warn) ctx.err(`Submodule path '${shown}' not initialized\nMaybe you want to use 'update --init'?\n`);
+    const strategy = sub && strategyFor(repo, sub, o);
+    if (strategy && typeof strategy !== "string" && strategy.type === "none") {
+      ctx.err(`Skipping submodule '${shown}'\n`);
       continue;
     }
-    const strategy = strategyFor(repo, sub, o);
-    if (typeof strategy !== "string" && strategy.type === "none") {
-      ctx.err(`Skipping submodule '${shown}'\n`);
+    if (!sub || !isActiveSubmodule(repo, link.path, sub.name)) {
+      if (warn) ctx.err(`Submodule path '${shown}' not initialized\nMaybe you want to use 'update --init'?\n`);
       continue;
     }
     const fresh = !exists(ctx.fs, `${repo.requireWorkTree()}/${link.path}/.git`);

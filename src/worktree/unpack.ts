@@ -628,7 +628,7 @@ class Unpacker {
     wt.useIndex(this.ix);
     wt.writing = "checkout";
     // What leaves is looked up in .gitmodules as it was, what comes in the new one.
-    if (wt.recurse) submodules(this.repo);
+    if (wt.recurse && this.removals.some((r) => r.link)) submodules(this.repo);
     for (const { path, link } of this.removals) {
       wt.remove(path, { link });
       writer.step();
