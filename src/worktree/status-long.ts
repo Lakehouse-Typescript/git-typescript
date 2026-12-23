@@ -66,7 +66,7 @@ export class LongStatus {
     if (!this.committable && !look.quiet) look.out.write(this.remark() + "\n");
     if (look.showStash) {
       const n = repo.refs.reflog("refs/stash").length;
-      if (n > 0) look.out.write(`Your stash currently has ${n} ${n === 1 ? "entry" : "entries"}\n`);
+      if (n > 0) this.raw(`Your stash currently has ${n} ${n === 1 ? "entry" : "entries"}`);
     }
   }
 
@@ -87,8 +87,9 @@ export class LongStatus {
   private hint(text: BStr): void {
     if (this.look.hints) this.line(`  (${text})`);
   }
-  private item(color: BStr, text: BStr): void {
-    this.look.out.write(tint(this.look.colors.header, this.lead("\t")) + tint(color, text) + "\n");
+  private item(color: BStr, text: BStr, note: BStr = ""): void {
+    const { header } = this.look.colors;
+    this.look.out.write(tint(header, this.lead("\t")) + tint(color, text) + (note === "" ? "" : tint(header, note)) + "\n");
   }
   private show(path: BStr): BStr {
     return quotePath(this.look.relative ? this.repo.relPath(path) : path, this.repo.config.bool("core.quotepath", true));
@@ -138,16 +139,13 @@ export class LongStatus {
 
   private change(color: BStr, p: DiffPair): void {
     const renamed = p.status === "R" || p.status === "C";
-    let text = CHANGES[p.status].padEnd(12) + (renamed ? `${this.show(p.one.path)} -> ${this.show(p.two.path)}` : this.show(p.two.path));
+    const text = CHANGES[p.status].padEnd(12) + (renamed ? `${this.show(p.one.path)} -> ${this.show(p.two.path)}` : this.show(p.two.path));
     const { dirty } = p.two;
-    if (dirty) {
-      const parts: string[] = [];
-      if (dirty & DIRTY_COMMITS) parts.push("new commits");
-      if (dirty & DIRTY_MODIFIED) parts.push("modified content");
-      if (dirty & DIRTY_UNTRACKED) parts.push("untracked content");
-      text += ` (${parts.join(", ")})`;
-    }
-    this.item(color, text);
+    const inside: string[] = [];
+    if (dirty & DIRTY_COMMITS) inside.push("new commits");
+    if (dirty & DIRTY_MODIFIED) inside.push("modified content");
+    if (dirty & DIRTY_UNTRACKED) inside.push("untracked content");
+    this.item(color, text, inside.length ? ` (${inside.join(", ")})` : "");
   }
 
   private staged(): void {

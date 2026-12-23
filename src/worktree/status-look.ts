@@ -59,14 +59,15 @@ export function statusColors(repo: Repository, out: Output): Slots {
     for (const e of [...c.entries].reverse()) if (names.some((n) => e.key === `color.status.${n}`)) return c.color(e.key, fallback);
     return fallback;
   };
+  const header = slot(["header"], "");
   return {
-    header: slot(["header"], ""),
+    header,
     added: slot(["added", "updated"], GREEN),
     changed: slot(["changed"], RED),
     untracked: slot(["untracked"], RED),
     unmerged: slot(["unmerged"], RED),
     nobranch: slot(["nobranch"], RED),
-    branch: slot(["branch"], ""),
+    branch: slot(["branch"], header),
     localbranch: slot(["localbranch"], GREEN),
     remotebranch: slot(["remotebranch"], RED),
   };

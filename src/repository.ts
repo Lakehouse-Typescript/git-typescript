@@ -18,6 +18,7 @@ import { readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { runHook, type HookOptions } from "./hooks.js";
 import { Index } from "./index/index.js";
+import { noticePresentFiles } from "./index/present.js";
 import { LockFile } from "./util/lock.js";
 import { WorkTree } from "./worktree/worktree.js";
 
@@ -477,6 +478,7 @@ export class Repository {
   }
   readIndex(): Index {
     const ix = Index.read(this, this.indexPath);
+    noticePresentFiles(this, ix);
     if (this.workTree !== null) {
       ix.beforeWrite = (x) => {
         if (x.entries.length) new WorkTree(this, () => x).markRacy(x);

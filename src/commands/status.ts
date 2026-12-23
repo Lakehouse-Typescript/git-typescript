@@ -44,8 +44,8 @@ export function status(c: Invocation): number {
 
   const machine = format === "porcelain" || format === "v2";
   const look = s.look(result, ctx.stdout, {
-    ...(machine ? {} : { colors: s.colors(ctx.stdout) }),
-    showBranch: format === "long" || (s.branch ?? (branchByDefault && !machine)),
+    ...(machine ? { aheadBehind: s.aheadBehind ?? true } : { colors: s.colors(ctx.stdout) }),
+    showBranch: format === "long" || (s.branch ?? (branchByDefault && !machine && !s.nul)),
     relative: s.relative && format !== "porcelain",
     prefix: s.commentPrefix ? commentPrefix(repo) : null,
     untrackedMs: result.untrackedMs,
