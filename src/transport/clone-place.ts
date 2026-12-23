@@ -3,7 +3,7 @@ import { isDir } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, removeTree } from "../util/fsutil.js";
-import { basename, dirname } from "../util/paths.js";
+import { dirname } from "../util/paths.js";
 
 /** The directories of a new clone, which disappear again when it does not work out. */
 export class ClonePlace {
@@ -68,18 +68,5 @@ export class ClonePlace {
       if (whole) removeTree(fs, dir);
       else for (const e of readDirOrEmpty(fs, dir)) removeTree(fs, `${dir}/${e.name}`);
     }
-  }
-}
-
-/** Links on the way are followed, the last part need not exist. */
-export function realPlace(ctx: Context, dir: BStr): BStr {
-  const { fs } = ctx;
-  try {
-    const up = fs.realpath(dirname(dir));
-    return `${up === "/" ? "" : up}/${basename(dir)}`;
-  } catch (e) {
-    let gap = dirname(dir);
-    while (!fs.stat(dirname(gap))) gap = dirname(gap);
-    throw fatal(`Invalid path '${gap}': ${strerror(e)}`, "FATAL");
   }
 }

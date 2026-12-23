@@ -4,7 +4,7 @@ import { Applier } from "../apply/engine.js";
 import type { Config } from "../config/config.js";
 import { protectedConfig } from "../setup.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { ExitError, strerror } from "../util/errors.js";
+import { ExitError, isErrno, strerror } from "../util/errors.js";
 
 /** Settings for a command that also works outside of repositories. */
 export const configOf = (c: Invocation): Config => c.maybeRepo?.config ?? protectedConfig(c.ctx);
@@ -26,7 +26,7 @@ export function apply(c: Invocation): number {
       try {
         text = bin(ctx.fs.readFile(ctx.abs(given)));
       } catch (e) {
-        ctx.error(`can't open patch '${name}': ${strerror(e)}`);
+        ctx.error(isErrno(e, "EISDIR") ? `failed to read patch: ${strerror(e)}` : `can't open patch '${name}': ${strerror(e)}`);
         throw new ExitError(128);
       }
       yield { name, text };

@@ -6,6 +6,7 @@ import { initRepository } from "../init.js";
 import { hashAlgo, type HashAlgo } from "../objects/hash.js";
 import { isDir } from "../platform/types.js";
 import { parseSharedMode } from "../repository.js";
+import { realPlace } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
 import { mkdirs } from "../util/fsutil.js";
@@ -43,7 +44,7 @@ export function init(c: Invocation): number {
 
   if (separate !== null && bare) throw fatal("options '--separate-git-dir' and '--bare' cannot be used together", "USAGE");
   const abs = (v: BStr): BStr => ctx.abs(v);
-  const separateDir = separate === null ? null : realDirOf(c, abs(separate));
+  const separateDir = separate === null ? null : realPlace(ctx, abs(separate));
   const templateDir = template === null || template === "" ? template : join(ctx.cwd, template);
   const sharedMode = shared === null ? null : (checkShared(shared), shared as BStr);
 
@@ -78,7 +79,7 @@ export function init(c: Invocation): number {
   let recordWorkTree = false;
   if (!bare) {
     const beside = gitDir === undefined ? ctx.cwd : dirname(abs(gitDir));
-    workTree = envTree !== undefined ? abs(envTree) : realDirOf(c, beside);
+    workTree = envTree !== undefined ? abs(envTree) : realPlace(ctx, beside);
     if (!ctx.fs.access(workTree, 1)) throw fatal(`Cannot access work tree '${envTree ?? workTree}': ${strerror({ code: ctx.fs.stat(workTree) ? "EACCES" : "ENOENT" })}`, "FATAL");
     recordWorkTree = envTree !== undefined && abs(named) !== (workTree === "/" ? "" : workTree) + "/.git";
   } else if (separateDir !== null) {
@@ -89,7 +90,7 @@ export function init(c: Invocation): number {
   }
 
   const { repo, existed, shared: isShared } = initRepository(ctx, {
-    gitDir: realDirOf(c, abs(named)), workTree, separateDir, template: templateDir, defaultTemplate: defaultTemplateDir(), recordWorkTree, algo, refs, objects, branch, shared: sharedMode, quiet,
+    gitDir: realPlace(ctx, abs(named)), workTree, separateDir, template: templateDir, defaultTemplate: defaultTemplateDir(), recordWorkTree, algo, refs, objects, branch, shared: sharedMode, quiet,
   });
   if (repo.workTree !== null) ctx.trace.repo(repo.workTree);
   if (!quiet) {
@@ -115,25 +116,11 @@ function enter(c: Invocation, arg: BStr, shared: BStr | null): void {
       if (!fs.stat(dirname(dir))) mkdirs(fs, dirname(dir));
       fs.mkdir(dir, shared !== null && parseSharedMode(shared) !== 0 ? 0o777 : undefined);
     } catch (e) {
-      if (!isErrno(e, "EEXIST")) throw fatal(`cannot mkdir ${arg}: ${strerror(e)}`, "FATAL");
+      if (!isErrno(e, "EEXIST")) throw fatal(`cannot mkdir ${arg}: ${isErrno(e, "ENOTDIR") ? "File exists" : strerror(e)}`, "FATAL");
     }
   } else if (!isDir(st.mode)) throw fatal(`cannot mkdir ${arg}: File exists`, "FATAL");
   if (!fs.access(dir, 1)) throw fatal(`cannot chdir to ${arg}: Permission denied`, "FATAL");
   ctx.cwd = fs.realpath(dir);
-}
-
-/** Resolve links in all of a path but its last part, which need not exist. */
-function realDirOf(c: Invocation, path: BStr): BStr {
-  const { fs } = c.ctx;
-  const up = dirname(path);
-  if (up === path) return path;
-  let base: BStr;
-  try {
-    base = fs.realpath(up);
-  } catch (e) {
-    throw fatal(`Invalid path '${up}': ${strerror(e)}`, "FATAL");
-  }
-  return `${base === "/" ? "" : base}/${basename(path)}`;
 }
 
 /** Without a word from the user, a git directory that is not called ".git" is taken for a bare repository. */

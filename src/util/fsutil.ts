@@ -62,6 +62,8 @@ export function mkdirs(fs: FileSystem, path: BStr, onCreate?: (dir: BStr) => voi
   } catch (e) {
     if (isErrno(e, "EEXIST")) {
       if (isDirectory(fs, path)) return;
+      // Says that it is no directory.
+      fs.readdir(path);
       throw e;
     }
     if (!isErrno(e, "ENOENT")) throw e;

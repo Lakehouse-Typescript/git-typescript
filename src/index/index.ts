@@ -762,10 +762,10 @@ export class Index {
   encode(): Uint8Array {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
+    this.refuseNullNames();
     const folded = this.fold();
     const rows = folded?.rows ?? this.list;
     const cacheTree = folded ? folded.cache : this.cacheTree;
-    this.refuseNullNames();
     const needExt = rows.some((e) => e.skipWorktree || e.intentToAdd);
     let version = this.version || firstVersion(this.repo);
     if (version === 2 && needExt) version = 3;

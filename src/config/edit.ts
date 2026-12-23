@@ -1,7 +1,7 @@
 import type { Context } from "../context.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { followLinks } from "../util/fsutil.js";
-import { fatal, GitError, isMissing, strerror } from "../util/errors.js";
+import { fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
 import { LockFile } from "../util/lock.js";
 import { type Config, ConfigSyntaxError, parseConfig, splitKey } from "./config.js";
 
@@ -329,7 +329,10 @@ export class ConfigFile {
   private target(): BStr {
     const path = followLinks(this.ctx.fs, this.path);
     if (path !== null) return path;
-    throw new GitError("CONFIG_INVALID", `file ${this.shown} unwritable: ${strerror({ code: "ELOOP" })}`, { exitCode: CANNOT_WRITE });
+    throw this.unwritable({ code: "ELOOP" });
+  }
+  private unwritable(why: unknown): GitError {
+    return new GitError("CONFIG_INVALID", `file ${this.shown} unwritable: ${strerror(why)}`, { exitCode: CANNOT_WRITE });
   }
 
   /** Runs `f` on the text (null when there is no file) and stores what it returns; null leaves the file alone. */
@@ -341,7 +344,9 @@ export class ConfigFile {
     try {
       lock = LockFile.take(this.ctx, path, { timeoutMs: wait < 0 ? Infinity : wait });
     } catch (e) {
-      throw new GitError("LOCKED", `could not lock config file ${this.shown}: ${strerror((e as GitError).cause)}`, { exitCode: CANNOT_LOCK, cause: e });
+      const { cause } = e as GitError;
+      if (isErrno(cause, "ENOTDIR")) throw this.unwritable(cause);
+      throw new GitError("LOCKED", `could not lock config file ${this.shown}: ${strerror(cause)}`, { exitCode: CANNOT_LOCK, cause: e });
     }
     try {
       let old: BStr | null;

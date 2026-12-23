@@ -3,7 +3,7 @@ import type { Context } from "./context.js";
 import type { DirEntry } from "./platform/types.js";
 import type { Repository } from "./repository.js";
 import { unbin, type BStr } from "./util/bytes.js";
-import { fatal, strerror } from "./util/errors.js";
+import { fatal, isErrno, strerror } from "./util/errors.js";
 import { isDirectory, mkdirs, readDirOrEmpty } from "./util/fsutil.js";
 import { dirname } from "./util/paths.js";
 import { versionText } from "./version.js";
@@ -58,7 +58,7 @@ export function writeDiagnostics(ctx: Context, repo: Repository | null, path: BS
   try {
     mkdirs(fs, dirname(ctx.abs(path)));
   } catch (e) {
-    throw fatal(`could not create leading directories for '${path}': ${strerror(e)}`);
+    if (!isErrno(e, "ENOTDIR")) throw fatal(`could not create leading directories for '${path}': ${strerror(e)}`);
   }
   try {
     fd = fs.open(ctx.abs(path), "w");

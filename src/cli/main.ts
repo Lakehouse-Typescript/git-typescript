@@ -1,6 +1,7 @@
 import type { Context } from "../context.js";
 import { globalSources, loadSources } from "../setup.js";
 import { badLine, Config } from "../config/config.js";
+import type { FileSystem } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { isProgram } from "../util/fsutil.js";
@@ -31,9 +32,19 @@ interface Globals {
 
 /** Quote one `-c name=value` for GIT_CONFIG_PARAMETERS. */
 export function addConfigParameter(ctx: Context, key: BStr, value: BStr | null): void {
-  const item = value === null ? shQuote(key) : `${shQuote(key)}=${shQuote(value)}`;
+  const item = value === null && key !== "" ? shQuote(key) : `${shQuote(key)}=${shQuote(value ?? "")}`;
   const had = ctx.env["GIT_CONFIG_PARAMETERS"];
   ctx.env["GIT_CONFIG_PARAMETERS"] = had ? `${had} ${item}` : item;
+}
+
+/** Why nobody can go to a directory, in the words of the system. */
+function unreachable(fs: FileSystem, dir: BStr): string {
+  try {
+    fs.readdir(dir);
+  } catch (e) {
+    return strerror(e);
+  }
+  return strerror({ code: "EACCES" });
 }
 
 /** Splits "name=value" at the "=" that follows the variable name. */
@@ -137,7 +148,7 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
         const abs = ctx.abs(dir);
         const st = ctx.fs.stat(abs);
         if (!st || (st.mode & 0o170000) !== 0o040000 || !ctx.fs.access(abs, 1)) {
-          throw fatal(`cannot change to '${dir}': ${strerror({ code: !st ? "ENOENT" : (st.mode & 0o170000) !== 0o040000 ? "ENOTDIR" : "EACCES" })}`);
+          throw fatal(`cannot change to '${dir}': ${unreachable(ctx.fs, abs)}`);
         }
         ctx.cwd = ctx.fs.realpath(abs);
         ctx.env["PWD"] = ctx.cwd;

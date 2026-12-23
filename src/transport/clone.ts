@@ -1,7 +1,7 @@
 import { Bundle } from "../bundle/header.js";
 import { splitAssignment } from "../cli/main.js";
 import { defaultTemplateDir } from "../cli/install.js";
-import { canonicalKey } from "../config/config.js";
+import { canonicalKey, keyProblem } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { RefFormat, StorageUri } from "../format.js";
 import { defaultBranch, finishRepository, initRepository } from "../init.js";
@@ -9,7 +9,7 @@ import { isNullOid, SHA1, type Oid } from "../objects/hash.js";
 import { follow } from "../refs/tracking.js";
 import { Repository } from "../repository.js";
 import { filterText, type FilterSpec } from "../revision/filter.js";
-import { checkOwner } from "../setup.js";
+import { checkOwner, realPlace } from "../setup.js";
 import { adviceOn } from "../util/advice.js";
 import { removeFile } from "../util/fsutil.js";
 import type { BStr } from "../util/bytes.js";
@@ -19,7 +19,7 @@ import { detachedAdvice } from "../worktree/switch.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { addReferences, borrowFrom } from "./borrow.js";
-import { ClonePlace, realPlace } from "./clone-place.js";
+import { ClonePlace } from "./clone-place.js";
 import { checkConnected } from "./connected.js";
 import { directoryName } from "./directory-name.js";
 import { isDeepening, type FetchPackOptions } from "./fetch-common.js";
@@ -195,10 +195,11 @@ class Clone {
     const file = repo.configFile;
     for (const given of o.config) {
       const [key, value] = splitAssignment(given);
-      const dot = key.lastIndexOf(".");
       const canonical = canonicalKey(key);
-      const problem = key === "" ? `bogus config parameter: ${given}` : dot <= 0 ? `key does not contain a section: ${key}` : dot === key.length - 1 ? `key does not contain variable name: ${key}` : canonical === null ? `invalid key: ${key}` : null;
-      if (canonical === null || problem !== null) throw new GitError("CONFIG_INVALID", "unable to write parameters to config file", { detail: problem ?? "" });
+      if (canonical === null) {
+        const detail = key === "" ? `bogus config parameter: ${given}` : keyProblem(key);
+        throw new GitError("CONFIG_INVALID", "unable to write parameters to config file", { detail });
+      }
       file.add(canonical, value ?? "true");
       // Older versions must not touch such a repository.
       if (canonical === "extensions.submodulepathconfig") file.set("core.repositoryformatversion", "1");

@@ -1,7 +1,7 @@
 import type { Repository } from "./repository.js";
 import { revisions } from "./revision/parse.js";
 import { bin, trimBytes, type BStr } from "./util/bytes.js";
-import { strerror } from "./util/errors.js";
+import { isErrno, strerror } from "./util/errors.js";
 
 interface Target {
   name: BStr | null;
@@ -79,16 +79,14 @@ export class Mailmap {
   /** Read a file; one that does not exist adds nothing. */
   addFile(repo: Repository, path: BStr, shown: BStr, followLinks: boolean): void {
     const { fs } = repo.ctx;
-    const st = followLinks ? fs.stat(path) : fs.lstat(path);
-    if (!st) return;
-    if ((st.mode & 0o170000) === 0o120000) {
+    if (!followLinks && ((fs.lstat(path)?.mode ?? 0) & 0o170000) === 0o120000) {
       repo.ctx.error(`unable to open mailmap at ${shown}: Too many levels of symbolic links`);
       return;
     }
     try {
       this.addText(bin(fs.readFile(path)));
     } catch (e) {
-      repo.ctx.error(`unable to open mailmap at ${shown}: ${strerror(e)}`);
+      if (!isErrno(e, "ENOENT", "EISDIR", ...(followLinks ? [] : ["ENOTDIR"]))) repo.ctx.error(`unable to open mailmap at ${shown}: ${strerror(e)}`);
     }
   }
 

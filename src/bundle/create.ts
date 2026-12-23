@@ -8,7 +8,7 @@ import type { RevisionItem } from "../revision/ranges.js";
 import type { RevisionQuery } from "../revision/rev-list.js";
 import { runPackObjects } from "../transport/pack-io.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError, strerror } from "../util/errors.js";
 import { LockFile } from "../util/lock.js";
 
 export interface CreateBundleOptions {
@@ -45,7 +45,12 @@ export async function createBundle(repo: Repository, file: BStr, query: Revision
       stderr: async (d) => ctx.stderr.write(d),
     });
     if (status !== 0) throw fatal("pack-objects died", "FATAL");
-    lock?.commit();
+    try {
+      lock?.commit();
+    } catch (e) {
+      if (e instanceof GitError) throw e;
+      throw fatal(`cannot create '${file}': ${strerror(e)}`);
+    }
   } finally {
     lock?.rollback();
   }

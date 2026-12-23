@@ -29,7 +29,7 @@ See 'git help git' for an overview of the system.
 type Entry = (typeof CATEGORIES)[string][number];
 
 const everything = (): Entry[] => Object.values(CATEGORIES).flat();
-const inGroup = (group: string): Entry[] => everything().filter((e) => e[2]?.split(" ").includes(group));
+const inGroup = (group: string): Entry[] => everything().filter((e) => e[2]?.split(" ").includes(group)).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 
 /** Names with their summaries, the summaries aligned. */
 export function table(entries: readonly (readonly [string, string, string?])[], width = Math.max(...entries.map((e) => e[0].length))): string {

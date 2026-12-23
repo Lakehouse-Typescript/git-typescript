@@ -156,7 +156,9 @@ export function initRepository(ctx: Context, o: InitOptions): InitResult {
     want.refs = old.refs;
     want.objects = old.objects;
   }
-  if (!fs.stat(gitDir)) mkdirOrDie(ctx, gitDir);
+  const place = fs.stat(gitDir);
+  if (!place) mkdirOrDie(ctx, gitDir);
+  else if (!isDir(place.mode)) throw fatal(`invalid gitfile format: ${gitDir}`, "NOT_A_REPOSITORY");
   const asked = o.shared === undefined || o.shared === null ? null : parseSharedMode(o.shared);
   copyTemplates(ctx, o, outer, commonDir, asked ?? sharedIn(readText(fs, `${commonDir}/config`)) ?? sharedIn(null, outer) ?? 0);
 

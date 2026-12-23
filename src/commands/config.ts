@@ -10,7 +10,7 @@ import { identFor } from "../ident.js";
 import { protectedConfig, userConfigFile } from "../setup.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { autoColor, colorWhen, parseColor } from "../util/color.js";
-import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
+import { ExitError, fatal, GitError, isMissing, strerror } from "../util/errors.js";
 import { readDirOrEmpty, writeText } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
 import { quotePath, shQuotePretty } from "../util/quote.js";
@@ -197,10 +197,11 @@ class Call {
       config.reread = (c) => void c.loadFile(s, ctx, inc);
       try {
         there = config.loadFile(s, ctx, inc);
-        if (!there && strict) throw fatal(`unable to read config file '${s.shown}': No such file or directory`, "CONFIG_NOT_FOUND");
+        // The second try tells what is in the way.
+        if (!there && strict) ctx.fs.readFile(s.path);
       } catch (e) {
         if (e instanceof GitError) throw e;
-        ctx.warning(`unable to access '${s.shown}': ${strerror(e)}`);
+        if (!isMissing(e)) ctx.warning(`unable to access '${s.shown}': ${strerror(e)}`);
         if (strict) throw fatal(`unable to read config file '${s.shown}': ${strerror(e)}`, "CONFIG_NOT_FOUND");
       }
     }
@@ -452,7 +453,7 @@ function rename(call: Call, from: BStr, to: BStr | null): number {
   try {
     found = file.renameSection(from, to);
   } catch (e) {
-    if (e instanceof GitError && e.code === "LOCKED") {
+    if (e instanceof GitError && (e.code === "LOCKED" || e.exitCode === 4)) {
       ctx.error(`could not lock config file ${file.shown}`);
       return 255;
     }

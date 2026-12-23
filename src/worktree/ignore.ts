@@ -1,7 +1,8 @@
 import type { Repository } from "../repository.js";
 import type { Index } from "../index/index.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { readOrNull, readText } from "../util/fsutil.js";
+import { fatal } from "../util/errors.js";
+import { isDirectory, readOrNull, readText } from "../util/fsutil.js";
 import { resolve } from "../util/paths.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 
@@ -112,6 +113,7 @@ export class Ignore {
     const load = (path: BStr, shown: BStr): void => {
       const t = readText(repo.ctx.fs, path);
       if (t !== null) out.push(...parseIgnore(t, "", shown));
+      else if (isDirectory(repo.ctx.fs, path)) throw fatal(`cannot use ${shown} as an exclude file`);
     };
     if (this.excludesFile) load(this.excludesFile, this.excludesName ?? "");
     if (opts.standard) load(repo.gitPath("info/exclude"), repo.shownGitPath("info/exclude"));

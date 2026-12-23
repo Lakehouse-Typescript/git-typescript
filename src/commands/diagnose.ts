@@ -7,7 +7,7 @@ import { HOOK_EVENTS, hookExists } from "../hook-list.js";
 import { protectedConfig } from "../setup.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { formatDate } from "../util/date.js";
-import { ExitError, fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal, isErrno, strerror } from "../util/errors.js";
 import { mkdirs } from "../util/fsutil.js";
 import { dirname } from "../util/paths.js";
 import { versionText } from "../version.js";
@@ -99,7 +99,7 @@ ${hooks}`;
   try {
     mkdirs(ctx.fs, dirname(file));
   } catch (e) {
-    throw fatal(`could not create leading directories for '${path}': ${strerror(e)}`);
+    if (!isErrno(e, "ENOTDIR")) throw fatal(`could not create leading directories for '${path}': ${strerror(e)}`);
   }
   try {
     ctx.fs.writeFile(file, unbin(report), { flag: "wx" });

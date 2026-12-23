@@ -1,7 +1,7 @@
 import type { FileSystem } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { parseColor } from "../util/color.js";
-import { fatal, GitError, isMissing } from "../util/errors.js";
+import { fatal, GitError, isMissing, strerror } from "../util/errors.js";
 import { dirname, isAbs, join, resolve } from "../util/paths.js";
 import { shDequoteList } from "../util/quote.js";
 import { wildmatch } from "../util/wildmatch.js";
@@ -213,6 +213,7 @@ export interface ConfigEnvironment {
   home: () => BStr | null;
   homeOf: (user: BStr) => BStr | null;
   hostname: () => BStr;
+  warning: (msg: BStr) => void;
 }
 
 /** Expand "~/", "~user/" and "%(prefix)/" at the start of a path. */
@@ -456,7 +457,13 @@ export class Config {
     }
     const { urlsAllowed } = this;
     if (urlsAllowed !== null && r.key.startsWith("includeif.hasconfig:")) this.urlsAllowed = false;
-    this.loadFile({ scope: src.scope, path, shown }, env, inc, depth + 1);
+    try {
+      this.loadFile({ scope: src.scope, path, shown }, env, inc, depth + 1);
+    } catch (e) {
+      if (e instanceof GitError) throw e;
+      env.warning(`unable to access '${shown}': ${strerror(e)}`);
+      throw fatal(origin === "command line" ? "unable to parse command-line config" : `bad config line ${r.line} in ${origin} ${src.shown}`, "CONFIG_INVALID");
+    }
     this.urlsAllowed = urlsAllowed;
   }
 
@@ -507,7 +514,7 @@ export class Config {
   loadCommandLine(vars: Record<string, BStr>, env: ConfigEnvironment | null = null, inc: IncludeContext | null = null): void {
     const add = (key0: BStr, value: BStr | null): void => {
       const key = canonicalKey(key0);
-      if (key === null) throw envError(keyProblem(key0));
+      if (key === null) throw envError(key0 === "" ? "empty config key" : keyProblem(key0));
       this.add({ key, value, scope: "command", origin: "command line", file: "", line: -1 });
       if (env && inc) this.maybeInclude({ key, value, line: -1 }, { scope: "command", path: "", shown: "" }, "command line", env, inc, 0);
     };
@@ -563,6 +570,7 @@ export function parseConfigParameters(s: BStr): [BStr, BStr | null][] {
     } else {
       if (i < s.length && !/[ \t\n\r]/.test(s[i]!)) throw bad();
       const eq = k.indexOf("=");
+      if (k === "" || eq === 0) throw envError(`bogus config parameter: ${k}`);
       out.push(eq < 0 ? [k, null] : [k.slice(0, eq), k.slice(eq + 1)]);
     }
   }

@@ -1,9 +1,8 @@
 import type { Context } from "../context.js";
 import type { Repository } from "../repository.js";
 import type { Oid } from "../objects/hash.js";
-import { unbin, type BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
-import { readText } from "../util/fsutil.js";
+import { bin, unbin, type BStr } from "../util/bytes.js";
+import { fatal, isMissing, strerror } from "../util/errors.js";
 
 /** Numbers that a stream gives to objects. */
 export class ExportMarks {
@@ -22,15 +21,12 @@ export class ExportMarks {
 
   /** Read what an earlier run wrote. Returns the commits. */
   load(repo: Repository, path: BStr, optional: boolean): Oid[] {
-    let text: BStr | null;
+    let text: BStr;
     try {
-      text = readText(repo.ctx.fs, repo.ctx.abs(path));
+      text = bin(repo.ctx.fs.readFile(repo.ctx.abs(path)));
     } catch (e) {
+      if (optional && isMissing(e)) return [];
       throw fatal(`could not open '${path}' for reading: ${strerror(e)}`);
-    }
-    if (text === null) {
-      if (optional) return [];
-      throw fatal(`could not open '${path}' for reading: No such file or directory`);
     }
     const commits: Oid[] = [];
     for (const [line] of text.matchAll(/[^\n]*\n|[^\n]+$/g)) {

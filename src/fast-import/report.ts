@@ -21,7 +21,7 @@ export function statistics(sink: ObjectSink, branches: Branches, marks: Marks, n
   const again = all.reduce((n, x) => n + x.duplicates, 0);
   const room = Math.max(1, Math.ceil(total / BLOCK)) * BLOCK;
   const kind = (label: string, x: Tally): string =>
-    `      ${label}: ${num(x.count)} (${num(x.duplicates)} duplicates ${num(x.deltas)} deltas of ${num(x.attempts)} attempts)\n`;
+    `      ${label}:   ${num(x.count)} (${num(x.duplicates)} duplicates ${num(x.deltas)} deltas of ${num(x.attempts)} attempts)\n`;
   const objects = Math.floor((room * OBJECT_BYTES) / 1024);
   return [
     "fast-import statistics:\n", RULE,
