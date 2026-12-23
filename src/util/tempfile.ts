@@ -16,11 +16,11 @@ export class TempFile {
   }
 
   /** `prefix` starts the file name; `dir` defaults to the system's place for temporary files. `fail` makes the error. */
-  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = ctx.env["TMPDIR"] || "/tmp", fail = cannotCreate): TempFile {
+  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = ctx.env["TMPDIR"] || "/tmp", fail = cannotCreate, mode = 0o600): TempFile {
     for (;;) {
       const path = `${dir}/${prefix}${toHex(ctx.platform.randomBytes(4))}`;
       try {
-        ctx.fs.writeFile(path, typeof data === "string" ? unbin(data) : data, { flag: "wx", mode: 0o600 });
+        ctx.fs.writeFile(path, typeof data === "string" ? unbin(data) : data, { flag: "wx", mode });
         return new TempFile(ctx, path);
       } catch (e) {
         if (!isErrno(e, "EEXIST")) throw fail(path, strerror(e));

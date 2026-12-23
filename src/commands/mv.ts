@@ -47,7 +47,7 @@ export function mv(c: Invocation): number {
   mover.plan(args.slice(0, -1), args[args.length - 1]!);
   if (mover.reportOutside() && !o.skip) return 1;
   mover.run();
-  if (!o.dryRun && ix.changed) ix.writeTo(lock);
+  if (!o.dryRun && ix.changed) ix.writeTo(lock, { failure: "Unable to write new index file" });
   return 0;
 }
 

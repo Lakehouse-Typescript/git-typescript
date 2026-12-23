@@ -1,6 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
-import { makeEntry, newUntrackedCache, untrackedPlace, untrackedSetting, type Index, type IndexEntry } from "../index/index.js";
+import { makeEntry, newUntrackedCache, splitSetting, untrackedPlace, untrackedSetting, type Index, type IndexEntry } from "../index/index.js";
 import { modeType, canonMode } from "../objects/tree.js";
 import { isDir, S_IFMT, S_IFLNK, S_IFREG, type Stat } from "../platform/types.js";
 import { bin, isHex, type BStr } from "../util/bytes.js";
@@ -25,7 +25,7 @@ const MARKS = ["assumeValid", "skipWorktree", "fsmonitorValid"] as const;
 type Mark = (typeof MARKS)[number];
 
 class Updater {
-  private index: Index | null = null;
+  private loaded: Index | null = null;
   private files: WorkTree | null = null;
   private readonly rules: PathRules;
   private quiet = false;
@@ -44,6 +44,8 @@ class Updater {
   private readonly marks = new Map<Mark, boolean>();
   private version: number | null = null;
   private split: boolean | null = null;
+  /** The index is written in one piece, even if it was split. */
+  private whole = false;
   private untrackedCache: "on" | "off" | "test" | "force" | null = null;
   private fsmonitor: boolean | null = null;
   private forceWrite = false;
@@ -52,15 +54,15 @@ class Updater {
   private last: "stdin" | "index-info" | null = null;
 
   constructor(private readonly c: Invocation) {
-    const { repo } = c;
-    this.rules = new PathRules(repo.config);
+    this.rules = new PathRules(c.repo.config);
   }
 
   private get ix(): Index {
-    if (this.index) return this.index;
-    this.index = this.c.repo.readIndex();
-    this.index.skipWorktreeUpdated = true;
-    return this.index;
+    if (!this.loaded) {
+      this.loaded = this.c.repo.readIndex();
+      this.loaded.skipWorktreeUpdated = true;
+    }
+    return this.loaded;
   }
 
   /** Not every use of the command needs a work tree. */
@@ -163,6 +165,7 @@ class Updater {
         }
       }
       this.settings();
+      this.setSplitIndex();
       this.setUntrackedCache();
       this.setFsmonitor();
       if (ix.changed || ix.cacheChanged || this.forceWrite) {
@@ -170,11 +173,7 @@ class Updater {
           if (this.quiet && this.refreshed) return 128;
           throw lockError;
         }
-        try {
-          ix.writeTo(lock);
-        } catch (e) {
-          throw e instanceof GitError && e.detail !== null ? new GitError(e.code, "Unable to write new index file", { detail: e.detail }) : e;
-        }
+        ix.writeTo(lock, { failure: "Unable to write new index file" });
       }
       return this.failed ? 1 : 0;
     } finally {
@@ -221,13 +220,27 @@ class Updater {
 
   private settings(): void {
     const { ix, c } = this;
-    if (this.version === -1) c.ctx.out(`${ix.version}\n`);
+    if (this.version !== null && this.version < 0) c.ctx.out(`${ix.version}\n`);
     else if (this.version !== null && this.version !== 0) {
       if (this.version < 2 || this.version > 4) throw fatal(`index-version ${this.version} not in range: 2..4`);
       if (this.verbose) c.ctx.out(`index-version: was ${ix.version}, set to ${this.version}\n`);
-      if (ix.version !== this.version) ix.changed = true;
+      if (ix.version !== this.version) ix.changed = this.whole = true;
       ix.version = this.version;
     }
+  }
+
+  private setSplitIndex(): void {
+    const { ix, c, split: on } = this;
+    if (on !== null) {
+      if (splitSetting(c.repo) === !on) {
+        const [state, verb] = on ? ["false", "enable"] : ["true", "disable"];
+        c.ctx.warning(`core.splitIndex is set to ${state}; remove or change it, if you really want to ${verb} split index`);
+      }
+      if (on && ix.sparse) throw fatal("cannot use split index with a sparse index");
+      if (on || ix.split) ix.changed = true;
+      ix.split = on ? { shared: null } : null;
+    }
+    if (this.whole) ix.split = null;
   }
 
   private say(text: BStr): void {
@@ -435,7 +448,13 @@ class Updater {
     this.c.repo.enterWorkTree();
     const { ix, wt } = this;
     this.refreshed = true;
+    const before = ix.changed;
+    ix.changed = false;
     const r = wt.refresh(ix, { ignoreValid: really });
+    // Times that are too close to the index get out of the way by writing it again.
+    if (ix.rows.some((e) => wt.isRacy(ix, e))) ix.changed = true;
+    if (ix.changed) this.whole = true;
+    ix.changed ||= before;
     const links = new Set<BStr>();
     if (this.ignoreSubmodules) for (const e of ix.rows) if (modeType(e.mode) === "commit") links.add(e.path);
     const lines: { path: BStr; what: string }[] = [];

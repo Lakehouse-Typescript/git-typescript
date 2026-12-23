@@ -76,7 +76,7 @@ export async function reset(c: Invocation): Promise<number> {
       const ix = repo.readIndex();
       if (kind === "mixed") {
         const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
-        const spec = some ? Pathspec.parse(repo, paths, { preferCwd: true }, wt ? () => wt.converter().attributes : null) : undefined;
+        const spec = some ? Pathspec.parse(repo, paths, {}, wt ? () => wt.converter().attributes : null) : undefined;
         resetEntries(repo, ix, target.tree, { spec, noteMissing });
         ix.skipWorktreeUpdated = true;
         if (wt && refresh) {
@@ -87,7 +87,7 @@ export async function reset(c: Invocation): Promise<number> {
         const files = { recurse: recurse.on(repo), origin: target.commit === null ? {} : originOf(repo, rev, target.commit), progress: !quiet && ctx.stderr.isTTY };
         if (!resetFiles(repo, ix, target.commit, kind, files)) throw fatal(`Could not reset index file to revision '${rev}'.`);
       }
-      ix.writeTo(lock);
+      ix.writeTo(lock, { failure: "Could not write new index file." });
     } finally {
       lock.rollback();
     }

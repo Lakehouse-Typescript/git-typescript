@@ -3,7 +3,7 @@ import type { Repository } from "../repository.js";
 import { encodeTree, MODE_TREE, modeStr, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
 import { S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
-import { bin, ByteWriter, toHex, u16, u32, type BStr } from "../util/bytes.js";
+import { bin, ByteWriter, toHex, u32, type BStr } from "../util/bytes.js";
 import { advise } from "../util/advice.js";
 import { fatal, GitError } from "../util/errors.js";
 import { readOrNull } from "../util/fsutil.js";
@@ -13,7 +13,9 @@ import { loadSparse, type SparsePatterns } from "../worktree/sparse.js";
 import { makeEntry, type IndexEntry } from "./entry.js";
 import { CacheTree } from "./cache-tree.js";
 import { decodeMonitor, encodeMonitor, type MonitorState } from "./monitor.js";
+import { checksumOf, decodeRows, encodeRows, versionFor } from "./rows.js";
 import { fold, isFolded, unfold } from "./sparse-index.js";
+import { joinRows, keepShared, splitRows, wantsNewShared, writeShared, type SharedRows } from "./split-index.js";
 import { COLLAPSED, UntrackedCache } from "./untracked-cache.js";
 
 export type { IndexEntry } from "./entry.js";
@@ -79,12 +81,11 @@ export class Index {
   resolveUndo: Map<BStr, ResolveUndo> | null = null;
   /** Extensions carried through untouched, by signature. */
   readonly extra = new Map<string, Uint8Array>();
+  /** Set when most rows live in a shared file; that is to be written yet while it is null. */
+  split: { shared: SharedRows | null } | null = null;
   /** The shared index file this one builds on, by its checksum. */
   get sharedBase(): Oid | null {
-    const { rawsz, nullOid } = this.repo.algo;
-    const link = this.extra.get("link");
-    const oid = link && link.length >= rawsz ? toHex(link, 0, rawsz) : nullOid;
-    return oid === nullOid ? null : oid;
+    return this.split?.shared?.oid ?? null;
   }
   /** Something changed since it was read. */
   changed = false;
@@ -108,13 +109,13 @@ export class Index {
     const st = fs.stat(path);
     const data = readOrNull(fs, path);
     if (data === null) {
-      followUntrackedSetting(ix);
+      followSettings(ix);
       return ix;
     }
     if (st) ix.remember(st);
     ix.existed = true;
     ix.decode(data, check);
-    followUntrackedSetting(ix);
+    followSettings(ix);
     return ix;
   }
 
@@ -122,10 +123,7 @@ export class Index {
   decode(b: Uint8Array, check = false): void {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
-    const { workTree } = this.repo;
-    const shown = workTree !== null && this.path.startsWith(workTree + "/") ? this.path.slice(workTree.length + 1) : this.path;
-    if (b.length === 0) throw fatal(`${shown}: index file smaller than expected`, "INDEX_CORRUPT");
-    if (b.length < 12 + raw) throw fatal(`${shown}: index file smaller than expected`, "INDEX_CORRUPT");
+    if (b.length < 12 + raw) throw fatal(`${this.repo.showFile(this.path)}: index file smaller than expected`, "INDEX_CORRUPT");
     const bad = (why: string): GitError => {
       ctx.error(why);
       return fatal("index file corrupt", "INDEX_CORRUPT");
@@ -133,87 +131,47 @@ export class Index {
     if (u32(b, 0) !== 0x44495243) throw bad(`bad signature 0x${[...b.subarray(0, 4)].map((c) => c.toString(16).padStart(2, "0")).reverse().join("")}`);
     this.version = u32(b, 4);
     if (this.version < 2 || this.version > 4) throw bad(`bad index version ${this.version}`);
-    const stored = toHex(b, b.length - raw);
+    const stored = checksumOf(b, raw);
     this.checksum = stored;
     if (check && stored !== algo.nullOid) {
       if (ctx.platform.hash(algo.name, b.subarray(0, b.length - raw)) !== stored) throw bad("bad index file sha1 signature");
     }
-    const n = u32(b, 8);
-    const entries: IndexEntry[] = new Array(n);
-    let at = 12;
-    let prev = "";
+    const end = b.length - raw;
+    const { rows, at: after } = decodeRows(b, this.version, u32(b, 8), raw, end);
+    this.list = rows;
+    const extensions: [string, Uint8Array][] = [];
+    for (let at = after; at + 8 <= end; ) {
+      const next = at + 8 + u32(b, at + 4);
+      if (next > end) throw bad("index extension runs past the end");
+      extensions.push([bin(b, at, at + 4), b.subarray(at + 8, next)]);
+      at = next;
+    }
+    const link = extensions.find(([sig]) => sig === "link");
+    if (link) {
+      const joined = joinRows(this.repo, this.path, rows, link[1]);
+      this.list = joined.rows;
+      this.split = { shared: joined.shared };
+    }
+    if (!this.inOrder(check)) this.list.sort(byPathAndStage);
+    for (const [sig, body] of extensions) if (sig !== "link") this.extension(sig, body);
+  }
+
+  /** Whether the rows are sorted. Also finds out about folded directories. With `check`, bad order is an error. */
+  private inOrder(check: boolean): boolean {
     let sorted = true;
-    const v4 = this.version === 4;
-    for (let i = 0; i < n; i++) {
-      const start = at;
-      const flags = u16(b, at + 40 + raw);
-      let ext = 0;
-      let p = at + 42 + raw;
-      if (flags & 0x4000) {
-        if (this.version < 3) throw fatal("Unknown index entry format 0x4000", "INDEX_CORRUPT");
-        ext = u16(b, p);
-        p += 2;
-        if (ext & ~0x6000) throw fatal(`Unknown index entry format 0x${(ext * 65536).toString(16)}`, "INDEX_CORRUPT");
-      }
-      let name: BStr;
-      if (v4) {
-        let c = b[p++]!;
-        let strip = c & 0x7f;
-        while (c & 0x80) {
-          c = b[p++]!;
-          strip = (strip + 1) * 128 + (c & 0x7f);
-        }
-        if (strip > prev.length) throw fatal(`malformed name field in the index, near path '${prev}'`, "INDEX_CORRUPT");
-        const nul = b.indexOf(0, p);
-        name = prev.slice(0, prev.length - strip) + bin(b, p, nul);
-        prev = name;
-        at = nul + 1;
-      } else {
-        const len = flags & 0xfff;
-        const nul = len === 0xfff ? b.indexOf(0, p) : p + len;
-        name = bin(b, p, nul);
-        // NUL padding to a multiple of eight, at least one byte.
-        at = start + ((nul - start + 8) & ~7);
-      }
-      if (at > b.length - raw) throw fatal(`malformed index: entry ${i} runs past the end`, "INDEX_CORRUPT");
-      const mode = u32(b, start + 24);
-      entries[i] = {
-        path: name,
-        mode,
-        oid: toHex(b, start + 40, start + 40 + raw),
-        stage: (flags >> 12) & 3,
-        ctimeSec: u32(b, start),
-        ctimeNsec: u32(b, start + 4),
-        mtimeSec: u32(b, start + 8),
-        mtimeNsec: u32(b, start + 12),
-        dev: u32(b, start + 16),
-        ino: u32(b, start + 20),
-        uid: u32(b, start + 28),
-        gid: u32(b, start + 32),
-        size: u32(b, start + 36),
-        assumeValid: (flags & 0x8000) !== 0,
-        skipWorktree: (ext & 0x4000) !== 0,
-        intentToAdd: (ext & 0x2000) !== 0,
-      };
-      if ((mode & S_IFMT) === 0o040000) this.sparse = true;
-      const q = entries[i - 1];
-      if (!q || q.path < name) continue;
-      if (q.path > name || q.stage > entries[i]!.stage) sorted = false;
+    let q: IndexEntry | undefined;
+    for (const e of this.list) {
+      if ((e.mode & S_IFMT) === 0o040000) this.sparse = true;
+      const before = q;
+      q = e;
+      if (!before || before.path < e.path) continue;
+      if (before.path > e.path || before.stage > e.stage) sorted = false;
       if (!check) continue;
-      if (q.path > name) throw fatal("unordered stage entries in index", "INDEX_CORRUPT");
-      if (q.stage === 0) throw fatal(`multiple stage entries for merged file '${name}'`, "INDEX_CORRUPT");
-      if (q.stage > entries[i]!.stage) throw fatal(`unordered stage entries for '${name}'`, "INDEX_CORRUPT");
+      if (before.path > e.path) throw fatal("unordered stage entries in index", "INDEX_CORRUPT");
+      if (before.stage === 0) throw fatal(`multiple stage entries for merged file '${e.path}'`, "INDEX_CORRUPT");
+      if (before.stage > e.stage) throw fatal(`unordered stage entries for '${e.path}'`, "INDEX_CORRUPT");
     }
-    if (!sorted) entries.sort(byPathAndStage);
-    this.list = entries;
-    while (at + 8 <= b.length - raw) {
-      const sig = bin(b, at, at + 4);
-      const len = u32(b, at + 4);
-      const body = b.subarray(at + 8, at + 8 + len);
-      if (at + 8 + len > b.length - raw) throw bad("index extension runs past the end");
-      this.extension(sig, body);
-      at += 8 + len;
-    }
+    return sorted;
   }
 
   private extension(sig: string, body: Uint8Array): void {
@@ -238,7 +196,7 @@ export class Index {
         return;
       default:
         // Capital letters mark extensions that may be ignored.
-        if (!/^[A-Z]/.test(sig) && sig !== "link") throw fatal(`index uses ${sig} extension, which we do not understand`, "INDEX_CORRUPT");
+        if (!/^[A-Z]/.test(sig)) throw fatal(`index uses ${sig} extension, which we do not understand`, "INDEX_CORRUPT");
         this.extra.set(sig, body.slice());
     }
   }
@@ -297,12 +255,12 @@ export class Index {
     const i = this.find(path, stage);
     return i < 0 ? null : this.list[i]!;
   }
-  /** What `get` has for a merged path, but read from the tree of a folded directory instead of unfolding it. */
-  peek(path: BStr): Pick<IndexEntry, "mode" | "oid" | "skipWorktree"> | null {
-    const at = this.search(path, 0);
+  /** What `get` has for a path, but read from the tree of a folded directory instead of unfolding it. */
+  peek(path: BStr, stage = 0): Pick<IndexEntry, "mode" | "oid" | "skipWorktree"> | null {
+    const at = this.search(path, stage);
     if (at >= 0) return this.list[at]!;
     const above = this.list[~at - 1];
-    if (!above || !isFolded(above) || !path.startsWith(above.path)) return null;
+    if (stage !== 0 || !above || !isFolded(above) || !path.startsWith(above.path)) return null;
     const e = this.repo.treeEntry(above.oid, path.slice(above.path.length));
     return e && { mode: canonIndexMode(e.mode), oid: e.oid, skipWorktree: true };
   }
@@ -371,6 +329,7 @@ export class Index {
     const replace = opts.replace ?? true;
     let i = this.find(e.path, e.stage);
     if (i >= 0) {
+      if (this.split) e.shared = this.list[i]!.shared;
       this.list[i] = e;
       this.touch(e.path);
       return true;
@@ -400,7 +359,9 @@ export class Index {
     const fresh = new Map(list.map((e) => [e.path, e]));
     for (const e of fresh.values()) {
       this.clearWay(e, true);
-      if (this.get(e.path) === null && this.has(e.path)) this.recordUndo(e.path);
+      const was = this.get(e.path);
+      if (was === null && this.has(e.path)) this.recordUndo(e.path);
+      if (this.split) e.shared = was?.shared;
       this.touch(e.path);
     }
     this.list = this.list.filter((e) => !fresh.has(e.path)).concat([...fresh.values()]);
@@ -560,6 +521,7 @@ export class Index {
     c.resolveUndo = this.resolveUndo ? new Map(this.resolveUndo) : null;
     c.existed = this.existed;
     c.changed = this.changed;
+    c.split = this.split && { ...this.split };
     for (const [k, v] of this.extra) c.extra.set(k, v);
     this.askMonitor();
     c.monitor = this.monitor && { ...this.monitor };
@@ -613,7 +575,7 @@ export class Index {
   /** The rows for a sparse index, if index.sparse wants one and it can be done. */
   private fold(): { rows: IndexEntry[]; cache: CacheTree | null } | null {
     const { repo } = this;
-    if (!wantsFolding(repo) || this.extra.has("link") || this.unmerged()) return null;
+    if (!wantsFolding(repo) || this.split || this.unmerged()) return null;
     const patterns = this.patterns ?? loadSparse(repo, true);
     if (!patterns?.cone || patterns.full) return null;
     const make = (): { rows: IndexEntry[]; cache: CacheTree | null } => {
@@ -680,6 +642,7 @@ export class Index {
     this.refuse(this.doubles());
     const root = (this.cacheTree ??= new CacheTree());
     const before = root.count;
+    if (repo.partial && !opts.missingOk) repo.prefetch(this.unsettled(0, "", root));
     repo.odb.transaction(() => this.buildTree(0, "", root, opts));
     if (before !== root.count) this.cacheChanged = true;
     const top = root.oid!;
@@ -688,8 +651,28 @@ export class Index {
     if (!e || modeType(e.mode) !== "tree") throw fatal(`git-write-tree: prefix ${opts.prefix} not found`);
     return e.oid;
   }
+  /** Remember the trees that exist already for what is in the index, for others to compare with. */
+  recallTrees(): void {
+    if (this.unmerged() || this.list.some((e) => e.oid === this.repo.algo.nullOid)) return;
+    this.buildTree(0, "", (this.cacheTree ??= new CacheTree()), { missingOk: true, dryRun: true, known: true });
+  }
+  /** Files in directories whose tree is not known. */
+  private *unsettled(from: number, prefix: BStr, node: CacheTree | undefined): Generator<Oid, number> {
+    const { list: rows } = this;
+    if (node && node.count >= 0 && node.oid) return from + node.count;
+    let i = from;
+    while (rows[i]?.path.startsWith(prefix)) {
+      const { path, oid, mode } = rows[i]!;
+      const slash = path.indexOf("/", prefix.length);
+      if (slash < 0 || slash === path.length - 1) {
+        if (slash < 0 && (mode & S_IFMT) !== S_IFGITLINK) yield oid;
+        i++;
+      } else i = yield* this.unsettled(i, path.slice(0, slash + 1), node?.children.get(path.slice(prefix.length, slash)));
+    }
+    return i;
+  }
   /** Trees for the rows from `from` on that start with `prefix`. Returns the first row after them. */
-  private buildTree(from: number, prefix: BStr, node: CacheTree, opts: { missingOk?: boolean; dryRun?: boolean }): number {
+  private buildTree(from: number, prefix: BStr, node: CacheTree, opts: { missingOk?: boolean; dryRun?: boolean; known?: boolean }): number {
     const { repo, list: rows } = this;
     if (node.count >= 0 && node.oid && (opts.dryRun || repo.odb.has(node.oid, true))) return from + node.count;
     const list: TreeEntry[] = [];
@@ -716,7 +699,8 @@ export class Index {
       }
       i++;
       if (e.intentToAdd) continue;
-      if (e.oid === repo.algo.nullOid || (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid))) {
+      const none = e.oid === repo.algo.nullOid && !(opts.missingOk && opts.dryRun);
+      if (none || (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid))) {
         throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
       }
       list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
@@ -724,8 +708,9 @@ export class Index {
     for (const k of [...node.children.keys()]) if (!live.has(k)) node.children.delete(k);
     const data = encodeTree(list);
     node.oid = opts.dryRun ? repo.odb.hash("tree", data) : repo.odb.write("tree", data);
-    const pending = rows.slice(from, i).some((e) => e.intentToAdd);
-    node.count = pending ? -1 : i - from;
+    const pending = rows.slice(from, i).some((e) => e.intentToAdd || e.oid === repo.algo.nullOid);
+    const usable = !pending && (!opts.known || ([...node.children.values()].every((c) => c.count >= 0) && repo.odb.has(node.oid, true)));
+    node.count = usable ? i - from : -1;
     return i;
   }
   /** Only the remembered tree ids changed, which is worth saving but not required. */
@@ -748,62 +733,26 @@ export class Index {
 
   // ---- writing
 
-  /** Entries without a proper object would come back to haunt the user in a commit. */
-  private refuseNullNames(): void {
-    const { algo, ctx } = this.repo;
-    const bad = this.list.find((e) => e.oid === algo.nullOid);
-    if (!bad) return;
-    const what = `cache entry has null sha1: ${bad.path}`;
-    if (!ctx.envBool("GIT_ALLOW_NULL_SHA1", false)) throw new GitError("INVALID_ARGUMENT", "unable to write new index file", { detail: what });
-    ctx.warning(what);
-    this.cacheTree = null;
-  }
-
-  encode(): Uint8Array {
+  private encode(): Uint8Array {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
-    this.refuseNullNames();
     const folded = this.fold();
     const rows = folded?.rows ?? this.list;
     const cacheTree = folded ? folded.cache : this.cacheTree;
-    const needExt = rows.some((e) => e.skipWorktree || e.intentToAdd);
-    let version = this.version || firstVersion(this.repo);
-    if (version === 2 && needExt) version = 3;
-    if (version === 3 && !needExt) version = 2;
-    this.version = version;
-    const w = new ByteWriter(rows.length * 96 + 1024);
-    w.u32(0x44495243).u32(version).u32(rows.length);
-    let prev = "";
-    for (const e of rows) {
-      const start = w.length;
-      w.u32(e.ctimeSec).u32(e.ctimeNsec).u32(e.mtimeSec).u32(e.mtimeNsec).u32(e.dev).u32(e.ino).u32(e.mode).u32(e.uid).u32(e.gid).u32(e.size).hex(e.oid);
-      const ext = (e.skipWorktree ? 0x4000 : 0) | (e.intentToAdd ? 0x2000 : 0);
-      w.u16((e.assumeValid ? 0x8000 : 0) | (ext ? 0x4000 : 0) | (e.stage << 12) | Math.min(e.path.length, 0xfff));
-      if (ext) w.u16(ext);
-      if (version === 4) {
-        let same = 0;
-        const max = Math.min(prev.length, e.path.length);
-        while (same < max && prev.charCodeAt(same) === e.path.charCodeAt(same)) same++;
-        let strip = prev.length - same;
-        const bytes = [strip & 0x7f];
-        while ((strip = Math.floor(strip / 128)) > 0) bytes.unshift(0x80 | (--strip & 0x7f));
-        for (const x of bytes) w.byte(x);
-        w.str(e.path.slice(same)).byte(0);
-        prev = e.path;
-      } else {
-        w.str(e.path);
-        for (let pad = 8 - ((w.length - start) & 7); pad > 0; pad--) w.byte(0);
-      }
-    }
+    const shared = this.split?.shared;
+    const part = shared ? splitRows(this.repo, rows, shared) : null;
+    const own = part?.own ?? rows;
+    this.version = versionFor(this.version, own);
+    const w = new ByteWriter(own.length * 96 + 1024);
+    encodeRows(w, own, this.version);
     const ext = (sig: string, body: Uint8Array): void => void w.str(sig).u32(body.length).bytes(body);
-    const link = this.extra.get("link");
-    if (link) ext("link", link);
+    if (part) ext("link", part.link);
     if (cacheTree) ext("TREE", cacheTree.encode());
     if (this.resolveUndo?.size) ext("REUC", this.encodeUndo());
     const untracked = this.encodeUntracked();
     if (untracked) ext("UNTR", untracked);
     if (this.monitor) ext("FSMN", encodeMonitor(this.monitor.token, rows));
-    for (const [k, v] of this.extra) if (k !== "link") ext(k, v);
+    for (const [k, v] of this.extra) ext(k, v);
     if (rows.some(isFolded)) ext("sdir", new Uint8Array(0));
     const skip = this.repo.config.bool("index.skiphash", this.repo.config.bool("feature.manyfiles", false));
     const body = w.view();
@@ -835,16 +784,41 @@ export class Index {
     lock.closeFile();
     this.announce();
   }
-  private fill(lock: LockFile): void {
+  private fill(lock: LockFile, failure?: BStr): void {
+    this.refuseNull(failure);
+    this.version ||= firstVersion(this.repo);
+    this.share();
     this.beforeWrite?.(this);
     lock.write(this.encode());
     this.repo.adjustShared(lock.lockPath, false);
     if (this.repo.fsyncs("index")) lock.sync();
   }
 
-  /** Write through a lock that the caller holds, to `path` when it is not the index's own. */
-  writeTo(lock: LockFile, path = this.path): void {
-    this.fill(lock);
+  /** Take care of the shared file of a split index. */
+  private share(): void {
+    const { split, repo } = this;
+    if (!split) return;
+    if (split.shared && !wantsNewShared(repo, this.list)) {
+      keepShared(repo, this.path, split.shared);
+      return;
+    }
+    split.shared = writeShared(repo, this.list, this.version);
+    if (split.shared) this.list.forEach((e, i) => (e.shared = i));
+    else this.split = null;
+  }
+  /** Entries without a proper object would come back to haunt the user in a commit. */
+  private refuseNull(failure = "unable to write new index file"): void {
+    const { ctx, algo } = this.repo;
+    const bad = this.list.find((e) => e.oid === algo.nullOid);
+    if (!bad) return;
+    const why = `cache entry has null sha1: ${bad.path}`;
+    if (!ctx.envBool("GIT_ALLOW_NULL_SHA1", false)) throw new GitError("INVALID_ARGUMENT", failure, { detail: why });
+    ctx.warning(why);
+    this.cacheTree = null;
+  }
+  /** Write through a lock that the caller holds, to `path` when it is not the index's own. `failure` is what to say when it is refused. */
+  writeTo(lock: LockFile, { path = this.path, failure }: { path?: BStr; failure?: BStr } = {}): void {
+    this.fill(lock, failure);
     lock.commit(path);
     const st = this.repo.ctx.fs.stat(path);
     if (st) this.remember(st);
@@ -932,13 +906,25 @@ function firstVersion({ ctx, config }: Repository): number {
   return config.bool("feature.manyfiles", false) ? 4 : 3;
 }
 
-/** Add or drop the untracked cache as core.untrackedCache wants it. */
-function followUntrackedSetting(ix: Index): void {
+/** Bring an index that was just read in line with core.untrackedCache and core.splitIndex. */
+function followSettings(ix: Index): void {
   const { repo } = ix;
-  const wanted = untrackedSetting(repo.config);
-  if (wanted === null || wanted === ix.hasUntracked || (wanted && repo.workTree === null)) return;
-  ix.untracked = wanted ? newUntrackedCache(repo) : null;
+  const untracked = untrackedSetting(repo.config);
+  if (untracked !== null && untracked !== ix.hasUntracked && (!untracked || repo.workTree !== null)) {
+    ix.untracked = untracked ? newUntrackedCache(repo) : null;
+    if (ix.existed) ix.cacheChanged = true;
+  }
+  const split = splitSetting(repo);
+  if (split === null || split === (ix.split !== null)) return;
+  if (split && ix.sparse) throw fatal("cannot use split index with a sparse index");
+  ix.split = split ? { shared: null } : null;
   if (ix.existed) ix.cacheChanged = true;
+}
+
+/** core.splitIndex; null leaves things as they are. */
+export function splitSetting({ config, ctx }: Repository): boolean | null {
+  if (ctx.envBool("GIT_TEST_SPLIT_INDEX", false)) return true;
+  return config.has("core.splitindex") ? config.bool("core.splitindex") : null;
 }
 
 const byPathAndStage = (a: IndexEntry, b: IndexEntry): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage);

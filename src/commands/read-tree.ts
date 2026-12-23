@@ -2,6 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
+import { modeType } from "../objects/tree.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { RecurseOption } from "../submodule/recurse-option.js";
@@ -93,6 +94,7 @@ export function readTree(c: Invocation): number {
       ix.replaceAll([]);
       ix.resolveUndo = null;
       ix.untracked = null;
+      ix.recallTrees();
     } else {
       const wt = repo.workTree === null ? null : new WorkTree(repo, () => ix);
       if (wt) {
@@ -120,9 +122,11 @@ export function readTree(c: Invocation): number {
       }
       if (merge || under !== null) ix.clearUndo();
       else ix.resolveUndo = null;
+      // Trees laid over each other may make new ones, and those need their files.
+      if (!some && trees.length > 1 && repo.partial) repo.prefetch(ix.rows.filter((e) => modeType(e.mode) === "blob").map((e) => e.oid));
     }
     if (dryRun) return 0;
-    ix.writeTo(lock, output === null ? undefined : ctx.abs(output));
+    ix.writeTo(lock, { path: output === null ? undefined : ctx.abs(output) });
     return 0;
   } finally {
     lock.rollback();

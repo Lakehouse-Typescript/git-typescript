@@ -25,6 +25,8 @@ export interface IndexEntry {
   fsmonitorValid?: boolean;
   /** Known to match the work tree in this process. */
   upToDate?: boolean;
+  /** Place in the shared file of a split index. */
+  shared?: number;
 }
 
 /** What tells whether a file may have changed. */
