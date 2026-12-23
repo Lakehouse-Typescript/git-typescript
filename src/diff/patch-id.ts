@@ -73,9 +73,9 @@ export function* patchIds(ctx: Context, algo: HashAlgo, lines: Iterable<BStr>, k
     }
     if (!inside && !line.startsWith("diff ")) continue;
     if (binary) {
-      if (!line.startsWith("diff ")) continue;
-      binary = false;
-      before = 0;
+      // The first line of the file after a binary one is not counted.
+      binary = !line.startsWith("diff ");
+      continue;
     }
     if (before === -1) {
       if (line.startsWith("GIT binary patch") || line.startsWith("Binary files")) {
