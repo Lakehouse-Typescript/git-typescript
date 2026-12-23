@@ -1,20 +1,24 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { buildBitmaps } from "../bitmap/build.js";
+import { openBitmaps } from "../bitmap/open.js";
+import { NotClosed } from "../bitmap/reach.js";
+import { ListSource } from "../bitmap/source.js";
 import { isOid, type Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { combineFilters, parseFilter, type FilterSpec } from "../revision/filter.js";
 import { listObjects, unwrapTags, type NamedObject } from "../revision/objects.js";
 import { revisions } from "../revision/parse.js";
 import { expandRevision } from "../revision/ranges.js";
-import type { Pack } from "../objects/pack.js";
+import { OBJ_COMMIT, packTypeName, type Pack } from "../objects/pack.js";
 import { Chooser } from "../packs/choose.js";
 import { addCruft, addFromPacks, readPackNames } from "../packs/collect.js";
-import { DEFAULT_INDEX, type IndexStyle } from "../packs/index-file.js";
+import { DEFAULT_INDEX, installFile, type IndexStyle } from "../packs/index-file.js";
 import { Islands } from "../packs/islands.js";
 import { nameHash, pathHash } from "../packs/name-hash.js";
 import { writePackFiles } from "../packs/output.js";
 import { Outsiders } from "../packs/outsiders.js";
-import { PackPlan } from "../packs/plan.js";
+import { PackPlan, type PackItem } from "../packs/plan.js";
 import { indexRoots, reflogRoots, refRoots } from "../packs/roots.js";
 import { promisedObjects } from "../objects/promised.js";
 import { objectTimes, packTimes, recentObjects } from "../packs/stray.js";
@@ -234,6 +238,7 @@ export function packObjects(c: Invocation): number {
     s.hashVersion = 1;
   }
   const internalRevs = s.thin || s.all || s.reflog || s.indexed || s.excludePromisor || s.bestEffortPromisor || s.keepUnreachable || s.unpackUnreachable || s.packLoose || s.unpacked;
+  if (s.stdout || !(s.revs || internalRevs)) s.writeBitmap = false;
   if (s.stdinPacks && s.filter) throw fatal("options '--stdin-packs' and '--filter' cannot be used together");
   if (s.keepUnreachable && s.unpackUnreachable) throw fatal("options '--keep-unreachable' and '--unpack-unreachable' cannot be used together");
   if (s.stdinPacks && s.cruft) throw fatal("options '--stdin-packs' and '--cruft' cannot be used together");
@@ -326,7 +331,13 @@ class PackCommand {
 
   private add(oid: Oid, type: Parameters<PackPlan["add"]>[1], path: BStr): void {
     this.known?.near(path);
-    if (this.chooser.wants(oid) && this.plan.add(oid, type, path)) this.count();
+    if (!this.chooser.wants(oid)) this.noBitmap("as some objects are not being packed");
+    else if (this.plan.add(oid, type, path)) this.count();
+  }
+
+  private noBitmap(why: string): void {
+    if (this.s.writeBitmap === true) this.repo.ctx.warning(`disabling bitmap writing, ${why}`);
+    this.s.writeBitmap = false;
   }
 
   run(): number {
@@ -598,6 +609,10 @@ class PackCommand {
         reverse: repo.config.bool("pack.writereverseindex", true),
         ...(mtimes ? { mtimes: (oid: Oid) => mtimes.get(oid)! } : {}),
         onProgress: (done, bytes) => bar?.update(done, bytes),
+        ...(s.writeBitmap ? { onPack: (path: BStr, items: readonly PackItem[], sum: Oid) => {
+          bar?.stop();
+          this.writeBitmaps(path, items, sum);
+        } } : {}),
       });
       for (const n of names) ctx.out(n + "\n");
     }
@@ -606,5 +621,33 @@ class PackCommand {
     ctx.trace.data("pack-objects", "write_pack_file/wrote_bytes", w.bytes);
     ctx.trace.leave("pack-objects", "write-pack-file");
     return w;
+  }
+
+  private writeBitmaps(path: BStr, items: readonly PackItem[], checksum: Oid): void {
+    const { repo, s, plan } = this;
+    const { ctx, config } = repo;
+    if (items.length < plan.items.length) {
+      this.noBitmap("packs are split due to pack.packSizeLimit");
+      return;
+    }
+    if (!s.writeBitmap) return;
+    const source = new ListSource(items.map((i) => ({ oid: i.oid, type: packTypeName(i.type) })), checksum);
+    const hashes = config.bool("pack.writebitmaphashcache", true);
+    try {
+      const data = buildBitmaps(repo, {
+        source,
+        checksum,
+        candidates: items.filter((i) => i.type === OBJ_COMMIT).map((i) => i.oid),
+        previous: openBitmaps(repo),
+        hash: hashes ? (bit) => items[bit]!.hash : null,
+        lookupTable: config.bool("pack.writebitmaplookuptable", false),
+        progress: s.progress > 0,
+      });
+      installFile({ ctx, repo }, path + ".bitmap", data, "tmp_bitmap_");
+    } catch (e) {
+      if (!(e instanceof NotClosed)) throw e;
+      ctx.warning(`Failed to write bitmap index. Packfile doesn't have full closure (object ${e.oid} is missing)`);
+      throw fatal("failed to write bitmap index");
+    }
   }
 }

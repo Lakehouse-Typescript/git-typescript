@@ -1,3 +1,4 @@
+import type { BitSource } from "../bitmap/source.js";
 import type { Oid } from "../objects/hash.js";
 import { layerFile, MIDX_CHAIN, MIDX_DIR, MIDX_FILE, MultiPackIndex, openMidx } from "../objects/midx.js";
 import { PackIndex } from "../objects/pack.js";
@@ -8,7 +9,8 @@ import { fatal, GitError, isErrno } from "../util/errors.js";
 import { exists, mkdirs, readDirOrEmpty, removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { Progress } from "../util/progress.js";
-import { createTemp, fanout, sealed, trailer } from "./index-file.js";
+import { createTemp, encodeReverse, fanout, installFile, sealed, trailer } from "./index-file.js";
+import { midxBitmaps, sourceBelow } from "./midx-bitmap.js";
 
 /** Writing the index over the packs of one directory. */
 
@@ -22,6 +24,8 @@ export interface MidxWriteOptions {
   /** This pack's copy of an object wins. */
   preferred?: BStr | null;
   bitmap?: boolean;
+  /** With `bitmap`: a file with the tips of refs to use in place of the present ones. */
+  refsSnapshot?: BStr | null;
   /** Add a layer to the chain instead of writing one index for all. */
   incremental?: boolean;
   /** With `incremental`: leave the chain file alone. */
@@ -121,6 +125,9 @@ class MidxWriter {
       ctx.error("no pack files to index.");
       return { status: -1, checksum: null };
     }
+    // The present chain has to be complete, even when the new layer goes elsewhere.
+    if (o.bitmap && o.incremental && old && !sourceBelow(repo, old)) return { status: -1, checksum: null };
+    const below = o.bitmap && base ? sourceBelow(repo, base) : null;
     if (o.incremental) mkdirs(ctx.fs, `${dir}/${MIDX_DIR}`, (d) => repo.adjustShared(d, true));
     const lock = LockFile.take(ctx, `${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`, { shown: repo.odb.shown(`${dir}/${o.incremental ? MIDX_CHAIN : MIDX_FILE}`) });
     try {
@@ -128,6 +135,7 @@ class MidxWriter {
       if (picked.count === 0) return none;
       const data = this.encode(picked, version, base);
       const checksum = toHex(data, data.length - repo.algo.rawsz);
+      if (o.bitmap && !this.addBitmaps(picked, checksum, below)) return { status: -1, checksum: null };
       if (o.incremental) this.addLayer(lock, data, checksum, base);
       else {
         lock.write(data);
@@ -144,6 +152,23 @@ class MidxWriter {
       lock.rollback();
       for (const m of members) m.index?.close();
     }
+  }
+
+  /** Write the bitmaps, which come before the index they belong to. False when there cannot be any. */
+  private addBitmaps(picked: Selection, checksum: Oid, below: BitSource | null): boolean {
+    const { repo, dir, o } = this;
+    const { ctx } = repo;
+    const data = midxBitmaps(repo, dir, picked, checksum, below, { refsSnapshot: o.refsSnapshot, hashCache: !o.compact, progress: o.progress });
+    if (!data) return false;
+    const place = { ctx, repo };
+    const path = `${dir}/${o.incremental ? MIDX_DIR + "/" : ""}multi-pack-index-${checksum}`;
+    if (ctx.envBool("GIT_TEST_MIDX_WRITE_REV", false)) {
+      const first = below?.count ?? 0;
+      const order = picked.order!.map((row) => row + first);
+      installFile(place, path + ".rev", encodeReverse(ctx.platform, repo.algo, order, checksum), "tmp_rev_");
+    }
+    installFile(place, path + ".bitmap", data, "tmp_bitmap_");
+    return true;
   }
 
   private version(): number {
@@ -376,7 +401,6 @@ class MidxWriter {
       }
     };
     link(`${this.dir}/${MIDX_FILE}`, `${to}.midx`);
-    fs.chmod(`${to}.midx`, 0o444);
     for (const ext of ["bitmap", "rev"]) link(`${this.dir}/multi-pack-index-${checksum}.${ext}`, `${to}.${ext}`);
   }
 

@@ -1,5 +1,6 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import type { MultiPackIndex } from "../objects/midx.js";
+import type { Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import { u32, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -66,11 +67,12 @@ const report = (repo: Repository, e: unknown): void => {
 export function openBitmaps(repo: Repository): BitmapIndex | null {
   const { ctx, odb, algo } = repo;
   let found: BitmapIndex | null = null;
+  const packs = odb.packs();
   for (const midx of odb.midxes()) {
     const hit: BitmapIndex | null = found ? null : openMidxBitmaps(repo, midx);
     if (hit) found = hit;
   }
-  for (const pack of odb.packs()) {
+  for (const pack of packs) {
     if (!pack.has("bitmap")) continue;
     if (found) {
       ctx.trace.data("bitmap", "ignoring extra bitmap file", odb.shown(pack.packPath));
@@ -93,28 +95,30 @@ export function openBitmaps(repo: Repository): BitmapIndex | null {
 /** Where the bitmaps of an index are; the same name with .rev has the order of the bits. */
 export const midxSidecar = (midx: MultiPackIndex, ext: "bitmap" | "rev"): BStr => `${midx.path.slice(0, midx.path.lastIndexOf("/"))}/multi-pack-index-${midx.checksum}.${ext}`;
 
+/** What the bits of an index over many packs stand for. Throws MissingOrder. */
+export function midxSource(repo: Repository, midx: MultiPackIndex): MidxSource {
+  const packs = new Map(repo.odb.packs().map((p) => [p.idxPath, p]));
+  const find = (name: BStr): Pack => {
+    const pack = packs.get(`${midx.packDir}/${name}`);
+    if (!pack) throw new GitError("NOT_FOUND", `could not open pack ${name}`);
+    return pack;
+  };
+  return new MidxSource(midx, find, (layer) => orderOf(repo, layer));
+}
+
 function openMidxBitmaps(repo: Repository, top: MultiPackIndex): BitmapIndex | null {
-  const { ctx, odb, algo } = repo;
+  const { ctx, algo } = repo;
   const files: { midx: MultiPackIndex; data: Uint8Array }[] = [];
   for (const midx of top.layers()) {
     const data = readOrNull(ctx.fs, midxSidecar(midx, "bitmap"));
     if (!data) return null;
     files.push({ midx, data });
   }
-  const packs = new Map(odb.packs().map((p) => [`${p.idxPath}`, p]));
   try {
     const out: BitmapFile[] = [];
     let source: MidxSource | null = null;
     for (const { midx, data } of files) {
-      source = new MidxSource(
-        midx,
-        (name) => {
-          const pack = packs.get(`${top.packDir}/${name}`);
-          if (!pack) throw new GitError("NOT_FOUND", `could not open pack ${name}`);
-          return pack;
-        },
-        (layer) => orderOf(repo, layer),
-      );
+      source = midxSource(repo, midx);
       const file = new BitmapFile(data, source, midx.below, algo.rawsz);
       if (file.checksum !== midx.checksum) throw new GitError("OBJECT_CORRUPT", "checksum doesn't match in MIDX and bitmap");
       out.push(file);

@@ -5,6 +5,7 @@ import { nameHash } from "../packs/name-hash.js";
 import type { Repository } from "../repository.js";
 import type { FilterSpec } from "../revision/filter.js";
 import { CommitQueue } from "../revision/graph.js";
+import { unwrapTags } from "../revision/objects.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { Bits } from "./bits.js";
@@ -59,6 +60,7 @@ export class BitmapWalk {
   static run(repo: Repository, index: BitmapIndex, query: BitmapQuery): BitmapWalk | null {
     if (query.filter && !canFilter(query.filter)) return null;
     const walk = new BitmapWalk(repo, index, query);
+    if (query.exclude?.length && !query.exclude.some((oid) => walk.knows(oid))) return null;
     walk.run();
     return walk;
   }
@@ -82,9 +84,21 @@ export class BitmapWalk {
 
   // ---- bits
 
+  /** Whether an object, or what a tag stands for, has a bit. */
+  private knows(oid: Oid): boolean {
+    const { source } = this.index;
+    if (source.find(oid) >= 0) return true;
+    const end = unwrapTags(this.repo, oid);
+    return source.find(end.oid) >= 0 || end.tags.some((t) => source.find(t.oid) >= 0);
+  }
+
   bitOf(oid: Oid): number {
     const bit = this.index.source.find(oid);
     return bit >= 0 ? bit : (this.extraBits.get(oid) ?? -1);
+  }
+  private isIn(oid: Oid, set: Bits): boolean {
+    const bit = this.bitOf(oid);
+    return bit >= 0 && set.has(bit);
   }
   private bitFor(oid: Oid, type: ObjectType, path: BStr): number {
     const have = this.bitOf(oid);
@@ -103,9 +117,11 @@ export class BitmapWalk {
     const { odb } = repo;
     const base = new Bits(index.source.count);
     const known = (bit: number): boolean => base.has(bit) || (seen?.has(bit) ?? false);
-    const starts: Oid[] = [];
+    const starts = new Set<Oid>();
+    const commits: Oid[] = [];
     const tips = new Bits();
     const trees: Oid[] = [];
+    const others: { oid: Oid; type: ObjectType }[] = [];
     for (const root of roots) {
       let oid = root;
       let type: ObjectType | null = null;
@@ -116,19 +132,14 @@ export class BitmapWalk {
           if (excluding) break;
           throw fatal(`bad object ${oid}`, "OBJECT_NOT_FOUND");
         }
-        const at = this.bitFor(oid, type, "");
-        if (!excluding && oid === root) this.named.set(at);
         if (type === "commit") {
-          if (!known(at) && !tips.has(at)) {
-            starts.push(oid);
-            tips.set(at);
-          }
+          if (!excluding) commits.push(oid);
+          if (bit >= 0) tips.set(bit);
+          starts.add(oid);
           break;
         }
-        if (type === "tree") trees.push(oid);
-        else base.set(at);
-        if (type === "blob") break;
-        if (type === "tree") break;
+        others.push({ oid, type });
+        if (type !== "tag") break;
         oid = parseTag(odb.read(oid, "tag").data, oid).object;
       }
     }
@@ -136,7 +147,7 @@ export class BitmapWalk {
     // Roots that have a bitmap first: they often cover the others.
     let rest: Oid[] = [];
     for (const oid of starts) {
-      if (base.has(this.bitOf(oid))) continue;
+      if (this.isIn(oid, base) || (seen && this.isIn(oid, seen))) continue;
       const bits = index.get(oid);
       if (!bits) {
         rest.push(oid);
@@ -147,16 +158,15 @@ export class BitmapWalk {
     }
     const merges = index.merges.filter((m) => !m.commits.isEmpty());
     this.applyMerges(merges, base, tips);
-    rest = rest.filter((oid) => !known(this.bitOf(oid)));
+    rest = rest.filter((oid) => !this.isIn(oid, base));
     stats["bitmap/roots_without_bitmap"] += rest.length;
 
-    const walked: Oid[] = [];
     if (rest.length) {
       const queue = new CommitQueue();
-      const visited = new Bits();
+      const visited = new Set<Oid>();
       const enter = (oid: Oid, child: Oid): void => {
         const bit = this.bitOf(oid);
-        if (bit >= 0 && (known(bit) || visited.has(bit))) return;
+        if (visited.has(oid) || (bit >= 0 && known(bit))) return;
         const bits = index.get(oid);
         if (bits) {
           stats["bitmap/hits"]++;
@@ -166,25 +176,32 @@ export class BitmapWalk {
         const n = excluding ? this.tryNode(oid) : repo.node(oid, child);
         if (!n) return;
         stats["bitmap/misses"]++;
-        visited.set(this.bitFor(oid, "commit", ""));
+        visited.add(oid);
         queue.push(n);
       };
       for (const oid of rest) enter(oid, oid);
-      const order: { oid: Oid; tree: Oid; bit: number }[] = [];
+      const walked = new Bits();
+      const order: { tree: Oid; bit: number }[] = [];
       for (let n = queue.pop(); n; n = queue.pop()) {
-        const bit = this.bitOf(n.oid);
+        const bit = this.bitFor(n.oid, "commit", "");
         // A bitmap found since may have it.
         if (base.has(bit)) continue;
-        order.push({ oid: n.oid, tree: n.tree, bit });
+        walked.set(bit);
+        order.push({ tree: n.tree, bit });
         for (const p of n.parents) enter(p, n.oid);
       }
-      this.applyMerges(merges, base, visited);
-      for (const { oid, tree, bit } of order) {
+      this.applyMerges(merges, base, walked);
+      for (const { tree, bit } of order) {
         if (base.has(bit)) continue;
         base.set(bit);
-        walked.push(oid);
         trees.push(tree);
       }
+    }
+    for (const oid of commits) this.named.set(this.bitOf(oid));
+    for (const { oid, type } of others) {
+      if (type !== "tree") base.set(this.bitFor(oid, type, ""));
+      else this.addTree(oid, base, seen, excluding);
+      if (!excluding) this.named.set(this.bitFor(oid, type, ""));
     }
     for (const t of trees) this.addTree(t, base, seen, excluding);
     return base;

@@ -32,6 +32,69 @@ export interface PackSpan {
   count: number;
 }
 
+/** Objects of a pack that is just being written. */
+export class ListSource implements BitSource {
+  readonly count: number;
+  private readonly rows: Uint32Array;
+  private readonly bits: Uint32Array;
+  private readonly byOid = new Map<Oid, number>();
+
+  constructor(
+    private readonly items: readonly { oid: Oid; type: ObjectType }[],
+    readonly checksum: Oid,
+  ) {
+    this.count = items.length;
+    this.bits = Uint32Array.from(items.keys()).sort((a, b) => (items[a]!.oid < items[b]!.oid ? -1 : 1));
+    this.rows = inverse(this.bits);
+    items.forEach((it, i) => this.byOid.set(it.oid, i));
+  }
+  oid(bit: number): Oid {
+    return this.items[bit]!.oid;
+  }
+  type(bit: number): ObjectType {
+    return this.items[bit]!.type;
+  }
+  find(oid: Oid): number {
+    return this.byOid.get(oid) ?? -1;
+  }
+  row(bit: number): number {
+    return this.rows[bit]!;
+  }
+  bitOfRow(row: number): number {
+    return this.bits[row]!;
+  }
+}
+
+/** A new layer on top of a chain. */
+export class LayeredSource implements BitSource {
+  readonly count: number;
+  constructor(
+    private readonly below: BitSource,
+    private readonly top: BitSource,
+  ) {
+    this.count = below.count + top.count;
+  }
+  get checksum(): Oid {
+    return this.top.checksum;
+  }
+  oid(bit: number): Oid {
+    return bit < this.below.count ? this.below.oid(bit) : this.top.oid(bit - this.below.count);
+  }
+  type(bit: number): ObjectType {
+    return bit < this.below.count ? this.below.type(bit) : this.top.type(bit - this.below.count);
+  }
+  find(oid: Oid): number {
+    const bit = this.top.find(oid);
+    return bit < 0 ? this.below.find(oid) : bit + this.below.count;
+  }
+  row(bit: number): number {
+    return bit < this.below.count ? this.below.row(bit) : this.top.row(bit - this.below.count) + this.below.count;
+  }
+  bitOfRow(row: number): number {
+    return row < this.below.count ? this.below.bitOfRow(row) : this.top.bitOfRow(row - this.below.count) + this.below.count;
+  }
+}
+
 const inverse = (order: Uint32Array): Uint32Array => {
   const out = new Uint32Array(order.length);
   order.forEach((row, bit) => (out[row] = bit));

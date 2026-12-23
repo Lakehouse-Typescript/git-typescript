@@ -47,12 +47,12 @@ export function verifyMidx(repo: Repository, at: MidxPlace): number {
     bad = 1;
     ctx.err(text + "\n");
   };
-  const bar = (title: string, total: number): Progress | null => (at.progress ? Progress.delayed(ctx, title, total) : null);
+  const bar = (title: string, total: number): Progress | null => (at.progress ? new Progress(ctx, title, total) : null);
   const layers = top.layers();
   if (layers.some((l) => !trailer(ctx.platform, repo.algo, l.file.slice(0, l.file.size)).ok)) report("incorrect checksum");
 
   const names = layers.flatMap((l) => l.packs);
-  const looking = bar("Looking for referenced packfiles", names.length);
+  const looking = at.progress ? Progress.delayed(ctx, "Looking for referenced packfiles", names.length) : null;
   const packs = names.map((name, i) => {
     const pack = openPack(repo, at, name);
     if (!pack) report(`failed to load pack in position ${i}`);

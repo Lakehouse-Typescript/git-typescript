@@ -17,7 +17,7 @@ export interface PackFileOptions {
   mtimes?: (oid: Oid) => number;
   onProgress?: (done: number, bytes: number) => void;
   /** Called with each pack once its .pack file is in place and before its .idx file is. */
-  onPack?: (path: BStr, rows: readonly IndexRow[], checksum: Oid) => void;
+  onPack?: (path: BStr, items: readonly PackItem[], checksum: Oid) => void;
 }
 
 /** Write items, bases before what needs them, into one or more packs below `o.base`. Returns their checksums. */
@@ -69,7 +69,7 @@ export function writePackFiles(repo: Repository, w: PackWriter, items: readonly 
       fs.rename(tmp, base + ".pack");
       if (o.reverse) installFile(place, base + ".rev", encodeReverse(platform, algo, reverseOrder(rows), sum), "tmp_rev_");
       if (o.mtimes) installFile(place, base + ".mtimes", encodeMtimes(platform, algo, rows.map((r) => o.mtimes!(r.oid)), sum), "tmp_mtimes_");
-      o.onPack?.(base, rows, sum);
+      o.onPack?.(base, mine, sum);
       installFile(place, base + ".idx", encodeIndex(platform, algo, rows, sum, o.index ?? DEFAULT_INDEX), "tmp_idx_");
       names.push(sum);
     } catch (e) {

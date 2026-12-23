@@ -79,12 +79,12 @@ function layerOptions(o: Options, l: LayerOptions, order: "write" | "compact"): 
   o.bool("write-chain-file", "write the multi-pack-index chain file", (v) => (l.keepChain = !v));
 }
 
-function checkLayer(o: Options, l: LayerOptions): void {
+function checkLayer(o: Options, l: LayerOptions, order: "write" | "compact"): void {
   if (l.keepChain && !l.incremental) throw o.usageError("cannot use --no-write-chain-file without --incremental");
-  if (l.onTop !== null && !l.keepChain) throw o.usageError("cannot use --base without --no-write-chain-file");
+  if (order === "write" && l.onTop !== null && !l.keepChain) throw o.usageError("cannot use --base without --no-write-chain-file");
 }
 
-const baseOf = (l: LayerOptions): { base?: BStr | null } => (l.onTop === null ? {} : { base: l.onTop === "none" ? null : l.onTop });
+const baseOf = (l: LayerOptions): { base?: BStr | null } => (!l.onTop ? {} : { base: l.onTop === "none" ? null : l.onTop });
 
 function finish(repo: Repository, l: LayerOptions, r: MidxResult): number {
   if (l.keepChain && r.checksum) repo.ctx.out(r.checksum + "\n");
@@ -102,11 +102,10 @@ function write(repo: Repository, args: BStr[], s: Shared): number {
   o.bool("stdin-packs", "write multi-pack index containing only given indexes", (v) => (stdinPacks = v));
   o.str("refs-snapshot", "file", "refs snapshot for selecting bitmap commits", (v) => (snapshot = v));
   if (o.parse(args).length) throw o.usageError();
-  checkLayer(o, l);
+  checkLayer(o, l, "write");
   const at = placeOf(repo, s);
   void repo.odb.midx;
-  void snapshot;
-  return finish(repo, l, writeMidx(repo, { ...at, ...l, ...baseOf(l), preferred, ...(stdinPacks ? { only: [...repo.ctx.stdin.records()] } : {}) }));
+  return finish(repo, l, writeMidx(repo, { ...at, ...l, ...baseOf(l), preferred, refsSnapshot: snapshot, ...(stdinPacks ? { only: [...repo.ctx.stdin.records()] } : {}) }));
 }
 
 function compact(repo: Repository, args: BStr[], s: Shared): number {
@@ -115,7 +114,7 @@ function compact(repo: Repository, args: BStr[], s: Shared): number {
   layerOptions(o, l, "compact");
   const ends = o.parse(args);
   if (ends.length !== 2) throw o.usageError();
-  checkLayer(o, l);
+  checkLayer(o, l, "compact");
   const at = placeOf(repo, s);
   const layers = openMidx(repo.odb, `${at.objectDir}/pack`)?.layers() ?? [];
   const find = (checksum: BStr): MultiPackIndex => {
