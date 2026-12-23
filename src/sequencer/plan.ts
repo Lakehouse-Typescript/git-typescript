@@ -8,7 +8,7 @@ import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { branchesInUse } from "../worktree/linked.js";
+import { branchesInUse, listWorktrees } from "../worktree/linked.js";
 import { appliesCommit, item, type TodoItem } from "./todo.js";
 
 /** Working out what a rebase has to do. */
@@ -20,6 +20,8 @@ export interface PlanOptions {
   /** Both were given, so that root commits end up on `onto`. */
   rootOnto: boolean;
   head: Oid;
+  /** The branch that is moved, by its full name. */
+  branch: BStr | null;
   /** Also leave out what was already part of the upstream branch at some time. */
   restrict: Oid | null;
   /** Take commits that start out without changes. */
@@ -68,7 +70,7 @@ export function planRebase(repo: Repository, options: PlanOptions): TodoItem[] {
   const p: Plan = { ...options, prefix: commentPrefix(repo) };
   const { commits, gone } = selectCommits(repo, p);
   let list = p.merges ? new MergePlan(repo, p, commits, gone).list() : commits.map((x) => pickItem(p, x));
-  if (p.updateRefs) list = addUpdateRefs(repo, list, p.head, p.prefix);
+  if (p.updateRefs) list = addUpdateRefs(repo, list, p.branch, p.prefix);
   if (p.autosquash) list = moveFixups(repo, list, new Map(commits.map((x) => [x.c.oid, x.subject])));
   if (p.execs.length) list = addExecs(list, p.execs);
   if (!list.some((t) => t.kind !== "comment")) list.push(item("noop", null, ""));
@@ -105,15 +107,16 @@ function selectCommits(repo: Repository, p: Plan): Selection {
 
 // ---- other branches
 
-function addUpdateRefs(repo: Repository, list: readonly TodoItem[], head: Oid, prefix: BStr): TodoItem[] {
+function addUpdateRefs(repo: Repository, list: readonly TodoItem[], branch: BStr | null, prefix: BStr): TodoItem[] {
   const current = repo.headRef();
   const at = new Map<Oid, BStr[]>();
   for (const r of repo.refs.list("refs/heads/")) {
     if (r.name === current || r.symref !== undefined || r.oid === null) continue;
-    if (r.oid === head && current === null) continue;
     at.set(r.oid, [r.name, ...(at.get(r.oid) ?? [])]);
   }
   const used = branchesInUse(repo);
+  const here = listWorktrees(repo).find((w) => w.current);
+  if (branch !== null && here) used.set(branch, here);
   const out: TodoItem[] = [];
   for (const t of list) {
     out.push(t);

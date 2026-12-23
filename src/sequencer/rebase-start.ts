@@ -268,7 +268,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
 function makeList(repo: Repository, p: RebasePoints, r: RebaseRequest): { title: BStr; list: TodoItem[] } {
   const abbrev = (oid: Oid): BStr => revisions(repo).abbrev(oid);
   const list = planRebase(repo, {
-    upstream: p.upstream, onto: p.onto, rootOnto: r.root && r.onto !== null, head: p.head, restrict: p.restrict, keepEmpty: r.keepEmpty,
+    upstream: p.upstream, onto: p.onto, rootOnto: r.root && r.onto !== null, head: p.head, branch: p.branch, restrict: p.restrict, keepEmpty: r.keepEmpty,
     reapply: r.reapply ?? r.keepBase, merges: r.merges, autosquash: r.autosquash, execs: r.execs, updateRefs: r.updateRefs, quiet: r.options.quiet,
   });
   const n = list.filter((t) => t.kind !== "comment").length;
