@@ -159,6 +159,8 @@ const reapply: Sub = (c, args) => {
 const disable: Sub = (c, args) => {
   new Options(c.ctx, ["git sparse-checkout disable"]).parse(args);
   c.repo.requireWorkTree();
+  // All files are about to come back, which is no reason for a hint.
+  c.repo.sparseHintGiven = true;
   turnOffSparse(c.repo);
   return 0;
 };

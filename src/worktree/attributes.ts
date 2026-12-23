@@ -126,8 +126,7 @@ export function attributeFiles(ctx: Context, config: Config): { system: BStr | n
 
 /** Where .gitattributes blobs are looked up by path. */
 export interface AttributeIndex {
-  peek(path: BStr): { mode: number; oid: Oid } | null;
-  get(path: BStr, stage: number): { mode: number; oid: Oid } | null;
+  peek(path: BStr, stage?: number): { mode: number; oid: Oid } | null;
 }
 
 const OBJECT_MODE = "builtin_objectmode";
@@ -184,7 +183,7 @@ export class Attributes {
   private fromIndex(repo: Repository, dir: BStr): BStr | null {
     const ix = this.index();
     const p = `${dir}.gitattributes`;
-    const e = ix?.peek(p) ?? ix?.get(p, 2) ?? null;
+    const e = ix?.peek(p) ?? ix?.peek(p, 2) ?? null;
     if (!e || (e.mode & 0o170000) !== 0o100000) return null;
     const o = repo.odb.tryRead(e.oid);
     return o ? bin(o.data) : null;
