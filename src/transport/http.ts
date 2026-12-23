@@ -1,16 +1,16 @@
 import type { HashAlgo, Oid } from "../objects/hash.js";
-import type { BStr } from "../util/bytes.js";
+import { EMPTY, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import { requireTransport } from "./allow.js";
 import { traceGreeting, type Party } from "./capability.js";
+import type { Channel } from "./channel.js";
 import { preferredVersion } from "./connect.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
-import { HttpChannel, HttpRemote, type Discovery } from "./http-service.js";
+import { HttpChannel, HttpRemote, versionOf, type Discovery } from "./http-service.js";
 import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport, type Session } from "./native.js";
 import type { InfoField, RemoteInfo } from "./object-info.js";
 import { DumbHttp } from "./http-dumb.js";
-import { hungUp, PacketReader, PacketTrace, sourceFrom } from "./pktline.js";
+import { hungUp, noSubservice, PacketReader, PacketTrace, sourceFrom } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
@@ -70,17 +70,16 @@ class SmartHttp extends NativeTransport {
 
 /** A repository on a web server, which may run git or only hold its files. */
 export class HttpTransport implements Transport {
-  private readonly at: HttpRemote;
+  readonly at: HttpRemote;
   private readonly found = new Map<string, Promise<Transport>>();
   private current: Transport | null = null;
 
   constructor(
-    private readonly by: Party,
+    readonly by: Party,
     readonly url: BStr,
     private readonly o: TransportOptions,
     private readonly remote: Remote | null = null,
   ) {
-    requireTransport(by.ctx, by.config, url.slice(0, url.indexOf(":")));
     this.at = new HttpRemote(by, url, { remote, family: o.family, verbose: o.verbose ?? 0, quiet: !!o.quiet });
   }
 
@@ -121,6 +120,15 @@ export class HttpTransport implements Transport {
   }
   async objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]> {
     return (await this.reach("git-upload-pack")).objectInfo(oids, fields);
+  }
+  async openArchiver(): Promise<Channel> {
+    const { by, at, o } = this;
+    const version = preferredVersion(by.ctx, by.config);
+    const service = "git-upload-archive";
+    const found = await at.discover("git-upload-pack", version);
+    // Older servers do not have it.
+    if ((await versionOf(found)) < 2) throw noSubservice(service);
+    return new HttpChannel(at, service, version, EMPTY, new PacketTrace(by.ctx, o.who));
   }
   async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
     return (await this.reach("git-receive-pack")).push(updates, o);

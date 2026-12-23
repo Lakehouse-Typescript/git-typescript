@@ -1,10 +1,12 @@
 import { isBundle } from "../bundle/header.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { BundleTransport } from "./bundle.js";
+import { requireTransport } from "./allow.js";
 import type { Party } from "./capability.js";
+import type { Channel } from "./channel.js";
 import { HttpTransport } from "./http.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { ListOptions } from "./ls-refs.js";
@@ -21,6 +23,7 @@ export interface TransportOptions {
   /** Name in packet traces and complaints. */
   who: string;
   uploadPack?: BStr | undefined;
+  uploadArchive?: BStr | undefined;
   receivePack?: BStr | undefined;
   family?: 4 | 6 | undefined;
   verbose?: number;
@@ -51,6 +54,8 @@ export interface Transport {
   negotiate(tips: readonly Oid[], include?: readonly Oid[]): Promise<Oid[] | null>;
   /** Facts about objects without fetching them, in the order asked; null for objects the other end does not have. */
   objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]>;
+  /** Get hold of the program that makes archives. */
+  openArchiver(): Promise<Channel>;
   /** Whether the server lets refs be deleted; known after listForPush. */
   readonly canDelete: boolean;
   /** Carry out updates and note in each what became of it. False when something else went wrong, null when the server never answered. */
@@ -78,7 +83,7 @@ export function openTransport(by: Party, remote: Remote | null, url: BStr, o: Tr
   if (prefix || remote?.vcs) {
     const { name, address } = prefix ?? { name: remote!.vcs!, address: url };
     // Web servers need no program, unless the address makes no sense.
-    if (/^https?$/.test(name) && /^https?:\/\//.test(address)) return new HttpTransport(by, address, o, remote);
+    if (/^https?$/.test(name) && /^https?:\/\//.test(address)) return openHttp(by, address, o, remote);
     return new HelperTransport(by, name, address, url, o, remote);
   }
   if (isLocalPath(url)) {
@@ -87,8 +92,20 @@ export function openTransport(by: Party, remote: Remote | null, url: BStr, o: Tr
   }
   const scheme = isUrl(url) ? url.slice(0, url.indexOf(":")) : null;
   if (isLocalPath(url) || scheme === null || NATIVE.has(scheme)) return new NativeTransport(by, url, o, remote);
-  if (scheme === "http" || scheme === "https") return new HttpTransport(by, url, o, remote);
+  if (scheme === "http" || scheme === "https") return openHttp(by, url, o, remote);
   return new HelperTransport(by, scheme, url, url, o, remote);
+}
+
+/** No other program is involved, but people expect to hear of one when an address or a setting is no good. */
+function openHttp(by: Party, url: BStr, o: TransportOptions, remote: Remote | null): Transport {
+  const scheme = url.slice(0, url.indexOf(":"));
+  requireTransport(by.ctx, by.config, scheme);
+  try {
+    return new HttpTransport(by, url, o, remote);
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    throw new GitError(e.code, `${e.message}\nfatal: remote helper '${scheme}' aborted session`, e.detail === null ? {} : { detail: e.detail });
+  }
 }
 
 const NATIVE = new Set(["file", "git", "ssh", "git+ssh", "ssh+git"]);

@@ -9,6 +9,7 @@ import type { Party } from "./capability.js";
 import type { Channel } from "./channel.js";
 import type { Service } from "./connect.js";
 import { drain, hungUp, PacketReader, sourceFrom, type PacketTrace } from "./pktline.js";
+import { readGreeting } from "./remote-refs.js";
 import { anonymizeUrl } from "./url.js";
 
 /** Requests above this size are worth packing. */
@@ -45,11 +46,7 @@ export class HttpRemote {
     this.ctx = by.ctx;
     this.base = url.endsWith("/") ? url : `${url}/`;
     const allowed = (scheme: BStr): boolean => transportAllowed(by.ctx, by.config, scheme, false);
-    try {
-      this.client = new HttpClient(by.ctx, by.config, url, { ...o, allowed });
-    } catch (e) {
-      throw e instanceof GitError ? new GitError(e.code, `${e.message}\nfatal: remote helper '${url.slice(0, url.indexOf(":"))}' aborted session`, e.detail === null ? {} : { detail: e.detail }) : e;
-    }
+    this.client = new HttpClient(by.ctx, by.config, url, { ...o, allowed });
   }
 
   get shown(): BStr {
@@ -105,6 +102,11 @@ export class HttpRemote {
   close(): void {
     this.client.close();
   }
+}
+
+/** The version of the protocol that a program announces; 0 for servers without one. */
+export async function versionOf(found: Discovery): Promise<number> {
+  return found.smart ? (await readGreeting(new PacketReader(sourceFrom(found.body)))).version : 0;
 }
 
 /** Skip the header that tells smart servers from others. */

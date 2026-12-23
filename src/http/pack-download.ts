@@ -60,6 +60,13 @@ export class Download {
     };
   }
 
+  /** Give the file the name it is to have. */
+  moveTo(path: BStr): void {
+    const { fs } = this.ctx;
+    fs.close(this.fd);
+    fs.rename(this.path, path);
+  }
+
   discard(): void {
     const { fs } = this.ctx;
     fs.close(this.fd);

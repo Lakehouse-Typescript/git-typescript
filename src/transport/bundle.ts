@@ -4,6 +4,7 @@ import type { HashAlgo } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { Party } from "./capability.js";
+import { noSubservice } from "./pktline.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { RemoteRef } from "./remote-refs.js";
 import { readFsckSettings } from "./take-pack.js";
@@ -65,6 +66,9 @@ export class BundleTransport implements Transport {
   }
   objectInfo(): Promise<never> {
     return Promise.reject(fatal("object-info requires protocol v2", "UNSUPPORTED"));
+  }
+  openArchiver(): Promise<never> {
+    return Promise.reject(noSubservice("git-upload-archive"));
   }
   push(): Promise<boolean> {
     return Promise.resolve(false);

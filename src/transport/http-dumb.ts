@@ -1,4 +1,4 @@
-import { HttpFailure } from "../http/client.js";
+import { HttpFailure, NO_CACHE } from "../http/client.js";
 import { ObjectWalker } from "../http/walker.js";
 import { SHA1, SHA256, type HashAlgo } from "../objects/hash.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -6,7 +6,7 @@ import { ExitError, fatal } from "../util/errors.js";
 import type { Party } from "./capability.js";
 import { isDeepening, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-common.js";
 import type { HttpRemote } from "./http-service.js";
-import { drain } from "./pktline.js";
+import { drain, noSubservice } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import type { RemoteRef } from "./remote-refs.js";
 import type { SendPackOptions } from "./send-pack.js";
@@ -72,6 +72,10 @@ export class DumbHttp implements Transport {
     return Promise.reject(fatal("object-info requires protocol v2", "UNSUPPORTED"));
   }
   /** Works where the server lets us change its files. */
+  openArchiver(): Promise<never> {
+    return Promise.reject(noSubservice("git-upload-archive"));
+  }
+
   async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
     const { repo, ctx } = this.by;
     if (!repo) throw fatal("not a git repository", "NOT_A_REPOSITORY");
@@ -105,7 +109,7 @@ export class DumbHttp implements Transport {
 async function headOf(at: HttpRemote, refs: readonly RemoteRef[]): Promise<RemoteRef | null> {
   let text: BStr;
   try {
-    text = bin(await drain((await at.client.ask({ url: `${at.base}HEAD`, base: at.base.length })).body)).replace(/\n[^]*/, "");
+    text = bin(await drain((await at.client.ask({ url: `${at.base}HEAD`, base: at.base.length, headers: NO_CACHE })).body)).replace(/\n[^]*/, "");
   } catch (e) {
     if (e instanceof HttpFailure) return null;
     throw e;

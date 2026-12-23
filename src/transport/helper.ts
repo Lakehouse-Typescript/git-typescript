@@ -8,13 +8,13 @@ import { resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
 import { requireTransport } from "./allow.js";
 import { traceGreeting, type Party } from "./capability.js";
-import { LinkChannel } from "./channel.js";
+import { LinkChannel, type Channel } from "./channel.js";
 import type { FetchedPack, FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import { HelperProcess, StatelessChannel } from "./helper-process.js";
 import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport, type Session } from "./native.js";
 import type { InfoField, RemoteInfo } from "./object-info.js";
-import { PacketTrace } from "./pktline.js";
+import { noSubservice, PacketTrace } from "./pktline.js";
 import type { PushReport, PushStatus, PushUpdate } from "./push-match.js";
 import { applyRefspecs } from "./refspec.js";
 import { Capabilities, readGreeting, type RemoteRef } from "./remote-refs.js";
@@ -378,6 +378,13 @@ export class HelperTransport implements Transport {
     return direct.objectInfo(oids, fields);
   }
 
+  async openArchiver(): Promise<Channel> {
+    const service = "git-upload-archive";
+    const session = await this.connect(service);
+    if (!session) throw noSubservice(service);
+    return session.channel;
+  }
+
   get canDelete(): boolean {
     return this.direct?.canDelete ?? true;
   }
@@ -413,7 +420,7 @@ class Connected extends NativeTransport {
   protected override async open(service: "git-upload-pack" | "git-receive-pack"): Promise<Session> {
     const s = this.first ?? (await this.helpers.connect(service));
     this.first = null;
-    if (!s) throw fatal(`can't connect to subservice ${service}`, "REMOTE_ERROR");
+    if (!s) throw noSubservice(service);
     return s;
   }
 }

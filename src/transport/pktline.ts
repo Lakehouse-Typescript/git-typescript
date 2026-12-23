@@ -181,6 +181,10 @@ export class PacketReader {
   }
 }
 
+export function noSubservice(service: BStr): GitError {
+  return new GitError("REMOTE_ERROR", `can't connect to subservice ${service}`);
+}
+
 export function hungUp(): GitError {
   return new GitError("PROTOCOL_ERROR", "the remote end hung up unexpectedly");
 }

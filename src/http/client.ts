@@ -17,6 +17,8 @@ const REFUSED = 22;
 const TOO_MANY_REDIRECTS = 47;
 const UNSUPPORTED = 1;
 
+export const NO_CACHE: readonly (readonly [string, BStr])[] = [["Pragma", "no-cache"]];
+
 export interface Ask {
   method?: string;
   url: BStr;

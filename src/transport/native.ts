@@ -119,6 +119,13 @@ export class NativeTransport implements Transport {
     return askObjectInfo(this.by, channel, greeting, oids, fields);
   }
 
+  async openArchiver(): Promise<Channel> {
+    const { by, url, o } = this;
+    const service = "git-upload-archive";
+    const link = await connect(by.ctx, url, { config: by.config, service, program: o.uploadArchive ?? service, version: 0, cwd: by.repo?.top, family: o.family, who: o.who });
+    return new LinkChannel(link, new PacketTrace(by.ctx, o.who));
+  }
+
   async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean | null> {
     const session = await this.use("git-receive-pack");
     const { channel, greeting } = session;

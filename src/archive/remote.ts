@@ -3,7 +3,7 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { openServed } from "../server/served-repo.js";
 import { inputSource } from "../server/wire.js";
-import { connect } from "../transport/connect.js";
+import type { Channel } from "../transport/channel.js";
 import { hungUp, PacketReader, PacketTrace, PacketWriter, sideband } from "../transport/pktline.js";
 import { demultiplex, RemoteText } from "../transport/sideband.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
@@ -14,13 +14,11 @@ import { writeArchive } from "./write.js";
 const MAX_ARGUMENTS = 63;
 
 /** Let another repository make the archive. */
-export async function fetchArchive(ctx: Context, config: Config, url: BStr, o: { program: BStr; cwd: BStr; args: readonly BStr[]; out: Output }): Promise<number> {
-  const link = await connect(ctx, url, { config, service: "git-upload-archive", program: o.program, cwd: o.cwd, version: 0, who: "git" });
-  const trace = new PacketTrace(ctx, "git");
-  const reader = new PacketReader(link.source, trace);
-  const w = new PacketWriter(trace);
+export async function fetchArchive(ctx: Context, config: Config, url: BStr, channel: Channel, o: { args: readonly BStr[]; out: Output }): Promise<number> {
+  const w = new PacketWriter(channel.reader.trace);
   for (const a of o.args) w.line(`argument ${a}\n`);
-  await link.sink.write(w.flush().take()).catch(() => {});
+  await channel.send(w.flush().take());
+  const { reader } = channel;
   const { text, mark } = await reader.line();
   if (mark === "eof") throw hungUp();
   if (text === null) throw fatal("git archive: expected ACK/NAK, got a flush packet");
@@ -31,7 +29,7 @@ export async function fetchArchive(ctx: Context, config: Config, url: BStr, o: {
   const show = new RemoteText(ctx, config, url);
   const bands = demultiplex(ctx, reader, show, "archive");
   for (let b = await bands.read(); b !== null; b = await bands.read()) o.out.write(b);
-  await link.close();
+  await channel.close();
   return bands.failed ? 1 : 0;
 }
 

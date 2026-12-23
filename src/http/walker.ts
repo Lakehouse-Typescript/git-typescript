@@ -9,7 +9,7 @@ import { drain } from "../transport/pktline.js";
 import { asChild, takePack } from "../transport/take-pack.js";
 import { bin, EMPTY, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import { HttpFailure, type Ask, type HttpClient } from "./client.js";
+import { HttpFailure, NO_CACHE, type Ask, type HttpClient } from "./client.js";
 import { Download } from "./pack-download.js";
 
 export interface WalkOptions {
@@ -51,8 +51,9 @@ export class ObjectWalker {
   private url(s: Store, path: BStr): BStr {
     return `${s.url}${s.url.endsWith("/") ? "" : "/"}objects/${path}`;
   }
-  private get(url: BStr): Promise<Uint8Array> {
-    const ask: Ask = url.startsWith(this.base) ? { url, base: this.base.length } : { url };
+  /** Whatever may change must not come from a cache. */
+  private get(url: BStr, fresh = false): Promise<Uint8Array> {
+    const ask: Ask = { url, ...(url.startsWith(this.base) ? { base: this.base.length } : {}), ...(fresh ? { headers: NO_CACHE } : {}) };
     return this.client.ask(ask).then((a) => drain(a.body));
   }
   private say(text: BStr): void {
@@ -62,7 +63,7 @@ export class ObjectWalker {
   /** What a ref on the server says, null when it does not say anything sensible. */
   async readRef(name: BStr): Promise<Oid | null> {
     try {
-      const text = bin(await this.get(`${this.base.replace(/\/$/, "")}/${name}`)).slice(0, this.repo.algo.hexsz);
+      const text = bin(await this.get(`${this.base.replace(/\/$/, "")}/${name}`, true)).slice(0, this.repo.algo.hexsz);
       return text.length === this.repo.algo.hexsz && /^[0-9a-f]*$/.test(text) ? text : null;
     } catch (e) {
       if (e instanceof HttpFailure) return null;
@@ -247,7 +248,7 @@ export class ObjectWalker {
     let list: BStr | null = null;
     for (const name of ["info/http-alternates", "info/alternates"]) {
       try {
-        list = bin(await this.get(this.url(first, name)));
+        list = bin(await this.get(this.url(first, name), true));
         break;
       } catch (e) {
         if (!(e instanceof HttpFailure)) throw e;
@@ -300,7 +301,7 @@ export class ObjectWalker {
     this.say(`Getting pack list for ${store.url}\n`);
     let list: BStr;
     try {
-      list = bin(await this.get(this.url(store, "info/packs")));
+      list = bin(await this.get(this.url(store, "info/packs"), true));
     } catch (e) {
       if (e instanceof HttpFailure) return [];
       throw e;

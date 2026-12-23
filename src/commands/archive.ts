@@ -6,6 +6,7 @@ import { writeArchive } from "../archive/write.js";
 import type { Invocation } from "../cli/command.js";
 import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { protectedConfig } from "../setup.js";
+import { openTransport, using } from "../transport/transport.js";
 import { Remotes } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
@@ -46,7 +47,9 @@ export async function archive(c: Invocation): Promise<number> {
     if (elsewhere !== null) {
       const remote = new Remotes(ctx, config, c.maybeRepo).get(elsewhere);
       if (!remote) throw fatal(`no URL configured for '${elsewhere}'`);
-      return fetchArchive(ctx, config, remote.urls[0]!, { program, args, out, cwd: c.maybeRepo?.top ?? ctx.cwd });
+      const url = remote.urls[0]!;
+      const t = openTransport({ ctx, config, repo: c.maybeRepo }, remote, url, { who: "git", uploadArchive: program });
+      return using(t, async () => fetchArchive(ctx, config, url, await t.openArchiver(), { args, out }));
     }
     await writeArchive({ ctx, config, repo: () => c.repo, remote: false, out }, args);
     return 0;
