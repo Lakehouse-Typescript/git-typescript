@@ -93,8 +93,6 @@ export class LaneGraph {
   /** Lanes that a thread has just come to from the right. */
   private arrived = new Set<number>();
   private indented = 0;
-  /** It had a lane that leads there. */
-  private connects = false;
   private cascade = 0;
   /** Lanes to show. */
   private readonly limit: number;
@@ -167,12 +165,8 @@ export class LaneGraph {
     const step = this.cascade;
     this.indented = this.cascade = 0;
     if (root && mark !== "o" && this.style.indent && !lanes[known]?.joined) this.placeRoot(step, upcoming);
-    this.connects = this.indented > 0 && !step && known >= 0;
-    this.phase = this.phase === "idle" ? this.start() : "skip";
-  }
-
-  private start(): Phase {
-    return this.connects ? "connect" : this.beforeCommit();
+    const connects = this.indented > 0 && !step && known >= 0;
+    this.phase = this.phase !== "idle" ? "skip" : connects ? "connect" : this.beforeCommit();
   }
 
   /**
@@ -246,7 +240,7 @@ export class LaneGraph {
 
   /** Stands for commits that were not shown. */
   private skip(): { text: string; commit: boolean } {
-    this.phase = this.start();
+    this.phase = this.beforeCommit();
     this.settle();
     return { text: "...".padEnd(this.width), commit: false };
   }

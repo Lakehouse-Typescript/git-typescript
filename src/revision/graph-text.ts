@@ -38,12 +38,11 @@ export class GraphText {
   begin(): void {
     const { graph, prefix } = this;
     if (!graph) return;
-    let s = "";
+    let s = graph.commitShown ? this.lead() : "";
     while (!graph.commitShown) {
       const r = graph.row();
       s += prefix + r.text + (r.commit ? "" : "\n");
     }
-    if (s === "") return;
     this.out(s);
     this.lineStart = false;
   }
@@ -92,7 +91,7 @@ export class GraphText {
 
   /** The line between message and changes. It has a lead even where it only ends the message. */
   separate(line: BStr): void {
-    this.out(this.lead() + line + "\n");
+    this.out(this.lead() + line);
     this.lineStart = true;
   }
 

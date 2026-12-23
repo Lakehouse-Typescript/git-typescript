@@ -182,18 +182,19 @@ export class LogPrinter {
     text.write(t);
     if (o.showSignature) text.write(signatureLines(this.repo, c, s.color));
     const body = this.body(c);
-    const bare = body === "";
+    const bare = s.format.kind === "user" && s.format.text === "";
     if (o.logSize) text.write(`log size ${body.length}\n`);
     text.write(body);
-    this.openLine = body !== "" ? !body.endsWith("\n") : this.openLine;
+    this.openLine = !body.endsWith("\n");
     text.rest();
     if (this.terminated && !bare) {
-      if (s.nul && !diffFollows) s.out.write("\0");
-      else text.write("\n");
+      text.write(this.eol);
+      text.newLine();
     }
     if (!diffFollows || bare || (oneline && !this.combined(c)) || !this.printsChanges()) return;
     const d = s.diff!.options;
-    text.separate(!this.combined(c) && d.has("patch") && d.has("stat") ? "---" : "");
+    if (this.combined(c)) text.separate(this.eol);
+    else text.separate(d.has("patch") && d.has("stat") ? "---\n" : "\n");
   }
   private printsChanges(): boolean {
     const d = this.s.diff!.options;
