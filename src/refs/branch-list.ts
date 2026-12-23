@@ -36,6 +36,8 @@ export function listBranches(repo: Repository, r: BranchListRequest, color: bool
   const sort = r.sort.length || f.ignoreCase ? new RefSort(scope, r.sort, f.ignoreCase) : null;
 
   let items = listRefs(repo, f);
+  // There is nothing more to tell about refs that lead to no commit.
+  if (r.verbose) items = items.filter((x) => x.findCommit() !== null);
   if (upstream) {
     items = items.filter((x) => {
       const up = x.kind === "branch" ? revisions(repo).tryUpstream(shortBranch(x.name)) : null;
@@ -96,7 +98,7 @@ function builtinFormats(repo: Repository, r: BranchListRequest, color: boolean, 
     if (w > width) width = w;
   }
   const oid = r.abbrev === 0 ? "%(objectname)" : r.abbrev === null ? "%(objectname:short)" : `%(objectname:short=${r.abbrev})`;
-  const name = (taken: number): BStr => `%(align:${width - taken},left)%(refname:lstrip=2)%(end)${reset}`;
+  const name = (taken: number): BStr => `%(align:${Math.max(width - taken, 0)},left)%(refname:lstrip=2)%(end)${reset}`;
   const upstream =
     r.verbose > 1
       ? `%(if:notequals=*)%(HEAD)%(then)%(if)%(worktreepath)%(then)(${paint("worktree", CYAN)}%(worktreepath)${reset}) %(end)%(end)` +

@@ -77,6 +77,16 @@ export class RefStore {
     return this.readRaw(name)?.symref ?? null;
   }
 
+  /** Whether a ref is symbolic, however broken it may be. */
+  isSymbolic(name: BStr): boolean {
+    try {
+      return this.symref(name) !== null;
+    } catch (e) {
+      if (e instanceof GitError) return false;
+      throw e;
+    }
+  }
+
   /** Refs under a prefix with symbolic refs resolved; broken ones are left out unless asked for. */
   list(prefix: BStr = "", opts: { broken?: boolean } = {}): RefRecord[] {
     const out: RefRecord[] = [];

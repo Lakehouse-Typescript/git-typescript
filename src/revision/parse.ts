@@ -13,6 +13,7 @@ import { approxidate, DATE_NORMAL, formatDate, parseDate } from "../util/date.js
 import { remotesOf } from "../transport/remote.js";
 import { trackingRef } from "../transport/refspec.js";
 import { fatal, GitError } from "../util/errors.js";
+import { StorageError } from "../refs/backend.js";
 import { join, normalizeAbs, relative } from "../util/paths.js";
 import { posixRegExp } from "../util/regex.js";
 import { mergeBases, newestFirst } from "./graph.js";
@@ -206,12 +207,8 @@ export class Revisions {
     for (const rule of LOOKUP_RULES) {
       const full = rule(name);
       if (!isValidRefName(full, { onelevel: true })) continue;
-      const r = this.repo.refs.resolve(full);
+      const r = this.follow(full, o.warn ?? false);
       if (!r) continue;
-      if (r.oid === null) {
-        if (r.chain.length && o.warn && full !== "HEAD") this.repo.ctx.warning(`ignoring dangling symref ${full}`);
-        continue;
-      }
       count++;
       hit ??= { ref: o.noDeref ? full : r.name, name: full, oid: r.oid, count: 0 };
       if (!this.warnAmbiguous) break;
@@ -219,6 +216,24 @@ export class Revisions {
     if (hit) hit.count = count;
     return hit;
   }
+  /** The object a ref leads to; null when there is no such ref or it is of no use. */
+  private follow(full: BStr, warn: boolean): { name: BStr; oid: Oid } | null {
+    const { refs, ctx } = this.repo;
+    let symbolic: boolean;
+    try {
+      const r = refs.resolve(full);
+      if (!r) return null;
+      if (r.oid !== null) return { name: r.name, oid: r.oid };
+      symbolic = r.chain.length > 0;
+      if (full === "HEAD") return null;
+    } catch (e) {
+      if (!(e instanceof GitError) || e instanceof StorageError) throw e;
+      symbolic = refs.isSymbolic(full);
+    }
+    if (warn) ctx.warning(`ignoring ${symbolic ? "dangling symref" : "broken ref"} ${full}`);
+    return null;
+  }
+
   private tryExpand(name: BStr): BStr | null {
     if (!name.includes("@")) return null;
     return this.expandBranch(name);
@@ -234,8 +249,8 @@ export class Revisions {
     let count = 0;
     for (const rule of LOOKUP_RULES) {
       const full = rule(name);
-      const r = this.repo.refs.resolve(full);
-      if (!r || r.oid === null) continue;
+      const r = this.follow(full, false);
+      if (!r) continue;
       let ref: BStr;
       if (this.repo.refs.hasReflog(full)) ref = full;
       else if (r.name !== full && this.repo.refs.hasReflog(r.name)) ref = r.name;
@@ -632,16 +647,10 @@ export class Revisions {
       if (!r && tip === null) return null;
     } else {
       const r = this.findLog(name);
-      if (r) {
-        if (r.count > 1 && !o.quiet) repo.ctx.warning(`refname '${name}' is ambiguous.`);
-        ref = r.ref;
-        tip = r.oid;
-      } else {
-        const p = this.findRef(name);
-        if (!p) return null;
-        ref = p.ref;
-        tip = p.oid;
-      }
+      if (!r) return null;
+      if (r.count > 1 && !o.quiet) repo.ctx.warning(`refname '${name}' is ambiguous.`);
+      ref = r.ref;
+      tip = r.oid;
     }
     const logged = repo.refs.hasReflog(ref);
     if (!logged && name !== "") return null;

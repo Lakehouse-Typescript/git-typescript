@@ -20,17 +20,20 @@ export interface EditOptions {
   verbose?: boolean;
 }
 
-/** Drop entries from the log of a ref. `prune` sees them oldest first, with their old value as it will be kept. */
+/** Drop entries from the log of a ref. `prune` sees them oldest first. */
 export function pruneReflog(repo: Repository, ref: BStr, prune: (e: ReflogEntry) => boolean, o: EditOptions): void {
   const symbolic = repo.refs.symref(ref) !== null;
+  // Logs in files get their old values first; in tables only what stays is changed, and the oldest entry not at all.
+  const inFiles = repo.refs.backend.format === "files";
   repo.refs.editReflog(ref, (all) => {
     const kept: ReflogEntry[] = [];
     let last: Oid | null = null;
     for (let e of all) {
-      if (o.rewrite) e = { ...e, old: last ?? repo.algo.nullOid };
+      if (o.rewrite && inFiles) e = { ...e, old: last ?? repo.algo.nullOid };
       const goes = prune(e);
       if (o.verbose) repo.ctx.out(`${goes ? (o.dryRun ? "would prune" : "prune") : "keep"} ${e.message}\n`);
       if (goes) continue;
+      if (o.rewrite && last !== null) e = { ...e, old: last };
       kept.push(e);
       last = e.new;
     }

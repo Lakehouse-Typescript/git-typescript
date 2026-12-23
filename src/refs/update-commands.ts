@@ -3,7 +3,7 @@ import { isNullOid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { unquoteC } from "../util/quote.js";
 import type { RawRef } from "./backend.js";
 import { isValidRefName } from "./names.js";
@@ -161,11 +161,11 @@ export class UpdateStream {
         this.state = "started";
         break;
       case "prepare":
-        this.txn.prepare();
+        this.closing(word, () => this.txn.prepare());
         this.state = "prepared";
         break;
       case "commit":
-        this.txn.commit();
+        this.closing(word, () => this.txn.commit());
         this.report();
         this.state = "closed";
         break;
@@ -175,6 +175,14 @@ export class UpdateStream {
     }
     ctx.out(`${word}: ok\n`);
     ctx.stdout.flush();
+  }
+
+  private closing(word: string, step: () => void): void {
+    try {
+      step();
+    } catch (e) {
+      throw e instanceof GitError && e.code !== "HOOK_REJECTED" ? new GitError(e.code, `${word}: ${e.message}`, { cause: e }) : e;
+    }
   }
 
   /** Tell about updates that were set aside since the last time. */

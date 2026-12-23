@@ -90,6 +90,8 @@ export interface RefSession {
    * Throws RefRejected when other refs are in the way.
    */
   lock(name: BStr, needed: boolean): RawRef | null;
+  /** Let go of a ref that will not be changed after all. */
+  unlock?(name: BStr): void;
   /** Take what else writing needs, now that every change is known. */
   prepare(changes: readonly RefChange[]): void;
   commit(): void;

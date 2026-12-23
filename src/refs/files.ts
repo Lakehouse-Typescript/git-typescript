@@ -2,7 +2,7 @@ import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { bin, cmp, trimEndBytes, type BStr } from "../util/bytes.js";
 import { formatTz, parseTz } from "../util/date.js";
-import { GitError, isErrno, isMissing } from "../util/errors.js";
+import { GitError, isErrno, isMissing, strerror } from "../util/errors.js";
 import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
@@ -239,12 +239,15 @@ export class FilesBackend implements RefBackend {
     let changes: readonly RefChange[] = [];
     let dropped: (() => BStr) | null = null;
     let announced = false;
+    const unlock = (name: BStr): void => {
+      const h = locks.get(name);
+      if (!h) return;
+      h.lock.rollback();
+      if (h.madeDirs) this.prune(name);
+      locks.delete(name);
+    };
     const release = (): void => {
-      for (const [name, h] of locks) {
-        h.lock.rollback();
-        if (h.madeDirs) this.prune(name);
-      }
-      locks.clear();
+      for (const name of locks.keys()) unlock(name);
       packing?.rollback();
     };
     return {
@@ -253,6 +256,7 @@ export class FilesBackend implements RefBackend {
         locks.set(name, h);
         return (h.value = this.readLocked(name, needed, o.blocker));
       },
+      unlock,
       prepare: (list) => {
         changes = list;
         const shared = list.filter((c) => c.value === null && locateRef(c.name).kind === "shared");
@@ -497,21 +501,29 @@ export class FilesBackend implements RefBackend {
       if (!c.forceLog && !this.o.shouldLog(c.name)) return;
       if (isDirectory(this.fs, path)) {
         removeEmptyDirs(this.fs, path);
-        if (isDirectory(this.fs, path)) throw conflict(`cannot update the ref '${c.name}': unable to append to '${this.o.show(path)}': Is a directory`);
+        if (isDirectory(this.fs, path)) throw conflict(`cannot update the ref '${c.name}': there are still logs under '${this.o.show(path)}'`);
       }
       try {
         mkdirs(this.fs, dirname(path), (d) => this.o.adjust?.(d, true));
       } catch (e) {
         if (!isErrno(e, "ENOTDIR", "EEXIST")) throw e;
-        throw conflict(`cannot update the ref '${c.name}': unable to create directory for '${this.o.show(path)}': Not a directory`);
+        const dangling = this.danglingAbove(path);
+        throw conflict(`cannot update the ref '${c.name}': unable to ${dangling ? "create directory for" : "append to"} '${this.o.show(path)}': ${dangling ? "No such file or directory" : "Not a directory"}`);
       }
     }
     try {
       appendText(this.fs, path, line);
     } catch (e) {
-      throw conflict(`cannot update the ref '${c.name}': unable to append to '${this.o.show(path)}': ${(e as Error).message}`);
+      throw conflict(`cannot update the ref '${c.name}': unable to append to '${this.o.show(path)}': ${strerror(e)}`);
     }
     this.o.adjust?.(path, false);
+  }
+
+  /** One of the directories is a symbolic link to nothing. */
+  private danglingAbove(path: BStr): boolean {
+    let dir = dirname(path);
+    while (!this.fs.lstat(dir) && dir !== dirname(dir)) dir = dirname(dir);
+    return !this.fs.stat(dir);
   }
 
   private dropLog(name: BStr): void {

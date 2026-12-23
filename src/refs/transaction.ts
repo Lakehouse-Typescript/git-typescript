@@ -152,6 +152,8 @@ export class RefTransaction {
     const room = new NameRoom(this.refs.backend, this.names, initial);
     const session = (this.session = this.refs.backend.begin({ initial, blocker: (n) => room.blocker(n) }));
     let head: BStr | null | undefined;
+    const first = (update: Update, name: BStr, chain: Step[]): Step => ({ update, name, old: update.old, passing: false, chain, had: null, sideLog: false });
+    const queue = this.updates.map((u) => first(u, u.name, []));
     const steps: Step[] = [];
     const missing: Step[] = [];
     const refused = new Set<Update>();
@@ -159,8 +161,10 @@ export class RefTransaction {
       if (!this.batch) throw e;
       this.reject(s.update, s.name, s.old, e);
       refused.add(s.update);
-      room.drop(s.name);
-      for (const c of s.chain) room.drop(c.name);
+      for (const { name } of [s, ...s.chain]) {
+        room.drop(name);
+        session.unlock?.(name);
+      }
     };
     const lock = (s: Step): void => {
       const { update } = s;
@@ -188,7 +192,7 @@ export class RefTransaction {
           room.add(target);
           s.passing = true;
           steps.push(s);
-          lock({ update, name: target, old: s.old, passing: false, chain: [...s.chain, s], had: null, sideLog: false });
+          queue.push(first(update, target, [...s.chain, s]));
           return;
         } else {
           this.check(s, raw, prefix);
@@ -200,7 +204,8 @@ export class RefTransaction {
         refuse(s, e);
       }
     };
-    for (const u of this.updates) lock({ update: u, name: u.name, old: u.old, passing: false, chain: [], had: null, sideLog: false });
+    // What symbolic refs lead to comes after everything that was asked for.
+    for (const s of queue) lock(s);
     for (const s of missing) {
       if (refused.has(s.update)) continue;
       const why = room.blocker(s.name);
@@ -234,6 +239,7 @@ export class RefTransaction {
     }
     if (want === null) throw new RefRejected("reference already exists", `${prefix}reference already exists`);
     if (want.symref !== undefined) throw new RefRejected("expected symref but found regular ref", `${prefix}expected symref with target '${want.symref}': but is a regular ref`);
+    if (s.had !== null && isNullOid(s.had)) throw new RefRejected("reference does not exist", `${prefix}reference is missing but expected ${want.oid}`);
     if (s.had !== want.oid) throw new RefRejected("incorrect old value provided", `${prefix}is at ${s.had} but expected ${want.oid}`);
   }
 
@@ -249,23 +255,14 @@ export class RefTransaction {
       if (u.createReflog) c.forceLog = true;
       if (u.keepLog) c.keepLog = true;
       out.push(c);
-      if (!u.new || u.skipLog) {
-        if (u.new === null && !u.skipLog && (s.had !== null || s.replacesSymref)) {
-          const log = { old: s.had ?? zero, new: zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
-          if (s.replacesSymref) c.log = log;
-          if (s.had === null) continue;
-          for (const via of s.chain) out.push({ name: via.name, log });
-          if (s.sideLog) out.push({ name: "HEAD", log });
-        }
-        continue;
-      }
-      const next = u.new.oid ?? this.refs.oid(u.new.symref!);
-      if (next === null) continue;
-      const log = { old: s.had ?? zero, new: next, ...(id ??= this.o.identity()), message: u.message ?? "" };
+      if (u.new === undefined || u.skipLog) continue;
+      const next = u.new === null ? null : (u.new.oid ?? this.refs.oid(u.new.symref!));
+      const log = { old: s.had ?? zero, new: next ?? zero, ...(id ??= this.o.identity()), message: u.message ?? "" };
       // Writing the value that is there already shows up only where symbolic refs lead to it.
-      if (u.new.oid === undefined || s.had !== next || s.replacesSymref) c.log = log;
-      for (const via of s.chain) out.push({ name: via.name, log });
-      if (s.sideLog) out.push({ name: "HEAD", log });
+      if (next === null ? u.new === null && s.replacesSymref : u.new!.oid === undefined || s.had !== next || s.replacesSymref) c.log = log;
+      const names = s.chain.map((via) => via.name);
+      if ([s, ...s.chain].some((x) => x.sideLog)) names.push("HEAD");
+      for (const name of names) out.push({ name, log, ...(u.createReflog ? { forceLog: true } : {}) });
     }
     return out;
   }
