@@ -17,6 +17,7 @@ import type { StatusSettings } from "../worktree/status-settings.js";
 import { printShort } from "../worktree/status-short.js";
 import { collectStatus, type commitReason, type StatusResult } from "../worktree/status.js";
 import { chooseAuthor } from "./author.js";
+import { mergeAutostash } from "../merge/autostash.js";
 import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
 import { draftHelp, draftMessage, hasScissors, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
@@ -224,6 +225,7 @@ export class Committer {
     staging.commit();
     await this.afterwards(oid, old);
     if (!r.quiet) printCommitSummary(repo, oid, { showDate: showsDate });
+    await mergeAutostash.finish(repo);
     return 0;
   }
 
