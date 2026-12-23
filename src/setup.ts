@@ -33,6 +33,8 @@ export interface Layout {
   extensions: Map<BStr, BStr | null>;
   /** Found through GIT_DIR rather than by walking up. */
   explicit: boolean;
+  /** Set when there is no repository at all. */
+  absent?: true;
 }
 
 export function isGitDir(ctx: Context, dir: BStr): boolean {
@@ -125,7 +127,7 @@ function prefixFor(workTree: BStr, cwd: BStr): BStr | null {
 
 /** What a repository in the current directory would look like if there were one. */
 export function absentLayout(ctx: Context): Layout {
-  return build(ctx, join(ctx.cwd, ".git"), ".git", { explicit: false, found: ctx.cwd, ignoreFormat: true });
+  return { ...build(ctx, join(ctx.cwd, ".git"), ".git", { explicit: false, found: ctx.cwd, ignoreFormat: true }), absent: true };
 }
 
 function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean; found: BStr | null } & SetupOptions): Layout {

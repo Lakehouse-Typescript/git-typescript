@@ -3,7 +3,7 @@ import { applyToIndex, treeChanges } from "../diff/tree-patch.js";
 import { isFolded, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import { applyTreeMerge, printMergeMessages } from "../merge/apply.js";
 import { mergeOptions, mergeVerbosity } from "../merge/options.js";
-import { mergeTrees, type TreeMergeOptions } from "../merge/ort.js";
+import { mergeTrees } from "../merge/ort.js";
 import { runRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
@@ -19,9 +19,6 @@ export interface ApplyRequest {
   /** Restore what was staged as staged. */
   index?: boolean;
   quiet?: boolean;
-  /** Not a word about recorded conflicts either. */
-  silent?: boolean;
-  style?: TreeMergeOptions["style"];
   labels?: { ours?: BStr | null; theirs?: BStr | null; base?: BStr | null };
 }
 /** applied: all is well. conflicts: files with conflicts are left to sort out. refused: something was in the way of all or some of it. */
@@ -59,7 +56,7 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
       ix.workTreeUpdated = true;
       ix.writeTo(lock);
     }
-    if (outcome === "conflicts") runRerere(repo, null, ix, o.silent);
+    if (outcome === "conflicts") runRerere(repo, null, ix);
     if (outcome !== "applied" && o.index && !o.quiet) ctx.err("Index was not unstashed.\n");
     if (s.untracked !== null && !restoreUntracked(repo, s.untracked, wt)) {
       ctx.error("could not restore untracked files from stash");
@@ -89,7 +86,7 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
     if (talk) ctx.out("Already up to date.\n");
     return "applied";
   }
-  const r = mergeTrees(repo, s.baseTree, current, s.tree, { ...mergeOptions(repo, labels), ...(o.style ? { style: o.style } : {}) });
+  const r = mergeTrees(repo, s.baseTree, current, s.tree, mergeOptions(repo, labels));
   if (!applyTreeMerge(repo, ix, wt, current, r, "merge")) return "refused";
   repo.refs.setNote("AUTO_MERGE", r.tree);
   if (talk) printMergeMessages(repo, r);

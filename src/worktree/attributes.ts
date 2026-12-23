@@ -149,10 +149,12 @@ export class Attributes {
   private readonly outer: Rule[] = [];
   private readonly info: Rule[];
   private readonly icase: boolean;
-  private readonly source: Oid | null;
+  private tree: Oid | null | undefined;
   private readonly memo = new Map<BStr, Map<BStr, AttrValue>>();
   private readonly repo: Repository | null;
   private readonly names = new Set<BStr>();
+  /** What --attr-source said. */
+  private readonly named: BStr | undefined;
 
   constructor(
     place: Repository | NoRepository,
@@ -174,18 +176,21 @@ export class Attributes {
     const files = attributeFiles(ctx, config);
     for (const f of [files.system, files.user]) if (f) this.outer.push(...load(resolve(top, f), f));
     this.info = this.repo ? load(this.repo.gitPath("info/attributes"), this.repo.shownGitPath("info/attributes")) : [];
-    this.source = treeish ?? (this.repo ? this.configuredSource(this.repo) : null);
+    this.named = ctx.env["GIT_ATTR_SOURCE"];
+    this.tree = treeish ?? undefined;
   }
 
   /** Tree to read all .gitattributes files from, named by --attr-source or attr.tree. */
-  private configuredSource(repo: Repository): Oid | null {
-    const named = repo.ctx.env["GIT_ATTR_SOURCE"];
-    const name = named ?? repo.config.get("attr.tree");
-    if (name === null) return null;
+  private source(): Oid | null {
+    if (this.tree !== undefined) return this.tree;
+    const { repo, named } = this;
+    if (named !== undefined && (!repo || repo.layout.absent)) throw fatal("cannot use --attr-source or GIT_ATTR_SOURCE without repo");
+    const name = named ?? repo?.config.get("attr.tree") ?? null;
+    if (name === null || !repo) return (this.tree = null);
     const f = revisions(repo).find(name, { want: "treeish", quiet: true });
     const tree = f ? repo.peelTo(f.oid, "tree") : null;
     if (tree === null && named !== undefined) throw fatal("bad --attr-source or GIT_ATTR_SOURCE", "REVISION_NOT_FOUND");
-    return tree;
+    return (this.tree = tree);
   }
 
   private fromTree(repo: Repository, tree: Oid, dir: BStr): BStr | null {
@@ -214,11 +219,12 @@ export class Attributes {
 
   private rulesIn(dir: BStr): Rule[] {
     const { repo } = this;
+    const source = this.source();
     if (!repo) return [];
     let r = this.dirs.get(dir);
     if (!r) {
       let t: BStr | null;
-      if (this.source !== null) t = this.fromTree(repo, this.source, dir);
+      if (source !== null) t = this.fromTree(repo, source, dir);
       else if (repo.workTree === null || this.direction === "index") t = this.fromIndex(repo, dir);
       else if (this.direction === "checkout") t = this.fromIndex(repo, dir) ?? this.fromFile(repo, dir);
       else t = this.fromFile(repo, dir) ?? this.fromIndex(repo, dir);

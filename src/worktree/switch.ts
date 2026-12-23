@@ -1,6 +1,7 @@
 import { clearOperationState } from "../commit/create.js";
-import { CONFLICTS, mergeAutostash, resetHard } from "../merge/autostash.js";
+import { applyAutostash, mergeAutostash, resetHard, type AutostashEnd } from "../merge/autostash.js";
 import { describeTracking } from "../commit/tracking.js";
+import type { Merge3Options } from "../merge/merge3.js";
 import { diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions, submoduleIgnore } from "../diff/options.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
@@ -13,8 +14,6 @@ import type { Repository } from "../repository.js";
 import { walkCommits } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";
-import { applyStash, type ApplyRequest } from "../stash/apply.js";
-import { openStash, storeStash } from "../stash/entry.js";
 import { Saver } from "../stash/save.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
@@ -46,7 +45,7 @@ export interface SwitchOptions {
   force?: boolean;
   /** Take local changes along, with conflicts if need be. */
   merge?: boolean;
-  style?: ApplyRequest["style"] | null;
+  style?: Merge3Options["style"] | null;
   /** Do not overwrite ignored files. */
   keepIgnored?: boolean;
   /** Leave files and index as they are. */
@@ -163,7 +162,7 @@ class Switch {
   private readonly oldRef: BStr | null;
   private readonly old: Oid | null;
   /** How it went when local changes were merged back in. */
-  private stashed: "applied" | "kept" | "lost" | null = null;
+  private stashed: AutostashEnd | null = null;
 
   constructor(
     private readonly repo: Repository,
@@ -210,24 +209,11 @@ class Switch {
     if (!saved) return moveFiles(repo, old, to.commit, { ...o, merge: false });
     repo.refs.update(SAVED, saved.oid, undefined, { noDeref: true });
     resetHard(repo, "could not reset --hard");
-    const moved = moveFiles(repo, old, to.commit, { ...o, merge: false, quiet: true });
+    const moved = moveFiles(repo, old, to.commit, { ...o, merge: false });
     const from = this.oldRef === null ? revisions(repo).abbrev(old!) : shortBranch(this.oldRef);
-    const { outcome } = applyStash(repo, openStash(repo, saved.oid)!, { quiet: true, silent: true, style: o.style ?? undefined, labels: { ours: name, theirs: "local", base: from } });
-    this.stashed = outcome === "applied" ? "applied" : this.keep(saved.oid, message) ? "kept" : "lost";
-    if (this.stashed === "applied") ctx.err("Applied autostash.\n");
-    if (this.stashed === "kept") ctx.err(CONFLICTS);
+    this.stashed = await applyAutostash(repo, saved.oid, { message, labels: [name, "local", from], conflictStyle: o.style ?? undefined, tidy: false });
     repo.refs.delete(SAVED, undefined, { noDeref: true, skipLog: true });
     return moved;
-  }
-  private keep(oid: Oid, message: BStr): boolean {
-    try {
-      storeStash(this.repo, oid, message);
-      return true;
-    } catch (e) {
-      if (!(e instanceof GitError)) throw e;
-      this.repo.ctx.error(`cannot store ${oid}`);
-      return false;
-    }
   }
 
   /** A commit as HEAD's old or new place; the dots are there for old scripts. */

@@ -42,17 +42,13 @@ export function envBytes(env: NodeJS.ProcessEnv, raw = true): Env {
   return out;
 }
 
-/** The directory as the shell knows it, when that is really the same place. */
-export function currentDir(env: Env): BStr {
-  let real: string;
+/** Where we are; null when that directory is gone. */
+function currentDir(): BStr | null {
   try {
-    real = process.cwd();
+    return fromText(process.cwd());
   } catch {
-    process.stderr.write("fatal: Unable to read current working directory: No such file or directory\n");
-    process.exit(128);
+    return null;
   }
-  void env;
-  return fromText(real);
 }
 
 export interface Launch {
@@ -67,7 +63,7 @@ export async function run(l: Launch): Promise<number> {
   const ctx = new Context({
     platform: nodePlatform,
     env,
-    cwd: currentDir(env),
+    cwd: currentDir(),
     stdin: Input.fromFd(pfs, 0, tty.isatty(0)),
     stdout: new FdOutput(pfs, 1, tty.isatty(1)),
     stderr: new FdOutput(pfs, 2, tty.isatty(2), true),
@@ -79,18 +75,13 @@ export async function run(l: Launch): Promise<number> {
 export async function runRequest(r: { argv: BStr[]; env: Env; cwd: BStr | null; execPath: string }): Promise<number> {
   install.execPath = normalizeAbs(fromText(r.execPath));
   const { fs: pfs } = nodePlatform;
-  const stderr = new FdOutput(pfs, 2, tty.isatty(2), true);
-  if (r.cwd === null) {
-    stderr.write("fatal: Unable to read current working directory: No such file or directory\n");
-    return 128;
-  }
   const ctx = new Context({
     platform: nodePlatform,
     env: r.env,
     cwd: r.cwd,
     stdin: Input.fromFd(pfs, 0, tty.isatty(0)),
     stdout: new FdOutput(pfs, 1, tty.isatty(1)),
-    stderr,
+    stderr: new FdOutput(pfs, 2, tty.isatty(2), true),
   });
   return main(ctx, r.argv);
 }

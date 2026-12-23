@@ -28,7 +28,8 @@ export interface ContextInit {
   platform: Platform;
   /** Environment variables, as byte strings. */
   env?: Env;
-  cwd: BStr;
+  /** Null when the directory we were started in is gone; commands that need one fail then. */
+  cwd: BStr | null;
   stdin?: Input;
   stdout?: Output;
   stderr?: Output;
@@ -45,7 +46,7 @@ export class Context implements ConfigEnvironment {
   readonly platform: Platform;
   readonly fs: FileSystem;
   env: Env;
-  cwd: BStr;
+  private place: BStr | null;
   /** Where the user is. Unlike `cwd` it does not follow -C, and it should not be taken away. */
   readonly startDir: BStr;
   stdin: Input;
@@ -64,7 +65,8 @@ export class Context implements ConfigEnvironment {
     this.platform = init.platform;
     this.fs = init.platform.fs;
     this.env = { ...(init.env ?? {}) };
-    this.cwd = this.startDir = init.cwd;
+    this.place = init.cwd;
+    this.startDir = init.cwd ?? "";
     this.stdin = init.stdin ?? Input.fromBytes(new Uint8Array(0));
     this.stdout = init.stdout ?? new MemoryOutput();
     this.stderr = init.stderr ?? new MemoryOutput();
@@ -76,6 +78,14 @@ export class Context implements ConfigEnvironment {
     this.trace = new Trace(this);
     this.onCredential = init.onCredential ?? null;
     this.onProgress = init.onProgress ?? null;
+  }
+
+  get cwd(): BStr {
+    if (this.place === null) throw fatal("Unable to read current working directory: No such file or directory");
+    return this.place;
+  }
+  set cwd(dir: BStr) {
+    this.place = dir;
   }
 
   /** Bring what was written to an open file onto the disk. */
@@ -115,7 +125,7 @@ export class Context implements ConfigEnvironment {
 
   /** Absolute form of a path given by the user. */
   abs(p: BStr): BStr {
-    return resolve(this.cwd, p);
+    return resolve(p.startsWith("/") ? "/" : this.cwd, p);
   }
 
   // ---- messages
@@ -168,7 +178,7 @@ export class Context implements ConfigEnvironment {
     const out = opts.stdout ?? "pipe";
     const err = opts.stderr ?? "inherit";
     const r = p.runSync(argv, {
-      cwd: this.cwd,
+      cwd: this.place ?? undefined,
       env: this.env,
       ...opts,
       stdin: opts.stdin === "inherit" && this.stdin.fd !== null ? { fd: this.stdin.fd } : (opts.stdin ?? "ignore"),
@@ -193,7 +203,7 @@ export class Context implements ConfigEnvironment {
     const undo = platform.onDeath(() => this.runExitHandlers());
     try {
       const child = platform.processes!.spawn(argv, {
-        cwd: this.cwd,
+        cwd: this.place ?? undefined,
         env: this.env,
         stdin: { fd: this.stdin.fd },
         stdout: { fd: this.stdout.fd },

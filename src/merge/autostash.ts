@@ -83,17 +83,33 @@ export function resetHard(repo: Repository, complaint = "could not discard workt
 }
 
 const KEPT = 'Autostash exists; creating a new stash entry.\nYour changes are safe in the stash.\nYou can run "git stash pop" or "git stash drop" at any time.\n';
-export const CONFLICTS = `Your local changes are stashed, however applying them
+const CONFLICTS = `Your local changes are stashed, however applying them
 resulted in conflicts.  You can either resolve the conflicts
 and then discard the stash with "git stash drop", or, if you
 do not want to resolve them now, run "git reset --hard" and
 apply the local changes later by running "git stash pop".
 `;
 
-/** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. With `tidy` false the traces of that merge stay. */
-export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boolean; labels?: readonly [BStr, BStr, BStr]; tidy?: boolean } = {}): Promise<void> {
+/** How bringing changes back went: "kept" and "broken" ones are on the list of stashes now, because of conflicts or a failure. */
+export type AutostashEnd = "applied" | "kept" | "broken" | "lost";
+
+export interface AutostashRequest {
+  /** Do not apply it now. */
+  keep?: boolean;
+  /** Names of our side, their side and the base in conflicts. */
+  labels?: readonly [BStr, BStr, BStr];
+  conflictStyle?: BStr;
+  /** Remove the traces of the merge (true). */
+  tidy?: boolean;
+  /** What it is called on the list. */
+  message?: BStr;
+}
+
+/** Bring stashed changes back, or keep them as a stash entry when they do not fit or are not wanted now. */
+export async function applyAutostash(repo: Repository, oid: Oid, o: AutostashRequest = {}): Promise<AutostashEnd> {
   const { ctx } = repo;
-  const run = async (args: BStr[]): Promise<number> => (await runGit(ctx, ["stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status;
+  const style = o.conflictStyle === undefined ? [] : ["-c", `merge.conflictstyle=${o.conflictStyle}`];
+  const run = async (args: BStr[]): Promise<number> => (await runGit(ctx, [...style, "stash", ...args], { cwd: repo.workTree ?? ctx.cwd, stdout: "ignore", stderr: "ignore" })).status;
   let broken = false;
   if (!o.keep) {
     const labels = o.labels ? [`--label-ours=${o.labels[0]}`, `--label-theirs=${o.labels[1]}`, `--label-base=${o.labels[2]}`] : [];
@@ -105,15 +121,16 @@ export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boo
     broken = applied > 1;
     if (applied === 0) {
       ctx.err("Applied autostash.\n");
-      return;
+      return "applied";
     }
   }
-  if ((await run(["store", "-m", "autostash", "-q", oid])) !== 0) {
+  if ((await run(["store", "-m", o.message ?? "autostash", "-q", oid])) !== 0) {
     ctx.error(`cannot store ${oid}`);
-    return;
+    return "lost";
   }
   if (broken) ctx.error("could not apply autostash; your changes are safe in the stash");
   else ctx.err(o.keep ? KEPT : CONFLICTS);
+  return broken ? "broken" : "kept";
 }
 
 const REF = "MERGE_AUTOSTASH";
