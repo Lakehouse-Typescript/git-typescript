@@ -34,6 +34,10 @@ export class CachedDir {
     this.valid = false;
     this.untracked = [];
   }
+  forgetAll(): void {
+    this.forget();
+    for (const d of this.dirs.values()) d.forgetAll();
+  }
 }
 
 /** Directories without tracked files are shown as a whole, and empty ones not at all. */
@@ -44,6 +48,8 @@ export class UntrackedCache {
   excludesFile: RuleFile = { stat: noStat(), oid: null };
   ruleName: BStr = ".gitignore";
   root: CachedDir | null = null;
+  /** Something may have changed unnoticed since this was last checked. */
+  doubtful = false;
 
   constructor(
     /** Where the cache may be used, as a line of text for each place. */
@@ -51,19 +57,26 @@ export class UntrackedCache {
     readonly flags: number,
   ) {}
 
-  /** A path became tracked, or is no longer: look again at the directories above it. */
-  forget(path: BStr): void {
+  /**
+   * A path became tracked, or is no longer: look again at the directories above it.
+   * With `below`, also in the directory it may name.
+   */
+  forget(path: BStr, below = false): void {
     let dir: CachedDir | undefined = this.root ?? undefined;
     for (let from = 0; dir; ) {
       dir.forget();
       const slash = path.indexOf("/", from);
-      if (slash < 0) return;
+      if (slash < 0) {
+        if (below) dir.dirs.get(path.slice(from))?.forgetAll();
+        return;
+      }
       dir = dir.dirs.get(path.slice(from, slash));
       from = slash + 1;
     }
   }
 
   encode(rawsz: number): Uint8Array {
+    if (this.doubtful) this.root?.forgetAll();
     const w = new ByteWriter();
     const places = this.places.map((p) => p + "\0").join("");
     varint(w, places.length);

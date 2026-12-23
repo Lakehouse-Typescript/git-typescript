@@ -68,6 +68,7 @@ export class Stager {
       list.push(e);
     }
     for (const e of list) {
+      if (wt.isKnown(ix, e)) continue;
       let st: Stat | null;
       try {
         st = wt.lstat(e.path);

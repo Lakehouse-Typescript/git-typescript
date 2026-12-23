@@ -147,6 +147,7 @@ class Lister {
     if (!(this.stage || this.deleted || this.others || this.unmerged || this.killed || this.modified || this.resolveUndo)) this.cached = true;
 
     const ix = repo.readIndex();
+    if (this.fsmonitor) ix.askMonitor();
     if (this.patterns) {
       this.ignore = new Ignore(repo, { standard: this.standard, ...(this.perDir !== null ? { perDirectory: this.perDir } : {}), extra: this.extra, files: this.files, index: () => ix });
     }
@@ -252,7 +253,7 @@ class Lister {
         hit();
         if (this.dedup) continue;
       }
-      if (!(this.deleted || this.modified) || e.skipWorktree) continue;
+      if (!(this.deleted || this.modified) || e.skipWorktree || wt!.isKnown(ix, e)) continue;
       const st = wt!.lstat(e.path);
       if (this.deleted && !st) {
         this.entry(repo, ix, conv, e, path, "R");

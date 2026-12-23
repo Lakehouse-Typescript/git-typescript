@@ -422,7 +422,7 @@ class Unpacker {
       if (wt.recurse && this.settledLink(cur)) this.writes.add(cur);
       return;
     }
-    if (!o.reset) return;
+    if (!o.reset || wt.isKnown(this.ix, cur)) return;
     const st = wt.lstat(cur.path);
     if (!st || !wt.isUnchanged(this.ix, cur, st)) this.writes.add(cur);
   }
@@ -489,7 +489,7 @@ class Unpacker {
 
   /** Whether a tracked file holds nothing that would be lost. */
   private clean(cur: IndexEntry): boolean {
-    if (this.blind || this.o.reset || cur.skipWorktree || isLink(cur.mode)) return true;
+    if (this.blind || this.o.reset || cur.skipWorktree || isLink(cur.mode) || this.wt!.isKnown(this.ix, cur)) return true;
     const st = this.wt!.lstat(cur.path);
     return st ? this.wt!.isUnchanged(this.ix, cur, st) : !this.blocked(cur.path);
   }

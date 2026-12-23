@@ -2,12 +2,13 @@ import { parseBool, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { encodeTree, MODE_TREE, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
-import { S_IFGITLINK, S_IFMT } from "../platform/types.js";
+import { S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
 import { bin, ByteWriter, toHex, u16, u32, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { readOrNull } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { makeEntry, type IndexEntry } from "./entry.js";
+import { decodeMonitor, encodeMonitor, type MonitorState } from "./monitor.js";
 import { COLLAPSED, UntrackedCache } from "./untracked-cache.js";
 
 export type { IndexEntry } from "./entry.js";
@@ -127,16 +128,13 @@ export class Index {
   static read(repo: Repository, path: BStr): Index {
     const ix = new Index(repo, path);
     const { fs } = repo.ctx;
+    const st = fs.stat(path);
     const data = readOrNull(fs, path);
     if (data === null) {
       followUntrackedSetting(ix);
       return ix;
     }
-    const st = fs.stat(path);
-    if (st) {
-      ix.timeSec = st.mtimeSec;
-      ix.timeNsec = st.mtimeNsec;
-    }
+    if (st) ix.remember(st);
     ix.existed = true;
     ix.decode(data);
     followUntrackedSetting(ix);
@@ -244,6 +242,9 @@ export class Index {
         return;
       case "UNTR":
         this.storedUntracked = { data: body.slice(), paths: this.paths() };
+        return;
+      case "FSMN":
+        this.monitor = decodeMonitor(body, this.entries);
         return;
       case "EOIE":
       case "IEOT":
@@ -458,6 +459,17 @@ export class Index {
     this.cacheTree = null;
   }
 
+  /** Set while a file system monitor tells what changed. */
+  monitor: MonitorState | null = null;
+  /** Asks the monitor. This waits until the state of a file matters. */
+  pendingMonitor: (() => void) | null = null;
+  askMonitor(): void {
+    const ask = this.pendingMonitor;
+    if (!ask) return;
+    this.pendingMonitor = null;
+    ask();
+  }
+
   // ---- untracked files
 
   /** The untracked cache as it was read, and the paths that were tracked then. */
@@ -517,6 +529,8 @@ export class Index {
     c.sparse = this.sparse;
     c.changed = this.changed;
     for (const [k, v] of this.extra) c.extra.set(k, v);
+    this.askMonitor();
+    c.monitor = this.monitor && { ...this.monitor };
     const data = this.encodeUntracked();
     if (data) c.storedUntracked = { data, paths: this.paths() };
     return c;
@@ -644,6 +658,7 @@ export class Index {
     if (this.resolveUndo?.size) ext("REUC", this.encodeUndo());
     const untracked = this.encodeUntracked();
     if (untracked) ext("UNTR", untracked);
+    if (this.monitor) ext("FSMN", encodeMonitor(this.monitor.token, this.entries));
     for (const [k, v] of this.extra) if (k !== "link") ext(k, v);
     if (this.sparse) ext("sdir", new Uint8Array(0));
     const skip = this.repo.config.bool("index.skiphash", this.repo.config.bool("feature.manyfiles", false));
@@ -688,10 +703,7 @@ export class Index {
     lock.commit(path);
     this.repo.adjustShared(path, false);
     const st = this.repo.ctx.fs.stat(path);
-    if (st) {
-      this.timeSec = st.mtimeSec;
-      this.timeNsec = st.mtimeNsec;
-    }
+    if (st) this.remember(st);
     this.changed = false;
     this.cacheChanged = false;
     this.existed = true;
@@ -705,10 +717,26 @@ export class Index {
   workTreeUpdated = false;
   skipWorktreeUpdated = false;
 
-  /** Save what was learned while reading, if the index can be locked and nobody changed it since. */
-  tryWrite(): void {
-    const { ctx } = this.repo;
-    if (!ctx.envBool("GIT_OPTIONAL_LOCKS", true)) return;
+  private ino = 0;
+  private size = 0;
+  private remember(st: Stat): void {
+    this.timeSec = st.mtimeSec;
+    this.timeNsec = st.mtimeNsec;
+    this.ino = st.ino;
+    this.size = st.size;
+  }
+  private replaced(): boolean {
+    const st = this.repo.ctx.fs.stat(this.path);
+    if (!st) return this.existed;
+    return st.mtimeSec !== this.timeSec || st.mtimeNsec !== this.timeNsec || st.ino !== this.ino || st.size !== this.size;
+  }
+
+  /**
+   * Save what was learned while reading, if the index can be locked and nobody changed it since.
+   * The user may not want this to happen, but some commands do it `always`.
+   */
+  tryWrite(always = false): void {
+    if (!always && !this.repo.ctx.envBool("GIT_OPTIONAL_LOCKS", true)) return;
     let l: LockFile;
     try {
       l = this.lock();
@@ -716,8 +744,9 @@ export class Index {
       return;
     }
     try {
-      const st = ctx.fs.stat(this.path);
-      if (st ? st.mtimeSec === this.timeSec && st.mtimeNsec === this.timeNsec : !this.existed) this.writeTo(l);
+      if (!this.replaced()) this.writeTo(l);
+    } catch {
+      // It was only an optimization.
     } finally {
       l.rollback();
     }

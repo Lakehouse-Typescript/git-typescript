@@ -143,6 +143,7 @@ export function listTree(repo: Repository, tree: Oid, each: (path: BStr, mode: n
 
 /** Current state of a tracked path in the work tree, relative to its entry. Null when it is gone. */
 export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions, refresh = false): { changed: boolean; side: DiffSide } | null {
+  if (wt.isKnown(ix, e)) return { changed: false, side: side(e.path, e.mode, e.oid) };
   const st = wt.lstat(e.path);
   if (!st) return null;
   if ((st.mode & S_IFMT) === 0o040000 && (e.mode & S_IFMT) !== S_IFGITLINK) {

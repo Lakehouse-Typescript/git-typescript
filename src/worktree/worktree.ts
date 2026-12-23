@@ -115,6 +115,12 @@ export class WorkTree {
     this.lastLinkFree = "";
   }
 
+  /** Whether a file is known to be as entered, so that there is no need to look at it. */
+  isKnown(ix: Index, e: IndexEntry): boolean {
+    ix.askMonitor();
+    return !!e.upToDate && e.stage === 0 && !e.intentToAdd && (e.mode & S_IFMT) !== S_IFGITLINK;
+  }
+
   lstat(path: BStr): Stat | null {
     if (path.includes("/") && this.behindSymlink(path)) return null;
     return this.repo.ctx.fs.lstat(this.abs(path));
@@ -237,6 +243,7 @@ export class WorkTree {
   refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): Refreshed {
     const out: Refreshed = { modified: [], missing: [], unmerged: [], typed: [] };
     let lastUnmerged = "";
+    ix.askMonitor();
     for (const e of ix.entries) {
       if (e.stage !== 0) {
         if (lastUnmerged !== e.path && (!opts.paths || opts.paths(e.path))) out.unmerged.push(e.path);
@@ -246,6 +253,13 @@ export class WorkTree {
       if (opts.paths && !opts.paths(e.path)) continue;
       if ((e.mode & S_IFMT) === S_IFDIR || e.upToDate) continue;
       if (e.skipWorktree) continue;
+      const link = (e.mode & S_IFMT) === S_IFGITLINK;
+      const good = (): void => {
+        e.upToDate = true;
+        if (!ix.monitor || link) return;
+        e.fsmonitorValid = true;
+        ix.cacheChanged = true;
+      };
       if (!opts.ignoreValid && e.assumeValid) {
         e.upToDate = true;
         continue;
@@ -260,9 +274,8 @@ export class WorkTree {
         continue;
       }
       const same = this.statMatches(e, st) && !this.typeChanged(e, st) && !this.modeChanged(e, st);
-      const link = (e.mode & S_IFMT) === S_IFGITLINK;
       if (same && !link && !this.isRacy(ix, e)) {
-        e.upToDate = true;
+        good();
         continue;
       }
       if (this.isModified(ix, e, st, { ignoreValid: true })) {
@@ -278,7 +291,7 @@ export class WorkTree {
         if (!same) ix.changed = true;
         fillStat(e, st);
       }
-      e.upToDate = true;
+      good();
     }
     return out;
   }
@@ -328,6 +341,7 @@ export class WorkTree {
 
   /** Build the entry for the current state of a file, storing its blob. */
   entryFor(ix: Index, path: BStr, st: Stat, opts: { intent?: boolean; write?: boolean; renormalize?: boolean; quiet?: boolean } = {}): IndexEntry {
+    ix.askMonitor();
     const old = ix.get(path) ?? ix.get(path, 2);
     const mode = this.modeFor(st, old);
     const e = makeEntry(path, mode, this.repo.algo.emptyBlob);
@@ -349,6 +363,7 @@ export class WorkTree {
     }
     fillStat(e, st);
     e.upToDate = true;
+    e.fsmonitorValid = ix.monitor !== null && mode !== MODE_GITLINK;
     return e;
   }
 
@@ -438,6 +453,7 @@ export class WorkTree {
     if (now) {
       fillStat(e, now);
       e.upToDate = true;
+      e.fsmonitorValid = false;
     }
     return true;
   }

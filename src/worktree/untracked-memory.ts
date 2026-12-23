@@ -30,12 +30,15 @@ export class UntrackedMemory {
     private readonly cache: UntrackedCache,
     /** Nothing was known before. */
     readonly fresh: boolean,
+    /** A file system monitor reported what changed, so nothing else needs to be checked. */
+    private readonly told: boolean,
   ) {
     this.root = cache.root ??= new CachedDir("");
   }
 
   /** The cache for a listing of the whole work tree, or null when there is none that fits. */
   static open(repo: Repository, ix: Index, wt: WorkTree, collapse: boolean): UntrackedMemory | null {
+    ix.askMonitor();
     let cache = ix.untracked;
     if (!cache || ix.sparse || repo.ctx.envBool("GIT_DISABLE_UNTRACKED_CACHE", false)) return null;
     if (!cache.places.includes(untrackedPlace(repo))) {
@@ -49,7 +52,7 @@ export class UntrackedMemory {
       if (usual.flags !== flags) return null;
       ix.untracked = cache = usual;
     }
-    return new UntrackedMemory(repo, ix, wt, cache, cache.root === null);
+    return new UntrackedMemory(repo, ix, wt, cache, cache.root === null, (ix.monitor?.complete ?? false) && !cache.doubtful);
   }
 
   /** Whether the index should be written for what was learned. */
@@ -118,14 +121,15 @@ export class UntrackedMemory {
   /** Whether the contents of a directory are known. */
   knows(path: BStr, dir: CachedDir, checkOnly: boolean, ignore: Ignore): boolean {
     if (this.settled.has(dir)) return dir.valid;
-    if (dir.valid) {
+    if (dir.valid && dir.checkOnly !== checkOnly) dir.forget();
+    if (dir.valid && !this.told) {
       const st = this.stat(path);
       if (!st || !this.matches(dir.stat, st)) {
         this.newDirs++;
         dir.forget();
-      } else if (dir.checkOnly !== checkOnly) dir.forget();
+      }
     }
-    if (dir.rules !== null && this.staged(path) !== dir.rules) ignore.rulesIn(path);
+    if (!(dir.valid && this.told) && dir.rules !== null && this.staged(path) !== dir.rules) ignore.rulesIn(path);
     if (dir.valid) this.settled.add(dir);
     return dir.valid;
   }
@@ -160,7 +164,9 @@ export class UntrackedMemory {
     return d;
   }
 
+  /** The whole work tree was gone through. */
   report(): void {
+    this.cache.doubtful = false;
     const { trace } = this.repo.ctx;
     trace.data("read_directory", "node-creation", this.created);
     trace.data("read_directory", "gitignore-invalidation", this.newRules);

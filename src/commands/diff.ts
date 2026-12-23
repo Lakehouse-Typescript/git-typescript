@@ -19,7 +19,6 @@ import type { BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
-import { writeIfPossible } from "../worktree/status-settings.js";
 import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
 import { COMMON_DIFF_HELP } from "./diff-usage.js";
 
@@ -223,7 +222,7 @@ class RepositoryDiff {
     const { repo } = this;
     const ix = repo.readIndex();
     this.pairs(compare(ix, repo.config.bool("diff.autorefreshindex", true)), cx);
-    if (ix.changed) writeIfPossible(ix);
+    if (ix.changed) ix.tryWrite(true);
   }
   private treeOf(oid: Oid): Oid {
     const t = this.repo.peelTo(oid, "tree");

@@ -277,7 +277,7 @@ class Mover {
     const { ix, wt } = this;
     const old = ix.get(m.from);
     if (!old) return;
-    const e = { ...old, path: m.to };
+    const e = { ...old, path: m.to, fsmonitorValid: false };
     ix.remove(m.from);
     if (!this.rules.ok(m.to, e.mode)) return void this.repo.ctx.error(`invalid path '${m.to}'`);
     ix.add(e, { replace: true });

@@ -24,6 +24,7 @@ import { runHook, type HookOptions } from "./hooks.js";
 import { Index } from "./index/index.js";
 import { noticePresentFiles } from "./index/present.js";
 import { LockFile } from "./util/lock.js";
+import { followMonitor } from "./worktree/fsmonitor.js";
 import { WorkTree } from "./worktree/worktree.js";
 
 /** What history walks need to know about a commit. */
@@ -570,6 +571,7 @@ export class Repository {
   }
   readIndex(path = this.indexPath): Index {
     const ix = Index.read(this, path);
+    followMonitor(this, ix);
     noticePresentFiles(this, ix);
     if (this.workTree !== null) {
       ix.beforeWrite = (x) => {

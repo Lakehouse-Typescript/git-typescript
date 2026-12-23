@@ -7,6 +7,7 @@ import { bin, isHex, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import type { LockFile } from "../util/lock.js";
 import { PathRules } from "../util/path-safety.js";
+import { freshMonitor, monitorSetting } from "../worktree/fsmonitor.js";
 import { testDirectoryTimes } from "../worktree/mtime-test.js";
 import { unquoteC } from "../util/quote.js";
 import { DiffOptions } from "../diff/options.js";
@@ -24,7 +25,7 @@ type Mark = (typeof MARKS)[number];
 
 class Updater {
   private readonly ix: Index;
-  private readonly wt: WorkTree;
+  private files: WorkTree | null = null;
   private readonly rules: PathRules;
   private quiet = false;
   private ignoreSubmodules = false;
@@ -52,8 +53,12 @@ class Updater {
   constructor(private readonly c: Invocation) {
     const { repo } = c;
     this.ix = repo.readIndex();
-    this.wt = new WorkTree(repo, () => this.ix);
     this.rules = new PathRules(repo.config);
+  }
+
+  /** Not every use of the command needs a work tree. */
+  private get wt(): WorkTree {
+    return (this.files ??= new WorkTree(this.c.repo, () => this.ix));
   }
 
   private options(): Options {
@@ -151,6 +156,7 @@ class Updater {
       }
       this.settings();
       this.setUntrackedCache();
+      this.setFsmonitor();
       if (ix.changed || ix.cacheChanged || this.forceWrite) {
         if (!lock) {
           if (this.quiet && this.refreshed) return 128;
@@ -183,6 +189,21 @@ class Updater {
     else if (!ix.untracked?.places.includes(untrackedPlace(repo))) ix.untracked = newUntrackedCache(repo);
     ix.changed = true;
     this.say(on ? `Untracked cache enabled for '${repo.requireWorkTree()}'` : "Untracked cache disabled");
+  }
+
+  private setFsmonitor(): void {
+    const { ix, c, fsmonitor: on } = this;
+    const { ctx, repo } = c;
+    if (on === null) return;
+    const set = monitorSetting(repo) !== null;
+    if (on && set && repo.workTree === null) throw fatal(`bare repository '${repo.gitDir}' is incompatible with fsmonitor`);
+    if (on && !set) ctx.warning("core.fsmonitor is unset; set it if you really want to enable fsmonitor");
+    if (!on && set && repo.workTree !== null) ctx.warning("core.fsmonitor is set; remove it if you really want to disable fsmonitor");
+    const had = ix.monitor !== null;
+    ix.askMonitor();
+    if (on ? had && ix.monitor?.complete : !had) return;
+    ix.monitor = on ? (ix.monitor ?? freshMonitor(repo)) : null;
+    ix.changed = true;
   }
 
   private settings(): void {
@@ -303,7 +324,7 @@ class Updater {
   private setExecutable(path: BStr, how: "+" | "-"): void {
     const e = this.ix.get(path);
     if (!e || (e.mode & S_IFMT) !== S_IFREG) throw fatal(`git update-index: cannot chmod ${how}x '${path}'`);
-    this.ix.add({ ...e, mode: how === "+" ? 0o100755 : 0o100644 });
+    this.ix.add({ ...e, mode: how === "+" ? 0o100755 : 0o100644, upToDate: false, fsmonitorValid: false });
     this.say(`chmod ${how}x '${path}'`);
   }
 
