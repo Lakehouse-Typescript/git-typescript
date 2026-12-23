@@ -88,7 +88,8 @@ export class DiffOptions {
   indicators = { new: "+", old: "-", context: " " };
   exitCode = false;
   quiet = false;
-  itaInvisible = true;
+  /** null: plumbing default, where `git add -N` entries show in the index but count as new files. */
+  itaInvisible: boolean | null = null;
   maxDepth: number | null = null;
   suppressBlankEmpty = false;
   /** Only literally one path, followed across renames. */
@@ -179,6 +180,7 @@ export class DiffOptions {
     if (c.bool("diff.relative", false) && this.repo) this.relative = this.repo.prefix;
     this.extDiff = true;
     this.textconv = true;
+    this.itaInvisible = true;
     this.loadPrefixConfig(c);
   }
   loadPrefixConfig(c: Config): void {

@@ -195,7 +195,7 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
       e = own;
     }
     if ((e.mode & S_IFMT) === MODE_TREE || e.skipWorktree || e.assumeValid) continue;
-    if (e.intentToAdd && opts.itaInvisible) {
+    if (e.intentToAdd && opts.itaInvisible !== false) {
       const now = worktreeSide(repo, wt, ix, e, opts);
       if (now) out.added(now.side);
       else if (!o.silentMissing) out.removed(side(e.path, e.mode, e.oid));

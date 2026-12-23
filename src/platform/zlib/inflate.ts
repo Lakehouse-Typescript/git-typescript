@@ -94,7 +94,7 @@ export function inflateRaw(input: Uint8Array, size?: number, stopAt?: number): I
   if ((cmf & 15) !== 8 || ((cmf << 8) | input[1]!) % 31 !== 0) throw new InflateError("incorrect header check");
   if (input[1]! & 32) throw new InflateError("need dictionary");
   const r = inflateDeflate(input, 2, size, stopAt);
-  if (stopAt !== undefined && r.data.length >= stopAt) return r;
+  if (stopAt !== undefined && (r.data.length >= stopAt || r.consumed < 0)) return r;
   if (r.consumed + 4 > inLen) throw new InflateTruncated();
   const p = r.consumed;
   const want = ((input[p]! << 24) | (input[p + 1]! << 16) | (input[p + 2]! << 8) | input[p + 3]!) >>> 0;
@@ -103,6 +103,7 @@ export function inflateRaw(input: Uint8Array, size?: number, stopAt?: number): I
 }
 
 /** Decode a bare deflate stream (RFC 1951) starting at `pos`; `consumed` is an absolute position. */
+/** Decode a bare deflate stream. With `stopAt`, input that ends early gives what there is and a negative `consumed`. */
 export function inflateDeflate(input: Uint8Array, pos: number, size?: number, stopAt = Infinity): InflateResult {
   const inLen = input.length;
   let out = new Uint8Array(size !== undefined ? size : Math.max(256, (inLen - pos) * 4));
@@ -167,115 +168,124 @@ export function inflateDeflate(input: Uint8Array, pos: number, size?: number, st
     throw new InflateError("invalid code");
   };
 
-  for (;;) {
-    const last = bits(1);
-    const type = bits(2);
-    if (op >= stopAt) return { data: out.subarray(0, op), consumed: ip };
-    if (type === 0) {
-      ip -= nb >> 3;
-      hold = 0;
-      nb = 0;
-      if (ip + 4 > inLen) throw new InflateTruncated();
-      const len = input[ip]! | (input[ip + 1]! << 8);
-      if (((input[ip + 2]! | (input[ip + 3]! << 8)) ^ 0xffff) !== len) throw new InflateError("invalid stored block lengths");
-      ip += 4;
-      if (ip + len > inLen) throw new InflateTruncated();
-      if (op + len > out.length) grow(len);
-      out.set(input.subarray(ip, ip + len), op);
-      op += len;
-      ip += len;
-    } else if (type === 3) {
-      throw new InflateError("invalid block type");
-    } else {
-      let lt: Huffman;
-      let dt: Huffman;
-      if (type === 1) {
-        [lt, dt] = fixed();
+  const run = (): InflateResult => {
+    for (;;) {
+      const last = bits(1);
+      const type = bits(2);
+      if (op >= stopAt) return { data: out.subarray(0, op), consumed: ip };
+      if (type === 0) {
+        ip -= nb >> 3;
+        hold = 0;
+        nb = 0;
+        if (ip + 4 > inLen) throw new InflateTruncated();
+        const len = input[ip]! | (input[ip + 1]! << 8);
+        if (((input[ip + 2]! | (input[ip + 3]! << 8)) ^ 0xffff) !== len) throw new InflateError("invalid stored block lengths");
+        ip += 4;
+        if (ip + len > inLen) throw new InflateTruncated();
+        if (op + len > out.length) grow(len);
+        out.set(input.subarray(ip, ip + len), op);
+        op += len;
+        ip += len;
+      } else if (type === 3) {
+        throw new InflateError("invalid block type");
       } else {
-        const nlen = bits(5) + 257;
-        const ndist = bits(5) + 1;
-        const ncode = bits(4) + 4;
-        if (nlen > 286 || ndist > 30) throw new InflateError("too many length or distance symbols");
-        const L = LENGTHS;
-        L.fill(0, 0, 19);
-        for (let i = 0; i < ncode; i++) L[CLEN_ORDER[i]!] = bits(3);
-        if (codeLen.build(L, 0, 19) !== 0) throw new InflateError("invalid code lengths set");
-        let i = 0;
-        while (i < nlen + ndist) {
-          const sym = decode(codeLen);
-          if (sym < 16) {
-            L[i++] = sym;
+        let lt: Huffman;
+        let dt: Huffman;
+        if (type === 1) {
+          [lt, dt] = fixed();
+        } else {
+          const nlen = bits(5) + 257;
+          const ndist = bits(5) + 1;
+          const ncode = bits(4) + 4;
+          if (nlen > 286 || ndist > 30) throw new InflateError("too many length or distance symbols");
+          const L = LENGTHS;
+          L.fill(0, 0, 19);
+          for (let i = 0; i < ncode; i++) L[CLEN_ORDER[i]!] = bits(3);
+          if (codeLen.build(L, 0, 19) !== 0) throw new InflateError("invalid code lengths set");
+          let i = 0;
+          while (i < nlen + ndist) {
+            const sym = decode(codeLen);
+            if (sym < 16) {
+              L[i++] = sym;
+            } else {
+              let prev = 0;
+              let rep: number;
+              if (sym === 16) {
+                if (i === 0) throw new InflateError("invalid bit length repeat");
+                prev = L[i - 1]!;
+                rep = 3 + bits(2);
+              } else if (sym === 17) rep = 3 + bits(3);
+              else rep = 11 + bits(7);
+              if (i + rep > nlen + ndist) throw new InflateError("invalid bit length repeat");
+              while (rep--) L[i++] = prev;
+            }
+          }
+          if (L[256] === 0) throw new InflateError("invalid code -- missing end-of-block");
+          const a = dynLen.build(L, 0, nlen);
+          if (a !== 0 && (a < 0 || nlen !== dynLen.count[0]! + dynLen.count[1]!)) throw new InflateError("invalid literal/lengths set");
+          const b = dynDist.build(L, nlen, ndist);
+          if (b !== 0 && (b < 0 || ndist !== dynDist.count[0]! + dynDist.count[1]!)) throw new InflateError("invalid distances set");
+          lt = dynLen;
+          dt = dynDist;
+        }
+        const ltab = lt.table;
+        const lmask = (1 << lt.bits) - 1;
+        for (;;) {
+          while (nb < 15 && ip < inLen) {
+            hold |= input[ip++]! << nb;
+            nb += 8;
+          }
+          const e = ltab[hold & lmask]!;
+          let sym: number;
+          if (e !== 0 && (e & 15) <= nb) {
+            hold >>>= e & 15;
+            nb -= e & 15;
+            sym = e >> 4;
           } else {
-            let prev = 0;
-            let rep: number;
-            if (sym === 16) {
-              if (i === 0) throw new InflateError("invalid bit length repeat");
-              prev = L[i - 1]!;
-              rep = 3 + bits(2);
-            } else if (sym === 17) rep = 3 + bits(3);
-            else rep = 11 + bits(7);
-            if (i + rep > nlen + ndist) throw new InflateError("invalid bit length repeat");
-            while (rep--) L[i++] = prev;
+            sym = decode(lt);
+          }
+          if (sym < 256) {
+            if (op === out.length) grow(1);
+            out[op++] = sym;
+            if (op >= stopAt) return { data: out.subarray(0, op), consumed: ip };
+          } else if (sym === 256) {
+            break;
+          } else {
+            sym -= 257;
+            if (sym >= 29) throw new InflateError("invalid literal/length code");
+            let len = LEN_BASE[sym]!;
+            const le = LEN_EXTRA[sym]!;
+            if (le) len += bits(le);
+            const ds = decode(dt);
+            if (ds >= 30) throw new InflateError("invalid distance code");
+            let dist = DIST_BASE[ds]!;
+            const de = DIST_EXTRA[ds]!;
+            if (de) dist += bits(de);
+            if (dist > op) throw new InflateError("invalid distance too far back");
+            if (op + len > out.length) grow(len);
+            let from = op - dist;
+            if (dist >= len && len > 16) {
+              out.copyWithin(op, from, from + len);
+              op += len;
+            } else {
+              while (len--) out[op++] = out[from++]!;
+            }
           }
         }
-        if (L[256] === 0) throw new InflateError("invalid code -- missing end-of-block");
-        const a = dynLen.build(L, 0, nlen);
-        if (a !== 0 && (a < 0 || nlen !== dynLen.count[0]! + dynLen.count[1]!)) throw new InflateError("invalid literal/lengths set");
-        const b = dynDist.build(L, nlen, ndist);
-        if (b !== 0 && (b < 0 || ndist !== dynDist.count[0]! + dynDist.count[1]!)) throw new InflateError("invalid distances set");
-        lt = dynLen;
-        dt = dynDist;
       }
-      const ltab = lt.table;
-      const lmask = (1 << lt.bits) - 1;
-      for (;;) {
-        while (nb < 15 && ip < inLen) {
-          hold |= input[ip++]! << nb;
-          nb += 8;
-        }
-        const e = ltab[hold & lmask]!;
-        let sym: number;
-        if (e !== 0 && (e & 15) <= nb) {
-          hold >>>= e & 15;
-          nb -= e & 15;
-          sym = e >> 4;
-        } else {
-          sym = decode(lt);
-        }
-        if (sym < 256) {
-          if (op === out.length) grow(1);
-          out[op++] = sym;
-          if (op >= stopAt) return { data: out.subarray(0, op), consumed: ip };
-        } else if (sym === 256) {
-          break;
-        } else {
-          sym -= 257;
-          if (sym >= 29) throw new InflateError("invalid literal/length code");
-          let len = LEN_BASE[sym]!;
-          const le = LEN_EXTRA[sym]!;
-          if (le) len += bits(le);
-          const ds = decode(dt);
-          if (ds >= 30) throw new InflateError("invalid distance code");
-          let dist = DIST_BASE[ds]!;
-          const de = DIST_EXTRA[ds]!;
-          if (de) dist += bits(de);
-          if (dist > op) throw new InflateError("invalid distance too far back");
-          if (op + len > out.length) grow(len);
-          let from = op - dist;
-          if (dist >= len && len > 16) {
-            out.copyWithin(op, from, from + len);
-            op += len;
-          } else {
-            while (len--) out[op++] = out[from++]!;
-          }
-        }
-      }
+      if (last) break;
     }
-    if (last) break;
+    ip -= nb >> 3;
+    if (exact && op !== size) throw new InflateError("output shorter than expected");
+    return { data: op === out.length ? out : out.subarray(0, op), consumed: ip };
+  };
+  if (stopAt === Infinity) return run();
+  try {
+    return run();
+  } catch (e) {
+    if (e instanceof InflateTruncated) return { data: out.subarray(0, op), consumed: -1 };
+    throw e;
   }
-  ip -= nb >> 3;
-  if (exact && op !== size) throw new InflateError("output shorter than expected");
-  return { data: op === out.length ? out : out.subarray(0, op), consumed: ip };
 }
 
 export function adler32(data: Uint8Array): number {

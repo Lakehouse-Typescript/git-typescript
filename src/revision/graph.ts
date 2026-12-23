@@ -1,0 +1,328 @@
+import type { Oid } from "../objects/hash.js";
+import type { CommitNode, Repository } from "../repository.js";
+
+/** Reachability questions over commits. Everything here takes commit ids, never tags. */
+
+/** Newest first; equal dates keep the order they were added in. */
+export class CommitQueue {
+  private readonly heap: { node: CommitNode; seq: number }[] = [];
+  private seq = 0;
+  constructor(private readonly before: (a: CommitNode, b: CommitNode) => number = newestFirst) {}
+  get size(): number {
+    return this.heap.length;
+  }
+  private less(a: { node: CommitNode; seq: number }, b: { node: CommitNode; seq: number }): boolean {
+    const c = this.before(a.node, b.node);
+    return c !== 0 ? c < 0 : a.seq < b.seq;
+  }
+  push(node: CommitNode): void {
+    const h = this.heap;
+    const it = { node, seq: this.seq++ };
+    let i = h.length;
+    h.push(it);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (!this.less(it, h[p]!)) break;
+      h[i] = h[p]!;
+      i = p;
+    }
+    h[i] = it;
+  }
+  peek(): CommitNode | null {
+    return this.heap[0]?.node ?? null;
+  }
+  pop(): CommitNode | null {
+    const h = this.heap;
+    const top = h[0];
+    if (!top) return null;
+    const last = h.pop()!;
+    if (h.length) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= h.length) break;
+        if (c + 1 < h.length && this.less(h[c + 1]!, h[c]!)) c++;
+        if (!this.less(h[c]!, last)) break;
+        h[i] = h[c]!;
+        i = c;
+      }
+      h[i] = last;
+    }
+    return top.node;
+  }
+  *[Symbol.iterator](): Generator<CommitNode> {
+    for (const x of this.heap) yield x.node;
+  }
+}
+export const newestFirst = (a: CommitNode, b: CommitNode): number => b.date - a.date;
+const byGeneration = (a: CommitNode, b: CommitNode): number => (b.generation || Infinity) - (a.generation || Infinity) || b.date - a.date;
+/** `Infinity - Infinity` is NaN, so commits without a generation need a separate rule. */
+const deepestFirst = (a: CommitNode, b: CommitNode): number => {
+  if (!a.generation && !b.generation) return b.date - a.date;
+  return byGeneration(a, b);
+};
+
+const P1 = 1;
+const P2 = 2;
+const STALE = 4;
+const RESULT = 8;
+
+/** Paint ancestors of `one` and of `many`; commits reached from both are candidates. */
+function paint(repo: Repository, one: Oid, many: readonly Oid[], minGeneration = 0): { found: CommitNode[]; flags: Map<Oid, number> } {
+  const flags = new Map<Oid, number>();
+  const q = new CommitQueue(deepestFirst);
+  let live = 0;
+  const mark = (oid: Oid, f: number): void => {
+    const had = flags.get(oid) ?? 0;
+    if ((had & f) === f) return;
+    const n = repo.node(oid);
+    flags.set(oid, had | f);
+    q.push(n);
+    if (!((had | f) & STALE)) live++;
+    queued.set(oid, (queued.get(oid) ?? 0) + 1);
+  };
+  const queued = new Map<Oid, number>();
+  const found: CommitNode[] = [];
+  mark(one, P1);
+  if (!many.length) return { found: [repo.node(one)], flags };
+  for (const m of many) mark(m, P2);
+  const hasLive = (): boolean => {
+    for (const n of q) if (!(flags.get(n.oid)! & STALE)) return true;
+    return false;
+  };
+  // Scanning the queue every time would be slow on wide histories; check only when the count hits bottom.
+  let credit = q.size;
+  for (;;) {
+    if (credit <= 0) {
+      if (!hasLive()) break;
+      credit = q.size;
+    }
+    const c = q.pop();
+    if (!c) break;
+    credit--;
+    if (minGeneration && c.generation && c.generation < minGeneration) break;
+    let f = flags.get(c.oid)! & (P1 | P2 | STALE);
+    if (f === (P1 | P2)) {
+      if (!(flags.get(c.oid)! & RESULT)) {
+        flags.set(c.oid, flags.get(c.oid)! | RESULT);
+        found.push(c);
+      }
+      f |= STALE;
+    }
+    for (const p of c.parents) mark(p, f);
+  }
+  void live;
+  return { found: found.filter((c) => !(flags.get(c.oid)! & STALE)), flags };
+}
+
+/** Drop commits reachable from others in the list, keeping the order. */
+export function reduceHeads(repo: Repository, oids: readonly Oid[]): Oid[] {
+  const list = [...new Set(oids)];
+  if (list.length < 2) return list;
+  const redundant = new Set<Oid>();
+  for (const a of list) {
+    if (redundant.has(a)) continue;
+    const others = list.filter((x) => x !== a && !redundant.has(x));
+    if (!others.length) break;
+    const { flags } = paint(repo, a, others);
+    if ((flags.get(a)! & P2) !== 0) redundant.add(a);
+    for (const o of others) if ((flags.get(o)! & P1) !== 0 && !redundant.has(a)) redundant.add(o);
+  }
+  return list.filter((x) => !redundant.has(x));
+}
+
+/** Best common ancestors of `one` and a hypothetical merge of `many`, newest first. */
+export function mergeBasesMany(repo: Repository, one: Oid, many: readonly Oid[]): Oid[] {
+  if (many.includes(one)) return [one];
+  const { found } = paint(repo, one, many);
+  const list = found.sort(newestFirst).map((c) => c.oid);
+  return list.length > 1 ? reduceHeads(repo, list) : list;
+}
+export function mergeBases(repo: Repository, a: Oid, b: Oid): Oid[] {
+  return mergeBasesMany(repo, a, [b]);
+}
+/** Common ancestors of all the commits taken together. */
+export function octopusBases(repo: Repository, oids: readonly Oid[]): Oid[] {
+  if (!oids.length) return [];
+  let bases: Oid[] = [oids[0]!];
+  for (const o of oids.slice(1)) {
+    const next: Oid[] = [];
+    for (const b of bases) for (const m of mergeBases(repo, o, b)) if (!next.includes(m)) next.push(m);
+    bases = next;
+  }
+  return reduceHeads(repo, bases);
+}
+
+/** Whether `anc` is reachable from any of `from` (a commit reaches itself). */
+export function isAncestor(repo: Repository, anc: Oid, from: Oid | readonly Oid[]): boolean {
+  const tips = typeof from === "string" ? [from] : from;
+  if (!tips.length) return false;
+  if (tips.includes(anc)) return true;
+  const a = repo.node(anc);
+  if (a.generation && tips.every((t) => {
+    const g = repo.node(t).generation;
+    return g !== 0 && g <= a.generation;
+  })) return false;
+  const { flags } = paint(repo, anc, tips, a.generation);
+  return ((flags.get(anc) ?? 0) & P2) !== 0;
+}
+
+/** Commits only in `a`, and only in `b`. */
+export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; behind: number } {
+  if (a === b) return { ahead: 0, behind: 0 };
+  const flags = new Map<Oid, number>([[a, P1], [b, P2]]);
+  const q = new CommitQueue(deepestFirst);
+  q.push(repo.node(a));
+  q.push(repo.node(b));
+  let single = 2;
+  // Late discoveries can turn counted commits into shared ones, so count at the end.
+  while (single > 0) {
+    const c = q.pop();
+    if (!c) break;
+    const f = flags.get(c.oid)!;
+    if (f !== (P1 | P2)) single--;
+    for (const p of c.parents) {
+      const had = flags.get(p);
+      const now = (had ?? 0) | f;
+      if (had === now) continue;
+      flags.set(p, now);
+      if (had === undefined) {
+        q.push(repo.node(p));
+        if (now !== (P1 | P2)) single++;
+      } else if (now === (P1 | P2)) {
+        spread(repo, flags, p, () => single--, q);
+      }
+    }
+  }
+  let ahead = 0;
+  let behind = 0;
+  for (const f of flags.values()) {
+    if (f === P1) ahead++;
+    else if (f === P2) behind++;
+  }
+  return { ahead, behind };
+}
+function spread(repo: Repository, flags: Map<Oid, number>, from: Oid, waitingGone: () => void, q: CommitQueue): void {
+  const waiting = new Set<Oid>();
+  for (const n of q) waiting.add(n.oid);
+  const todo = [from];
+  while (todo.length) {
+    const oid = todo.pop()!;
+    if (waiting.has(oid)) {
+      waitingGone();
+      continue;
+    }
+    for (const p of repo.node(oid).parents) {
+      const had = flags.get(p);
+      if (had === undefined || had === (P1 | P2)) continue;
+      flags.set(p, P1 | P2);
+      todo.push(p);
+    }
+  }
+}
+
+export interface WalkOptions {
+  include: readonly Oid[];
+  exclude?: readonly Oid[];
+  firstParent?: boolean;
+  /** Children before parents always; otherwise newest first as far as the walk can tell. */
+  topo?: boolean;
+}
+
+/**
+ * Commits reachable from `include` and not from `exclude`. For everything users
+ * can configure (paths, dates, simplification), see rev-list.
+ */
+export function* walkCommits(repo: Repository, o: WalkOptions): Generator<CommitNode> {
+  const list = o.exclude?.length || o.topo ? limited(repo, o) : null;
+  if (list && !o.topo) {
+    yield* list;
+    return;
+  }
+  if (list) {
+    yield* topoSort(list, !!o.firstParent);
+    return;
+  }
+  const seen = new Set<Oid>();
+  const q = new CommitQueue();
+  const add = (oid: Oid): void => {
+    if (seen.has(oid)) return;
+    seen.add(oid);
+    q.push(repo.node(oid));
+  };
+  for (const i of o.include) add(i);
+  for (let c = q.pop(); c; c = q.pop()) {
+    yield c;
+    for (const p of o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p);
+  }
+}
+
+function limited(repo: Repository, o: WalkOptions): CommitNode[] {
+  const HIDE = 1;
+  const flags = new Map<Oid, number>();
+  const q = new CommitQueue();
+  let wanted = 0;
+  const waiting = new Set<Oid>();
+  const add = (oid: Oid, hide: boolean): void => {
+    const had = flags.get(oid);
+    if (had === undefined) {
+      flags.set(oid, hide ? HIDE : 0);
+      q.push(repo.node(oid));
+      waiting.add(oid);
+      if (!hide) wanted++;
+    } else if (hide && !had) {
+      // Hide it and whatever of its history was already seen.
+      const todo = [oid];
+      while (todo.length) {
+        const x = todo.pop()!;
+        if (flags.get(x) !== 0) continue;
+        flags.set(x, HIDE);
+        if (waiting.has(x)) wanted--;
+        else todo.push(...repo.node(x).parents);
+      }
+    }
+  };
+  for (const e of o.exclude ?? []) add(e, true);
+  for (const i of o.include) add(i, false);
+  const out: CommitNode[] = [];
+  let slop = 5;
+  let oldest = Infinity;
+  while (q.size) {
+    if (wanted === 0) {
+      // Skewed clocks: look a little further while hidden commits are still as new as shown ones.
+      if (q.peek()!.date >= oldest) slop = 5;
+      else if (slop-- <= 0) break;
+    } else slop = 5;
+    const c = q.pop()!;
+    waiting.delete(c.oid);
+    const hide = flags.get(c.oid) === HIDE;
+    if (!hide) {
+      wanted--;
+      out.push(c);
+      oldest = Math.min(oldest, c.date);
+    }
+    for (const p of !hide && o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p, hide);
+  }
+  return out.filter((c) => flags.get(c.oid) === 0);
+}
+
+/** Children before parents, with lines of history kept together. */
+export function topoSort<T extends CommitNode>(list: readonly T[], firstParent = false): T[] {
+  const byOid = new Map(list.map((c) => [c.oid, c]));
+  const degree = new Map<Oid, number>(list.map((c) => [c.oid, 0]));
+  const parents = (c: T): readonly Oid[] => (firstParent ? c.parents.slice(0, 1) : c.parents);
+  for (const c of list) for (const p of parents(c)) if (degree.has(p)) degree.set(p, degree.get(p)! + 1);
+  const stack = list.filter((c) => degree.get(c.oid) === 0).reverse();
+  const out: T[] = [];
+  while (stack.length) {
+    const c = stack.pop()!;
+    out.push(c);
+    for (const p of parents(c)) {
+      const d = degree.get(p);
+      if (d === undefined) continue;
+      degree.set(p, d - 1);
+      if (d === 1) stack.push(byOid.get(p)!);
+    }
+  }
+  return out;
+}

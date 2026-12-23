@@ -359,7 +359,10 @@ export class Pack {
     let e = this.entry(off);
     let size = e.size;
     if (e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) {
-      const head = this.zlib.inflatePrefix(this.file.slice(e.dataAt, 256), 20);
+      // A long Huffman table can fill the first window without giving any output.
+      let window = 256;
+      let head = this.zlib.inflatePrefix(this.file.slice(e.dataAt, window), 20);
+      while (head.length < 20 && head.length < e.size && window < 1 << 16) head = this.zlib.inflatePrefix(this.file.slice(e.dataAt, (window *= 4)), 20);
       size = deltaSizes(head).target;
       while (e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) e = this.entry(this.baseOffsetOf(e));
     }
