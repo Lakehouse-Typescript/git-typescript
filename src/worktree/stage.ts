@@ -96,10 +96,19 @@ export class Stager {
         }
         if (link) checkDotGit(this.repo, e.path);
         if (link && e.stage === 0 && !e.intentToAdd && (wt.gitlinkHead(e.path) ?? e.oid) === e.oid) continue;
-        if (link && !this.o.force && submodules(this.repo).byPath(e.path)?.ignore === "all") continue;
+        if (link && submodules(this.repo).byPath(e.path)?.ignore === "all" && !this.insists(e.path, spec)) continue;
       } else if (e.stage === 0 && !e.intentToAdd && wt.isFresh(ix, e, st)) continue;
       this.guard(e.path, () => this.record(e.path), "updating files failed");
     }
+  }
+
+  /** Whether a submodule that is set to be ignored is taken all the same: it has to be named, and forced. */
+  private insists(path: BStr, spec: Pathspec | null): boolean {
+    if (!spec?.items.some((it) => !it.exclude && it.plain && it.match.replace(/\/$/, "") === path)) return false;
+    if (this.o.force) return true;
+    const { ctx, config } = this.repo;
+    advise(ctx, config, "addIgnoredFile", `Skipping submodule due to ignore=all: ${path}\nUse --force if you really want to add the submodule.`);
+    return false;
   }
 
   /** Add files and repositories (with a trailing slash) that are not tracked. */
