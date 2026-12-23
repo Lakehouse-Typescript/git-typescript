@@ -43,7 +43,7 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
     title("Changes to be committed:");
   }
   showDiff(diffcore(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached, { wt }), cached, { wt, out });
-  if (!both || (look.result.unstaged.length === 0 && look.result.unmerged.size === 0)) return;
+  if (!both || look.result.unstaged.length === 0) return;
   title(DIVIDER);
   title("Changes not staged for commit:");
   const files = options("i", "w", true);
