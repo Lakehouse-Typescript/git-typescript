@@ -38,16 +38,21 @@ export function isDotFile(name: BStr, which: DotFile): boolean {
 
 const SUSPICIOUS = /git|~|\\|^\/|\/\/|\/$|^$|(?:^|\/)\.{1,2}(?:\/|$)/i;
 
+const MAX_LENGTH = 1073740799;
+
 /** Tells which paths may enter the index. */
 export class PathRules {
   private readonly hfs: boolean;
   private readonly ntfs: boolean;
+  private readonly longest: number;
   constructor(config: Config) {
     this.hfs = config.bool("core.protecthfs", false);
     this.ntfs = config.bool("core.protectntfs", true);
+    this.longest = config.size("index.maxpathlen") ?? MAX_LENGTH;
   }
 
   ok(path: BStr, mode = 0): boolean {
+    if (path.length > this.longest) return false;
     if (!SUSPICIOUS.test(path) && !(this.hfs && /[\xe2\xef]/.test(path))) return true;
     const link = (mode & 0o170000) === 0o120000;
     for (const part of path.split("/")) {

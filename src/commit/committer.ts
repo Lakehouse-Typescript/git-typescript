@@ -320,7 +320,13 @@ export class Committer {
     if (staging.ix.unmerged()) return true;
     const base = this.base;
     const tree = base === null ? repo.algo.emptyTree : repo.node(base).tree;
-    return staging.ix.writeTree({ missingOk: true, dryRun: true }) !== tree;
+    try {
+      return staging.ix.writeTree({ missingOk: true, dryRun: true }) !== tree;
+    } catch (e) {
+      if (!(e instanceof GitError) || e.code !== "OBJECT_NOT_FOUND") throw e;
+      repo.ctx.error(e.message);
+      return true;
+    }
   }
 
   private tree(staging: Staging): Oid {

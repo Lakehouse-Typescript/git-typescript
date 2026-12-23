@@ -23,6 +23,9 @@ const filled: Check = (e) => {
 };
 const number: Check = (e) => void entryInt(e, (n) => Math.abs(n) < 2 ** 31);
 const size: Check = (e) => void entrySize(e);
+const pathLimit: Check = (e) => {
+  if (entrySize(e) >= 2 ** 31) throw badVariable(e, `value for '${e.key}' exceeds maximum of ${2 ** 31 - 1}`);
+};
 const level: Check = (e) => {
   const n = entryInt(e);
   if (n < -1 || n > 9) throw fatal(`bad zlib compression level ${n}`, "CONFIG_INVALID");
@@ -93,6 +96,7 @@ const CHECKS: Record<string, Check> = {
   "core.trustctime": flag(),
   "core.usenanosec": flag(),
   "core.usereplacerefs": flag(),
+  "index.maxpathlen": pathLimit,
   "push.default": (e, ctx) => {
     if (["nothing", "matching", "simple", "upstream", "tracking", "current"].includes(value(e))) return;
     ctx.error(`malformed value for push.default: ${e.value}`);

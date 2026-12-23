@@ -25,7 +25,7 @@ const MARKS = ["assumeValid", "skipWorktree", "fsmonitorValid"] as const;
 type Mark = (typeof MARKS)[number];
 
 class Updater {
-  private readonly ix: Index;
+  private index: Index | null = null;
   private files: WorkTree | null = null;
   private readonly rules: PathRules;
   private quiet = false;
@@ -53,9 +53,14 @@ class Updater {
 
   constructor(private readonly c: Invocation) {
     const { repo } = c;
-    this.ix = repo.readIndex();
-    this.ix.skipWorktreeUpdated = true;
     this.rules = new PathRules(repo.config);
+  }
+
+  private get ix(): Index {
+    if (this.index) return this.index;
+    this.index = this.c.repo.readIndex();
+    this.index.skipWorktreeUpdated = true;
+    return this.index;
   }
 
   /** Not every use of the command needs a work tree. */
@@ -64,7 +69,6 @@ class Updater {
   }
 
   private options(): Options {
-    const { ix } = this;
     const mark = (m: Mark, on: boolean) => () => void this.marks.set(m, on);
     const o: Options = new Options(this.c.ctx, ["git update-index [<options>] [--] [<file>...]"])
       .flag("q", "continue refresh even when index needs update", () => (this.quiet = true))
@@ -94,7 +98,7 @@ class Updater {
       .flag("g,again", "only update entries that differ from HEAD", () => {})
       .bool("ignore-missing", "ignore files missing from worktree", (v) => (this.ignoreMissing = v))
       .bool("verbose", "report actions to standard output", (v) => (this.verbose = v))
-      .flag("clear-resolve-undo", "(for porcelains) forget saved unresolved conflicts", () => ix.clearUndo())
+      .flag("clear-resolve-undo", "(for porcelains) forget saved unresolved conflicts", () => this.ix.clearUndo())
       .int("index-version", "n", "write index in this format", (v) => (this.version = v))
       .bool("show-index-version", "report on-disk index format version", (v) => (this.version = v ? -1 : 0))
       .bool("split-index", "enable or disable split index", (v) => (this.split = v))
@@ -109,11 +113,12 @@ class Updater {
   }
 
   run(): number {
-    const { c, ix } = this;
+    const { c } = this;
     const { ctx, repo } = c;
     const { args } = c;
     const o = this.options();
     if (isUsageRequest(args) || isCompletionRequest(args)) o.parse(args);
+    const { ix } = this;
     let lock: LockFile | null = null;
     let lockError: unknown = null;
     try {
@@ -164,7 +169,11 @@ class Updater {
           if (this.quiet && this.refreshed) return 128;
           throw lockError;
         }
-        ix.writeTo(lock);
+        try {
+          ix.writeTo(lock);
+        } catch (e) {
+          throw e instanceof GitError && e.detail !== null ? new GitError(e.code, "Unable to write new index file", { detail: e.detail }) : e;
+        }
       }
       return this.failed ? 1 : 0;
     } finally {

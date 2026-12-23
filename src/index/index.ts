@@ -27,7 +27,6 @@ export interface ResolveUndo {
   oids: [Oid | null, Oid | null, Oid | null];
 }
 
-
 /** core.untrackedCache; null leaves things as they are. */
 export function untrackedSetting(config: Config): boolean | null {
   const v = config.get("core.untrackedcache");
@@ -71,7 +70,8 @@ export class Index {
     this.sparse = sparse;
   }
   private list: IndexEntry[] = [];
-  version = 2;
+  /** 0 as long as nothing was written or read. */
+  version = 0;
   /** Modification time of the file we read; entries at or after it may hide later edits. */
   timeSec = 0;
   timeNsec = 0;
@@ -716,7 +716,7 @@ export class Index {
       }
       i++;
       if (e.intentToAdd) continue;
-      if (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid)) {
+      if (e.oid === repo.algo.nullOid || (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid))) {
         throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
       }
       list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
@@ -748,14 +748,26 @@ export class Index {
 
   // ---- writing
 
+  /** Entries without a proper object would come back to haunt the user in a commit. */
+  private refuseNullNames(): void {
+    const { algo, ctx } = this.repo;
+    const bad = this.list.find((e) => e.oid === algo.nullOid);
+    if (!bad) return;
+    const what = `cache entry has null sha1: ${bad.path}`;
+    if (!ctx.envBool("GIT_ALLOW_NULL_SHA1", false)) throw new GitError("INVALID_ARGUMENT", "unable to write new index file", { detail: what });
+    ctx.warning(what);
+    this.cacheTree = null;
+  }
+
   encode(): Uint8Array {
     const { algo, ctx } = this.repo;
     const raw = algo.rawsz;
     const folded = this.fold();
     const rows = folded?.rows ?? this.list;
     const cacheTree = folded ? folded.cache : this.cacheTree;
+    this.refuseNullNames();
     const needExt = rows.some((e) => e.skipWorktree || e.intentToAdd);
-    let version = this.version;
+    let version = this.version || firstVersion(this.repo);
     if (version === 2 && needExt) version = 3;
     if (version === 3 && !needExt) version = 2;
     this.version = version;
@@ -905,6 +917,20 @@ see your sparse-checkout definition and compare it to your working
 directory contents. Cleaning up any merge conflicts or staged
 changes before running 'git sparse-checkout clean' or 'git
 sparse-checkout reapply' may assist in this cleanup.`;
+
+/** The format an index begins with. */
+function firstVersion({ ctx, config }: Repository): number {
+  const settled = (from: string, n: number | undefined): number => {
+    if (n !== undefined && n >= 2 && n <= 4) return n;
+    ctx.report("warning: ", `${from} set, but the value is invalid.\nUsing version 3`);
+    return 3;
+  };
+  const env = ctx.env["GIT_INDEX_VERSION"];
+  if (env !== undefined) return settled("GIT_INDEX_VERSION", /^\s*\d+$/.test(env) ? Number(env) : undefined);
+  const n = config.int("index.version", -1);
+  if (n >= 0) return settled("index.version", n);
+  return config.bool("feature.manyfiles", false) ? 4 : 3;
+}
 
 /** Add or drop the untracked cache as core.untrackedCache wants it. */
 function followUntrackedSetting(ix: Index): void {
