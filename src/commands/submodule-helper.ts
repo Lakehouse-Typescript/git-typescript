@@ -57,9 +57,16 @@ const SUBCOMMANDS: Record<string, Run> = {
 
 /** Options that clone, add and update have in common. */
 function refFormats(p: Options, o: CloneOptions): void {
-  p.str("ref-storage-format", "format", REF_FORMAT, (v) => (o.refFormat = v));
-  p.str("ref-format", "format", REF_FORMAT, (v) => (o.refFormat = v), { hidden: true });
-  p.str("object-storage-format", "format", OBJECT_FORMAT, (v) => (o.objectFormat = v));
+  const refs = (v: BStr | null): void => {
+    if (v !== null && v !== "files" && v !== "reftable") throw fatal(`unknown ref storage format '${v}'`);
+    o.refFormat = v;
+  };
+  p.str("ref-storage-format", "format", REF_FORMAT, refs);
+  p.str("ref-format", "format", REF_FORMAT, refs, { hidden: true });
+  p.str("object-storage-format", "format", OBJECT_FORMAT, (v) => {
+    if (v !== null && v !== "files") throw fatal(`unknown object storage format '${v}'`);
+    o.objectFormat = v;
+  });
 }
 function references(p: Options, arg: string, o: CloneOptions): void {
   p.str("reference", arg, "reference repository", (v) => (v === null ? (o.references = []) : o.references.push(v)));

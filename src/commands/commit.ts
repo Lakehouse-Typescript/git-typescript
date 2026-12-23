@@ -9,7 +9,7 @@ import type { Oid } from "../objects/hash.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, type GitError } from "../util/errors.js";
-import { readPathspecFile } from "../worktree/pathspec-file.js";
+import { PathspecFile } from "../worktree/arguments.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { StatusSettings } from "../worktree/status-settings.js";
 import { commitReason } from "../worktree/status.js";
@@ -65,8 +65,7 @@ function declare(p: Options, r: CommitRequest, s: StatusSettings): void {
   p.bool("amend", "amend previous commit", (v) => (r.amend = v));
   p.bool("no-post-rewrite", "bypass post-rewrite hook", (v) => (r.postRewrite = !v));
   s.addUntracked(p);
-  p.str("pathspec-from-file", "file", "read pathspec from file", (v) => (r.pathspecFile = v));
-  p.bool("pathspec-file-nul", "with --pathspec-from-file, pathspec elements are separated with NUL character", (v) => (r.pathspecNul = v));
+  r.pathspecFile.declare(p);
   // These help scripts more than people.
   p.bool("allow-empty", "ok to record an empty change", (v) => (r.allowEmpty = v), { hidden: true });
   p.bool("allow-empty-message", "ok to record a change with an empty message", (v) => (r.allowEmptyMessage = v), { hidden: true });
@@ -148,13 +147,11 @@ export async function commit(c: Invocation): Promise<number> {
   }
   exclusive([r.include, "-i/--include"], [r.only, "-o/--only"], [r.all, "-a/--all"], [r.interactive, "--interactive/-p/--patch"]);
   const cleanup = cleanupMode(r.cleanup ?? config.get("commit.cleanup"), editor);
-  let args = paths;
-  if (r.pathspecFile !== null) {
+  if (r.pathspecFile.file !== null) {
     if (r.interactive) throw clash("--pathspec-from-file", "--interactive/--patch");
     if (r.all) throw clash("--pathspec-from-file", "-a");
-    if (paths.length) throw fatal("'--pathspec-from-file' and pathspec arguments cannot be used together");
-    args = readPathspecFile(repo, r.pathspecFile, r.pathspecNul);
-  } else if (r.pathspecNul) throw fatal("the option '--pathspec-file-nul' requires '--pathspec-from-file'");
+  }
+  const args = r.pathspecFile.args(ctx, paths, repo);
   const pathspec = Pathspec.parse(repo, args, { preferFull: true });
   if (r.all && paths.length) throw fatal(`paths '${paths[0]} ...' with -a does not make sense`);
   if (args.length === 0 && (r.include || (r.only && !r.amend && !r.allowEmpty))) throw fatal("No paths with --include/--only does not make sense.");

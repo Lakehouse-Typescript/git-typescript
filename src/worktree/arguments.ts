@@ -1,4 +1,5 @@
 import type { Context } from "../context.js";
+import { namedFile } from "../cli/filename.js";
 import type { Options } from "../cli/options.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -38,21 +39,20 @@ export class PathspecFile {
       .bool("pathspec-file-nul", "with --pathspec-from-file, pathspec elements are separated with NUL character", (v) => (this.nul = v));
   }
 
-  /** The pathspec to use: the arguments, or what the file has. */
-  args(ctx: Context, given: BStr[]): BStr[] {
+  /** The pathspec to use: the arguments, or what the file has. With `repo`, messages name the file from the top of the work tree. */
+  args(ctx: Context, given: BStr[], repo: Repository | null = null): BStr[] {
     if (this.file === null) {
       if (this.nul) throw fatal("the option '--pathspec-file-nul' requires '--pathspec-from-file'");
       return given;
     }
     if (given.length) throw fatal("'--pathspec-from-file' and pathspec arguments cannot be used together");
+    const file = namedFile(ctx, repo, this.file);
+    if (file === null || file.path === "") return [];
     let text: BStr;
-    if (this.file === "-") text = bin(ctx.stdin.readAll());
-    else {
-      try {
-        text = bin(ctx.fs.readFile(ctx.abs(this.file)));
-      } catch (e) {
-        throw fatal(`could not open '${this.file}' for reading: ${strerror(e)}`);
-      }
+    try {
+      text = bin(file.path === "-" ? ctx.stdin.readAll() : ctx.fs.readFile(file.path));
+    } catch (e) {
+      throw fatal(`could not open '${file.shown}' for reading: ${strerror(e)}`);
     }
     return pathList(text, this.nul, "line is badly quoted: %s");
   }

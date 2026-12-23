@@ -1,14 +1,14 @@
 import type { Invocation } from "../cli/command.js";
 import { runGit } from "../cli/nested.js";
-import { listTree, submoduleRule } from "../diff/compare.js";
-import { DiffOptions } from "../diff/options.js";
+import { listTree } from "../diff/compare.js";
 import { Index, makeEntry, type IndexEntry } from "../index/index.js";
-import { S_IFDIR, S_IFGITLINK, S_IFMT, type Stat } from "../platform/types.js";
+import type { Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
 import { LockFile } from "../util/lock.js";
 import type { Pathspec } from "../worktree/pathspec.js";
+import { Stager } from "../worktree/stage.js";
 import { WorkTree } from "../worktree/worktree.js";
 
 export type StagingMode =
@@ -70,7 +70,11 @@ export class Staging {
     }
     const ix = repo.readIndex();
     if (mode === "tracked") {
-      stageTracked(repo, ix, wt, pathspec);
+      const used = new Set<number>();
+      for (const e of ix.entries) pathspec.matches(e.path, false, used);
+      if (reportUnused(repo, pathspec, used)) throw new ExitError(128);
+      wt.useIndex(ix);
+      new Stager(repo, ix, wt, { sparse: true }).changes(pathspec);
       settle(repo, ix, wt, o.dryRun);
       ix.draftTo(lock);
       return new Staging(repo, ix, wt, lock, null);
@@ -189,29 +193,5 @@ function stage(repo: Repository, ix: Index, wt: WorkTree, path: BStr, st: Stat):
       ctx.error(`unable to index file '${path}'`);
     }
     throw fatal("updating files failed");
-  }
-}
-
-/** What `git add -u` does: record changes to tracked files, deletions included. */
-export function stageTracked(repo: Repository, ix: Index, wt: WorkTree, pathspec: Pathspec): void {
-  const used = new Set<number>();
-  const rules = new DiffOptions(repo);
-  rules.loadUiConfig(repo.config);
-  wt.useIndex(ix);
-  const paths = new Map<BStr, IndexEntry>();
-  for (const e of ix.entries) if (pathspec.matches(e.path, false, used) && !e.skipWorktree) paths.set(e.path, e);
-  if (reportUnused(repo, pathspec, used)) throw new ExitError(128);
-  for (const [path, e] of paths) {
-    if (e.stage === 0 && e.assumeValid) continue;
-    const st = wt.lstat(path);
-    const link = (e.mode & S_IFMT) === S_IFGITLINK;
-    if (link && submoduleRule(repo, rules, path) === "all") continue;
-    if (!st) ix.remove(path);
-    else if ((st.mode & S_IFMT) === S_IFDIR) {
-      const head = wt.gitlinkHead(path);
-      if (head === null) {
-        if (!link) ix.remove(path);
-      } else if (!link || e.stage !== 0 || head !== e.oid) stage(repo, ix, wt, path, st);
-    } else if (e.stage !== 0 || e.intentToAdd || wt.isModified(ix, e, st)) stage(repo, ix, wt, path, st);
   }
 }

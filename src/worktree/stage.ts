@@ -107,9 +107,7 @@ export class Stager {
     this.guard(path, () => {
       const dir = path.endsWith("/");
       const bare = dir ? path.slice(0, -1) : path;
-      if (dir && !this.o.intent && this.wt.gitlinkHead(bare) === null) {
-        throw new GitError("REVISION_NOT_FOUND", `'${path}' does not have a commit checked out`);
-      }
+      if (dir && !this.o.intent) this.wt.addableHead(bare, path);
       if (dir && this.o.warnEmbedded) this.embedded(bare);
       this.record(bare, dir, into);
     }, "adding files failed");

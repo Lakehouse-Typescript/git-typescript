@@ -1,3 +1,4 @@
+import { PathspecFile } from "../worktree/arguments.js";
 import { namedFile, type NamedFile } from "../cli/filename.js";
 import { formatIdent, committerIsGuess, type Ident } from "../ident.js";
 import type { Oid } from "../objects/hash.js";
@@ -66,8 +67,7 @@ export class CommitRequest {
   dryRun = false;
   amend = false;
   postRewrite = true;
-  pathspecFile: BStr | null = null;
-  pathspecNul = false;
+  pathspecFile = new PathspecFile();
   allowEmpty = false;
   allowEmptyMessage = false;
   fixupKind: FixupKind = "fixup";

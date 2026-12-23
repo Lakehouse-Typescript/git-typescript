@@ -70,7 +70,7 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
   const { ctx } = repo;
   const list = submodules(repo);
   const jobs = o.jobs ?? repo.config.int("submodule.fetchjobs") ?? list.fetchJobs ?? 1;
-  ctx.trace.log("GIT_TRACE", `run_processes_parallel: preparing to run up to ${jobs || ctx.platform.cpus()} tasks`);
+  ctx.trace.log("", `run_processes_parallel: preparing to run up to ${jobs || ctx.platform.cpus()} tasks`);
   const targets: Target[] = [];
   const again: { path: BStr; args: BStr[] }[] = [];
   for (const link of links) {
@@ -100,10 +100,10 @@ async function obtain(repo: Repository, links: Gitlink[], warn: boolean, names: 
   for (const { path, args } of again) {
     if (await runClone(repo, args)) continue;
     ctx.err(`Failed to clone '${path}' a second time, aborting\n`);
-    ctx.trace.log("GIT_TRACE", "run_processes_parallel: done");
+    ctx.trace.log("", "run_processes_parallel: done");
     return null;
   }
-  ctx.trace.log("GIT_TRACE", "run_processes_parallel: done");
+  ctx.trace.log("", "run_processes_parallel: done");
   return targets;
 }
 
@@ -226,7 +226,7 @@ class OneUpdate {
     const { ctx } = this.repo;
     if (!o.noFetch) await this.obtainCommit(oid);
     // Merging or rebasing something that has just been cloned makes no sense.
-    const how = t.fresh ? { type: "checkout" as const } : t.strategy;
+    const how: UpdateStrategy = t.fresh && t.strategy.type !== "command" ? { type: "checkout" } : t.strategy;
     const quiet = o.quiet ? ["--quiet"] : [];
     let status: number;
     let failure: BStr;

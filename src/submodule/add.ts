@@ -63,11 +63,11 @@ export async function addSubmodule(repo: Repository, url: BStr, place: BStr | nu
 
   const name = freeName(repo, o.name ?? path, path, o.force);
   if (!validSubmoduleName(name)) throw fatal(`'${name}' is not a valid submodule name`);
+  recordGitDir(repo, name);
   if (present) {
     if (!existing) throw fatal(`'${path}' already exists and is not a valid git repo`);
     ctx.err(`Adding existing repo at '${path}' to the index\n`);
   } else {
-    recordGitDir(repo, name);
     announceLeftover(repo, name, path, from, o);
     await cloneSubmodule(repo, name, path, from, o);
     forgetOpened(repo);
@@ -106,8 +106,8 @@ function refuseTracked(repo: Repository, path: BStr, force: boolean): BStr {
 /** With --force, a name that another path uses gets a number. */
 function freeName(repo: Repository, wanted: BStr, path: BStr, force: boolean): BStr {
   const taken = (n: BStr): BStr | null => {
-    const s = submodules(repo).byName(n);
-    return s && s.path !== path ? (s.path ?? "") : null;
+    const used = submodules(repo).byName(n)?.path ?? null;
+    return used === path ? null : used;
   };
   const other = taken(wanted);
   if (other === null) return wanted;

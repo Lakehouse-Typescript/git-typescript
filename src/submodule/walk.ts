@@ -4,6 +4,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { Oid } from "../objects/hash.js";
 import type { Gitlink, Names } from "./links.js";
+import { PipeClosed } from "../util/io.js";
 import { isActiveSubmodule, submodules } from "./modules.js";
 import { checkGitFile, isPopulated, openSubmodule, submoduleEnv } from "./repo.js";
 import { askInside, gitInside } from "./run.js";
@@ -48,6 +49,7 @@ export async function submoduleStatus(repo: Repository, link: Gitlink, names: Na
   if (!o.recursive) return;
   const args = ["submodule--helper", "status", "--recursive", ...(o.cached ? ["--cached"] : []), ...(o.quiet ? ["--quiet"] : []), names.nested(path)];
   const r = await gitInside(repo, path, args, { stdout: "inherit" });
+  if (r.status === new PipeClosed().status) throw new PipeClosed();
   if (r.status !== 0) throw fatal(`failed to recurse into submodule '${path}'`);
 }
 

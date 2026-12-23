@@ -136,6 +136,13 @@ export class WorkTree {
       return null;
     }
   }
+  /** The commit to record for a repository; fails when there is none or it does not fit. */
+  addableHead(path: BStr, shown = path): Oid {
+    const h = this.gitlinkHead(path);
+    if (h === null) throw new GitError("REVISION_NOT_FOUND", `'${shown}' does not have a commit checked out`);
+    if (h.length !== this.repo.algo.nullOid.length) throw new GitError("REVISION_NOT_FOUND", "cannot add a submodule of a different hash algorithm");
+    return h;
+  }
   /** Repository at a submodule path, when it is populated. */
   nested(path: BStr): Repository | null {
     return openSubmodule(this.repo, path);
@@ -306,9 +313,7 @@ export class WorkTree {
     const mode = this.modeFor(st, old);
     const e = makeEntry(path, mode, this.repo.algo.emptyBlob);
     if (mode === MODE_GITLINK && !opts.intent) {
-      const h = this.gitlinkHead(path);
-      if (h === null) throw new GitError("REVISION_NOT_FOUND", `'${path}' does not have a commit checked out`);
-      e.oid = h;
+      e.oid = this.addableHead(path);
     } else if (opts.intent) {
       e.intentToAdd = true;
       if (opts.write !== false) this.repo.odb.write("blob", new Uint8Array(0));
