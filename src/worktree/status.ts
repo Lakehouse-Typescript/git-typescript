@@ -56,7 +56,7 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const tree = against === null ? null : repo.peelTo(against, "tree");
   const cached = base.clone();
   // What is staged is shown unless the user said to ignore submodules altogether.
-  if (base.ignoreSubmodules !== "all") cached.ignoreSubmodules = "none";
+  if (base.ignoreSubmodules !== "all" || repo.head() === null) cached.ignoreSubmodules = "none";
   const staged = finish(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached);
   const files = base.clone();
   const unstaged = finish(diffFiles(repo, ix, wt, files), files);

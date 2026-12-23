@@ -1,7 +1,7 @@
 import { modeType } from "../objects/tree.js";
 import type { Index } from "../index/index.js";
 import type { Repository } from "../repository.js";
-import { isDir, S_IFLNK, S_IFMT, type DirEntry, type EntryKind } from "../platform/types.js";
+import { isDir, S_IFLNK, S_IFMT, type DirEntry, type EntryKind, type Stat } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { isErrno, isMissing, strerror } from "../util/errors.js";
 import { Ignore } from "./ignore.js";
@@ -116,13 +116,14 @@ class Walker {
       return;
     }
     const { ctx } = this.repo;
+    const closed = (st: Stat | null): void => void ctx.warning(`could not open directory '${lead}/': ${st ? "Not a directory" : "No such file or directory"}`);
     let from = 0;
     let to = all;
     for (let at = lead.indexOf("/"), first = true; ; at = lead.indexOf("/", at + 1), first = false) {
       const dir = at < 0 ? lead : lead.slice(0, at);
       const st = ctx.fs.lstat(this.root + dir);
       if (!st || !isDir(st.mode)) {
-        if (!first && ((st?.mode ?? 0) & S_IFMT) !== S_IFLNK) ctx.warning(`could not open directory '${lead}/': ${st ? "Not a directory" : "No such file or directory"}`);
+        if (!first && ((st?.mode ?? 0) & S_IFMT) !== S_IFLNK) closed(st);
         return;
       }
       from = this.seek(dir, from, to);
@@ -130,7 +131,10 @@ class Walker {
       from = this.seek(dir + "/", from, to);
       to = this.seek(dir + "0", from, to);
       if (from === to) {
-        this.directory(dir, false);
+        // Nothing here is tracked, so the directory may well be listed as a whole.
+        const last = ctx.fs.lstat(`${this.root}${lead}`);
+        if (last && isDir(last.mode)) this.directory(dir, false);
+        else closed(last);
         return;
       }
       if (at < 0) break;

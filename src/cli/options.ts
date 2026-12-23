@@ -280,7 +280,7 @@ export class Options {
     const rest: BStr[] = [];
     const hasSubs = this.opts.some((o) => o.kind === "sub");
     if (args.length === 1 && !f.noHelp) {
-      if (args[0] === "-h") {
+      if (isUsageRequest(args)) {
         this.ctx.out(this.usage());
         throw new ExitError(0);
       }
@@ -476,6 +476,11 @@ export class Options {
     if (used.length === 2) throw fatal(`options '${used[0]}' and '${used[1]}' cannot be used together`);
     throw fatal(`options ${used.slice(0, -1).map((u) => `'${u}'`).join(", ")}, and '${used[used.length - 1]}' cannot be used together`);
   }
+}
+
+/** Only the usage is wanted, which works even when the configuration is broken. */
+export function isUsageRequest(args: readonly BStr[]): boolean {
+  return args.length === 1 && args[0] === "-h";
 }
 
 export { ExitError, GitError };

@@ -313,11 +313,9 @@ export class Config {
   boolOrInt(key: BStr): number | boolean | null {
     const e = this.entry(key);
     if (!e) return null;
-    if (e.value !== null && e.value !== "") {
-      const n = parseInteger(e.value);
-      if (typeof n === "number") return n;
-    }
-    return this.bool(key);
+    if (e.value === null || e.value === "") return this.bool(key);
+    const n = parseInteger(e.value);
+    return typeof n === "number" ? n : (parseBool(e.value) ?? entryInt(e));
   }
 
   path(key: BStr, env: ConfigEnvironment): BStr | null {
@@ -536,7 +534,7 @@ export function where(e: ConfigEntry): string {
 }
 
 export function missingValue(e: ConfigEntry): GitError {
-  return new GitError("CONFIG_INVALID", `missing value for '${e.key}'\nfatal: ${badVariable(e).message}`);
+  return new GitError("CONFIG_INVALID", badVariable(e).message, { detail: `missing value for '${e.key}'` });
 }
 
 /** Ends the command because of a bad setting; the caller has printed what is wrong with it. */

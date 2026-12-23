@@ -84,16 +84,6 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
   };
   let email = opts.email ?? ctx.env[`GIT_${R}_EMAIL`];
   let name: BStr | undefined = opts.name ?? ctx.env[`GIT_${R}_NAME`];
-  const chosen = name !== undefined;
-  if (name === undefined) {
-    name = config.get(`${role}.name`) ?? config.get("user.name") ?? undefined;
-    if (name === undefined) {
-      if (strict && onlyConfig) throw unknown("no name was given and auto-detection is disabled");
-      const u = ctx.platform.user();
-      name = u ? (u.gecos !== "" ? u.gecos : u.name) : "";
-      if (strict && u === null) throw unknown("unable to auto-detect name (got '')");
-    }
-  }
   if (email === undefined) {
     email = config.get(`${role}.email`) ?? config.get("user.email") ?? ctx.env["EMAIL"];
     if (email === undefined && (config.get("author.email") ?? config.get("committer.email")) !== null) email = "";
@@ -104,6 +94,16 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
       const usable = host.includes(".");
       email = `${u?.name ?? "unknown"}@${usable ? host : host + ".(none)"}`;
       if (strict && (!usable || !u)) throw unknown(`unable to auto-detect email address (got '${email}')`);
+    }
+  }
+  const chosen = name !== undefined;
+  if (name === undefined) {
+    name = config.get(`${role}.name`) ?? config.get("user.name") ?? undefined;
+    if (name === undefined) {
+      if (strict && onlyConfig) throw unknown("no name was given and auto-detection is disabled");
+      const u = ctx.platform.user();
+      name = u ? (u.gecos !== "" ? u.gecos : u.name) : "";
+      if (strict && u === null) throw unknown("unable to auto-detect name (got '')");
     }
   }
   const cleanName = cleanIdentPart(name);

@@ -6,7 +6,7 @@ import { bin, isAscii, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { isUtf8Name, fixUtf8 } from "./encoding.js";
-import { signBuffer } from "./signature.js";
+import { signBuffer, splitSignature } from "./signature.js";
 
 /** Making commits and moving branches onto them: shared by every command that records something. */
 
@@ -57,6 +57,18 @@ export function createCommit(repo: Repository, c: NewCommit): Oid {
   return repo.odb.write("commit", encodeCommit({ ...fields, extra }));
 }
 
+/** Headers that keep the signed tags among the merged objects, so that they can be checked later. */
+export function mergeTagHeaders(repo: Repository, merged: readonly Oid[]): { key: BStr; value: BStr }[] {
+  const out: { key: BStr; value: BStr }[] = [];
+  for (const oid of merged) {
+    const o = repo.odb.read(oid);
+    if (o.type !== "tag") continue;
+    const text = bin(o.data);
+    if (splitSignature(text).signature !== "") out.push({ key: "mergetag", value: text.replace(/\n$/, "") });
+  }
+  return out;
+}
+
 /** First line of a message, for reflogs. */
 export function firstLine(message: BStr): BStr {
   const nl = message.indexOf("\n");
@@ -77,7 +89,7 @@ export function advanceHead(repo: Repository, oid: Oid, old: Oid | null, message
 export function clearOperationState(repo: Repository): void {
   const { fs } = repo.ctx;
   for (const r of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) if (repo.refs.readRaw(r)) repo.refs.delete(r, undefined, { noDeref: true, skipLog: true });
-  for (const f of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "AUTO_MERGE"]) removeFile(fs, repo.gitPath(f));
+  for (const f of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_LABELS", "SQUASH_MSG", "AUTO_MERGE"]) removeFile(fs, repo.gitPath(f));
 }
 
 // ---- hooks

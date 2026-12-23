@@ -7,11 +7,7 @@ import { removeFile } from "./fsutil.js";
 export function lockMessage(path: BStr, e: unknown): string {
   let msg = `Unable to create '${path}.lock': ${strerror(e)}.`;
   if (isErrno(e, "EEXIST")) {
-    msg +=
-      "\n\nAnother git process seems to be running in this repository, e.g.\n" +
-      "an editor opened by 'git commit'. Please make sure all processes\n" +
-      "are terminated then try again. If it still fails, a git process\n" +
-      "may have crashed in this repository earlier:\nremove the file manually to continue.";
+    msg += "\n\nAnother git process seems to be running in this repository, or the lock file may be stale";
   } else {
     msg = `Unable to create '${path}.lock': ${strerror(e)}`;
   }
@@ -33,7 +29,7 @@ export class LockFile {
   }
 
   /** Take the lock, waiting up to `timeoutMs` for another holder. */
-  static take(ctx: Context, path: BStr, opts: { timeoutMs?: number; shown?: BStr; mode?: number } = {}): LockFile {
+  static take(ctx: Context, path: BStr, opts: { timeoutMs?: number; mode?: number } = {}): LockFile {
     const until = ctx.platform.now() + (opts.timeoutMs ?? 0);
     let wait = 1;
     for (;;) {
@@ -45,7 +41,7 @@ export class LockFile {
           wait *= 2;
           continue;
         }
-        throw new GitError("LOCKED", lockMessage(opts.shown ?? path, e), { cause: e });
+        throw new GitError("LOCKED", lockMessage(path, e), { cause: e });
       }
     }
   }

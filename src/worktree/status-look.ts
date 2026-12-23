@@ -31,6 +31,8 @@ export interface StatusLook {
   verbose: number;
   /** Written by `git commit` rather than `git status`. */
   committing: boolean;
+  /** Suggest a pull when the branch and its upstream went different ways. */
+  advise: boolean;
   amend: boolean;
   /** The commit being compared with does not exist. */
   initial: boolean;
@@ -56,7 +58,7 @@ export function statusColors(repo: Repository, out: Output): Slots {
   const when = ui ? colorWhen(ui.value, ui.key) : "auto";
   if (when === "never" || (when === "auto" && !wantsAutoColor(repo, out))) return plainColors();
   const slot = (names: string[], fallback: BStr): BStr => {
-    for (const e of [...c.entries].reverse()) if (names.some((n) => e.key === `color.status.${n}`)) return c.color(e.key, fallback);
+    for (const e of [...c.entries].reverse()) if (names.some((n) => e.key === `color.status.${n}` || e.key === `status.color.${n}`)) return c.color(e.key, fallback);
     return fallback;
   };
   const header = slot(["header"], "");

@@ -56,14 +56,17 @@ export class LongStatus {
     this.staged();
     this.unmerged();
     this.unstaged();
-    if (look.submoduleSummary !== 0) for (const staged of [true, false]) this.summary(staged);
+    if (look.submoduleSummary !== 0 && look.ignoreSubmodules !== "all") for (const staged of [true, false]) this.summary(staged);
     if (look.untracked !== "no") {
       this.others("Untracked files:", "add", look.result.untracked);
       this.others("Ignored files:", "add -f", look.result.ignored);
       this.slowness();
     } else if (this.committable) this.raw(`Untracked files not listed${look.hints ? " (use -u option to show untracked files)" : ""}`);
     if (look.verbose) this.extras.patches();
-    if (!this.committable && !look.quiet) look.out.write(this.remark() + "\n");
+    if (!this.committable) {
+      if (look.amend) this.raw("No changes");
+      else if (!look.quiet) look.out.write(this.remark() + "\n");
+    }
     if (look.showStash) {
       const n = repo.refs.reflog("refs/stash").length;
       if (n > 0) this.raw(`Your stash currently has ${n} ${n === 1 ? "entry" : "entries"}`);
@@ -120,7 +123,7 @@ export class LongStatus {
     }
     look.out.write(tint(colors.header, look.prefix === null ? "" : look.prefix + " ") + tint(color, what) + tint(colors.branch, name) + "\n");
     if (look.initial || !ref?.startsWith("refs/heads/")) return;
-    const text = describeTracking(repo, name, { counts: look.aheadBehind });
+    const text = describeTracking(repo, name, { counts: look.aheadBehind, divergenceAdvice: look.advise });
     if (text === "") return;
     for (const l of text.slice(0, -1).split("\n")) this.line(l);
     if (look.prefix === null) look.out.write("\n");
@@ -216,6 +219,7 @@ export class LongStatus {
     const ms = faked ? 3250 : look.untrackedMs;
     if (ms <= 2000 || !repo.config.bool("advice.statusuoption", true)) return;
     const cached = (repo.config.boolOrInt("core.fsmonitor") ?? false) !== false && repo.config.get("core.untrackedcache") === "true";
+    this.raw("");
     this.raw(`It took ${(ms / 1000).toFixed(2)} seconds to enumerate untracked files${cached ? "," : "."}`);
     if (cached) this.raw("but the results were cached, and subsequent runs may be faster.");
     this.raw("See 'git help status' for information on how to improve this.");
@@ -228,7 +232,6 @@ export class LongStatus {
     const { look } = this;
     const { result, hints } = look;
     const remark = (text: string, hint: string): string => (hints ? `${text} (${hint})` : text);
-    if (look.amend) return "No changes";
     if (result.unstaged.length || result.unmerged.size) return remark("no changes added to commit", 'use "git add" and/or "git commit -a"');
     if (result.untracked.length) return remark("nothing added to commit but untracked files present", 'use "git add" to track');
     if (look.initial) return remark("nothing to commit", 'create/copy files and use "git add" to track');

@@ -28,6 +28,7 @@ export function reportFailure(ctx: Context, e: unknown): number {
     } catch {
       // the message matters more
     }
+    if (e.detail !== null) ctx.error(e.detail);
     ctx.err(`fatal: ${e.message}\n`);
     return e.exitCode;
   }

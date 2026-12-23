@@ -16,6 +16,7 @@ import { trimEndBytes, type BStr } from "./util/bytes.js";
 import { fatal, GitError } from "./util/errors.js";
 import { readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
+import { hookExists } from "./hook-list.js";
 import { runHook, type HookOptions } from "./hooks.js";
 import { Index } from "./index/index.js";
 import { noticePresentFiles } from "./index/present.js";
@@ -482,8 +483,8 @@ export class Repository {
     const e = this.ctx.env["GIT_INDEX_FILE"];
     return e ? this.ctx.abs(e) : this.gitDir + "/index";
   }
-  readIndex(): Index {
-    const ix = Index.read(this, this.indexPath);
+  readIndex(path = this.indexPath): Index {
+    const ix = Index.read(this, path);
     noticePresentFiles(this, ix);
     if (this.workTree !== null) {
       ix.beforeWrite = (x) => {
@@ -497,6 +498,9 @@ export class Repository {
     return LockFile.take(this.ctx, this.indexPath, { timeoutMs });
   }
 
+  hasHook(name: string): boolean {
+    return this.ctx.canSpawn && hookExists({ ctx: this.ctx, config: this.config, repo: this }, name);
+  }
   hook(name: string, args: BStr[] = [], opts: HookOptions = {}): number | null {
     return runHook(this, name, args, opts);
   }

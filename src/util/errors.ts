@@ -33,13 +33,16 @@ export class GitError extends Error {
   override readonly name: string = "GitError";
   /** What `git` would exit with for this failure. */
   readonly exitCode: number;
+  /** What went wrong underneath, shown as "error: ..." before the message. */
+  readonly detail: string | null;
   constructor(
     readonly code: GitErrorCode,
     message: string,
-    options: { exitCode?: number; cause?: unknown } = {},
+    options: { exitCode?: number; cause?: unknown; detail?: string } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.exitCode = options.exitCode ?? 128;
+    this.detail = options.detail ?? null;
   }
 }
 

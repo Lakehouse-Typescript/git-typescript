@@ -259,7 +259,7 @@ export class ConfigFile {
     const mode = fs.stat(this.path)?.mode;
     let lock: LockFile;
     try {
-      lock = LockFile.take(this.ctx, this.path, { shown: this.shown, mode: this.mode });
+      lock = LockFile.take(this.ctx, this.path, { mode: this.mode });
     } catch (e) {
       throw new GitError("LOCKED", `could not lock config file ${this.shown}: ${String((e as { strerror?: string }).strerror ?? "File exists")}`, { exitCode: 255, cause: e });
     }

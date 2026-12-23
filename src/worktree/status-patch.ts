@@ -8,11 +8,12 @@ import type { Pathspec } from "./pathspec.js";
 import type { StatusLook } from "./status-look.js";
 import type { WorkTree } from "./worktree.js";
 
-const DIVIDER = "--------------------------------------------------\n";
+const DIVIDER = "--------------------------------------------------";
 
 /** The patches of `git status -v` and `git commit -v`: what is staged and, given twice, what is not. */
 export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt: WorkTree, pathspec: Pathspec | null, o: { color?: "never" } = {}): void {
-  const { out } = look;
+  const { out, prefix } = look;
+  const title = (text: string): void => out.write((prefix === null ? text : `${prefix} ${text}`) + "\n");
   const both = look.verbose > 1;
   const options = (src: string, dst: string): DiffOptions => {
     const d = new DiffOptions(repo);
@@ -33,10 +34,14 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
   if (look.amend && head !== null) head = repo.node(head).parents[0] ?? null;
   const tree = head === null ? null : repo.peelTo(head, "tree");
   const cached = options("c/", "i/");
-  if (both && look.result.staged.length) out.write("Changes to be committed:\n");
+  if (both && look.result.staged.length) {
+    if (look.committing && prefix !== null) out.write(prefix + "\n");
+    title("Changes to be committed:");
+  }
   showDiff(diffcore(diffTreeIndex(repo, tree, ix, null, cached, { cached: true }), cached, { wt }), cached, { wt, out });
   if (!both || (look.result.unstaged.length === 0 && look.result.unmerged.size === 0)) return;
-  out.write(DIVIDER + "Changes not staged for commit:\n");
+  title(DIVIDER);
+  title("Changes not staged for commit:");
   const files = options("i/", "w/");
   showDiff(diffcore(diffFiles(repo, ix, wt, files), files, { wt }), files, { wt, out });
 }

@@ -566,18 +566,27 @@ export class Index {
   }
 
   lock(timeoutMs = 0): LockFile {
-    return LockFile.take(this.repo.ctx, this.path, { timeoutMs, shown: this.path });
+    return LockFile.take(this.repo.ctx, this.path, { timeoutMs });
   }
 
   /** Hook run before entries are written, e.g. to mark racy entries. Installed by the work-tree layer. */
   beforeWrite: ((ix: Index) => void) | null = null;
 
+  /** Fill a lock file without committing it, for hooks and editors that look at the coming index. */
+  draftTo(lock: LockFile): void {
+    this.fill(lock);
+    lock.closeFile();
+    this.announce();
+  }
+  private fill(lock: LockFile): void {
+    this.beforeWrite?.(this);
+    lock.write(this.encode());
+    if (this.repo.fsyncs("index")) lock.sync();
+  }
+
   /** Write through a lock that the caller holds, to `path` when it is not the index's own. */
   writeTo(lock: LockFile, path = this.path): void {
-    this.beforeWrite?.(this);
-    const data = this.encode();
-    lock.write(data);
-    if (this.repo.fsyncs("index")) lock.sync();
+    this.fill(lock);
     lock.commit(path);
     this.repo.adjustShared(path, false);
     const st = this.repo.ctx.fs.stat(path);
@@ -588,6 +597,9 @@ export class Index {
     this.changed = false;
     this.cacheChanged = false;
     this.existed = true;
+    this.announce();
+  }
+  private announce(): void {
     this.repo.hook("post-index-change", [this.workTreeUpdated ? "1" : "0", this.skipWorktreeUpdated ? "1" : "0"]);
     this.workTreeUpdated = false;
     this.skipWorktreeUpdated = false;

@@ -35,7 +35,14 @@ export class StatusSettings {
   renames: boolean | undefined = undefined;
   renameScore: number | undefined = undefined;
 
-  constructor(readonly repo: Repository) {
+  /** Some format option was given, even if only to turn it off. */
+  private formatGiven = false;
+
+  constructor(readonly repo: Repository) {}
+
+  /** Take the defaults from the configuration. */
+  load(): void {
+    const { repo } = this;
     const c = repo.config;
     const mode = c.entry("status.showuntrackedfiles");
     if (mode) this.untracked = configuredMode(repo, mode);
@@ -43,7 +50,6 @@ export class StatusSettings {
     this.commentPrefix = c.bool("status.displaycommentprefix", false);
     const sum = c.boolOrInt("status.submodulesummary");
     this.submoduleSummary = sum === true ? -1 : sum === false || sum === null ? 0 : sum;
-    this.aheadBehind = null;
   }
 
   // ---- options
@@ -56,14 +62,14 @@ export class StatusSettings {
   }
   addPorcelain(p: Options, help: string): void {
     p.opt("porcelain", "version", help, (v, off) => {
-      if (off) this.format = null;
-      else if (v === null || v === "v1" || v === "1") this.format = "porcelain";
-      else if (v === "v2" || v === "2") this.format = "v2";
+      if (off || v === null || v === "v1" || v === "1") this.setFormat("porcelain", !off);
+      else if (v === "v2" || v === "2") this.setFormat("v2", true);
       else throw fatal(`unsupported porcelain version '${v}'`);
     });
   }
   setFormat(f: StatusFormat, on: boolean): void {
     this.format = on ? f : null;
+    this.formatGiven = true;
   }
   addIgnored(p: Options): void {
     p.opt("ignored", "mode", "show ignored files, optional modes: traditional, matching, no. (Default: traditional)", (v, off) => {
@@ -91,7 +97,7 @@ export class StatusSettings {
       if (this.format === null) this.format = "porcelain";
       else if (this.format === "long") throw fatal("options '--long' and '-z' cannot be used together");
     }
-    return this.format ?? configured;
+    return this.format ?? (this.formatGiven ? "long" : configured);
   }
 
   collectOptions(pathspec: Pathspec | null): StatusOptions {
@@ -123,6 +129,7 @@ export class StatusSettings {
       column: null,
       verbose: this.verbose,
       committing: false,
+      advise: true,
       amend: false,
       initial: repo.head() === null,
       quiet: false,

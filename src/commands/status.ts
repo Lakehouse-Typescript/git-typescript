@@ -1,5 +1,5 @@
 import type { Invocation } from "../cli/command.js";
-import { Options } from "../cli/options.js";
+import { isUsageRequest, Options } from "../cli/options.js";
 import { commentPrefix } from "../commit/message.js";
 import { fatal } from "../util/errors.js";
 import { LongStatus } from "../worktree/status-long.js";
@@ -14,6 +14,8 @@ import { statusSummary } from "../submodule/summary.js";
 export function status(c: Invocation): number {
   const { repo, ctx } = c;
   const s = new StatusSettings(repo);
+  const usage = isUsageRequest(c.args);
+  if (!usage) s.load();
   const p = new Options(ctx, ["git status [<options>] [--] [<pathspec>...]"]);
   p.count("v,verbose", "be verbose", () => s.verbose, (n) => (s.verbose = n));
   p.bool("s,short", "show status concisely", (v) => s.setFormat("short", v));
@@ -29,9 +31,10 @@ export function status(c: Invocation): number {
   p.opt("column", "style", "list untracked files in columns", (v, off) => (s.columns = off ? "never" : v));
   p.bool("no-renames", "do not detect renames", (v) => (s.renames = !v));
   p.opt("M,find-renames", "n", "detect renames, optionally set similarity index", (v) => s.setScore(v), { noNeg: true });
-  s.showStash = repo.config.bool("status.showstash", false);
-  const shortByDefault = repo.config.bool("status.short", false);
-  const branchByDefault = repo.config.bool("status.branch", false);
+  const setting = (key: string): boolean => !usage && repo.config.bool(key, false);
+  s.showStash = setting("status.showstash");
+  const shortByDefault = setting("status.short");
+  const branchByDefault = setting("status.branch");
   const rest = p.parse(c.args);
   const format = s.resolveFormat(shortByDefault && !s.nul ? "short" : "long");
   if (s.untracked === "no" && s.ignored === "matching") throw fatal("Unsupported combination of ignored and untracked-files arguments");
@@ -44,7 +47,8 @@ export function status(c: Invocation): number {
 
   const machine = format === "porcelain" || format === "v2";
   const look = s.look(result, ctx.stdout, {
-    ...(machine ? { aheadBehind: s.aheadBehind ?? true } : { colors: s.colors(ctx.stdout) }),
+    ...(machine || s.nul ? { aheadBehind: s.aheadBehind ?? true } : {}),
+    ...(machine ? {} : { colors: s.colors(ctx.stdout) }),
     showBranch: format === "long" || (s.branch ?? (branchByDefault && !machine && !s.nul)),
     relative: s.relative && format !== "porcelain",
     prefix: s.commentPrefix ? commentPrefix(repo) : null,

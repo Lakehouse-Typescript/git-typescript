@@ -424,14 +424,14 @@ export class FilesBackend implements RefBackend {
     const dir = dirname(path);
     for (let attempt = 0; ; attempt++) {
       try {
-        return LockFile.take(ctx, path, { timeoutMs: this.o.lockTimeout(), shown: this.o.show(path) });
+        return LockFile.take(ctx, path, { timeoutMs: this.o.lockTimeout() });
       } catch (e) {
         const cause = (e as GitError).cause;
         if (isErrno(cause, "ENOENT") && attempt < 3) {
           mkdirs(this.fs, dir, (d) => this.o.adjust?.(d, true));
           continue;
         }
-        if (isErrno(cause, "ENOTDIR")) throw fail(lockMessage(this.o.show(path), cause));
+        if (isErrno(cause, "ENOTDIR")) throw fail(lockMessage(path, cause));
         if (e instanceof GitError) throw conflict(`cannot lock ref '${c.via ?? c.name}': ${e.message}`);
         throw e;
       }
@@ -439,7 +439,7 @@ export class FilesBackend implements RefBackend {
   }
 
   private lockPacked(): LockFile {
-    const l = LockFile.take(this.o.ctx, this.packedPath, { timeoutMs: this.o.packedLockTimeout(), shown: this.o.show(this.packedPath) });
+    const l = LockFile.take(this.o.ctx, this.packedPath, { timeoutMs: this.o.packedLockTimeout() });
     this.packed = null;
     return l;
   }
