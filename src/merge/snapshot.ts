@@ -17,7 +17,7 @@ export class Snapshot {
     const ix = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
     wt.refresh(ix);
-    for (const e of ix.entries) {
+    for (const e of ix.rows) {
       if (e.upToDate || !wt.isModified(ix, e)) continue;
       const st = wt.lstat(e.path);
       if (!st) this.changed.set(e.path, null);
@@ -33,8 +33,8 @@ export class Snapshot {
     const { fs } = repo.ctx;
     const now = repo.readIndex();
     const wt = new WorkTree(repo, () => ix);
-    for (const path of new Set(now.entries.map((e) => e.path))) if (!ix.has(path)) wt.remove(path);
-    for (const e of ix.entries) {
+    for (const path of new Set(now.rows.map((e) => e.path))) if (!path.endsWith("/") && !ix.has(path)) wt.remove(path);
+    for (const e of ix.rows) {
       e.upToDate = false;
       const old = changed.get(e.path);
       if (old === undefined) {

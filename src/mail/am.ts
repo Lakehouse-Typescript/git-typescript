@@ -149,7 +149,7 @@ export class Am {
     const ix = repo.readIndex();
     const { unmerged } = new WorkTree(repo, () => ix).refresh(ix);
     ctx.out(unmerged.map((p) => `${p}: needs merge\n`).join(""));
-    if (ix.entries.length) ix.tryWrite();
+    if (ix.rows.length) ix.tryWrite();
     const head = repo.head();
     const staged = stagedPaths(repo, ix, head === null ? null : repo.node(head).tree);
     if (!staged.length) return;

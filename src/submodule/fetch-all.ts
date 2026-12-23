@@ -124,7 +124,7 @@ class FetchAll {
   private *list(): Generator<Task> {
     const { repo, o, changed, seen } = this;
     const { ctx } = repo;
-    for (const e of repo.readIndex().entries) {
+    for (const e of repo.readIndex().rows) {
       if (!isGitlink(e.mode) || e.stage > 1) continue;
       const sub = submodules(repo).byPath(e.path);
       const name = sub?.name ?? e.path;

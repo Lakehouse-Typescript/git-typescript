@@ -27,7 +27,7 @@ export function hasLocalChanges(repo: Repository, ix: Index, wt: WorkTree): { un
 }
 
 function listUnmerged(repo: Repository, ix: Index): void {
-  const paths = new Set(ix.entries.filter((e) => e.stage > 0).map((e) => e.path));
+  const paths = new Set(ix.rows.filter((e) => e.stage > 0).map((e) => e.path));
   for (const p of paths) repo.ctx.out(`${p}: needs merge\n`);
   if (paths.size) repo.ctx.stdout.flush();
 }

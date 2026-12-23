@@ -6,7 +6,7 @@ import { splitMessage } from "../objects/commit.js";
 import { MODE_TREE } from "../objects/tree.js";
 import type { ReflogEntry } from "../refs/backend.js";
 import { isValidRefName, LOOKUP_RULES } from "../refs/names.js";
-import type { Index } from "../index/index.js";
+import { isFolded, type Index } from "../index/index.js";
 import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL, formatDate, parseDate } from "../util/date.js";
@@ -386,7 +386,8 @@ export class Revisions {
       path = this.relativePath(path) ?? path;
       const ix = o.index ?? this.repo.readIndex();
       const e = ix.get(path, stage);
-      return e ? { oid: e.oid, mode: e.mode, path } : null;
+      // A folded directory of a sparse index is not an entry to people.
+      return e && !isFolded(e) ? { oid: e.oid, mode: e.mode, path } : null;
     }
     const at = this.place(spec, o);
     if (at === null) return null;
@@ -496,7 +497,8 @@ export class Revisions {
       const ix = repo.readIndex();
       const has = (p: BStr): number | null => {
         const e = ix.stages(p);
-        if (ix.get(p)) return 0;
+        const merged = ix.get(p);
+        if (merged) return isFolded(merged) ? null : 0;
         const n = e.findIndex((x) => x !== null);
         return n < 0 ? null : n + 1;
       };

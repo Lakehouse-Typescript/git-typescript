@@ -132,7 +132,7 @@ export class Picker {
     const { repo } = site;
     if (site.ix.unmerged()) {
       if (o.noCommit) {
-        for (const e of site.ix.entries) if (e.stage > 0) repo.ctx.err(`${e.path}: unmerged (${e.oid})\n`);
+        for (const e of site.ix.rows) if (e.stage > 0) repo.ctx.err(`${e.path}: unmerged (${e.oid})\n`);
         repo.ctx.error("your index file is unmerged.");
       } else refuseConflicts(repo, verb === "revert" ? "revert" : "pick");
       throw failed(verb);

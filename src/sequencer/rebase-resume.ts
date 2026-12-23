@@ -79,7 +79,7 @@ function basics(repo: Repository, state: RebaseState): { before: Oid; branch: BS
 function refuseUnresolved(repo: Repository): void {
   const site = new Site(repo);
   site.refresh();
-  const paths = [...new Set(site.ix.entries.filter((e) => e.stage > 0).map((e) => e.path))];
+  const paths = [...new Set(site.ix.rows.filter((e) => e.stage > 0).map((e) => e.path))];
   if (!paths.length && !hasLocalChanges(repo, site.ix, site.wt).unstaged) return;
   for (const p of paths) repo.ctx.out(`${p}: needs merge\n`);
   repo.ctx.out("You must edit all merge conflicts and then\nmark them as resolved using git add\n");

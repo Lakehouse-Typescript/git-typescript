@@ -2,7 +2,8 @@ import { DriverSet, type DiffDriver } from "../diff/driver.js";
 import { funcText } from "../diff/hunks.js";
 import { convertedText } from "../diff/textconv.js";
 import type { DiffSide } from "../diff/types.js";
-import { Index } from "../index/index.js";
+import { listTree } from "../diff/compare.js";
+import { Index, isFolded, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { MODE_FILE, MODE_GITLINK, MODE_TREE } from "../objects/tree.js";
 import { isReg, S_IFMT, S_IFREG } from "../platform/types.js";
@@ -54,9 +55,13 @@ export class Files {
     const { spec, recurse } = this.o;
     const { repo, above } = at;
     let last: BStr | null = null;
-    for (const e of repo.readIndex().entries) {
+    for (const e of repo.readIndex().rows) {
       const path = above + e.path;
       if (path === last) continue;
+      if (isFolded(e)) {
+        if (cached && !this.folded(at, e)) return false;
+        continue;
+      }
       if ((e.mode & S_IFMT) === S_IFREG && spec.matches(path)) {
         if (!cached && e.skipWorktree) continue;
         if (cached || e.assumeValid) {
@@ -71,6 +76,16 @@ export class Files {
       }
     }
     return true;
+  }
+
+  /** Files of a directory that a sparse index has as one row. */
+  private folded(at: Place, row: IndexEntry): boolean {
+    const { spec } = this.o;
+    const files: { path: BStr; mode: number; oid: Oid }[] = [];
+    listTree(at.repo, row.oid, (path, mode, oid) => {
+      if ((mode & S_IFMT) === S_IFREG && spec.matches(at.above + path)) files.push({ path, mode, oid });
+    }, row.path, (dir) => spec.mayContain(at.above + dir));
+    return files.every((f) => this.blob(at, f.path, f.mode, f.oid, null));
   }
 
   /** Everything in the work tree, whether git knows it or not. */
