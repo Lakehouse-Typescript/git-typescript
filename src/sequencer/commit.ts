@@ -72,10 +72,11 @@ export async function commitNested(repo: Repository, o: NestedCommit): Promise<n
   if (o.file !== undefined) args.push("-F", o.file);
   if (o.cleanup) args.push(`--cleanup=${o.cleanup}`);
   if (o.edit) args.push("-e");
+  else if (o.file === undefined) args.push("--no-edit");
   if (o.allowEmpty) args.push("--allow-empty");
   if (o.allowEmptyMessage) args.push("--allow-empty-message");
   const { ctx } = repo;
-  const env = { ...deferMaintenance(ctx.env), ...(o.edit ? {} : { GIT_EDITOR: ":" }), ...o.env };
+  const env = { ...deferMaintenance(ctx.env), ...o.env };
   const said = new MemoryOutput();
   const { status } = await runGit(ctx, args, { cwd: repo.workTree ?? ctx.cwd, stdin: "inherit", ...(o.hushed ? { stdout: said, stderr: said } : { stdout: "inherit" }), env });
   if (o.hushed && status !== 0) ctx.err(bin(said.bytes()));

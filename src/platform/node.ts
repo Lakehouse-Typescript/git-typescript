@@ -334,10 +334,13 @@ function fileDuplex(fd: number): Duplex {
   };
 }
 
+/** Node takes no empty name, but nothing has the name " " either. */
+const programName = (name: BStr): string => toText(name) || " ";
+
 export const nodeProcesses: Processes = {
   openPipe(argv0, opts): SyncPipe {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
-    const child = childProcess().spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+    const child = childProcess().spawn(programName(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit"), ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore"))],
@@ -384,7 +387,7 @@ export const nodeProcesses: Processes = {
   runSync(argv0, opts): SpawnResult {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
     const input = opts.stdin instanceof Uint8Array ? opts.stdin : undefined;
-    const r = childProcess().spawnSync(toText(argv[0]!), argv.slice(1).map(toText), {
+    const r = childProcess().spawnSync(programName(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       input,
@@ -416,7 +419,7 @@ export const nodeProcesses: Processes = {
   },
   spawn(argv0, opts): ChildProcess {
     const argv = opts.shell ? shellArgv(argv0) : [...argv0];
-    const start = (): NodeChild => childProcess().spawn(toText(argv[0]!), argv.slice(1).map(toText), {
+    const start = (): NodeChild => childProcess().spawn(programName(argv[0]!), argv.slice(1).map(toText), {
       cwd: opts.cwd === undefined ? undefined : toText(opts.cwd),
       env: envFor(opts.env),
       argv0: opts.argv0 === undefined ? undefined : toText(opts.argv0),
