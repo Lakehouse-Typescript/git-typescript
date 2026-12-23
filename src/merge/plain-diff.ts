@@ -7,11 +7,11 @@ import { splitLines, type BStr } from "../util/bytes.js";
 export function plainDiff(from: BStr, to: BStr, cutAtNul = false): BStr {
   const a = splitLines(from);
   const b = splitLines(to);
-  const t = { a, b, changes: diffLines(a, b, {}) };
+  const changes = diffLines(a, b, {});
   let out = "";
-  for (const h of makeHunks(a, b, t.changes, { context: 3, interHunk: 0, functionContext: false, func: null })) {
+  for (const h of makeHunks(a, b, changes, { context: 3, interHunk: 0, functionContext: false, func: null })) {
     out += hunkRange(h) + "\n";
-    eachLine(t, h, (kind, i) => {
+    eachLine(h, (kind, i) => {
       const l = kind === "old" ? a[i]! : b[i]!;
       const nul = cutAtNul ? l.indexOf("\0") : -1;
       out += (kind === "new" ? "+" : kind === "old" ? "-" : " ") + (nul < 0 ? l : l.slice(0, nul)) + (l.endsWith("\n") ? "" : "\n\\ No newline at end of file\n");
