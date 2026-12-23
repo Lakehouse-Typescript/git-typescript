@@ -7,6 +7,7 @@ import { isAncestor } from "../revision/graph.js";
 import { innerGit } from "../transport/inner.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { resolve } from "../util/paths.js";
 import { listWorktrees, type LinkedWorktree } from "../worktree/linked.js";
 import { isDelete, type PushCommand } from "./push-commands.js";
 
@@ -76,7 +77,7 @@ export class PushRules {
   check(c: PushCommand): { problem: BStr | null; after?: () => Promise<BStr | null> } {
     const { repo, say } = this;
     const no = (problem: BStr): { problem: BStr } => ({ problem });
-    if (!c.ref.startsWith("refs/") || !isValidRefName(c.ref.slice(5))) {
+    if (!c.ref.startsWith("refs/") || !isValidRefName(c.ref.slice(5), { onelevel: isDelete(c) })) {
       say.error(`refusing to update funny ref '${c.ref}' remotely`);
       return no("funny refname");
     }
@@ -133,10 +134,13 @@ export class PushRules {
   private async updateTree(tree: LinkedWorktree, oid: Oid): Promise<BStr | null> {
     const { repo } = this;
     const { ctx } = repo;
-    const env = { GIT_DIR: tree.gitDir, GIT_WORK_TREE: tree.path, GIT_INDEX_FILE: undefined };
-    const hooked = runHook(repo, "push-to-checkout", [oid], { env: { GIT_DIR: tree.gitDir, GIT_WORK_TREE: tree.path } });
+    const configured = tree.id === null ? repo.config.path("core.worktree", ctx) : null;
+    const path = configured === null ? tree.path : resolve(repo.gitDir, configured);
+    const place = { GIT_DIR: tree.gitDir, GIT_WORK_TREE: path };
+    const env = { ...place, GIT_INDEX_FILE: undefined };
+    const hooked = runHook(repo, "push-to-checkout", [oid], { env: place });
     if (hooked !== null) return hooked === 0 ? null : "push-to-checkout hook declined";
-    const git = async (args: readonly BStr[]): Promise<boolean> => (await innerGit(ctx, args, { cwd: tree.path, env })).status === 0;
+    const git = async (args: readonly BStr[]): Promise<boolean> => (await innerGit(ctx, args, { cwd: path, env })).status === 0;
     if (!(await git(["update-index", "-q", "--ignore-submodules", "--refresh"]))) return "Up-to-date check failed";
     if (!(await git(["diff-files", "--quiet", "--ignore-submodules", "--"]))) return "Working directory has unstaged changes";
     const head = tree.head === null || isNullOid(tree.head) ? repo.algo.emptyTree : "HEAD";

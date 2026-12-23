@@ -38,6 +38,23 @@ export function cutAtDepth(repo: Repository, heads: Iterable<Oid>, depth: number
   return { cut, inside };
 }
 
+/** How deep the first of `wanted` is below the heads, themselves at depth 1; 0 when none is in their history. */
+export function depthOf(repo: Repository, heads: Iterable<Oid>, wanted: ReadonlySet<Oid>): number {
+  const seen = new Set<Oid>();
+  let level: Oid[] = [...heads];
+  for (let d = 1; level.length; d++) {
+    const next: Oid[] = [];
+    for (const oid of level) {
+      if (seen.has(oid)) continue;
+      seen.add(oid);
+      if (wanted.has(oid)) return d;
+      if (!repo.shallow.has(oid)) next.push(...(repo.tryNode(oid)?.parents ?? []));
+    }
+    level = next;
+  }
+  return 0;
+}
+
 /** History without what is older than `since` (seconds, or null) or reachable from `not`. */
 export function cutByRule(repo: Repository, heads: readonly Oid[], since: number | null, not: readonly Oid[]): Boundary {
   const kept = new Map<Oid, readonly Oid[]>();

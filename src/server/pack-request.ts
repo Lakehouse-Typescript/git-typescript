@@ -8,7 +8,7 @@ import { runPackObjects } from "../transport/pack-io.js";
 import { PacketTrace, PacketWriter, pkt, sideband } from "../transport/pktline.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { bin, EMPTY, isHex, unbin, type BStr } from "../util/bytes.js";
-import { cutAtDepth, cutByRule, INFINITE_DEPTH, type Boundary } from "./boundary.js";
+import { cutAtDepth, cutByRule, depthOf, INFINITE_DEPTH, type Boundary } from "./boundary.js";
 import type { RefView } from "./ref-view.js";
 import type { Wire } from "./wire.js";
 
@@ -34,7 +34,7 @@ export class UploadSettings {
     this.allowFilter = config.bool("uploadpack.allowfilter") ?? false;
     this.allowRefInWant = config.bool("uploadpack.allowrefinwant") ?? false;
     this.allowSidebandAll = repo.ctx.envBool("GIT_TEST_SIDEBAND_ALL", false) || (config.bool("uploadpack.allowsidebandall") ?? false);
-    this.packUris = config.has("uploadpack.blobpackfileuri");
+    this.packUris = config.get("uploadpack.blobpackfileuri") !== null;
     const alive = config.int("uploadpack.keepalive");
     this.keepAlive = alive === null ? 5 : alive === 0 ? 0 : alive;
     this.packHook = protectedConfig(repo.ctx).get("uploadpack.packobjectshook");
@@ -268,10 +268,8 @@ export class PackRequest {
       if (!this.depth) this.boundary = cutByRule(repo, heads, this.since, this.not);
       else if (!this.relative) this.boundary = cutAtDepth(repo, heads, this.depth);
       else {
-        const all = cutAtDepth(repo, heads, INFINITE_DEPTH);
-        const starts = [...this.clientShallow].filter((s) => all.inside.has(s) || all.cut.includes(s));
-        const depth = this.depth === INFINITE_DEPTH ? this.depth : this.depth + 1;
-        this.boundary = starts.length ? cutAtDepth(repo, starts, depth) : { cut: [], inside: new Set() };
+        const at = depthOf(repo, heads, this.clientShallow);
+        this.boundary = at ? cutAtDepth(repo, heads, Math.min(at + this.depth, INFINITE_DEPTH)) : { cut: [], inside: new Set() };
       }
     } else if (always && repo.shallow.size) {
       const heads = [...this.wants].map((w) => repo.peelTo(w, "commit")).filter((c) => c !== null);

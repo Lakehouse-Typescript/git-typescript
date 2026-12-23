@@ -1,6 +1,6 @@
 import { hashAlgo } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import { PacketReader, PacketTrace, PacketWriter, pkt } from "../transport/pktline.js";
+import { hungUp, PacketReader, PacketTrace, PacketWriter, pkt } from "../transport/pktline.js";
 import { urlDecode, urlEncode } from "../transport/url.js";
 import { isHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
@@ -141,9 +141,10 @@ async function one(reader: PacketReader, base: Omit<Request, "args" | "promisors
       throw fatal(`unknown capability '${l.text}'`);
     }
   }
-  if (mark === "eof" || !lines) return false;
+  if (!lines) return false;
+  if (mark === "eof") throw hungUp();
   if (command === null) throw fatal("no command requested");
-  await known[command]!({ ...base, args: argumentsOf(reader, mark === "delim"), promisors });
+  await known[command]!({ ...base, args: argumentsOf(base.wire, reader, mark === "delim", command), promisors });
   await base.wire.flush();
   return true;
 }
@@ -159,11 +160,18 @@ function acceptedPromisors(repo: Repository, value: BStr): boolean {
   return any;
 }
 
-async function* argumentsOf(reader: PacketReader, some: boolean): AsyncGenerator<BStr> {
+async function* argumentsOf(wire: Wire, reader: PacketReader, some: boolean, command: BStr): AsyncGenerator<BStr> {
   if (!some) return;
   for (;;) {
     const l = await reader.line();
-    if (l.text === null) return;
+    if (l.text === null) {
+      if (l.mark === "flush") return;
+      if (l.mark === "eof") throw hungUp();
+      if (command === "ls-refs" || command === "fetch") throw fatal(`expected flush after ${command} arguments`);
+      const why = `${command}: expected flush after arguments`;
+      if (command === "object-info") wire.write(unbin(pkt(`ERR ${why}`)));
+      throw fatal(why);
+    }
     yield l.text;
   }
 }

@@ -4,6 +4,7 @@ import { requestedVersion } from "../server/protocol.js";
 import { openServed } from "../server/served-repo.js";
 import { uploadPack as run } from "../server/upload-pack.js";
 import { stdioWire } from "../server/wire.js";
+import { pathTrusted } from "../setup.js";
 
 export async function uploadPack(c: Invocation): Promise<void> {
   const { ctx } = c;
@@ -19,6 +20,6 @@ export async function uploadPack(c: Invocation): Promise<void> {
   const args = o.parse(c.args);
   if (args.length !== 1) throw o.usageError();
   const repo = openServed(ctx, args[0]!, strict);
-  repo.ctx.env["GIT_NO_LAZY_FETCH"] ??= "1";
+  if (!pathTrusted(ctx, "uploadpack.lazyfetchtrusted", repo.gitDir)) repo.ctx.env["GIT_NO_LAZY_FETCH"] ??= "1";
   await run(repo, stdioWire(ctx), { version: requestedVersion(ctx), stateless, advertiseOnly });
 }

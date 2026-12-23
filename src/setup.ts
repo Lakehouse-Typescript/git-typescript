@@ -1,5 +1,5 @@
 import type { ConfigEntry, ConfigSource, IncludeContext } from "./config/config.js";
-import { Config } from "./config/config.js";
+import { Config, expandUser } from "./config/config.js";
 import type { Context } from "./context.js";
 import { applyStorageEnv, hasWorktreeConfig, readFormat, type RefFormat, type RepositoryFormat } from "./format.js";
 import type { HashAlgo } from "./objects/hash.js";
@@ -219,9 +219,7 @@ export function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gi
     if (mine(gitFile) && mine(workTree) && mine(gitDir)) return;
   }
   const where = workTree ?? gitDir;
-  let safe = false;
-  for (const e of protectedConfig(ctx).all("safe.directory")) safe = safeDirectory(ctx, e, where, safe);
-  if (safe) return;
+  if (pathTrusted(ctx, "safe.directory", where)) return;
   const q = /^[A-Za-z0-9+\-./:=@_^]+$/.test(where) ? where : `'${where.replace(/'/g, "'\\''")}'`;
   throw fatal(
     `detected dubious ownership in repository at '${where}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${q}`,
@@ -229,11 +227,18 @@ export function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gi
   );
 }
 
+/** Whether a list of paths in the protected configuration names `where`, a directory above it with `/*`, or `*`. */
+export function pathTrusted(ctx: Context, key: BStr, where: BStr): boolean {
+  let safe = false;
+  for (const e of protectedConfig(ctx).all(key)) safe = safeDirectory(ctx, e, where, safe);
+  return safe;
+}
+
 function safeDirectory(ctx: Context, e: ConfigEntry, where: BStr, before: boolean): boolean {
   if (e.value === null || e.value === "") return false;
   if (e.value === "*") return true;
   let v = e.value;
-  if (v.startsWith("~")) v = (ctx.home() ?? "") + v.slice(1);
+  v = expandUser(v, ctx);
   if (v === ".") v = ctx.cwd;
   if (!isAbs(v)) return before;
   if (v.endsWith("/*")) {
