@@ -14,7 +14,7 @@ import type { Channel } from "./channel.js";
 import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negotiate.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
 import { extendedShallow, type ShallowChange } from "./shallow.js";
-import type { RemoteText } from "./sideband.js";
+import type { Masked, RemoteText } from "./sideband.js";
 import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings, type PackDisplay } from "./take-pack.js";
 
 /** What both generations of the protocol need for fetching. */
@@ -53,8 +53,7 @@ export interface FetchPackOptions {
   tips?: readonly Oid[] | null;
   /** Mention these commits in any case. */
   include?: readonly Oid[];
-  /** Address for settings that depend on it. */
-  url?: BStr | null;
+  masked?: Masked | undefined;
 }
 
 /** A ref or object that somebody asked for. */

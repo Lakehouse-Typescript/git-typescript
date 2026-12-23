@@ -63,15 +63,16 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
   let followTags = o.tags === "follow";
   const aside: FetchTarget[] = [];
   if (named.length) {
-    for (const s of specs) targets.push(...matching(listed, byName, s, "merge"));
+    for (const s of specs) targets.push(...matching(repo, listed, byName, s, "merge"));
     targets = targets.filter((t) => t.exact || !excluded(specs, t.name));
     followTags &&= specs.some((s) => s.dst !== null);
     const places = o.refmap ?? own.filter((s) => s !== ALL_TAGS);
     for (const s of places) {
       if (s.negative) continue;
+      const symbolic = symbolicFor(repo, s);
       for (const t of targets) {
         const dst = t.exact ? undefined : applyRefspecs([s, ...places.filter((x) => x.negative)], t.name)?.dst;
-        if (dst) aside.push({ ...t, dst: localName(dst), force: s.force, use: "none" });
+        if (dst && !symbolic.has(localName(dst))) aside.push({ ...t, dst: localName(dst), force: s.force, use: "none" });
       }
     }
   } else {
@@ -79,7 +80,7 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
     targets = usual(repo, remote, listed, byName, own);
     followTags &&= targets.some((t) => t.dst !== null);
   }
-  if (o.tags === "all") targets.push(...matching(listed, byName, ALL_TAGS, "not-for-merge"));
+  if (o.tags === "all") targets.push(...matching(repo, listed, byName, ALL_TAGS, "not-for-merge"));
   else if (followTags) targets.push(...tagsToFollow(repo, theirs, targets));
   return { targets: unique(repo, valid(repo, [...targets, ...aside])), followTags };
 }
@@ -97,7 +98,7 @@ function usual(repo: Repository, remote: Remote, listed: readonly RemoteRef[], b
   const told = branch !== null && branch.remote !== null && branch.merge.length > 0;
   const out: FetchTarget[] = [];
   specs.forEach((s, i) => {
-    const found = matching(listed, byName, s, "not-for-merge");
+    const found = matching(repo, listed, byName, s, "not-for-merge");
     // Without other instructions the first ref that is spelled out is the one to merge.
     if (i === 0 && !told && !s.pattern && found[0]) found[0].use = "merge";
     out.push(...found);
@@ -121,13 +122,16 @@ function lookUp(byName: ReadonlyMap<BStr, RemoteRef>, name: BStr): RemoteRef | n
   return null;
 }
 
-function matching(listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, RemoteRef>, s: Refspec, use: FetchTarget["use"]): FetchTarget[] {
+function matching(repo: Repository, listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, RemoteRef>, s: Refspec, use: FetchTarget["use"]): FetchTarget[] {
   if (s.negative) return [];
   const { force } = s;
   if (s.pattern) {
+    const symbolic = symbolicFor(repo, s);
     return listed.flatMap((r) => {
       const part = globPart(s.src, r.name);
-      return part === null ? [] : [{ name: r.name, oid: r.oid, exact: false, dst: s.dst === null ? null : fillGlob(s.dst, part), force, use }];
+      if (part === null) return [];
+      const dst = s.dst === null ? null : fillGlob(s.dst, part);
+      return dst !== null && symbolic.has(dst) ? [] : [{ name: r.name, oid: r.oid, exact: false, dst, force, use }];
     });
   }
   const dst = s.dst === null ? null : localName(s.dst);
@@ -135,6 +139,13 @@ function matching(listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, Remote
   const r = lookUp(byName, s.src);
   if (!r) throw fatal(`couldn't find remote ref ${s.src}`, "NOT_FOUND");
   return [{ name: r.name, oid: r.oid, exact: false, dst, force, use }];
+}
+
+/** Symbolic refs of ours in reach of a pattern. They keep what they stand for; only a refspec with their name changes that. */
+function symbolicFor(repo: Repository, s: Refspec): ReadonlySet<BStr> {
+  if (!s.pattern || s.dst === null) return new Set();
+  const there = repo.refs.list(s.dst.slice(0, s.dst.indexOf("*")), { broken: true });
+  return new Set(there.filter((r) => r.symref !== undefined).map((r) => r.name));
 }
 
 /** Full name for a destination that may lack its beginning. */

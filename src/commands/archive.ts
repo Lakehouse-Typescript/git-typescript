@@ -49,7 +49,7 @@ export async function archive(c: Invocation): Promise<number> {
       if (!remote) throw fatal(`no URL configured for '${elsewhere}'`);
       const url = remote.urls[0]!;
       const t = openTransport({ ctx, config, repo: c.maybeRepo }, remote, url, { who: "git", uploadArchive: program });
-      return using(t, async () => fetchArchive(ctx, config, url, await t.openArchiver(), { args, out }));
+      return using(t, async () => fetchArchive(ctx, config, await t.openArchiver(), { args, out, masked: t.masked }));
     }
     await writeArchive({ ctx, config, repo: () => c.repo, remote: false, out }, args);
     return 0;

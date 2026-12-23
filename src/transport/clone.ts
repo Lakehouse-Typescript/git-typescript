@@ -13,7 +13,7 @@ import { checkOwner, realPlace } from "../setup.js";
 import { adviceOn } from "../util/advice.js";
 import { removeFile } from "../util/fsutil.js";
 import type { BStr } from "../util/bytes.js";
-import { anonymizeUrl } from "./url.js";
+import { anonymizeUrl, parseAddress } from "./url.js";
 import { fatal, GitError } from "../util/errors.js";
 import { originOfHead } from "../worktree/origin.js";
 import { detachedAdvice } from "../worktree/switch.js";
@@ -272,6 +272,9 @@ class Clone {
   /** Whether the source's own files can be used. */
   private checkSource(): void {
     const { ctx, o, found, repo } = this;
+    // Files are not looked at when the path would not do as an address. Links can lead somewhere only now that our own directories are there.
+    const { source } = this;
+    if (found ? !found.bundle : source.includes("://") && findLocal(ctx, source)) parseAddress(under(ctx.cwd, source));
     if (found?.bundle && !isBundle(ctx, found.path)) ctx.error(noBundle(found.path));
     else if (found?.bundle) {
       const b = Bundle.open(ctx, found.path);

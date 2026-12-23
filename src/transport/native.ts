@@ -16,6 +16,7 @@ import { askObjectInfo, type InfoField, type RemoteInfo } from "./object-info.js
 import { PacketTrace, PacketWriter } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
+import type { Masked } from "./sideband.js";
 import { sendPack, type SendPackOptions } from "./send-pack.js";
 import type { Remote } from "./remote.js";
 import type { Transport, TransportOptions } from "./transport.js";
@@ -77,6 +78,10 @@ export class NativeTransport implements Transport {
     return (this.refs = await listRemoteRefs(this.by, channel, greeting, { serverOptions: this.serverOptions(greeting), ...o }));
   }
 
+  get masked(): Masked | undefined {
+    return this.o.masked;
+  }
+
   async listForPush(): Promise<RemoteRef[]> {
     return (await this.use("git-receive-pack")).greeting.refs;
   }
@@ -89,7 +94,7 @@ export class NativeTransport implements Transport {
     this.session = null;
     let status = 0;
     try {
-      const got = await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.serverOptions(greeting), url: this.url, ...o });
+      const got = await fetchPack(this.repo, channel, greeting, { refs, sought }, { serverOptions: this.serverOptions(greeting), masked: this.masked, ...o });
       await channel.finish();
       status = await channel.close();
       return status === 0 || got.failed ? got : { ...got, failed: "status" };
@@ -137,7 +142,7 @@ export class NativeTransport implements Transport {
     const session = await this.use("git-receive-pack");
     const { channel, greeting } = session;
     const sent = !o.dryRun && updates.some((u) => u.status === "none");
-    const ok = await sendPack(this.repo, channel, greeting, updates, o);
+    const ok = await sendPack(this.repo, channel, greeting, updates, { masked: this.masked, ...o });
     // An atomic push may have been called off.
     session.open = !sent || updates.some((u) => u.status === "atomic");
     if (!updates.length && !ok) await this.close("break");

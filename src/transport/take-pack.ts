@@ -117,7 +117,7 @@ export function readFsckSettings(repo: Repository, section: "receive" | "fetch")
       words.push(`${id}=${e.value}`);
     } catch (x) {
       if (!(x instanceof GitError) || !x.message.startsWith("Unhandled message id")) throw x;
-      ctx.warning(`skipping unknown msg id '${id}'`);
+      ctx.warning(`${prefix.startsWith("fetch.") ? "Skipping" : "skipping"} unknown msg id '${id}'`);
     }
   }
   return {

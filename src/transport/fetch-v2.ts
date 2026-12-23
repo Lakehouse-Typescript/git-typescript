@@ -71,7 +71,7 @@ class Requests {
     if (config.bool("repack.usedeltabaseoffset", true)) w.line("ofs-delta");
     if (caps.lists("fetch", "sideband-all")) {
       w.line("sideband-all");
-      s.voice ??= new RemoteText(repo.ctx, config, o.url ?? null);
+      s.voice ??= new RemoteText(repo.ctx, config, o.masked);
     }
     const shallow = caps.lists("fetch", "shallow");
     if (shallow) {
@@ -219,7 +219,7 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[]): Promise
   }
   if (title !== "packfile") throw fatal(title === null ? "expected 'packfile'" : `expected 'packfile', received '${title}'`, "PROTOCOL_ERROR");
   s.scattered = elsewhere.length > 0;
-  const bands = demultiplex(repo.ctx, reader, s.voice ?? new RemoteText(repo.ctx, repo.config, o.url ?? null), "fetch-pack");
+  const bands = demultiplex(repo.ctx, reader, s.voice ?? new RemoteText(repo.ctx, repo.config, o.masked), "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);
   if (elsewhere.length) await (await import("./pack-uris.js")).fetchPackUris(s, elsewhere);

@@ -595,9 +595,9 @@ export function badLine(e: ConfigEntry, detail: string): GitError {
   return new GitError("CONFIG_INVALID", e.origin === "command line" ? "unable to parse command-line config" : `bad config line ${e.line} in ${where}`, { detail });
 }
 
-/** Ends the command because of a bad setting; `detail` says what is wrong with it. */
-export function badVariable(e: ConfigEntry, detail?: string): GitError {
-  const message = e.origin === "command line" ? `unable to parse '${e.key}' from command-line config` : `bad config variable '${e.key}' in file '${e.file}' at line ${e.line}`;
+/** Ends the command because of a bad setting; `detail` says what is wrong with it. `name` is for those who look it up by its written name. */
+export function badVariable(e: ConfigEntry, detail?: string, name: string = e.key): GitError {
+  const message = e.origin === "command line" ? `unable to parse '${name}' from command-line config` : `bad config variable '${name}' in file '${e.file}' at line ${e.line}`;
   return new GitError("CONFIG_INVALID", message, { detail });
 }
 export const missingValue = (e: ConfigEntry): GitError => badVariable(e, `missing value for '${e.key}'`);

@@ -103,8 +103,9 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
   if (o.setUpstream) setUpstreams(repo, remote, updates, !!o.dryRun, verbosity < 0);
   const known = remotesOf(repo).trackedBy(remote, url);
   if (!o.dryRun) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, known, u, verbosity > 0);
-  if (o.porcelain) ctx.out("Done\n");
-  else if (verbosity >= 0 && (sent === null || (ok && updates.every(settled)))) ctx.err("Everything up-to-date\n");
+  if (o.porcelain) {
+    if (sent !== false) ctx.out("Done\n");
+  } else if (verbosity >= 0 && (sent === null || (ok && updates.every(settled)))) ctx.err("Everything up-to-date\n");
   return { ok, updates, unheard: sent === null };
 }
 

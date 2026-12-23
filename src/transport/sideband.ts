@@ -1,9 +1,9 @@
-import type { Config } from "../config/config.js";
+import { missingValue, type Config } from "../config/config.js";
 import { urlSettings } from "../config/urlmatch.js";
 import type { Context } from "../context.js";
 import type { ByteSource } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { autoColor, colorWhen, paint, parseColor } from "../util/color.js";
+import { autoColor, colorWhen, parseColor } from "../util/color.js";
 import { parseBool } from "../config/config.js";
 import type { PacketReader } from "./pktline.js";
 
@@ -17,20 +17,22 @@ export class RemoteText {
   private line = "";
   private readonly colors = new Map<BStr, BStr>();
   private readonly suffix: BStr;
-  /** Escape sequences to pass on; null passes everything. */
-  private readonly allowed: RegExp | null;
-
   constructor(
     private readonly ctx: Context,
     config: Config,
-    url: BStr | null = null,
+    private readonly masked: Masked = maskedFrom(ctx, config, null),
   ) {
     const term = ctx.env["TERM"];
     this.suffix = ctx.stderr.isTTY && term !== undefined && term !== "dumb" ? "\x1b[K" : "        ";
     if (wantsColor(ctx, config)) {
-      for (const [word, standard] of Object.entries(KEYWORDS)) this.colors.set(word, config.color(`color.remote.${word}`, parseColor(standard)!));
+      for (const [word, standard] of Object.entries(KEYWORDS)) {
+        const e = config.entry(`color.remote.${word}`);
+        if (e?.value === null) throw missingValue(e);
+        const own = e ? parseColor(e.value!) : null;
+        if (e && own === null) ctx.error(`invalid color value: ${e.value}`);
+        this.colors.set(word, own ?? parseColor(standard)!);
+      }
     }
-    this.allowed = passable(ctx, config, url);
   }
 
   write(data: Uint8Array): void {
@@ -61,12 +63,12 @@ export class RemoteText {
   private dress(line: BStr): BStr {
     const m = this.colors.size ? /^([ \t\v\f]*)(hint|warning|success|error)(?![A-Za-z0-9])/i.exec(line) : null;
     if (!m) return this.mask(line);
-    return m[1]! + paint(this.colors.get(m[2]!.toLowerCase())!, m[2]!) + this.mask(line.slice(m[0].length));
+    return m[1]! + `${this.colors.get(m[2]!.toLowerCase())!}${m[2]!}\x1b[m` + this.mask(line.slice(m[0].length));
   }
 
   private mask(s: BStr): BStr {
-    if (!this.allowed) return s;
-    return s.replace(this.allowed, (all, sequence: BStr | undefined) => (sequence !== undefined ? sequence : `^${String.fromCharCode(all.charCodeAt(0) ^ 64)}`));
+    if (!this.masked) return s;
+    return s.replace(this.masked, (all, sequence: unknown) => (typeof sequence === "string" ? sequence : `^${String.fromCharCode(all.charCodeAt(0) ^ 64)}`));
   }
 }
 
@@ -77,7 +79,9 @@ function wantsColor(ctx: Context, config: Config): boolean {
 }
 
 /** Matches control characters, with the sequences to keep as a group; null when nothing is to be masked. */
-function passable(ctx: Context, config: Config, url: BStr | null): RegExp | null {
+export type Masked = RegExp | null;
+
+export function maskedFrom(ctx: Context, config: Config, url: BStr | null): RegExp | null {
   const e = url === null ? config.entry("sideband.allowcontrolcharacters") : (urlSettings(config, "sideband", url).get("allowcontrolcharacters")?.entry ?? null);
   let finals = SEQUENCES["color"]!;
   if (e) {

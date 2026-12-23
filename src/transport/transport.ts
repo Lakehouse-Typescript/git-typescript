@@ -18,6 +18,7 @@ import type { SendPackOptions } from "./send-pack.js";
 import type { RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
 import { HelperTransport } from "./helper.js";
+import { maskedFrom, type Masked } from "./sideband.js";
 import { helperPrefix, isLocalPath, isUrl } from "./url.js";
 
 export interface TransportOptions {
@@ -34,6 +35,7 @@ export interface TransportOptions {
   thin?: boolean;
   /** Asked for by the user, in place of those configured for the remote. */
   serverOptions?: readonly BStr[] | undefined;
+  masked?: Masked | undefined;
 }
 
 /** A way to exchange refs and objects with one other repository. */
@@ -41,6 +43,8 @@ export interface Transport {
   readonly url: BStr;
   /** How the other end names objects; known once its refs are listed. */
   readonly algo: HashAlgo | null;
+  /** What not to show of its messages. */
+  readonly masked?: Masked | undefined;
   /** Told first what fetches are going to ask for, to complain about what is not possible here. */
   wish?(o: Partial<FetchPackOptions>): void;
   /** Get ready for a push before it is clear what to push, for those that do so. */
@@ -81,7 +85,8 @@ export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>)
 }
 
 /** Choose the way to reach an address. */
-export function openTransport(by: Party, remote: Remote | null, url: BStr, o: TransportOptions): Transport {
+export function openTransport(by: Party, remote: Remote | null, url: BStr, given: TransportOptions): Transport {
+  const o = { ...given, masked: maskedFrom(by.ctx, by.config, url) };
   const prefix = helperPrefix(url);
   if (prefix || remote?.vcs) {
     const { name, address } = prefix ?? { name: remote!.vcs!, address: url };

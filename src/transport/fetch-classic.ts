@@ -101,7 +101,7 @@ export async function fetchClassic(s: FetchSession, wants: readonly RemoteRef[],
     return;
   }
   const { repo, o } = s;
-  const show = new RemoteText(repo.ctx, repo.config, o.url ?? null);
+  const show = new RemoteText(repo.ctx, repo.config, o.masked);
   const bands = demultiplex(repo.ctx, reader, show, "fetch-pack");
   await s.receive(bands, () => bands.failed);
   await skipRest(bands);

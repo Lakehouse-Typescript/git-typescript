@@ -57,6 +57,8 @@ export interface Address {
 
 const NATIVE: Record<string, Address["protocol"]> = { ssh: "ssh", git: "git", "git+ssh": "ssh", "ssh+git": "ssh", file: "file" };
 
+const unsupported = (scheme: BStr): Error => fatal(`protocol '${scheme}' is not supported`, "UNSUPPORTED");
+
 /** Split an address that git serves natively; fails for other schemes. */
 export function parseAddress(src: BStr): Address {
   let url = src;
@@ -67,10 +69,13 @@ export function parseAddress(src: BStr): Address {
     url = urlDecode(src);
     const s = url.indexOf("://");
     const p = NATIVE[url.slice(0, s)];
-    if (!p) throw fatal(`protocol '${url.slice(0, s)}' is not supported`, "UNSUPPORTED");
+    if (!p) throw unsupported(url.slice(0, s));
     protocol = p;
     rest = url.slice(s + 3);
   } else {
+    // Even inside a path this can only be an attempt at a scheme.
+    const s = url.indexOf("://");
+    if (s >= 0) throw unsupported(url.slice(0, s));
     rest = url;
     protocol = "file";
     if (!isLocalPath(url)) {

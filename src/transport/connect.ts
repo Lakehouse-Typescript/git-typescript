@@ -55,6 +55,7 @@ export async function connect(ctx: Context, url: BStr, o: ConnectOptions): Promi
     refuseDash(a.path, "pathname");
     return sshLink(ctx, host, port, `${program} ${shQuote(a.path)}`, o);
   }
+  refuseDash(a.path, "pathname");
   if (!ctx.platform.processes && program === o.service) {
     const { serveHere } = await import("../server/service.js");
     return serveHere(o.cwd === undefined ? ctx : ctx.derive({ cwd: o.cwd }), o.service, a.path, o.version);

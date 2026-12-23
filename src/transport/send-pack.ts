@@ -11,7 +11,7 @@ import { runPackObjects } from "./pack-io.js";
 import { PacketReader, PacketWriter } from "./pktline.js";
 import type { PushStatus, PushUpdate } from "./push-match.js";
 import type { Greeting } from "./remote-refs.js";
-import { demultiplex, RemoteText } from "./sideband.js";
+import { demultiplex, RemoteText, type Masked } from "./sideband.js";
 import { anonymizeUrl } from "./url.js";
 
 export type SignPolicy = "no" | "if-asked" | "yes";
@@ -19,6 +19,7 @@ export type SignPolicy = "no" | "if-asked" | "yes";
 export interface SendPackOptions {
   who: string;
   url: BStr;
+  masked?: Masked | undefined;
   quiet?: boolean;
   progress?: boolean;
   thin?: boolean;
@@ -84,7 +85,7 @@ class PushSession {
       if (bad) {
         ctx.error(`atomic push failed for ref ${bad.name}. status: ${CODES[bad.status] ?? 0}`);
         for (const u of this.todo) u.status = "atomic";
-        return false;
+        return true;
       }
     }
     const { todo } = this;
@@ -155,7 +156,7 @@ class PushSession {
     const listen = async (): Promise<boolean> => {
       const { reader } = channel;
       if (!bands) return reports ? this.readReport(reader) : true;
-      const show = new RemoteText(ctx, config, o.url);
+      const show = new RemoteText(ctx, config, o.masked);
       const data = demultiplex(ctx, reader, show, "send-pack");
       const ok = reports ? await this.readReport(new PacketReader(data, reader.trace)) : true;
       while ((await data.read()) !== null);
