@@ -74,7 +74,10 @@ export async function asChild<T>(ctx: Context, argv: readonly BStr[], work: () =
     return r;
   } catch (e) {
     if (!(e instanceof ExitError || e instanceof GitError)) throw e;
-    if (e instanceof GitError) ctx.err(`${e.detail === null ? "" : `error: ${e.detail}\n`}fatal: ${e.message}\n`);
+    if (e instanceof GitError) {
+      if (e.detail !== null) ctx.error(e.detail);
+      ctx.report("fatal: ", e.message);
+    }
     t.exit(0, 128);
     return null;
   }

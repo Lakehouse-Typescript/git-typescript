@@ -40,7 +40,7 @@ async function classic(repo: Repository, wire: Wire, version: 0 | 1, o: ServeOpt
   if (o.advertiseOnly || !o.stateless) {
     const w = new PacketWriter(trace);
     if (version === 1) w.line("version 1\n");
-    announce(w, view, settings, refs, !!o.stateless);
+    announce(w, view, settings, refs, !!o.stateless || !!o.advertiseOnly);
     wire.write(w.take());
     await wire.flush();
   }
