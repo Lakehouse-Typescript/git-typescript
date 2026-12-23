@@ -227,9 +227,9 @@ export class Sequence {
     }
     const head = repo.head();
     const status = await this.reset(head);
-    if (!sequence) return status || this.done();
-    if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "HEAD").replace(/^refs\/heads\//, "")}' does not have any commits yet`);
     if (status !== 0) throw this.fail("failed to skip the commit");
+    if (!sequence) return this.done();
+    if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "HEAD").replace(/^refs\/heads\//, "")}' does not have any commits yet`);
     // The reset has ended the sequence when this was the last commit.
     if (!this.started()) return this.done();
     loadOptions(repo, this.o);

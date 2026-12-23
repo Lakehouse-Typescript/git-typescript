@@ -390,6 +390,7 @@ class Unpacker {
       this.plain(path, slots);
       return true;
     }
+    if (!this.freeOfFiles(path, want?.mode ?? 0)) return true;
     if (want) {
       this.push(path, want, null, true);
       const e = this.out.at(-1)!;
@@ -567,6 +568,7 @@ class Unpacker {
         this.fail(this.wt!.isRealDir(path) && this.holdsFiles(path) ? "directory" : "modified", path);
         return;
       }
+      if (this.o.reset && !this.freeOfFiles(path, cur.mode)) return;
       if (isLink(cur.mode) && !this.o.reset && !((!this.o.update || this.canMove(path, cur.oid, null)) && this.settledLink(cur))) return;
       this.leaving.add(path);
       if (!cur.skipWorktree || this.sparse === null) this.drop(path, isLink(cur.mode));
@@ -623,6 +625,12 @@ class Unpacker {
     if (!st) return true;
     if (isDir(st.mode)) return link || this.clearDirectory(path);
     return this.expendable(path, false) || this.blame(kind, path);
+  }
+  /** False after a complaint when a reset would lose untracked files in a directory that took the place of a file. */
+  private freeOfFiles(path: BStr, mode: number): boolean {
+    if (this.o.reset === "untracked" || isLink(mode) || this.blind || !this.o.update) return true;
+    const st = this.wt!.lstat(path);
+    return !st || !isDir(st.mode) || this.clearDirectory(path);
   }
   private blame(kind: FailureKind, path: BStr): false {
     if (!this.blamed.has(path)) this.fail(kind, path);
