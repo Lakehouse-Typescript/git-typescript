@@ -2,8 +2,8 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { Applier } from "../apply/engine.js";
 import { applyDefaults, type ApplyOptions } from "../apply/options.js";
-import { Config } from "../config/config.js";
-import { globalSources } from "../setup.js";
+import type { Config } from "../config/config.js";
+import { protectedConfig } from "../setup.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { normalizeAbs } from "../util/paths.js";
@@ -46,12 +46,8 @@ export function applySettings(ctx: Invocation["ctx"], config: Config): { options
   return { options, whitespaceSet: ws !== null };
 }
 
-export function configOf(c: Invocation): Config {
-  if (c.maybeRepo) return c.maybeRepo.config;
-  const config = new Config();
-  for (const s of globalSources(c.ctx)) config.loadFile(s, c.ctx, {});
-  return config;
-}
+/** Settings for a command that also works outside of repositories. */
+export const configOf = (c: Invocation): Config => c.maybeRepo?.config ?? protectedConfig(c.ctx);
 
 export function apply(c: Invocation): number {
   const { ctx } = c;
