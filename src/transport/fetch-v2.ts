@@ -10,7 +10,7 @@ import type { Negotiator } from "./negotiate.js";
 import { hungUp, PacketWriter, type PacketReader } from "./pktline.js";
 import { acceptPromisors, automaticFilter } from "./promisor-accept.js";
 import type { RemoteRef } from "./remote-refs.js";
-import { readShallowLines, ShallowChange } from "./shallow.js";
+import { readShallowLines, refuseShallow, ShallowChange } from "./shallow.js";
 import { demultiplex, RemoteText } from "./sideband.js";
 
 /** Fetching with protocol version 2: every request stands alone. */
@@ -183,7 +183,10 @@ async function readAnswer(s: FetchSession, wants: readonly RemoteRef[], download
   if (title === "shallow-info") {
     const lines = await readShallowLines(reader);
     if (s.deepen) s.shallow = ShallowChange.begin(repo, lines);
-    else s.serverShallow = lines.shallow;
+    else {
+      s.serverShallow = lines.shallow;
+      if (lines.shallow.length) refuseShallow(s.o);
+    }
     title = await section(lines.mark);
   }
   if (title === "wanted-refs") {

@@ -9,7 +9,7 @@ import { FetchSession, type FetchPackOptions, type FetchPackResult, type Sought 
 import { fetchV2, type PackDownloader } from "./fetch-v2.js";
 import { PacketWriter } from "./pktline.js";
 import type { Greeting, RemoteRef } from "./remote-refs.js";
-import { addShallow, newRoots } from "./shallow.js";
+import { addShallow, newRoots, refuseShallow } from "./shallow.js";
 
 export type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 
@@ -77,7 +77,7 @@ function settleShallow(s: FetchSession, sought: Sought[]): void {
   }
   const theirs = s.serverShallow;
   if (!theirs.length) return;
-  if (o.rejectShallow) throw fatal("source repository is shallow, reject to clone.", "REMOTE_ERROR");
+  refuseShallow(o);
   if (o.cloning) {
     addShallow(repo, theirs.filter((c) => repo.odb.has(c, true)));
     return;

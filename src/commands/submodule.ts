@@ -52,6 +52,8 @@ const TABLES: Record<string, Table> = {
 /** The part people use: a strict parser in front of `submodule--helper`. */
 export async function submodule(c: Invocation): Promise<number> {
   const { ctx } = c;
+  // Addresses come from .gitmodules, that is from somebody else.
+  ctx.env["GIT_PROTOCOL_FROM_USER"] = "0";
   const usage = (): ExitError => {
     ctx.err(USAGE);
     return new ExitError(1);

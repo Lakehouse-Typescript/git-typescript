@@ -129,3 +129,8 @@ export function newRoots<T>(repo: Repository, items: Iterable<T>, idOf: (item: T
   }
   return out;
 }
+
+/** Stop when the server's history is incomplete and that is not acceptable. */
+export function refuseShallow(o: { rejectShallow?: boolean }): void {
+  if (o.rejectShallow) throw fatal("source repository is shallow, reject to clone.", "REMOTE_ERROR");
+}

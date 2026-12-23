@@ -40,6 +40,8 @@ export interface InitOptions {
   shared?: BStr | null;
   /** No warnings or advice. */
   quiet?: boolean;
+  /** Leave refs and HEAD for finishRepository(), because the format is still open. */
+  unfinished?: boolean;
 }
 
 export interface InitResult {
@@ -176,7 +178,10 @@ export function initRepository(ctx: Context, o: InitOptions): InitResult {
     if (!hadConfig) repo.adjustShared(configPath, false);
   }
 
-  createRefs(repo, o, outer, existed);
+  if (o.unfinished) {
+    if (!exists(fs, `${gitDir}/refs`)) fs.mkdir(`${gitDir}/refs`);
+    writeText(fs, `${gitDir}/HEAD`, "ref: refs/heads/.invalid\n");
+  } else createRefs(repo, o, outer, existed);
   for (const d of ["", "/pack", "/info"]) {
     const p = repo.objectDir + d;
     if (exists(fs, p)) continue;
@@ -190,6 +195,20 @@ export function initRepository(ctx: Context, o: InitOptions): InitResult {
     }
   }
   return { repo, existed, shared: shows || shared !== 0 };
+}
+
+/** Settle on a hash and get ready for refs. HEAD still has to be set. */
+export function finishRepository(repo: Repository, algo: HashAlgo): Repository {
+  const { ctx, gitDir, workTree } = repo;
+  let settled = repo;
+  if (algo !== repo.algo) {
+    repo.configFile.set("extensions.objectformat", algo.name);
+    repo.configFile.set("core.repositoryformatversion", "1");
+    settled = new Repository(ctx, openLayout(ctx, gitDir, workTree));
+    settled.sharedMode = repo.sharedMode;
+  }
+  prepareRefs(settled);
+  return settled;
 }
 
 function refuseOtherFormat(want: Storage, now: RepositoryFormat): void {
@@ -393,13 +412,18 @@ function modesWork(ctx: Context, path: BStr): boolean {
 
 // ---- refs
 
-function createRefs(repo: Repository, o: InitOptions, config: Config, existed: boolean): void {
+function prepareRefs(repo: Repository): void {
   const { ctx, gitDir, commonDir, layout } = repo;
   if (layout.refFormat !== "files" || layout.refPayload !== null) {
     const why = layout.refPayload !== null ? "repository uses alternate refs storage" : REFTABLE_STUB;
     writeRefStubs(ctx, gitDir, commonDir, why, (p, d) => repo.adjustShared(p, d));
   }
   repo.refs.backend.init();
+}
+
+function createRefs(repo: Repository, o: InitOptions, config: Config, existed: boolean): void {
+  const { ctx } = repo;
+  prepareRefs(repo);
   if (existed) {
     if (o.branch !== undefined && o.branch !== null) ctx.warning(`re-init: ignored --initial-branch=${o.branch}`);
     return;

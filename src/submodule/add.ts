@@ -2,6 +2,7 @@ import { runGit } from "../cli/nested.js";
 import type { Repository } from "../repository.js";
 import { isGitlink } from "../platform/types.js";
 import { isGitDir } from "../setup.js";
+import { directoryName } from "../transport/directory-name.js";
 import { remotesOf } from "../transport/remote.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
@@ -22,15 +23,6 @@ export interface AddOptions extends CloneOptions {
   name: BStr | null;
 }
 
-/** Directory that a clone of a URL gets when none is named: its last component. */
-function directoryFor(url: BStr): BStr {
-  const start = /^[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0].length ?? 0;
-  const path = url.slice(start).replace(/\/+$/, "").replace(/\/\.git$/, "").replace(/\/+$/, "");
-  const last = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf(":")) + 1).replace(/\.git$/, "");
-  if (last === "") throw fatal("No directory name could be guessed.\nPlease specify a directory on the command line", "INVALID_ARGUMENT");
-  return last;
-}
-
 /** Add a repository as a submodule: get it, check it out, and stage it together with .gitmodules. */
 export async function addSubmodule(repo: Repository, url: BStr, place: BStr | null, o: AddOptions): Promise<void> {
   const { ctx } = repo;
@@ -38,7 +30,7 @@ export async function addSubmodule(repo: Repository, url: BStr, place: BStr | nu
   const top = repo.requireWorkTree();
   gitmodulesFile(repo);
   submodules(repo);
-  let path = place ?? directoryFor(url);
+  let path = place ?? directoryName(url);
   if (!isAbs(path)) path = repo.prefix + path;
   let from = url;
   if (isRelativeUrl(url)) {
