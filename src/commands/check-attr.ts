@@ -52,6 +52,7 @@ export function checkAttr(c: Invocation): number {
   const quoteHigh = repo.config.bool("core.quotepath", true);
   const show = (path: BStr): void => {
     const full = repo.workTree === null ? normalize(path) : repo.tryRepoPath(path);
+    if (full === null && repo.workTree !== null) repo.refuseLost(path);
     if (full === null) throw fatal(`'${path}' is outside repository at '${repo.workTree}'`);
     const list = all ? attributes.listed(full) : names.map((n): [BStr, AttrValue | undefined] => [n, attributes.get(full, n)]);
     for (const [name, value] of list) ctx.out(nul ? `${path}\0${name}\0${word(value)}\0` : `${quotePath(path, quoteHigh)}: ${name}: ${word(value)}\n`);

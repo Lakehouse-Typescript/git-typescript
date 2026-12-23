@@ -332,7 +332,7 @@ export class Walker {
   /** A directory without tracked files. */
   private directory(path: BStr, inIgnored: boolean, place: { dir: CachedDir; name: BStr; same: boolean } | null = null): number {
     const { o, spec } = this;
-    if (spec && !this.mayHold(path)) return NOTHING;
+    if (spec && !spec.mayEnter(path)) return NOTHING;
     const whole = !spec || spec.covers(path);
     const shown = path + "/";
     const same = place?.same && this.isKnown(shown, place.dir, place.name, o.collapse ?? false);

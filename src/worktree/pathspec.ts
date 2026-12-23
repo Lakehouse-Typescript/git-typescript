@@ -4,7 +4,7 @@ import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { isAbs } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { Attributes, type AttrValue } from "./attributes.js";
+import { Attributes, lazyIndex, type AttrValue } from "./attributes.js";
 
 type AttrTest = { name: BStr; want: AttrValue | null };
 
@@ -42,12 +42,13 @@ export interface PathspecOptions {
   anyTree?: boolean;
 }
 /** What is needed to know where paths start. */
-export type PathspecPlace = Pick<Repository, "ctx" | "prefix" | "workTree"> & Partial<Pick<Repository, "tryRepoPath">>;
+export type PathspecPlace = Pick<Repository, "ctx" | "prefix" | "workTree"> & Partial<Pick<Repository, "tryRepoPath" | "refuseLost">>;
 
-function ownAttributes(place: PathspecPlace | Repository): (() => Attributes) | null {
-  if (!("odb" in place)) return null;
-  let a: Attributes | undefined;
-  return () => (a ??= new Attributes(place));
+const isRepository = (place: PathspecPlace): place is Repository => "odb" in place;
+function attributesOf(place: PathspecPlace): (() => Attributes) | null {
+  if (!isRepository(place)) return null;
+  let known: Attributes | null = null;
+  return () => (known ??= new Attributes(place, "checkin", lazyIndex(place)));
 }
 
 function attrValue(text: BStr): BStr {
@@ -88,7 +89,7 @@ export class Pathspec {
     return new Pathspec([{ original: path, match: path, exclude: false, icase: false, literal: true, glob: false, plain: true, prefixLen: 0, attrs: [], dirOnly: false, lead: path }], null);
   }
 
-  static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = ownAttributes(repo)): Pathspec {
+  static parse(repo: PathspecPlace, args: readonly BStr[], opts: PathspecOptions = {}, attributes: (() => Attributes) | null = attributesOf(repo)): Pathspec {
     const { ctx } = repo;
     const literalAll = ctx.envBool("GIT_LITERAL_PATHSPECS", false);
     const globAll = ctx.envBool("GIT_GLOB_PATHSPECS", false);
@@ -170,7 +171,10 @@ export class Pathspec {
         else if (isAbs(rest)) p = repo.tryRepoPath?.(rest)?.replace(/\/$/, "") ?? null;
         else p = normalize(repo.prefix + rest);
         if (p === null && opts.anyTree) throw fatal(`'${original}' is outside the directory tree`);
-        if (p === null) throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
+        if (p === null) {
+          repo.refuseLost?.(rest);
+          throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
+        }
         match = p;
         if (!isAbs(rest)) prefixLen = keptPrefix(repo.prefix, rest);
       }
@@ -224,9 +228,23 @@ export class Pathspec {
   matches(path: BStr, isDir = false, used?: Set<number>): boolean {
     return this.pick((it) => this.itemMatches(it, path, isDir), used);
   }
-  /** `matches` for a directory whose files are looked at on their own; the attributes are theirs. */
+  /** `matches` for a directory in a tree: files below it may have attributes that it lacks. */
   matchesTree(path: BStr): boolean {
     return this.pick((it) => this.textMatches(it, path, true) && (!it.exclude || this.attrsMatch(it, path)));
+  }
+  /** Whether attributes play a part, so that a directory may match without its files. */
+  get byAttribute(): boolean {
+    return this.items.some((it) => it.attrs.length > 0);
+  }
+  /**
+   * Whether a file, or a directory with a slash, goes together with a
+   * directory above it that matches: what it says nothing about is as it is there.
+   */
+  matchesWithin(dir: BStr, path: BStr): boolean {
+    const a = this.attributes?.();
+    const own = (t: AttrTest): boolean => (a?.get(path, t.name) ?? a?.get(dir + "/", t.name) ?? null) === t.want;
+    const below = path.endsWith("/") ? path.slice(0, -1) : null;
+    return this.pick((it) => (below === null ? this.textMatches(it, path, false) : this.reaches(it, below) || this.textMatches(it, below, true)) && it.attrs.every(own));
   }
   private pick(fits: (it: PathspecItem) => boolean, used?: Set<number>): boolean {
     if (this.items.length === 0) return true;
@@ -273,14 +291,14 @@ export class Pathspec {
     let sure = false;
     let part = false;
     for (const it of this.items) {
-      if (it.exclude || !this.attrsMatch(it, dir)) continue;
+      if (it.exclude || !this.attrsMatch(it, dir + "/")) continue;
       // Wildcards see the slash: "?" does not select "d/", "*" does.
       if (this.textMatches(it, dir + "/", true)) {
         whole = true;
         sure ||= it.match.length > dir.length || !this.textMatches({ ...it, plain: true }, dir + "/", true);
       } else if (this.reaches(it, dir)) part = true;
     }
-    return whole && (sure || !part) && !this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir));
+    return whole && (sure || !part) && !this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir + "/"));
   }
 
   /** Whether an item may take some files below a directory (no trailing slash) and leave others. */
@@ -296,6 +314,10 @@ export class Pathspec {
   /** Whether something below a directory (no trailing slash) might be selected. */
   mayContain(dir: BStr): boolean {
     return this.items.length === 0 || dir === "" || this.items.some((it) => !it.exclude && (it.attrs.length > 0 || this.reaches(it, dir)));
+  }
+  /** The same for a directory without tracked files, which needs the wanted attributes itself. */
+  mayEnter(dir: BStr): boolean {
+    return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/"));
   }
   private reaches(it: PathspecItem, dir: BStr): boolean {
     if (it.match === "") return true;

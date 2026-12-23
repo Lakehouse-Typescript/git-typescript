@@ -13,7 +13,7 @@ import { readOrNull } from "../util/fsutil.js";
 import { fieldFormat } from "../util/fields.js";
 import { quotePath } from "../util/quote.js";
 import { listTree } from "../diff/compare.js";
-import { Attributes, lazyIndex } from "../worktree/attributes.js";
+import { Attributes } from "../worktree/attributes.js";
 import { Converter } from "../worktree/convert.js";
 import { Ignore, parseIgnore, parseIgnoreLine, type IgnorePattern } from "../worktree/ignore.js";
 import { Pathspec } from "../worktree/pathspec.js";
@@ -144,8 +144,7 @@ class Lister {
       if (this.deleted || this.others || this.unmerged || this.killed || this.modified || this.resolveUndo || this.withTree !== null) throw fatal("ls-files --recurse-submodules unsupported mode");
       if (this.errorUnmatch) throw fatal("ls-files --recurse-submodules does not support --error-unmatch");
     }
-    const attributes = new Attributes(repo, "checkin", lazyIndex(repo));
-    this.spec = Pathspec.parse(repo, args, { preferCwd: true }, () => attributes);
+    this.spec = Pathspec.parse(repo, args, { preferCwd: true });
     if (this.onlyIgnored && !this.others && !this.cached) throw fatal("ls-files -i must be used with either -o or -c");
     if (this.onlyIgnored && !this.patterns) throw fatal("ls-files --ignored needs some exclude pattern");
     if (!(this.stage || this.deleted || this.others || this.unmerged || this.killed || this.modified || this.resolveUndo)) this.cached = true;
@@ -264,7 +263,7 @@ class Lister {
         if (this.dedup) continue;
       }
       if (!(this.deleted || this.modified) || e.skipWorktree || wt!.isKnown(ix, e)) continue;
-      const st = wt!.lstat(e.path);
+      const st = wt!.lstat(e.path, (why) => this.c.ctx.error(`cannot lstat '${e.path}': ${why}`));
       if (this.deleted && !st) {
         this.entry(from, e, path, "R");
         hit();

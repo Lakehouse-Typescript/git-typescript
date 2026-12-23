@@ -3,11 +3,11 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
-import { isDir, isLnk } from "../platform/types.js";
+import { isDir, isLnk, type Stat } from "../platform/types.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { revisions } from "../revision/parse.js";
 import { checkedOutCommit } from "../submodule/repo.js";
-import { fatal, strerror } from "../util/errors.js";
+import { fatal, isErrno, strerror } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
@@ -87,12 +87,13 @@ export function parseAttributes(text: BStr, source: BStr, macrosOk: boolean, ctx
         complain(`${macro} is not a valid attribute name`);
         continue;
       }
-    } else if (pattern[0] === "!") {
-      ctx.warning("Negative patterns are ignored in git attributes\nUse '\\!' for literal leading exclamation.");
-      continue;
     }
     const attrs = parseAttrs(rest, complain);
     if (!attrs) continue;
+    if (macro === null && pattern[0] === "!") {
+      ctx.warning("Negative patterns are ignored in git attributes\nUse '\\!' for literal leading exclamation.");
+      continue;
+    }
     if (macro !== null) {
       rules.push({ macro, pattern: "", dirOnly: false, base: false, glob: false, attrs });
       continue;
@@ -122,6 +123,17 @@ export interface NoRepository {
 export function attributeFiles(ctx: Context, config: Config): { system: BStr | null; user: BStr | null } {
   const system = ctx.envBool("GIT_ATTR_NOSYSTEM", false) ? null : "/etc/gitattributes";
   return { system, user: config.path("core.attributesfile", ctx) ?? ctx.xdgConfig("attributes") };
+}
+
+/** What is at a path, with a warning when we may not know. */
+export function lookAt(ctx: Context, path: BStr, shown: BStr): Stat | null {
+  try {
+    return ctx.fs.lstat(path);
+  } catch (e) {
+    if (!isErrno(e, "EACCES")) throw e;
+    ctx.warning(`unable to access '${shown}': ${strerror(e)}`);
+    return null;
+  }
 }
 
 /** Where .gitattributes blobs are looked up by path. */
@@ -191,7 +203,7 @@ export class Attributes {
   private fromFile({ ctx, workTree }: Repository, dir: BStr): BStr | null {
     if (workTree === null) return null;
     const p = `${workTree}/${dir}.gitattributes`;
-    const st = ctx.fs.lstat(p);
+    const st = lookAt(ctx, p, `${dir}.gitattributes`);
     if (!st) return null;
     if ((st.mode & 0o170000) === 0o120000) {
       ctx.warning(`unable to access '${dir}.gitattributes': Too many levels of symbolic links`);
