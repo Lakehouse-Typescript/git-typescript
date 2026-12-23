@@ -43,6 +43,8 @@ export interface DiffPair {
   source?: { uses: number };
   /** A modification so large that it is shown as a deletion and a creation. */
   rewrite?: boolean;
+  /** Lines for the header, about how a merge went. */
+  remarks?: readonly BStr[];
   /** Both sides equal; only -C --find-copies-harder keeps such pairs, as possible sources. */
   unmodified?: boolean;
 }

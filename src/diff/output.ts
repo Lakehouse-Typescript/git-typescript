@@ -21,6 +21,8 @@ export interface ShowContext extends DiffContext {
   out: Output;
   /** Terminal width for --stat; 80 when not given. */
   columns?: number;
+  /** What patches show instead of the pairs given; see `withRemarks`. */
+  patches?: DiffPair[] | undefined;
 }
 
 const NOWHERE: Output = { write: () => undefined, flush: () => undefined, isTTY: false, fd: null };
@@ -29,9 +31,10 @@ const NOWHERE: Output = { write: () => undefined, flush: () => undefined, isTTY:
 export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext): void {
   const { found } = opts;
   found.changes = false;
-  if (pairs.length === 0) return;
+  const patches = (opts.has("patch") && cx.patches) || pairs;
+  if (patches.length === 0) return;
   const color = opts.useColor(cx.out);
-  const colors = diffColors(opts.repo, color);
+  const colors = diffColors(opts.config, color);
   const out = cx.out;
   const lead = opts.linePrefix;
   const total = pairs.length;
@@ -80,8 +83,8 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   if (opts.has("patch")) {
     if (separate) out.write(opts.nul ? "\0" : `${lead}\n`);
     const painter = new Painter(out, opts, colors, { defer: opts.colorMoved !== "no" && color });
-    pairs.forEach((p, i) => {
-      if (showPatch(p, opts, cx, { painter, counter: i + 1, total })) found.changes = true;
+    patches.forEach((p, i) => {
+      if (showPatch(p, opts, cx, { painter, counter: i + 1, total: patches.length })) found.changes = true;
     });
     painter.flush((lines) => markMoved(lines, opts));
   }

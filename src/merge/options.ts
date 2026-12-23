@@ -1,4 +1,4 @@
-import type { Config } from "../config/config.js";
+import { badVariable, missingValue, type Config } from "../config/config.js";
 import { algorithmName, parseScore } from "../diff/options.js";
 import type { Repository } from "../repository.js";
 import { fatal } from "../util/errors.js";
@@ -31,10 +31,11 @@ export function mergeOptions(repo: Repository, labels: TreeMergeOptions["labels"
 }
 
 export function conflictStyle(config: Config): "merge" | "diff3" | "zdiff3" {
-  const v = config.get("merge.conflictstyle");
-  if (v === null) return "merge";
-  if (v !== "merge" && v !== "diff3" && v !== "zdiff3") throw fatal(`unknown style '${v}' given for 'merge.conflictstyle'`, "CONFIG_INVALID");
-  return v;
+  const e = config.entry("merge.conflictstyle");
+  if (!e) return "merge";
+  if (e.value === null) throw missingValue(e);
+  if (e.value !== "merge" && e.value !== "diff3" && e.value !== "zdiff3") throw badVariable(e, `unknown style '${e.value}' given for 'merge.conflictstyle'`);
+  return e.value;
 }
 
 /** Apply one -X option; false when it is unknown. */

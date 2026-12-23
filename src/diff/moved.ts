@@ -103,6 +103,13 @@ export function markMoved(lines: ContentLine[], opts: DiffOptions): void {
     }
     if (grown.length === 0) {
       const kept = settle(n);
+      if (!kept && length > 1) {
+        // A better block may start further down in the one just dropped.
+        n -= length;
+        length = 0;
+        block = [];
+        continue;
+      }
       const again = kept && length > 0;
       block = matches.map((m) => ({ node: m, shift: ws.indentation ? (node.indent < 0 ? null : node.indent - m.indent) : 0 }));
       if (block.length && again && isMoved(n - 1)) alternative = !alternative;

@@ -3,9 +3,12 @@ import { isNullOid, type Oid } from "../objects/hash.js";
 import { splitMessage } from "../objects/commit.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { isAncestor, walkCommits } from "../revision/graph.js";
+import { outputEncoding } from "../revision/pretty.js";
 import { revisions } from "../revision/parse.js";
 import { openSubmoduleStore } from "../submodule/repo.js";
-import type { BStr } from "../util/bytes.js";
+import { bin, type BStr } from "../util/bytes.js";
+import type { Output } from "../util/io.js";
+import { reencode } from "../worktree/convert.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { diffTreeIndex, diffTrees } from "./compare.js";
 import { diffcore } from "./diffcore.js";
@@ -57,7 +60,7 @@ export function showSubmoduleChange(p: DiffPair, opts: DiffOptions, cx: ShowCont
   }
   if (!sub) return true;
   if (!full) {
-    if (!sameCommit && nodeA && nodeB) listCommits(sub, nodeA, nodeB, painter);
+    if (!sameCommit && nodeA && nodeB) listCommits(sub, nodeA, nodeB, painter, repo ? outputEncoding(repo) : "UTF-8");
     return true;
   }
   if ((nodeA || isNullOid(a)) && (nodeB || isNullOid(b))) showContents(sub, shown, nodeA, nodeB, dirty, opts, cx, painter);
@@ -65,12 +68,13 @@ export function showSubmoduleChange(p: DiffPair, opts: DiffOptions, cx: ShowCont
 }
 
 /** One line per commit that only one side has, newest first. */
-function listCommits(sub: Repository, a: CommitNode, b: CommitNode, painter: Painter): void {
+function listCommits(sub: Repository, a: CommitNode, b: CommitNode, painter: Painter, encoding: BStr): void {
   const left = [...walkCommits(sub, { include: [a.oid], exclude: [b.oid], firstParent: true })].map((c) => ({ c, kind: "old" as const }));
   const right = [...walkCommits(sub, { include: [b.oid], exclude: [a.oid], firstParent: true })].map((c) => ({ c, kind: "new" as const }));
   const { colors } = painter;
   for (const { c, kind } of [...left, ...right].sort((x, y) => y.c.date - x.c.date)) {
-    const { subject } = splitMessage(sub.commit(c.oid).message);
+    const { message, encoding: from } = sub.commit(c.oid);
+    const { subject } = splitMessage(reencode(message, from ?? "UTF-8", encoding) ?? message);
     const set = colors[kind];
     painter.raw(`${set}  ${kind === "old" ? "<" : ">"} ${subject}${colors.reset}\n`);
   }
@@ -94,5 +98,9 @@ function showContents(sub: Repository, shown: BStr, a: CommitNode | null, b: Com
   const treeB = b?.tree ?? sub.algo.emptyTree;
   if (dirty & DIRTY_MODIFIED && live && wt) pairs = diffTreeIndex(sub, treeA, sub.readIndex(), wt, o);
   else pairs = opts.reverse ? diffTrees(sub, treeB, treeA, o) : diffTrees(sub, treeA, treeB, o);
-  showDiff(diffcore(pairs, o), o, { ...cx, wt, out: painter.out });
+  // The outer output may still be waiting for moved lines to be found.
+  let text = "";
+  const out: Output = { write: (s) => void (text += typeof s === "string" ? s : bin(s)), flush: () => undefined, isTTY: false, fd: null };
+  showDiff(diffcore(pairs, o), o, { ...cx, wt, out });
+  painter.finished(text);
 }

@@ -134,7 +134,7 @@ export function combinedPatch(f: CombinedFile, opts: DiffOptions, cx: CombineCon
   const driver = drivers.forPath(two.path);
   const n = parents.length;
   const sides = parents.map((p) => p.one);
-  const colors = diffColors(repo, opts.useColor(cx.out));
+  const colors = diffColors(opts.config, opts.useColor(cx.out));
   const textOf = (s: DiffSide): BStr => {
     const conv = opts.textconv && s.mode ? drivers.converter({ ...s, path: two.path }) : null;
     return conv ? convertedText(s, conv, opts, cx) : bin(sideBytes(s, repo, cx));

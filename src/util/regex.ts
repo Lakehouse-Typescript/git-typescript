@@ -1,5 +1,5 @@
 import type { BStr } from "./bytes.js";
-import { fatal } from "./errors.js";
+import { GitError } from "./errors.js";
 
 /** POSIX regular expressions, translated to JavaScript ones. */
 
@@ -29,8 +29,22 @@ const CLASSES: Record<string, string> = {
   xdigit: "0-9A-Fa-f",
 };
 
-function bad(p: BStr, why: string): Error {
-  return fatal(`command line, '${p}': ${why}`, "INVALID_ARGUMENT");
+class PatternError extends GitError {
+  constructor(p: BStr, readonly why: string) {
+    super("INVALID_ARGUMENT", `command line, '${p}': ${why}`);
+  }
+}
+const bad = (p: BStr, why: string): Error => new PatternError(p, why);
+
+/** What is wrong with a pattern, or null. */
+export function regexProblem(p: BStr, o: RegexOptions = {}): string | null {
+  try {
+    posixRegExp(p, o);
+    return null;
+  } catch (e) {
+    if (e instanceof PatternError) return e.why;
+    throw e;
+  }
 }
 
 /** One bracket expression starting at `i`; returns the translation and the index after it. */

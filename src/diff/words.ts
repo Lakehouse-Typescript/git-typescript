@@ -79,29 +79,27 @@ export class WordDiff {
     const lead = this.opts.linePrefix;
     let at = 0;
     while (at < text.length) {
-      let nl = text.indexOf("\n", at);
+      const nl = text.indexOf("\n", at);
       const end = nl < 0 ? text.length : nl;
       if (this.lineStart) this.write(lead);
       if (end > at) {
         const seg = `${s.before}${text.slice(at, end)}${s.after}`;
         this.write(s.color === "" ? seg : `${s.color}${seg}${this.colors.reset}`);
       }
-      if (nl < 0) {
-        this.lineStart = false;
-        return;
-      }
+      if (nl < 0) break;
       this.write(this.styles.newline);
       this.lineStart = true;
-      nl++;
-      at = nl;
+      at = nl + 1;
     }
+    // Text that follows a line end printed by another piece gets no prefix.
+    this.lineStart = false;
   }
 
   private split(text: BStr): Word[] {
     const out: Word[] = [];
     const re = this.words;
     if (!re) {
-      const w = /[^\t-\r ]+/g;
+      const w = /[^\t\n\r ]+/g;
       for (let m = w.exec(text); m; m = w.exec(text)) out.push({ from: m.index, to: m.index + m[0].length });
       return out;
     }

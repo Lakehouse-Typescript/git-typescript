@@ -43,6 +43,8 @@ export interface RevisionOptions {
   fallback?: BStr;
   /** Also accept diff options, storing them here. */
   diff?: DiffOptions;
+  /** Asked about every option first, for commands with a meaning of their own for some. */
+  own?: (option: BStr) => boolean;
   /** Called for arguments nobody understands; return how many were used, or 0 to refuse. */
   unknown?: (args: readonly BStr[], i: number) => number;
   /** Do not walk unless ranges are given, as `git show` does. */
@@ -139,6 +141,7 @@ export class RevisionQuery {
           options = false;
           continue;
         }
+        if (this.o.own?.(a)) continue;
         if (a === "--stdin") {
           if (this.stdinRead) throw fatal("--stdin given twice?", "INVALID_ARGUMENT");
           this.stdinRead = true;
@@ -332,7 +335,7 @@ export class RevisionQuery {
     if (n >= 0) return n;
     n = this.log.tryOption(args, i);
     if (n >= 0) {
-      if (args[i]!.includes("abbrev") && this.diff) this.diffTable!.tryOne(args, i);
+      if (this.diff && /^--(no-)?abbrev(=|$)/.test(args[i]!)) this.diff.abbrev = this.log.abbrev === undefined ? -1 : this.log.abbrev;
       return n;
     }
     return this.diffTable?.tryOne(args, i) ?? -1;
@@ -513,6 +516,7 @@ export class RevisionQuery {
     this.refuseConflicts();
     if (this.children) s.ancestry = true;
     filter.prepare();
+    if (this.diff && filter.ignoreCase) this.diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.checkReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
     if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");

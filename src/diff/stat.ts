@@ -78,7 +78,7 @@ export function renameLabel(a: BStr, b: BStr, quoteHigh: boolean): BStr {
   let tail = 0;
   // The slash that ends the common start may also begin the common end.
   const stop = lead ? lead - 1 : 0;
-  for (let i = 0; a.length - i > stop && b.length - i > stop && (i === 0 || a[a.length - i] === b[b.length - i]); i++) {
+  for (let i = 0; a.length - i >= stop && b.length - i >= stop && (i === 0 || a[a.length - i] === b[b.length - i]); i++) {
     if (i > 0 && a[a.length - i] === "/") tail = i;
   }
   const mid = (s: BStr): BStr => s.slice(lead, Math.max(lead, s.length - tail));

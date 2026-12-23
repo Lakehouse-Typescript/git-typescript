@@ -4,10 +4,11 @@ import { showCombined } from "./combined.js";
 import { diffTrees } from "./compare.js";
 import { diffcore } from "./diffcore.js";
 import type { DiffOptions } from "./options.js";
+import { remerge, withRemarks, type Remarks } from "./remerge.js";
 import { showDiff, type ShowContext } from "./output.js";
 
 /** How commits with several parents are shown. */
-export type MergeStyle = "off" | "separate" | "first-parent" | "combined" | "dense";
+export type MergeStyle = "off" | "separate" | "first-parent" | "combined" | "dense" | "remerge";
 
 export interface CommitDiffOptions {
   merges: MergeStyle;
@@ -24,18 +25,28 @@ export interface CommitDiffOptions {
 export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly Oid[], opts: DiffOptions, cx: ShowContext, o: CommitDiffOptions): boolean {
   const tree = repo.node(commit).tree;
   let shown = false;
-  const against = (from: Oid | null, parent: Oid | null): void => {
+  const against = (from: Oid | null, parent: Oid | null, remarks?: Remarks): void => {
     const pairs = diffcore(diffTrees(repo, from, tree, opts), opts, cx);
-    if (pairs.length === 0 && !o.always) return;
+    const patches = remarks && withRemarks(pairs, remarks, opts);
+    if ((patches ?? pairs).length === 0 && !o.always) return;
     o.header(parent);
     shown = true;
-    showDiff(pairs, opts, cx);
+    showDiff(pairs, opts, { ...cx, patches });
   };
   if (parents.length === 0) {
     if (o.root) against(null, null);
   } else if (parents.length === 1 || o.merges === "first-parent") against(repo.node(parents[0]!).tree, null);
   else if (o.merges === "separate") for (const p of parents) against(repo.node(p).tree, p);
-  else if (o.merges !== "off") {
+  else if (o.merges === "remerge") {
+    if (parents.length > 2) {
+      o.header(null);
+      cx.out.flush();
+      repo.ctx.err("diff: warning: Skipping remerge-diff for octopus merges.\n");
+      return true;
+    }
+    const again = remerge(repo, parents[0]!, parents[1]!);
+    against(again.tree, null, again.remarks);
+  } else if (o.merges !== "off") {
     const first = (): void => {
       o.header(null);
       shown = true;

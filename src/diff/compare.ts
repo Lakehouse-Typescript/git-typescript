@@ -96,7 +96,7 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
   const keep = opts.copiesHarder;
   const walk = (x: Oid | null, y: Oid | null, dir: BStr): void => {
     if (x === y && !keep) return;
-    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) return;
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.picks) return;
     const l = read(x);
     const r = read(y);
     let i = 0;
@@ -178,7 +178,7 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
   const spec = opts.pathspec && !opts.pathspec.empty ? opts.pathspec : null;
   for (let i = 0; i < entries.length; i++) {
     let e = entries[i]!;
-    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) break;
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.picks) break;
     if (spec && !spec.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK)) {
       continue;
     }
@@ -192,7 +192,8 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
       const [, , ours, theirs] = stages;
       if (o.combine && ours && theirs) {
         const versions = [ours, theirs].map((v) => side(path, v.mode, v.oid));
-        const stray = st !== null && isDir(st.mode) && wt.nested(path) === null;
+        const link = (ours.mode & S_IFMT) === S_IFGITLINK;
+        const stray = st !== null && isDir(st.mode) && !link && wt.nested(path) === null;
         o.combine(side(path, st && !stray ? wt.modeFor(st) : 0, repo.algo.nullOid, st ? { worktree: true } : {}), versions);
         continue;
       }
@@ -258,7 +259,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
   let i = 0;
   let k = 0;
   while (i < entries.length || k < old.length) {
-    if (opts.quick && opts.found.changes && !opts.filter && !opts.pickaxe) break;
+    if (opts.quick && opts.found.changes && !opts.filter && !opts.picks) break;
     let e: IndexEntry | null = entries[i] ?? null;
     const t = old[k] ?? null;
     if (e && !want(e.path, e.mode)) {

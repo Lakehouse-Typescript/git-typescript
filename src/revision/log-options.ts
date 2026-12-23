@@ -98,7 +98,12 @@ export class LogOptions {
         return i;
       case "--abbrev":
         if (given === null) this.abbrev = undefined;
-        else this.abbrev = Math.max(4, Math.min(Number.parseInt(given, 10) || 0, this.repo.algo.hexsz));
+        else {
+          // Whatever follows the digits is ignored, and a negative number is a very large one.
+          const n = Number.parseInt(given, 10) || 0;
+          const { hexsz } = this.repo.algo;
+          this.abbrev = n < 0 ? hexsz : Math.max(4, Math.min(n, hexsz));
+        }
         return i;
       case "--date": {
         const v = optionValue(args, i, name)!;

@@ -2,17 +2,16 @@ import type { Invocation } from "../cli/command.js";
 import { Options, USAGE } from "../cli/options.js";
 import type { Context } from "../context.js";
 import { showCombinedFile } from "../diff/combined.js";
-import { showCommitDiff, type CommitDiffOptions } from "../diff/commit-diff.js";
+import { showCommitDiff } from "../diff/commit-diff.js";
 import { diffFiles as compareFiles, diffTreeIndex, diffTrees, side } from "../diff/compare.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, showDiff, warnRenameLimit, type ShowContext } from "../diff/output.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
-import { splitArguments, type SplitArguments } from "../revision/arguments.js";
 import { mergeBases } from "../revision/graph.js";
-import { formatCommit, parsePretty, type PrettyFormat } from "../revision/pretty.js";
-import { revisions } from "../revision/parse.js";
+import { formatCommit, parsePretty } from "../revision/pretty.js";
+import { RevisionQuery } from "../revision/rev-list.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { COMMON_DIFF_HELP } from "./diff-usage.js";
@@ -41,22 +40,28 @@ function usage(ctx: Context, text: string): ExitError {
   return new ExitError(USAGE);
 }
 
-/** Options of the command itself, then the shared ones. */
-function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) => boolean): SplitArguments {
+/** Read the arguments; `own` takes the options that only this command knows. */
+function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) => boolean): RevisionQuery {
   const { ctx, repo } = c;
   if (c.args.length === 1 && c.args[0] === "-h") {
     ctx.out(text);
     throw new ExitError(0);
   }
   d.loadBasicConfig(repo.config);
-  const p = new Options(ctx, []);
-  addDiffOptions(p, d);
-  return splitArguments(repo, c.args, (args, i) => {
-    if (own(args[i]!)) return i;
-    const n = p.tryOne(args, i);
-    if (n < 0) throw usage(ctx, text);
-    return n;
+  const q = new RevisionQuery(repo, {
+    diff: d,
+    objects: true,
+    own,
+    unknown: () => {
+      throw usage(ctx, text);
+    },
   });
+  q.parse(c.args);
+  if (q.log.recursive) d.recursive = true;
+  if (q.log.showTrees) d.showTrees = true;
+  if (q.log.mergePatch && d.formats.size === 0 && text !== TREE_USAGE) d.formats.add("patch");
+  if (d.formats.size === 0) d.formats.add("raw");
+  return q;
 }
 
 /** For comparisons that show some files against two versions at once. */
@@ -69,35 +74,30 @@ export function finish(d: DiffOptions): number {
   return diffStatus(d);
 }
 
-const rawByDefault = (d: DiffOptions): void => {
-  if (d.formats.size === 0) d.formats.add("raw");
-};
+/** Whether files that differ from two versions are shown against both, and if so whether without the dull parts. */
+function combines(q: RevisionQuery): { dense: boolean } | null {
+  const { mergeDiff } = q.log;
+  return mergeDiff === "combined" || mergeDiff === "dense" ? { dense: mergeDiff === "dense" } : null;
+}
+
+const STAGES: Record<string, number> = { "-0": 0, "-1": 1, "-2": 2, "-3": 3, "--base": 1, "--ours": 2, "--theirs": 3 };
 
 export function diffFiles(c: Invocation): number {
   const { ctx, repo } = c;
   const d = new DiffOptions(repo);
   let stage: number | undefined;
-  const how = { combined: false, dense: false };
-  const STAGES: Record<string, number> = { "-0": 0, "-1": 1, "-2": 2, "-3": 3, "--base": 1, "--ours": 2, "--theirs": 3 };
-  const a = parseAll(c, d, FILES_USAGE, (x) => {
-    if (x in STAGES) stage = STAGES[x];
-    else if (x === "-q") return true;
-    else if (x === "-c" || x === "--cc") {
-      how.combined = true;
-      how.dense = x === "--cc";
-    }
-    else return false;
+  const q = parseAll(c, d, FILES_USAGE, (x) => {
+    if (Object.hasOwn(STAGES, x)) stage = STAGES[x];
+    else return x === "-q";
     return true;
   });
-  if (a.revisions.length) throw usage(ctx, FILES_USAGE);
+  if (q.items.length) throw usage(ctx, FILES_USAGE);
   d.recursive = true;
-  if (how.combined && d.formats.size === 0) d.formats.add("patch");
-  rawByDefault(d);
-  const cx = prepareDiff(repo, d, a.paths);
+  const cx = prepareDiff(repo, d, q.pathArgs);
   const { wt } = cx;
   if (!wt) throw fatal("this operation must be run in a work tree");
-  if (stage === undefined && !how.combined && d.has("patch")) how.combined = how.dense = true;
-  runDiff(compareFiles(repo, repo.readIndex(), wt, d, { stage, combine: how.combined ? combiner(d, cx, how.dense) : undefined }), d, cx);
+  const how = combines(q) ?? (stage === undefined && d.has("patch") ? { dense: true } : null);
+  runDiff(compareFiles(repo, repo.readIndex(), wt, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 
@@ -107,28 +107,26 @@ export function diffIndex(c: Invocation): number {
   let cached = false;
   let matchMissing = false;
   let mergeBase = false;
-  let combined = "";
-  const a = parseAll(c, d, INDEX_USAGE, (x) => {
+  const q = parseAll(c, d, INDEX_USAGE, (x) => {
     if (x === "--cached") cached = true;
     else if (x === "-m") matchMissing = true;
     else if (x === "--merge-base") mergeBase = true;
-    else if (x === "-c" || x === "--cc") combined = x;
     else return false;
     return true;
   });
-  const [one] = a.revisions;
-  if (!one || a.revisions.length !== 1 || one.hidden) throw usage(ctx, INDEX_USAGE);
+  const [one] = q.items;
+  const { maxCount, since, until } = q.settings;
+  if (!one || q.items.length !== 1 || one.exclude || maxCount >= 0 || since !== null || until !== null) throw usage(ctx, INDEX_USAGE);
   d.recursive = true;
-  if (combined && d.formats.size === 0) d.formats.add("patch");
-  rawByDefault(d);
   if (!cached) repo.requireWorkTree();
-  const cx = prepareDiff(repo, d, a.paths);
+  const cx = prepareDiff(repo, d, q.pathArgs);
   const tree = mergeBase ? repo.node(baseWithHead(c, one)).tree : repo.peelTo(one.oid, "tree");
   if (tree === null) {
     ctx.error(`bad tree object ${one.name}`);
     return 128;
   }
-  runDiff(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing, combine: combined ? combiner(d, cx, combined === "--cc") : undefined }), d, cx);
+  const how = combines(q);
+  runDiff(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 
@@ -155,52 +153,36 @@ export function diffTree(c: Invocation): number {
   const d = new DiffOptions(repo);
   let stdin = false;
   let mergeBase = false;
-  let commitId = true;
-  let pretty: PrettyFormat | null = null;
-  const o: CommitDiffOptions = { merges: "off", root: false, allPaths: false, always: false, header: () => undefined };
-  const a = parseAll(c, d, TREE_USAGE, (x) => {
-    switch (x) {
-      case "--stdin": stdin = true; break;
-      case "-m": o.merges = "separate"; break;
-      case "-c": o.merges = "combined"; break;
-      case "--cc": o.merges = "dense"; break;
-      case "-r": d.recursive = true; break;
-      case "-t": d.recursive = d.showTrees = true; break;
-      case "-v": pretty = parsePretty(repo, "medium"); break;
-      case "--pretty": pretty = parsePretty(repo, "medium"); break;
-      case "--oneline":
-        pretty = parsePretty(repo, "oneline");
-        d.abbrev ??= -1;
-        break;
-      case "--root": o.root = true; break;
-      case "--always": o.always = true; break;
-      case "--no-commit-id": commitId = false; break;
-      case "--combined-all-paths": o.allPaths = true; break;
-      case "--merge-base": mergeBase = true; break;
-      default:
-        if (x.startsWith("--pretty=") || x.startsWith("--format=")) pretty = parsePretty(repo, x.slice(9));
-        else return false;
-    }
+  const q = parseAll(c, d, TREE_USAGE, (x) => {
+    if (x === "--stdin") stdin = true;
+    else if (x === "--merge-base") mergeBase = true;
+    else return false;
     return true;
   });
-  if (o.allPaths && o.merges !== "combined" && o.merges !== "dense") throw fatal("the option '--combined-all-paths' requires '-c' or '--cc'");
-  if (o.merges === "dense" && d.formats.size === 0) d.formats.add("patch");
-  rawByDefault(d);
-  const cx = prepareDiff(repo, d, a.paths);
+  const { log } = q;
+  const merges = log.mergeDiff ?? "off";
+  if (log.combinedAllPaths && !combines(q)) throw fatal("the option '--combined-all-paths' requires '-c' or '--cc'");
+  if (d.abbrev === null) log.abbrev = null;
+  const pretty = log.format ?? (log.verbose ? parsePretty(repo, "medium") : null);
+  const cx = prepareDiff(repo, d, q.pathArgs);
   const { out } = cx;
   const end = d.nul ? "\0" : "\n";
   const showCommit = (oid: Oid, parents: readonly Oid[]): void => {
     showCommitDiff(repo, oid, parents, d, cx, {
-      ...o,
-      header: (parent) => {
-        if (pretty) out.write(formatCommit(repo, oid, pretty, { abbrev: d.abbrev, color: d.useColor(out) }) + (parent ? "" : ""));
-        else if (commitId) out.write(`${d.abbrev === null ? oid : revisions(repo).abbrev(oid, d.abbrev < 0 ? null : d.abbrev)}${end}`);
+      merges,
+      root: log.root,
+      allPaths: log.combinedAllPaths,
+      always: log.always,
+      header: () => {
+        if (log.noCommitId) return;
+        if (pretty) out.write(formatCommit(repo, oid, pretty, { abbrev: d.abbrev, color: d.useColor(out) }));
+        else out.write(d.linePrefix + oid + end);
       },
     });
   };
   const compare = (x: Oid, y: Oid): void => runDiff(diffTrees(repo, treeOf(c, x), treeOf(c, y), d), d, cx);
 
-  const revs = a.revisions;
+  const revs = q.items;
   if (mergeBase) {
     if (stdin) throw fatal("options '--stdin' and '--merge-base' cannot be used together");
     if (revs.length !== 2) throw fatal("--merge-base only works with two commits");
@@ -213,7 +195,7 @@ export function diffTree(c: Invocation): number {
     const oid = asCommit(c, r!.oid);
     if (oid) showCommit(oid, repo.node(oid).parents);
   } else if (revs.length === 2) {
-    const [x, y] = revs[1]!.hidden ? [revs[1]!, revs[0]!] : [revs[0]!, revs[1]!];
+    const [x, y] = revs[1]!.exclude ? [revs[1]!, revs[0]!] : [revs[0]!, revs[1]!];
     compare(x.oid, y.oid);
   }
 

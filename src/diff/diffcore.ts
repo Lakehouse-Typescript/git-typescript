@@ -1,3 +1,4 @@
+import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
@@ -14,8 +15,9 @@ import type { DiffPair, DiffSide } from "./types.js";
 /** Where to read work-tree content from. */
 export interface DiffContext {
   wt?: WorkTree | null;
-  /** Needed only for comparisons outside a repository. */
+  /** These two are needed only for comparisons outside a repository. */
   ctx?: Context;
+  config?: Config;
 }
 
 /** Break rewrites, find renames and copies, then pick, filter and order pairs, as the options say. */
@@ -24,7 +26,7 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   if (opts.breakScore !== null) pairs = breakRewrites(pairs, opts, cx);
   if (opts.detectRename !== "none") pairs = detectRenames(pairs, opts, cx);
   if (opts.breakScore !== null) pairs = mergeBroken(pairs);
-  if (opts.pickaxe) pairs = pickaxe(pairs, opts, cx);
+  if (opts.picks) pairs = pickaxe(pairs, opts, cx);
   if (opts.orderFile !== null) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
   if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
   pairs = settle(pairs);
@@ -63,14 +65,14 @@ function sameId(a: DiffSide, b: DiffSide): boolean {
   return a.oid === b.oid && !a.worktree && !b.worktree && !a.read && !b.read;
 }
 
+/** Whether --diff-filter lets this kind of change through. "B" are rewrites. */
+export function allows(f: NonNullable<DiffOptions["filter"]>, letter: string): boolean {
+  const hit = (s: Set<string>): boolean => s.has(letter) || (letter === "B" && s.has("M"));
+  return (f.include.size === 0 || hit(f.include)) && !hit(f.exclude);
+}
+
 function filtered(pairs: DiffPair[], f: NonNullable<DiffOptions["filter"]>): DiffPair[] {
-  const letter = (p: DiffPair): string => (p.status === "M" && p.rewrite ? "B" : p.status);
-  const wanted = (p: DiffPair): boolean => {
-    const l = letter(p);
-    const hit = (s: Set<string>): boolean => s.has(l) || (l === "B" && s.has("M"));
-    if (f.include.size) return hit(f.include) && !(f.exclude.size && hit(f.exclude));
-    return !hit(f.exclude);
-  };
+  const wanted = (p: DiffPair): boolean => allows(f, p.status === "M" && p.rewrite ? "B" : p.status);
   if (f.allOrNone) return pairs.some(wanted) ? pairs : [];
   return pairs.filter(wanted);
 }

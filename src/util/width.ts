@@ -210,11 +210,16 @@ function wrap(text: BStr, first: number, rest: number, width: number, utf8: bool
 
 /** Whether all of it is well-formed UTF-8. */
 export function isUtf8(s: BStr): boolean {
-  if (!/[\x80-\xff]/.test(s)) return true;
+  return wellFormed(s) === s;
+}
+
+/** The text up to the first byte that is not well-formed UTF-8. */
+export function wellFormed(s: BStr): BStr {
+  if (!/[\x80-\xff]/.test(s)) return s;
   for (let i = 0; i < s.length; ) {
     const c = charAt(s, i);
-    if (!c) return false;
+    if (!c) return s.slice(0, i);
     i += c.len;
   }
-  return true;
+  return s;
 }

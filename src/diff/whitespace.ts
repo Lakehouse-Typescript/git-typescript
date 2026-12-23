@@ -1,5 +1,5 @@
 import type { Repository } from "../repository.js";
-import type { BStr } from "../util/bytes.js";
+import { trimBytes, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { Attributes, AttrValue } from "../worktree/attributes.js";
 
@@ -34,7 +34,7 @@ const NAMES: [string, Problem[]][] = [
 export function parseWsRule(spec: BStr, warn: (m: string) => void): WsRule {
   const r = { ...DEFAULT_WS };
   for (const w0 of spec.split(",")) {
-    let w = w0.replace(/^[ \t\n\r\v\f]+/, "").replace(/[ \t\n\r\v\f]+$/, "");
+    let w = trimBytes(w0);
     const off = w[0] === "-";
     if (off) w = w.slice(1);
     if (w === "") continue;
@@ -75,8 +75,8 @@ export function wsRuleFor(repo: Repository | null, attributes: Attributes | null
   return parseWsRule(v, (m) => repo?.ctx.warning(m));
 }
 
-const isBlank = (c: string | undefined): boolean => c !== undefined && (c === " " || (c >= "\t" && c <= "\r"));
-export const isBlankLine = (l: BStr): boolean => /^[\t-\r ]*$/.test(l);
+const isBlank = (c: string | undefined): boolean => c === " " || c === "\t" || c === "\n" || c === "\r";
+export const isBlankLine = (l: BStr): boolean => /^[\t\n\r ]*$/.test(l);
 
 export type WsError = Set<Problem>;
 export interface WsPart {

@@ -1,4 +1,6 @@
 import type { Repository } from "../repository.js";
+import type { Config } from "../config/config.js";
+import type { Context } from "../context.js";
 import type { Index } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -115,6 +117,12 @@ const BUILTIN: Rule[] = [
 
 export type AttrDirection = "checkin" | "checkout" | "index";
 
+/** Outside of a repository only the files of the user and the system count. */
+export interface NoRepository {
+  ctx: Context;
+  config: Config;
+}
+
 /** Answers "which attributes does this path have", reading .gitattributes files on the way. */
 export class Attributes {
   private readonly dirs = new Map<BStr, Rule[]>();
@@ -123,15 +131,17 @@ export class Attributes {
   private readonly icase: boolean;
   private readonly source: Oid | null;
   private readonly memo = new Map<BStr, Map<BStr, AttrValue>>();
+  private readonly repo: Repository | null;
 
   constructor(
-    readonly repo: Repository,
+    place: Repository | NoRepository,
     /** Where .gitattributes files are looked up first. */
     readonly direction: AttrDirection = "checkin",
-    private readonly index: () => Index | null = lazyIndex(repo),
+    private readonly index: () => Index | null = "odb" in place ? lazyIndex(place) : () => null,
     treeish: Oid | null = null,
   ) {
-    const { ctx, config } = repo;
+    const { ctx, config } = place;
+    this.repo = "odb" in place ? place : null;
     this.icase = config.bool("core.ignorecase", false);
     const load = (p: BStr | null, shown = p): Rule[] => {
       if (!p) return [];
@@ -145,13 +155,12 @@ export class Attributes {
     else if (g !== null) this.outer.push(...load(g));
     else if (ctx.env["XDG_CONFIG_HOME"]) this.outer.push(...load(`${ctx.env["XDG_CONFIG_HOME"]}/git/attributes`));
     else if (ctx.home()) this.outer.push(...load(`${ctx.home()}/.config/git/attributes`));
-    this.info = load(repo.gitPath("info/attributes"));
-    this.source = treeish ?? this.configuredSource();
+    this.info = this.repo ? load(this.repo.gitPath("info/attributes")) : [];
+    this.source = treeish ?? (this.repo ? this.configuredSource(this.repo) : null);
   }
 
   /** Tree to read all .gitattributes files from, named by --attr-source or attr.tree. */
-  private configuredSource(): Oid | null {
-    const { repo } = this;
+  private configuredSource(repo: Repository): Oid | null {
     const named = repo.ctx.env["GIT_ATTR_SOURCE"];
     const name = named ?? repo.config.get("attr.tree");
     if (name === null) return null;
@@ -161,39 +170,41 @@ export class Attributes {
     return tree ?? repo.algo.emptyTree;
   }
 
-  private fromTree(tree: Oid, dir: BStr): BStr | null {
-    const e = this.repo.treeEntry(tree, `${dir}.gitattributes`);
-    return e && (e.mode & 0o170000) === 0o100000 ? bin(this.repo.blob(e.oid)) : null;
+  private fromTree(repo: Repository, tree: Oid, dir: BStr): BStr | null {
+    const e = repo.treeEntry(tree, `${dir}.gitattributes`);
+    return e && (e.mode & 0o170000) === 0o100000 ? bin(repo.blob(e.oid)) : null;
   }
-  private fromIndex(dir: BStr): BStr | null {
+  private fromIndex(repo: Repository, dir: BStr): BStr | null {
     const ix = this.index();
     const p = `${dir}.gitattributes`;
     const e = ix?.get(p) ?? ix?.get(p, 2) ?? null;
     if (!e || (e.mode & 0o170000) !== 0o100000) return null;
-    const o = this.repo.odb.tryRead(e.oid);
+    const o = repo.odb.tryRead(e.oid);
     return o ? bin(o.data) : null;
   }
-  private fromFile(dir: BStr): BStr | null {
-    if (this.repo.workTree === null) return null;
-    const p = `${this.repo.workTree}/${dir}.gitattributes`;
-    const st = this.repo.ctx.fs.lstat(p);
+  private fromFile({ ctx, workTree }: Repository, dir: BStr): BStr | null {
+    if (workTree === null) return null;
+    const p = `${workTree}/${dir}.gitattributes`;
+    const st = ctx.fs.lstat(p);
     if (!st) return null;
     if ((st.mode & 0o170000) === 0o120000) {
-      this.repo.ctx.warning(`unable to access '${dir}.gitattributes': Too many levels of symbolic links`);
+      ctx.warning(`unable to access '${dir}.gitattributes': Too many levels of symbolic links`);
       return null;
     }
-    return readText(this.repo.ctx.fs, p);
+    return readText(ctx.fs, p);
   }
 
   private rulesIn(dir: BStr): Rule[] {
+    const { repo } = this;
+    if (!repo) return [];
     let r = this.dirs.get(dir);
     if (!r) {
       let t: BStr | null;
-      if (this.source !== null) t = this.fromTree(this.source, dir);
-      else if (this.repo.workTree === null || this.direction === "index") t = this.fromIndex(dir);
-      else if (this.direction === "checkout") t = this.fromIndex(dir) ?? this.fromFile(dir);
-      else t = this.fromFile(dir) ?? this.fromIndex(dir);
-      r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", (m) => this.repo.ctx.warning(m));
+      if (this.source !== null) t = this.fromTree(repo, this.source, dir);
+      else if (repo.workTree === null || this.direction === "index") t = this.fromIndex(repo, dir);
+      else if (this.direction === "checkout") t = this.fromIndex(repo, dir) ?? this.fromFile(repo, dir);
+      else t = this.fromFile(repo, dir) ?? this.fromIndex(repo, dir);
+      r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", (m) => repo.ctx.warning(m));
       this.dirs.set(dir, r);
     }
     return r;

@@ -28,10 +28,10 @@ export function funcText(line: BStr, match: FuncMatcher | null): BStr | null {
   let t: BStr | null;
   if (match) t = match(chomp(line));
   else t = /^[A-Za-z_$]/.test(line) ? line.slice(0, MAX_FUNC) : null;
-  return t === null ? null : t.replace(/[\t-\r ]+$/, "").slice(0, MAX_FUNC);
+  return t === null ? null : t.replace(/[\t\n\r ]+$/, "").slice(0, MAX_FUNC);
 }
 
-const isEmpty = (l: BStr): boolean => /^[\t-\r ]*$/.test(l);
+const isEmpty = (l: BStr): boolean => /^[\t\n\r ]*$/.test(l);
 
 /** `ignorable[i]` marks changes that are only shown next to others. */
 export function makeHunks(a: readonly BStr[], b: readonly BStr[], changes: readonly Change[], o: HunkOptions, ignorable?: readonly boolean[]): Hunk[] {

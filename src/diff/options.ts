@@ -1,12 +1,15 @@
 import type { OptTraits, Options, Spelled } from "../cli/options.js";
 import type { Repository } from "../repository.js";
 import type { Pathspec } from "../worktree/pathspec.js";
-import type { Config } from "../config/config.js";
+import { parseBool, type Config } from "../config/config.js";
 import type { Oid } from "../objects/hash.js";
+import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
+import { regexProblem } from "../util/regex.js";
 import { fatal, GitError } from "../util/errors.js";
 import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import type { Output } from "../util/io.js";
+import { checkDiffConfig } from "./config.js";
 import { MAX_SCORE, type DiffFormat, type DiffPair } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
 
@@ -33,6 +36,27 @@ export interface DiffFindings {
 }
 
 /** Everything that decides which differences are shown, and how. */
+export interface Pickaxe {
+  /** -S */
+  needle: BStr | null;
+  /** -G */
+  touches: BStr | null;
+  /** --find-object */
+  objects: Oid[];
+  /** Once one file qualifies, show all. */
+  all: boolean;
+  /** The needle is a pattern. */
+  regex: boolean;
+  ignoreCase: boolean;
+}
+
+/** Which kinds of lines show their whitespace errors. */
+export interface WsHighlight {
+  old: boolean;
+  new: boolean;
+  context: boolean;
+}
+
 export class DiffOptions {
   formats = new Set<DiffFormat>();
   /** Compare below directories. */
@@ -77,7 +101,8 @@ export class DiffOptions {
   rewriteScore = 0;
   irreversibleDelete = false;
   filter: { include: Set<string>; exclude: Set<string>; allOrNone: boolean } | null = null;
-  pickaxe: { kind: "S" | "G" | "object"; needle: BStr; regex: boolean; all: boolean; ignoreCase?: boolean; oids?: Oid[] } | null = null;
+  /** Show only what changes the number of times something occurs. */
+  readonly pickaxe: Pickaxe = { needle: null, touches: null, objects: [], all: false, regex: false, ignoreCase: false };
   orderFile: BStr | null = null;
   skipTo: BStr | null = null;
   rotateTo: BStr | null = null;
@@ -92,7 +117,7 @@ export class DiffOptions {
   wordRegex: BStr | null = null;
   /** Given on the command line, so drivers do not override it. */
   wordRegexSet = false;
-  wsErrorHighlight = { old: false, new: true, context: false };
+  wsErrorHighlight: WsHighlight = { old: false, new: true, context: false };
   submodule: "short" | "log" | "diff" = "short";
   /** null: ask configuration and .gitmodules per submodule. */
   ignoreSubmodules: SubmoduleIgnore | null = null;
@@ -125,7 +150,11 @@ export class DiffOptions {
   /** Called with the final list instead of printing it. */
   onPairs: ((pairs: DiffPair[]) => void) | null = null;
 
-  constructor(readonly repo: Repository | null) {}
+  config: Config | null;
+
+  constructor(readonly repo: Repository | null) {
+    this.config = repo?.config ?? null;
+  }
 
   /** Independent copy, for running another comparison with small changes. */
   clone(): DiffOptions {
@@ -133,6 +162,11 @@ export class DiffOptions {
     c.formats = new Set(this.formats);
     c.found = { changes: false, checkFailed: false };
     return c;
+  }
+
+  /** Whether -S, -G or --find-object leaves out files. */
+  get picks(): boolean {
+    return this.pickaxe.needle !== null || this.pickaxe.touches !== null || this.pickaxe.objects.length > 0;
   }
 
   has(f: DiffFormat): boolean {
@@ -148,40 +182,35 @@ export class DiffOptions {
   }
 
   /** Settings that plumbing honours too. */
-  loadBasicConfig(c: Config): void {
+  loadBasicConfig(c: Config, porcelain = false): void {
+    this.config = c;
+    checkDiffConfig(c, porcelain);
     const limit = c.int("diff.renamelimit");
     if (limit !== null) this.renameLimit = limit;
     this.suppressBlankEmpty = c.bool("diff.suppressblankempty", false);
+    this.indentHeuristic = c.bool("diff.indentheuristic", true);
+    const h = wsHighlight(c.get("diff.wserrorhighlight") ?? "default");
+    if (typeof h !== "number") this.wsErrorHighlight = h;
     const d = c.get("diff.dirstat");
     if (d !== null) for (const m of parseDirstat(this, d)) this.repo?.ctx.warning(`Found errors in 'diff.dirstat' config variable:\n${m}`);
   }
 
   /** Settings for the commands people use directly: diff, log, show, format-patch. */
   loadUiConfig(c: Config): void {
-    this.loadBasicConfig(c);
+    this.loadBasicConfig(c, true);
     const ig = c.get("diff.ignoresubmodules");
     if (ig !== null) this.submoduleDefault = submoduleIgnore(ig, "diff.ignoresubmodules");
-    const ui = c.entry("color.diff") ?? c.entry("color.ui");
+    // "diff.color" is an older name.
+    const ui = c.entries.filter((e) => e.key === "color.diff" || e.key === "diff.color").pop() ?? c.entry("color.ui");
     if (ui) this.color = colorWhen(ui.value, ui.key);
     const ren = c.entry("diff.renames");
     this.detectRename = !ren ? "rename" : /^cop(y|ies)$/i.test(ren.value ?? "") ? "copy" : c.bool("diff.renames") ? "rename" : "none";
     const ctxLines = c.int("diff.context");
-    if (ctxLines !== null) {
-      if (ctxLines < 0) throw fatal("bad config variable 'diff.context'", "CONFIG_INVALID");
-      this.context = ctxLines;
-    }
+    if (ctxLines !== null) this.context = ctxLines;
     const inter = c.int("diff.interhunkcontext");
-    if (inter !== null) {
-      if (inter < 0) throw fatal("bad config variable 'diff.interhunkcontext'", "CONFIG_INVALID");
-      this.interHunk = inter;
-    }
-    this.indentHeuristic = c.bool("diff.indentheuristic", true);
+    if (inter !== null) this.interHunk = inter;
     const alg = c.get("diff.algorithm");
-    if (alg !== null) {
-      const a = algorithmName(alg);
-      if (!a) throw fatal(`unknown value for config 'diff.algorithm': ${alg}`, "CONFIG_INVALID");
-      this.algorithm = a;
-    }
+    if (alg !== null) this.algorithm = algorithmName(alg) ?? this.algorithm;
     const mv = c.entry("diff.colormoved");
     if (mv) this.colorMoved = movedMode(mv.value ?? "true") ?? "no";
     const mw = c.get("diff.colormovedws");
@@ -196,8 +225,6 @@ export class DiffOptions {
       if (f) this.submodule = f;
       else this.repo?.ctx.warning(`Unknown value for 'diff.submodule' config variable: '${sub}'`);
     }
-    const hl = c.get("diff.wserrorhighlight");
-    if (hl !== null) parseWsHighlight(this, hl);
     if (c.bool("diff.relative", false) && this.repo) this.relative = this.repo.prefix;
     this.extDiff = true;
     this.textconv = true;
@@ -232,12 +259,14 @@ export class DiffOptions {
       throw fatal(`options ${all.slice(0, 3).join(", ")}, and ${all[3]} cannot be used together`);
     }
     for (const only of ["name-only", "name-status", "check"] as const) if (this.formats.has(only)) this.formats = new Set([only]);
-    if (this.pickaxe && this.pickaxe.kind === "G" && this.pickaxe.regex) throw fatal("options '-G' and '--pickaxe-regex' cannot be used together, use '--pickaxe-regex' with '-S'");
-    if (this.pickaxe && this.pickaxe.kind === "object" && this.pickaxe.all) throw fatal("options '--pickaxe-all' and '--find-object' cannot be used together, use '--pickaxe-all' with '-G' and '-S'");
+    const { needle, touches, objects, all, regex } = this.pickaxe;
+    if (Number(needle !== null) + Number(touches !== null) + Number(objects.length > 0) > 1) throw fatal("options '-G', '-S', and '--find-object' cannot be used together");
+    if (touches !== null && regex) throw fatal("options '-G' and '--pickaxe-regex' cannot be used together, use '--pickaxe-regex' with '-S'");
+    if (all && objects.length) throw fatal("options '--pickaxe-all' and '--find-object' cannot be used together, use '--pickaxe-all' with '-G' and '-S'");
     if (this.copiesHarder) this.detectRename = "copy";
     if (["numstat", "stat", "shortstat", "dirstat", "summary", "check", "patch"].some((f) => this.formats.has(f as DiffFormat))) this.recursive = true;
     // Relative output cannot include what lies elsewhere, so hunks of moved code stay honest.
-    if (this.pickaxe) this.recursive = true;
+    if (this.picks) this.recursive = true;
     if (this.quiet) {
       this.formats.clear();
       this.formats.add("no-output");
@@ -245,7 +274,6 @@ export class DiffOptions {
       this.quick = true;
     }
     if (this.formats.has("no-output") || this.exitCode) this.recursive = true;
-    if (this.fullIndex || this.binary) this.fullIndex = true;
     if (this.follow && this.pathspec && this.pathspec.items.length !== 1) throw fatal("--follow requires exactly one pathspec");
   }
 }
@@ -262,49 +290,53 @@ export function algorithmName(v: BStr): DiffAlgorithm | null {
 }
 export function submoduleIgnore(v: BStr, opt: string): SubmoduleIgnore {
   if (v === "none" || v === "untracked" || v === "dirty" || v === "all") return v;
-  throw fatal(`bad ${opt.startsWith("--") ? opt.slice(2) : opt} argument: ${v}`);
+  throw fatal(`bad --ignore-submodules argument: ${v}`);
 }
 function submoduleFormat(v: BStr): DiffOptions["submodule"] | null {
   return v === "log" || v === "short" || v === "diff" ? v : null;
 }
-function movedMode(v: BStr): MovedMode | null {
-  const l = v.toLowerCase();
-  if (["no", "false", "off", "0", ""].includes(l)) return "no";
-  if (["default", "true", "yes", "on", "1", "zebra"].includes(l)) return "zebra";
-  if (l === "plain" || l === "blocks" || l === "dimmed-zebra") return l;
-  return l === "dimmed_zebra" ? "dimmed-zebra" : null;
+export function movedMode(v: BStr): MovedMode | null {
+  const on = parseBool(v);
+  if (on !== null) return on ? "zebra" : "no";
+  if (v === "default") return "zebra";
+  return v === "plain" || v === "blocks" || v === "zebra" || v === "dimmed-zebra" ? v : v === "dimmed_zebra" ? "dimmed-zebra" : null;
 }
-function parseMovedWs(v: BStr, err: (m: string) => void): MovedWs | null {
-  const o: MovedWs = {};
+/** Null, after reporting what is wrong, when some part is not understood. */
+export function parseMovedWs(v: BStr, report: (problem: string) => void): MovedWs | null {
+  let o: MovedWs = {};
   let bad = false;
   for (const w of v.split(",").map((x) => x.trim())) {
-    if (w === "no") Object.assign(o, { atEol: false, change: false, all: false, indentation: false });
-    else if (w === "ignore-space-change") o.change = true;
+    if (w === "no") {
+      o = {};
+      bad = false;
+    } else if (w === "ignore-space-change") o.change = true;
     else if (w === "ignore-space-at-eol") o.atEol = true;
     else if (w === "ignore-all-space") o.all = true;
     else if (w === "allow-indentation-change") o.indentation = true;
     else {
-      err(`unknown color-moved-ws mode '${w}', possible values are 'ignore-space-change', 'ignore-space-at-eol', 'ignore-all-space', 'allow-indentation-change'`);
+      report(`unknown color-moved-ws mode '${w}', possible values are 'ignore-space-change', 'ignore-space-at-eol', 'ignore-all-space', 'allow-indentation-change'`);
       bad = true;
     }
   }
   if (o.indentation && (o.all || o.atEol || o.change)) {
-    err("color-moved-ws: allow-indentation-change cannot be combined with other whitespace modes");
+    report("color-moved-ws: allow-indentation-change cannot be combined with other whitespace modes");
     bad = true;
   }
   return bad ? null : o;
 }
-function parseWsHighlight(d: DiffOptions, v: BStr): BStr | null {
-  const h = { old: false, new: false, context: false };
+/** Kinds of lines to highlight, or the position of the first part that is not understood. */
+export function wsHighlight(v: BStr): WsHighlight | number {
+  const h: WsHighlight = { old: false, new: false, context: false };
+  let at = 0;
   for (const w of v.split(",")) {
     if (w === "none") Object.assign(h, { old: false, new: false, context: false });
     else if (w === "default") Object.assign(h, { old: false, new: true, context: false });
     else if (w === "all") Object.assign(h, { old: true, new: true, context: true });
     else if (w === "old" || w === "new" || w === "context") h[w] = true;
-    else return v.slice(v.indexOf(w));
+    else if (w !== "") return at;
+    at += w.length + 1;
   }
-  d.wsErrorHighlight = h;
-  return null;
+  return h;
 }
 
 /** Applies `changes,lines,files,cumulative,<n>`; returns complaints. */
@@ -346,7 +378,6 @@ function scorePrefix(s: BStr): { score: number; rest: BStr } | null {
 /** Declare the options shared by the whole diff family. */
 export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: OptTraits } = {}): void {
   const fail = (m: string): Error => p.fail(m);
-  const bad = (how: Spelled, v: BStr | null): Error => fail(`invalid argument to ${how.dashed}${v === null ? "" : `: ${v}`}`);
   p.group("Diff output format options");
   p.flag("p,patch", "generate patch", () => d.addFormat("patch"));
   p.flag("s,no-patch", "suppress diff output", () => {
@@ -356,7 +387,8 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.flag("u", "generate patch", () => d.addFormat("patch"));
   p.opt("U,unified", "n", "generate diffs with <n> lines context", (v, _off, how) => {
     if (v !== null) {
-      if (!/^\d+$/.test(v)) throw fail(`${how.dashed.replace("-U", "--unified")} expects a non-negative integer`);
+      if (!/^\s*[+-]?\d+$|^$/.test(v)) throw fail(`${how.dashed.replace("-U", "--unified")} expects a numerical value`);
+      if (Number(v) < 0) throw fail(`${how.dashed.replace("-U", "--unified")} expects a non-negative integer`);
       d.context = Number(v);
     }
     d.addFormat("patch");
@@ -370,7 +402,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   const dirstat = (lead: BStr) => (v: BStr | null, _off: boolean, how: Spelled) => {
     d.addFormat("dirstat");
     const e = parseDirstat(d, lead + (v ?? ""));
-    if (e.length) throw fatal(`Failed to parse ${how.dashed === "-X" || how.dashed === "--dirstat" ? "--dirstat/-X" : how.dashed} option parameter:\n${e.join("").replace(/\n$/, "")}`);
+    if (e.length) throw fatal(`Failed to parse ${how.dashed === "-X" || how.dashed === "--dirstat" ? "--dirstat/-X" : how.dashed} option parameter:\n${e.join("")}`);
   };
   p.opt("X,dirstat", "params", "output the distribution of relative amount of changes for each sub-directory", dirstat(""), { noNeg: true, hint: "<param1>,<param2>..." });
   p.flag("cumulative", "synonym for --dirstat=cumulative", () => dirstat("cumulative")(null, false, { described: "", dashed: "--cumulative" }));
@@ -381,17 +413,15 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.flag("name-status", "show only names and status of changed files", () => d.addFormat("name-status"));
   p.opt("stat", "width", "generate diffstat", (v) => {
     if (v !== null) {
-      const m = /^(\d*)(?:,(\d*)(?:,(\d*))?)?$/.exec(v);
+      const m = /^([+-]?\d*)(?:,([+-]?\d*)(?:,([+-]?\d*))?)?$/.exec(v);
       if (!m) throw fail(`invalid --stat value: ${v}`);
-      d.statWidth = Number(m[1] || 0);
-      d.statNameWidth = Number(m[2] || 0);
-      d.statCount = Number(m[3] || 0);
+      [d.statWidth, d.statNameWidth, d.statCount] = [m[1], m[2], m[3]].map((n) => Math.max(0, Number(n ?? 0))) as [number, number, number];
     }
     d.addFormat("stat");
   }, { noNeg: true, hint: "<width>[,<name-width>[,<count>]]" });
   const width = (key: "statWidth" | "statNameWidth" | "statGraphWidth" | "statCount", name: string) => (v: BStr, _o: boolean): void => {
-    if (!/^\d+$/.test(v)) throw fail(`--${name} expects a numerical value`);
-    d[key] = Number(v);
+    if (!/^[+-]?\d+$|^$/.test(v)) throw fail(`${name} expects a numerical value`);
+    d[key] = Math.max(0, Number(v));
     d.addFormat("stat");
   };
   p.call("stat-width", "width", "generate diffstat with a given width", width("statWidth", "stat-width"), { noNeg: true });
@@ -414,8 +444,9 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     else throw fail(`${how.described} expects "always", "auto", or "never"`);
   });
   p.call("ws-error-highlight", "kind", "highlight whitespace errors in the 'context', 'old' or 'new' lines in the diff", (v) => {
-    const e = parseWsHighlight(d, v);
-    if (e !== null) throw fail(`unknown value after ws-error-highlight=${v.slice(0, v.length - e.length)}`);
+    const h = wsHighlight(v);
+    if (typeof h === "number") throw fail(`unknown value after ws-error-highlight=${v.slice(0, h)}`);
+    d.wsErrorHighlight = h;
   }, { noNeg: true });
   p.flag("z", "do not munge pathnames and use NULs as output field terminators in --raw or --numstat", () => (d.nul = true));
   p.opt("abbrev", "n", "use <n> digits to display object names", (v, off, how) => {
@@ -446,16 +477,16 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     d.mnemonicPrefix = false;
     d.prefixSet = true;
   });
-  p.int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (d.interHunk = v), { noNeg: true });
+  p.int("inter-hunk-context", "n", "show context between diff hunks up to the specified number of lines", (v) => (d.interHunk = v), { noNeg: true, unsigned: true });
   for (const [k, what] of [["new", "a new line instead of '+'"], ["old", "an old line instead of '-'"], ["context", "a context instead of ' '"]] as const) {
     p.call(`output-indicator-${k}`, "char", `specify the character to indicate ${what}`, (v, _o, how) => {
-      if (v.length > 1) throw fail(`${how.dashed.slice(2)} expects a character, got '${v}'`);
+      if (v.length !== 1) throw fail(`${how.dashed.slice(2)} expects a character, got '${v}'`);
       d.indicators[k] = v;
     }, { noNeg: true });
   }
 
   p.group("Diff rename options");
-  p.opt("B,break-rewrites", "n", "break complete rewrite changes into pairs of delete and create", (v, _o, how) => {
+  p.opt("B,break-rewrites", "n", "break complete rewrite changes into pairs of delete and create", (v) => {
     const a = scorePrefix(v ?? "")!;
     let rest = a.rest;
     let m = 0;
@@ -464,21 +495,21 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
       m = b.score;
       rest = b.rest;
     }
-    if (rest !== "") throw fail(`${how.dashed.slice(how.dashed.startsWith("--") ? 2 : 1)} expects <n>/<m> form`);
+    if (rest !== "") throw fail("break-rewrites expects <n>/<m> form");
     d.breakScore = a.score;
     d.rewriteScore = m;
   }, { noNeg: true, hint: "<n>[/<m>]" });
   p.opt("M,find-renames", "n", "detect renames", (v, off, how) => {
     if (off) return void (d.detectRename = "none");
     const s = parseScore(v ?? "");
-    if (s === null) throw bad(how.dashed === "-M" ? { ...how, dashed: "find-renames" } : how, null);
+    if (s === null) throw fail("invalid argument to find-renames");
     d.renameScore = s;
     d.detectRename = "rename";
   }, { noNeg: true });
   p.flag("D,irreversible-delete", "omit the preimage for deletes", () => (d.irreversibleDelete = true));
-  p.opt("C,find-copies", "n", "detect copies", (v, _off, how) => {
+  p.opt("C,find-copies", "n", "detect copies", (v) => {
     const s = parseScore(v ?? "");
-    if (s === null) throw bad(how, null);
+    if (s === null) throw fail("invalid argument to find-copies");
     if (d.detectRename === "copy") d.copiesHarder = true;
     d.renameScore = s;
     d.detectRename = "copy";
@@ -490,10 +521,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     if (v !== null && v !== "merges") throw fail(`invalid argument to --follow: '${v}'`);
     d.follow = off ? false : (v ?? "path");
   });
-  p.call("l", "n", "limit to cheap rename/copy detection if the number of rename/copy targets exceeds this value", (v, _o, how) => {
-    if (!/^-?\d+$/.test(v)) throw fail(`${how.described} expects an integer value with an optional k/m/g suffix`);
-    d.renameLimit = Number(v);
-  });
+  p.int("l", "n", "limit to cheap rename/copy detection if the number of rename/copy targets exceeds this value", (v) => (d.renameLimit = v));
 
   p.group("Diff algorithm options");
   p.flag("minimal", "produce the smallest possible diff", () => {
@@ -507,7 +535,10 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.flag("ignore-blank-lines", "ignore changes whose lines are all blank", () => (d.ignoreBlankLines = true));
   p.str("I,ignore-matching-lines", "regex", "ignore changes whose all lines match <regex>", (v) => {
     if (v === null) d.ignoreRegex = [];
-    else d.ignoreRegex.push(v);
+    else {
+      if (regexProblem(v, { extended: true }) !== null) throw fail(`invalid regex given to -I: '${v}'`);
+      d.ignoreRegex.push(v);
+    }
   });
   p.bool("indent-heuristic", "heuristic to shift diff hunk boundaries for easy reading", (v) => (d.indentHeuristic = v));
   for (const a of ["patience", "histogram"] as const) {
@@ -588,24 +619,21 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   }, { noNeg: true });
   p.flag("ita-invisible-in-index", "hide 'git add -N' entries from the index", () => (d.itaInvisible = true));
   p.flag("ita-visible-in-index", "treat 'git add -N' entries as real in the index", () => (d.itaInvisible = false));
-  p.call("S", "string", "look for differences that change the number of occurrences of the specified string", (v) => {
-    d.pickaxe = { kind: "S", needle: v, regex: d.pickaxe?.regex ?? false, all: d.pickaxe?.all ?? false };
-  });
-  p.call("G", "regex", "look for differences that change the number of occurrences of the specified regex", (v) => {
-    d.pickaxe = { kind: "G", needle: v, regex: d.pickaxe?.regex ?? false, all: d.pickaxe?.all ?? false };
-  });
-  const pick = (k: "all" | "regex") => () => {
-    if (d.pickaxe) d.pickaxe[k] = true;
-    else pending[k] = true;
+  const nonEmpty = (v: BStr, how: Spelled): BStr => {
+    if (v === "") throw fail(`${how.dashed} requires a non-empty argument`);
+    return v;
   };
-  const pending: { all?: boolean; regex?: boolean } = {};
-  p.flag("pickaxe-all", "show all changes in the changeset with -S or -G", pick("all"));
-  p.flag("pickaxe-regex", "treat <string> in -S as extended POSIX regular expression", pick("regex"));
+  p.call("S", "string", "look for differences that change the number of occurrences of the specified string", (v, _o, how) => (d.pickaxe.needle = nonEmpty(v, how)));
+  p.call("G", "regex", "look for differences that change the number of occurrences of the specified regex", (v, _o, how) => (d.pickaxe.touches = nonEmpty(v, how)));
+  p.flag("pickaxe-all", "show all changes in the changeset with -S or -G", () => (d.pickaxe.all = true));
+  p.flag("pickaxe-regex", "treat <string> in -S as extended POSIX regular expression", () => (d.pickaxe.regex = true));
   p.call("O", "file", "control the order in which files appear in the output", (v) => (d.orderFile = v));
   p.call("rotate-to", "path", "show the change in the specified path first", (v) => (d.rotateTo = v), { noNeg: true });
   p.call("skip-to", "path", "skip the output to the specified path", (v) => (d.skipTo = v), { noNeg: true });
   p.call("find-object", "object-id", "look for differences that change the number of occurrences of the specified object", (v) => {
-    d.pickaxe = { kind: "object", needle: v, regex: false, all: d.pickaxe?.all ?? false };
+    const oid = d.repo && revisions(d.repo).find(v, { quiet: true })?.oid;
+    if (!oid) throw fail(`unable to resolve '${v}'`);
+    d.pickaxe.objects.push(oid);
     d.showTrees = true;
     d.recursive = true;
   }, { noNeg: true });
@@ -620,7 +648,10 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
     }
     d.filter = f;
   }, { noNeg: true, hint: "[(A|C|D|M|R|T|U|X|B)...[*]]" });
-  p.int("max-depth", "depth", "maximum tree depth to recurse", (v) => (d.maxDepth = v < 0 ? null : v), { noNeg: true });
+  p.call("max-depth", "depth", "maximum tree depth to recurse", (v) => {
+    if (!/^[+-]?\d+$/.test(v)) throw fail(`invalid value for '--max-depth': '${v}'`);
+    d.maxDepth = Number(v) < 0 ? null : Number(v);
+  }, { noNeg: true });
   p.call("output", "file", "output to a specific file", (v) => (d.outputFile = v), { noNeg: true });
 }
 

@@ -1,27 +1,28 @@
 import type { BStr } from "../util/bytes.js";
 import { bin, splitLines } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, regexProblem } from "../util/regex.js";
 import { sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet, type DiffDriver } from "./driver.js";
-import type { DiffOptions } from "./options.js";
+import type { DiffOptions, Pickaxe } from "./options.js";
 import { convertedText } from "./textconv.js";
 import type { DiffPair, DiffSide } from "./types.js";
 import { diffLines, type XdiffOptions } from "./xdiff.js";
 
 /** Keep the pairs that change how often a text occurs (-S), that touch matching lines (-G), or that involve an object. */
 export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): DiffPair[] {
-  const pick = opts.pickaxe!;
+  const pick = opts.pickaxe;
   let test: (p: DiffPair) => boolean;
-  if (pick.kind === "object") {
-    const want = new Set(pick.oids ?? [pick.needle]);
+  if (pick.objects.length) {
+    const want = new Set(pick.objects);
     test = (p) => (p.one.mode !== 0 && want.has(p.one.oid)) || (p.two.mode !== 0 && want.has(p.two.oid));
   } else {
-    if (pick.needle === "") throw fatal(`-${pick.kind} requires a non-empty argument`);
+    const { repo } = opts;
+    const lines = pick.touches !== null;
     const count = counter(pick);
-    const drivers = DriverSet.of(opts.repo, cx);
-    const textOf = (s: DiffSide, d: DiffDriver | null): BStr => (d ? convertedText(s, d, opts, cx) : bin(sideBytes(s, opts.repo, cx)));
+    const drivers = DriverSet.of(repo, cx);
+    const textOf = (s: DiffSide, d: DiffDriver | null): BStr => (d ? convertedText(s, d, opts, cx) : bin(sideBytes(s, repo, cx)));
     test = (p) => {
       if (p.status === "U") return false;
       const { one, two } = p;
@@ -29,10 +30,10 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
       const d1 = opts.textconv && one.mode ? drivers.converter(one) : null;
       const d2 = opts.textconv && two.mode ? drivers.converter(two) : null;
       if (d1 === d2 && one.mode && two.mode && one.oid === two.oid && !one.worktree && !two.worktree && !one.read && !two.read) return false;
-      if (pick.kind === "G" && !opts.text && ((!d1 && one.mode && drivers.isBinary(one, opts.repo, cx)) || (!d2 && two.mode && drivers.isBinary(two, opts.repo, cx)))) return false;
+      if (lines && !opts.text && ((!d1 && one.mode && drivers.isBinary(one, repo, cx)) || (!d2 && two.mode && drivers.isBinary(two, repo, cx)))) return false;
       const a = one.mode ? textOf(one, d1) : "";
       const b = two.mode ? textOf(two, d2) : "";
-      return pick.kind === "S" ? count(a) !== count(b) : touched(a, b, count, opts);
+      return lines ? touched(a, b, count, opts) : count(a) !== count(b);
     };
   }
   if (pick.all) return pairs.some(test) ? pairs : [];
@@ -41,20 +42,20 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
 
 type Counter = (text: BStr) => number;
 
-function counter(pick: NonNullable<DiffOptions["pickaxe"]>): Counter {
-  const { needle } = pick;
-  if (pick.kind === "S" && !pick.regex) {
-    if (pick.ignoreCase) {
-      const re = posixRegExp(needle, { fixed: true, ignoreCase: true, global: true });
-      return (t) => matches(t, re);
-    }
+function counter({ needle, touches, regex, ignoreCase }: Pickaxe): Counter {
+  const fixed = touches === null && !regex;
+  const wanted = touches ?? needle ?? "";
+  if (fixed && !ignoreCase) {
     return (t) => {
       let n = 0;
-      for (let i = t.indexOf(needle); i >= 0; i = t.indexOf(needle, i + needle.length)) n++;
+      for (let i = t.indexOf(wanted); i >= 0; i = t.indexOf(wanted, i + wanted.length)) n++;
       return n;
     };
   }
-  const re = posixRegExp(needle, { extended: true, ignoreCase: pick.ignoreCase, global: true });
+  const o = { extended: true, fixed, ignoreCase, global: true };
+  const problem = regexProblem(wanted, o);
+  if (problem !== null) throw fatal(`invalid regex: ${problem}`);
+  const re = posixRegExp(wanted, o);
   return (t) => matches(t, re);
 }
 

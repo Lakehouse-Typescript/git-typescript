@@ -70,7 +70,7 @@ function compareFiles(c: Invocation, guessed: boolean): number {
   d.relative = null;
   d.finish();
   if (!d.exitCode) c.page();
-  const cx: ShowContext = { ctx, out: diffOutput(ctx, d) };
+  const cx: ShowContext = { ctx, config, out: diffOutput(ctx, d) };
   if (d.color === "auto") d.color = autoColor(ctx, config, cx.out) ? "always" : "never";
   d.exitCode = true;
   const limit = (directories: boolean): Pathspec | null => {

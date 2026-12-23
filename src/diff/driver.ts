@@ -1,16 +1,16 @@
 import type { Config } from "../config/config.js";
-import { S_IFMT, S_IFREG } from "../platform/types.js";
+import { isLnk, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { posixRegExp, regexProblem } from "../util/regex.js";
 import { Attributes } from "../worktree/attributes.js";
 import { isBinary } from "../worktree/convert.js";
 import { sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { LANGUAGES } from "./languages.js";
 import { algorithmName } from "./options.js";
-import type { DiffSide } from "./types.js";
+import type { DiffPair, DiffSide } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
 import { wsRuleFor, type WsRule } from "./whitespace.js";
 
@@ -59,6 +59,7 @@ export function funcMatcher(patterns: BStr, extended: boolean, ignoreCase = fals
 
 /** Word pattern: what matches is a word, and so is any other visible character. */
 export function wordRegExp(p: BStr): RegExp {
+  if (regexProblem(p, { extended: true }) !== null) throw fatal(`invalid regular expression: ${p}`);
   return posixRegExp(p, { extended: true, global: true });
 }
 
@@ -75,7 +76,7 @@ export class DriverSet {
   }
 
   static of(repo: Repository | null, cx: DiffContext = {}): DriverSet {
-    if (!repo) return (outside ??= new DriverSet(null, null, Infinity));
+    if (!repo) return outside(cx);
     const attributes = cx.wt?.converter().attributes ?? null;
     const key = attributes ?? repo;
     let s = DriverSet.cache.get(key);
@@ -145,16 +146,26 @@ export class DriverSet {
   isBinary(s: DiffSide, repo: Repository | null, cx: DiffContext): boolean {
     if (s.mode === 0) return false;
     if (s.binary !== undefined) return s.binary;
-    const d = this.forPath(s.path);
+    const d = isLnk(s.mode) ? bare("") : this.forPath(s.path);
     if (d.binary !== null) return (s.binary = d.binary);
     if (!s.data && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > this.bigFile) return (s.binary = true);
     const b = sideBytes(s, repo, cx);
     return (s.binary = b.length > this.bigFile || isBinary(b));
   }
 
-  wsRule(repo: Repository | null, path: BStr): WsRule {
-    return wsRuleFor(repo, this.attributes, path);
+  /** Whitespace rule for a pair. Links never end in a newline, so that is no error there. */
+  wsRule(repo: Repository | null, { one, two }: DiffPair): WsRule {
+    const rule = wsRuleFor(repo, this.attributes, two.path);
+    return rule.incompleteLine && isLnk((two.mode ? two : one).mode) ? { ...rule, incompleteLine: false } : rule;
   }
 }
 
-let outside: DriverSet | undefined;
+const elsewhere = new WeakMap<object, DriverSet>();
+/** Drivers for files that belong to no repository. */
+function outside(cx: DiffContext): DriverSet {
+  const { ctx, config } = cx;
+  if (!ctx || !config) return new DriverSet(null, null, Infinity);
+  let s = elsewhere.get(ctx);
+  if (!s) elsewhere.set(ctx, (s = new DriverSet(new Attributes({ ctx, config }), config, Infinity)));
+  return s;
+}

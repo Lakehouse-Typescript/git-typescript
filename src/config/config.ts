@@ -372,10 +372,7 @@ export class Config {
   color(key: BStr, fallback: BStr): BStr {
     const e = this.entry(key);
     if (!e) return fallback;
-    if (e.value === null) throw missingValue(e);
-    const c = parseColor(e.value);
-    if (c === null) throw badVariable(e, `invalid color value: ${e.value}`);
-    return c;
+    return entryColor(e);
   }
 
   /** Distinct subsections of a section, in order of appearance. */
@@ -566,6 +563,13 @@ export function badVariable(e: ConfigEntry, detail?: string): GitError {
   return new GitError("CONFIG_INVALID", message, { detail });
 }
 export const missingValue = (e: ConfigEntry): GitError => badVariable(e, `missing value for '${e.key}'`);
+
+export function entryColor(e: ConfigEntry): BStr {
+  if (e.value === null) throw missingValue(e);
+  const c = parseColor(e.value);
+  if (c === null) throw badVariable(e, `invalid color value: ${e.value}`);
+  return c;
+}
 
 export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => true): number {
   let n = e.value === null ? "invalid unit" : parseInteger(e.value);

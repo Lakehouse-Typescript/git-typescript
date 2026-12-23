@@ -1,5 +1,6 @@
 import type { BStr } from "../util/bytes.js";
 import type { Output } from "../util/io.js";
+import { wellFormed } from "../util/width.js";
 import type { DiffColors } from "./colors.js";
 import type { DiffOptions } from "./options.js";
 import { checkWs, type WsPart, type WsRule } from "./whitespace.js";
@@ -13,7 +14,9 @@ export interface Moved {
 /** One line of patch output before it is put into colors. */
 export type PatchLine =
   | { kind: "raw"; text: BStr }
-  | { kind: "meta"; text: BStr }
+  | { kind: "finished"; text: BStr }
+  /** `tab` marks the end of a file name with blanks. */
+  | { kind: "meta"; text: BStr; tab: boolean }
   | { kind: "hunk"; range: BStr; func: BStr }
   | { kind: "incomplete" }
   | { kind: "context" | "old" | "new"; text: BStr; rule: WsRule; atEof?: boolean; moved?: Moved };
@@ -43,8 +46,12 @@ export class Painter {
   raw(text: BStr): void {
     this.put({ kind: "raw", text });
   }
-  meta(text: BStr): void {
-    this.put({ kind: "meta", text });
+  /** Output that went through another painter. */
+  finished(text: BStr): void {
+    this.put({ kind: "finished", text });
+  }
+  meta(text: BStr, tab = false): void {
+    this.put({ kind: "meta", text, tab });
   }
 
   flush(mark: (lines: ContentLine[]) => void): void {
@@ -60,9 +67,12 @@ export class Painter {
     const lead = this.opts.linePrefix;
     switch (l.kind) {
       case "raw": return lead === "" ? l.text : l.text.replace(/^(?=[^])/gm, () => lead);
-      case "meta": return `${lead}${c.meta}${l.text}${c.reset}\n`;
+      case "finished": return l.text;
+      case "meta": return `${lead}${c.meta}${l.text}${c.reset}${l.tab ? "\t" : ""}\n`;
       case "hunk": {
-        const tail = l.func === "" ? "" : `${c.context} ${c.reset}${c.func}${l.func}${c.reset}`;
+        // Long titles were cut somewhere, maybe inside a character.
+        const func = wellFormed(l.func);
+        const tail = func === "" ? "" : `${c.context} ${c.reset}${c.func}${func}${c.reset}`;
         return `${lead}${c.frag}${l.range}${c.reset}${tail}\n`;
       }
       case "incomplete": return `${lead}${c.context}\\ No newline at end of file${c.reset}\n`;

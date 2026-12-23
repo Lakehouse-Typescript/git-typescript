@@ -26,7 +26,7 @@ export function compareText(before: BStr, after: BStr, opts: DiffOptions, driver
 
 function passer(a: readonly BStr[], b: readonly BStr[], opts: DiffOptions): (c: Change) => boolean {
   const loose = opts.wsAll || opts.wsChange || opts.wsAtEol || opts.wsCrAtEol;
-  const blank = (l: BStr): boolean => (loose ? /^[\t-\r ]*$/.test(l) : l.length <= 1);
+  const blank = (l: BStr): boolean => (loose ? /^[\t\n\r ]*$/.test(l) : l.length <= 1);
   const res = opts.ignoreRegex.map((r) => posixRegExp(r, { extended: true }));
   // The newline belongs to the line, so "^$" matches after it.
   const known = (l: BStr): boolean => res.some((r) => r.test(l));

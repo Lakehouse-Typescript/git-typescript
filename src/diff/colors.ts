@@ -1,4 +1,4 @@
-import type { Repository } from "../repository.js";
+import { entryColor, type Config } from "../config/config.js";
 import { BOLD, CYAN, GREEN, RED, RESET, YELLOW } from "../util/color.js";
 import type { BStr } from "../util/bytes.js";
 
@@ -36,14 +36,17 @@ export const NO_COLORS = Object.fromEntries(SLOTS.map((s) => [s, ""])) as DiffCo
 
 const cache = new WeakMap<object, DiffColors>();
 
-export function diffColors(repo: Repository | null, on: boolean): DiffColors {
+export function diffColors(config: Config | null, on: boolean): DiffColors {
   if (!on) return NO_COLORS;
-  if (!repo) return DEFAULTS;
-  const { config } = repo;
+  if (!config) return DEFAULTS;
   let c = cache.get(config);
   if (!c) {
     c = { ...DEFAULTS };
-    for (const s of SLOTS) if (s !== "reset") c[s] = config.color(`color.diff.${s.toLowerCase()}`, s === "context" ? config.color("color.diff.plain", "") : DEFAULTS[s]);
+    for (const e of config.entries) {
+      const name = /^(?:color\.diff|diff\.color)\.(.*)$/.exec(e.key)?.[1];
+      const slot = name === "plain" ? "context" : SLOTS.find((s) => s !== "reset" && s.toLowerCase() === name);
+      if (slot) c[slot] = entryColor(e);
+    }
     cache.set(config, c);
   }
   return c;

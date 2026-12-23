@@ -1,4 +1,4 @@
-import type { BStr } from "../util/bytes.js";
+import { isSpaceCode, type BStr } from "../util/bytes.js";
 
 /** Line differences between two texts, chosen the way git chooses among equally short answers. */
 
@@ -31,13 +31,11 @@ export interface Change {
   bLen: number;
 }
 
-const isSpace = (c: number): boolean => c === 32 || (c >= 9 && c <= 13);
-
 /** What a line compares as under the given whitespace rules. */
 export function lineKey(line: BStr, ws: Whitespace): BStr {
-  if (ws.all) return line.replace(/[\t-\r ]+/g, "");
-  if (ws.change) return line.replace(/[\t-\r ]+$/, "").replace(/[\t-\r ]+/g, " ");
-  if (ws.atEol) return line.replace(/[\t-\r ]+$/, "");
+  if (ws.all) return line.replace(/[\t\n\r ]+/g, "");
+  if (ws.change) return line.replace(/[\t\n\r ]+$/, "").replace(/[\t\n\r ]+/g, " ");
+  if (ws.atEol) return line.replace(/[\t\n\r ]+$/, "");
   return ws.crAtEol ? line.replace(/\r?\n$/, "") : line;
 }
 
@@ -534,7 +532,7 @@ function indentOf(line: BStr): number {
   let n = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line.charCodeAt(i);
-    if (!isSpace(c)) return n;
+    if (!isSpaceCode(c)) return n;
     if (c === 32) n++;
     else if (c === 9) n += 8 - (n % 8);
     if (n >= MAX_INDENT) return MAX_INDENT;
@@ -725,4 +723,4 @@ export function diffLines(a: readonly BStr[], b: readonly BStr[], o: XdiffOption
   return script(ca, cb);
 }
 
-export { isSpace, roughSqrt };
+export { roughSqrt };

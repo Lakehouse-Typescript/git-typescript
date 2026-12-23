@@ -53,18 +53,18 @@ export function showPatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: P
   if (kindOf(one) === S_IFDIR || kindOf(two) === S_IFDIR) return false;
   const drivers = DriverSet.of(opts.repo, cx);
   const program = opts.extDiff ? externalFor(drivers.forPath(two.path), opts, cx) : null;
-  if (p.status === "U") {
+  if (p.status === "U" && !p.remarks) {
     if (program) externalDiff(program, null, p, opts, cx, st);
     else st.painter.raw(`* Unmerged path ${shownPath(one.path, opts)}\n`);
     return true;
   }
   // A file that became something else is shown as deleted and created anew.
-  if (one.mode && two.mode && kindOf(one) !== kindOf(two)) {
+  if (!program && one.mode && two.mode && kindOf(one) !== kindOf(two)) {
     const none = opts.repo?.algo.nullOid ?? "0".repeat(40);
     const gone: DiffPair = { one, two: { path: one.path, mode: 0, oid: none, dirty: 0 }, status: "D", score: 0 };
     const made: DiffPair = { one: { path: two.path, mode: 0, oid: none, dirty: 0 }, two, status: "A", score: 0 };
-    filePatch(gone, opts, cx, st, drivers, program);
-    filePatch(made, opts, cx, st, drivers, program);
+    filePatch(gone, opts, cx, st, drivers, null);
+    filePatch(made, opts, cx, st, drivers, null);
     return true;
   }
   return filePatch(p, opts, cx, st, drivers, program);
@@ -78,6 +78,16 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const nameA = shownPath(one.path, opts);
   const nameB = shownPath(two.path, opts);
   const [preA, preB] = opts.reverse ? [opts.dstPrefix, opts.srcPrefix] : [opts.srcPrefix, opts.dstPrefix];
+
+  // Paths outside of a repository may be absolute; "a" and "b" then take the place of the root.
+  const label = (prefix: BStr, name: BStr): BStr => prefixed(prefix, name.replace(/^\//, ""), high);
+
+  const said = (p.remarks ?? []).map((r) => `remerge ${r}`);
+  if (p.status === "U") {
+    const [a, b] = [label(preA, nameA), label(preB, nameB)];
+    for (const l of [`diff --git ${a} ${b}`, ...said]) painter.meta(l);
+    return false;
+  }
 
   if (opts.submodule !== "short" && (one.mode === 0 || kindOf(one) === S_IFGITLINK) && (two.mode === 0 || kindOf(two) === S_IFGITLINK)) {
     return showSubmoduleChange(p, opts, cx, painter);
@@ -112,6 +122,10 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
     head.push(`dissimilarity index ${pct}%`);
     must = true;
   }
+  if (said.length) {
+    head.push(...said);
+    must = true;
+  }
   if (idA !== idB) {
     let len = opts.fullIndex ? idA.length : opts.abbrev;
     if (opts.binary && ((one.mode !== 0 && drivers.isBinary(one, repo, cx)) || (two.mode !== 0 && drivers.isBinary(two, repo, cx)))) len = idA.length;
@@ -119,8 +133,6 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   }
   if (ext) return externalDiff(ext, head, p, opts, cx, st);
 
-  // Paths outside of a repository may be absolute; "a" and "b" then take the place of the root.
-  const label = (prefix: BStr, name: BStr): BStr => prefixed(prefix, name.replace(/^\//, ""), high);
   const labelA = label(preA, one.mode ? nameA : nameB);
   const labelB = label(preB, two.mode ? nameB : nameA);
   let headed = false;
@@ -157,7 +169,7 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   if (must) header();
   if (p.rewrite) {
     // These two lines ignore -R.
-    showRewrite(before, after, prefixed(opts.srcPrefix, nameA, high), prefixed(opts.dstPrefix, nameB, high), opts, painter, drivers, two.path);
+    showRewrite(before, after, prefixed(opts.srcPrefix, nameA, high), prefixed(opts.dstPrefix, nameB, high), opts, painter, drivers, p);
     return true;
   }
   if (before === after) return must;
@@ -167,11 +179,12 @@ function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchSta
   const t = compareText(before, after, opts, one.mode ? own : other);
   const hunks = hunksOf(t, opts, driver, contextFromEnv(repo?.ctx ?? cx.ctx) ?? opts.context);
   if (hunks.length === 0) return must;
+  const words = opts.wordDiff === "none" ? undefined : wordsFor(opts, own, other);
   header();
-  painter.meta(`--- ${sideA}${nameA.includes(" ") && one.mode ? "\t" : ""}`);
-  painter.meta(`+++ ${sideB}${nameB.includes(" ") && two.mode ? "\t" : ""}`);
-  const rule = drivers.wsRule(repo, two.path);
-  if (opts.wordDiff !== "none") showWords(t, hunks, opts, painter, own, other);
+  painter.meta(`--- ${sideA}`, nameA.includes(" ") && one.mode !== 0);
+  painter.meta(`+++ ${sideB}`, nameB.includes(" ") && two.mode !== 0);
+  const rule = drivers.wsRule(repo, p);
+  if (words !== undefined) showWords(t, hunks, opts, painter, words);
   else showHunks(t, hunks, painter, rule);
   return true;
 }
@@ -215,12 +228,16 @@ function eofMarker(a: readonly BStr[], b: readonly BStr[], rule: Rule): (old: nu
   return (old, index, text) => start !== null && old >= start.before && index + 2 >= start.now && isBlankLine(text);
 }
 
-function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, own: DiffDriver, other: DiffDriver): void {
+/** What counts as a word: the option, the language of the file, or the setting; null for anything between blanks. */
+function wordsFor(opts: DiffOptions, own: DiffDriver, other: DiffDriver): RegExp | null {
   const set = opts.wordRegex === null ? null : wordRegExp(opts.wordRegex);
-  const words = opts.wordRegexSet ? set : (own.words ?? other.words ?? set);
+  return opts.wordRegexSet ? set : (own.words ?? other.words ?? set);
+}
+
+function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, words: RegExp | null): void {
   for (const h of hunks) {
     painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
-    const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, lineOptions(opts, own));
+    const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, { algorithm: "myers", anchors: [], indentHeuristic: false });
     eachLine(h, (kind, i) => {
       if (kind === "old") w.removed(t.a[i]!);
       else if (kind === "new") w.added(t.b[i]!);
@@ -231,13 +248,13 @@ function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, paint
 }
 
 /** Everything old out, everything new in. */
-function showRewrite(before: BStr, after: BStr, sideA: BStr, sideB: BStr, opts: DiffOptions, painter: Painter, drivers: DriverSet, path: BStr): void {
+function showRewrite(before: BStr, after: BStr, sideA: BStr, sideB: BStr, opts: DiffOptions, painter: Painter, drivers: DriverSet, p: DiffPair): void {
   const a = splitLines(before);
   const b = splitLines(after);
   const range = (n: number): string => (n === 0 ? "0,0" : n === 1 ? "1" : `1,${n}`);
   painter.meta(`--- ${sideA}${sideA.includes(" ") ? "\t" : ""}`);
   painter.meta(`+++ ${sideB}${sideB.includes(" ") ? "\t" : ""}`);
-  const rule = drivers.wsRule(opts.repo, path);
+  const rule = drivers.wsRule(opts.repo, p);
   const atEof = eofMarker(a, b, rule);
   painter.put({ kind: "hunk", range: `@@ -${opts.irreversibleDelete ? "?,?" : range(a.length)} +${range(b.length)} @@`, func: "" });
   if (!opts.irreversibleDelete) for (const text of a) painter.put({ kind: "old", text, rule });
