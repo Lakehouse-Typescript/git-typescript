@@ -79,6 +79,8 @@ function now(repo: Repository): BStr {
 /** A path was reported; with a slash, or when it is a directory, everything below it as well. */
 function changed(ix: Index, reported: BStr): void {
   const path = reported.endsWith("/") ? reported.slice(0, -1) : reported;
+  // Looking for something in a folded directory unfolds it.
+  ix.get(path);
   for (const e of ix.rowsWithin(path)) e.fsmonitorValid = false;
   if (!/(^|\/)\.git(\/|$)/.test(path)) ix.untracked?.forget(path, true);
 }
