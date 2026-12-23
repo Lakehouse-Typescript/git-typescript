@@ -7,7 +7,7 @@ import { Repository } from "../repository.js";
 import { absorbGitDir } from "../submodule/absorb.js";
 import { gitmodulesClean, removeFromGitmodules, stageGitmodules } from "../submodule/relocate.js";
 import { submoduleDirt } from "../submodule/dirty.js";
-import { checkGitFile, isPopulated } from "../submodule/repo.js";
+import { checkGitFile, isPopulated, refuseSymlinks } from "../submodule/repo.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
@@ -78,6 +78,7 @@ export async function rm(c: Invocation): Promise<number> {
   const links = new Map(list.filter((e) => isGitlink(e.mode)).map((e) => [e.path, e]));
   if (!o.cached) {
     for (const { path } of links.values()) {
+      refuseSymlinks(repo, path);
       if (!repo.ctx.fs.lstat(`${wt.abs(path)}/.git`)) continue;
       checkGitFile(repo, path);
       absorbGitDir(repo, path, "");
