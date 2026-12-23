@@ -94,6 +94,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   "merge-subtree": { load: () => import("../commands/merge-strategies.js"), fn: "mergeRecursive", setup: "need", workTree: true },
   "merge-tree": { load: () => import("../commands/merge-tree.js"), fn: "mergeTree", setup: "need" },
   mergetool: { load: () => import("../commands/mergetool.js"), fn: "mergetool", setup: "need", workTree: true, program: true },
+  "mergetool--lib": { load: () => import("../commands/mergetool-lib.js"), fn: "mergetoolLib", setup: "maybe", program: true },
   mktag: { load: () => import("../commands/mktag.js"), fn: "mktag", setup: "need" },
   mktree: { load: () => import("../commands/mktree.js"), fn: "mktree", setup: "need" },
   "multi-pack-index": { load: () => import("../commands/multi-pack-index.js"), fn: "multiPackIndex", setup: "need" },

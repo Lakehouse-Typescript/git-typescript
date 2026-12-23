@@ -1,0 +1,77 @@
+# Functions for scripts that work with the user's merge tools:
+#
+#	TOOL_MODE=(diff|merge) . "$(git --exec-path)/git-mergetool--lib"
+#
+# Tools find the names of their files in MERGED, LOCAL, REMOTE and BASE.
+
+# Print the tool to use. Returns 1 when it is a guess.
+get_merge_tool () {
+	git mergetool--lib choose "$TOOL_MODE" "${GIT_MERGETOOL_GUI-}"
+	merge_tool_status=$?
+	test $merge_tool_status -le 1 || exit 1
+	return $merge_tool_status
+}
+
+# Print the command that is configured for the tool $1, or return 1.
+get_merge_tool_cmd () {
+	git mergetool--lib command "$TOOL_MODE" "$1"
+}
+
+# Print the program of the tool $1, or give up when there is none.
+get_merge_tool_path () {
+	git mergetool--lib program "$TOOL_MODE" "$1" || exit 1
+}
+
+start_merge_tool () {
+	if merge_tool_cmd=$(get_merge_tool_cmd "$1")
+	then
+		(eval "$merge_tool_cmd")
+	else
+		MERGED=$MERGED LOCAL=$LOCAL REMOTE=$REMOTE BASE=$BASE \
+			git mergetool--lib run "$TOOL_MODE" "$1" "$base_present"
+	fi
+}
+
+# Define merge_cmd and diff_cmd for the tool $1. Scripts can replace them.
+initialize_merge_tool () {
+	git mergetool--lib check "$TOOL_MODE" "$1" || return 1
+	merge_cmd () {
+		start_merge_tool "$1"
+	}
+	diff_cmd () {
+		start_merge_tool "$1"
+	}
+}
+
+ask_if_merged () {
+	while :
+	do
+		echo "$MERGED seems unchanged."
+		printf 'Was the merge successful [y/n]? '
+		read -r answer || return 1
+		case $answer in
+		[yY]*)
+			return 0 ;;
+		[nN]*)
+			return 1 ;;
+		esac
+	done
+}
+
+# Start the tool $1 after initialize_merge_tool. $2 is true or false: whether
+# there is a merge base. Merging needs a file named by BACKUP as well.
+run_merge_tool () {
+	merge_tool_path=$(get_merge_tool_path "$1") || exit
+	base_present=${2:-false}
+	if test "$TOOL_MODE" != merge
+	then
+		diff_cmd "$1"
+	elif git mergetool--lib trusted merge "$1"
+	then
+		merge_cmd "$1"
+	else
+		touch "$BACKUP"
+		merge_cmd "$1"
+		test "$MERGED" -nt "$BACKUP" || ask_if_merged
+	fi
+}

@@ -96,25 +96,28 @@ function orderPatterns(file: BStr, repo: Repository | null, cx: DiffContext): BS
 }
 
 /** Position of a path in the order file: the first pattern that matches it or a directory above it. */
-function ordered(pairs: DiffPair[], file: BStr, repo: Repository | null, cx: DiffContext): DiffPair[] {
-  const patterns = orderPatterns(file, repo, cx);
-  if (patterns.length === 0) return pairs;
-  const rank = (path: BStr): number => {
-    for (let i = 0; i < patterns.length; i++) {
-      for (let p = path; ; ) {
-        if (wildmatch(patterns[i]!, p)) return i;
-        const s = p.lastIndexOf("/");
-        if (s < 0) break;
-        p = p.slice(0, s);
-      }
+function rankBy(patterns: readonly BStr[], path: BStr): number {
+  for (let i = 0; i < patterns.length; i++) {
+    for (let p = path; ; ) {
+      if (wildmatch(patterns[i]!, p)) return i;
+      const s = p.lastIndexOf("/");
+      if (s < 0) break;
+      p = p.slice(0, s);
     }
-    return patterns.length;
-  };
-  return pairs
-    .map((p) => ({ p, r: rank(p.two.path) }))
-    .sort((a, b) => a.r - b.r)
-    .map((x) => x.p);
+  }
+  return patterns.length;
 }
+function sortedBy<T>(list: T[], patterns: readonly BStr[], pathOf: (x: T) => BStr): T[] {
+  if (patterns.length === 0) return list;
+  return list
+    .map((x) => ({ x, r: rankBy(patterns, pathOf(x)) }))
+    .sort((a, b) => a.r - b.r)
+    .map((e) => e.x);
+}
+const ordered = (pairs: DiffPair[], file: BStr, repo: Repository | null, cx: DiffContext): DiffPair[] => sortedBy(pairs, orderPatterns(file, repo, cx), (p) => p.two.path);
+
+/** Sort paths the way an order file asks for. */
+export const byOrderFile = (repo: Repository, file: BStr, paths: BStr[]): BStr[] => sortedBy(paths, orderPatterns(file, repo, {}), (p) => p);
 
 function rotated(pairs: DiffPair[], opts: DiffOptions): DiffPair[] {
   if (pairs.length === 0) return pairs;
