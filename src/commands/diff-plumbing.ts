@@ -59,7 +59,7 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
   q.parse(c.args);
   if (q.log.recursive) d.recursive = true;
   if (q.log.showTrees) d.showTrees = true;
-  if (q.log.mergePatch && d.formats.size === 0 && text !== TREE_USAGE) d.formats.add("patch");
+  if (q.log.mergePatch && d.formats.size === 0 && (q.log.mergeDiff === "dense" || text !== TREE_USAGE)) d.formats.add("patch");
   if (d.formats.size === 0) d.formats.add("raw");
   return q;
 }

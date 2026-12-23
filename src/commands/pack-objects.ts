@@ -2,10 +2,10 @@ import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { isOid, type Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import { parseRevision } from "../revision/arguments.js";
 import { combineFilters, parseFilter, type FilterSpec } from "../revision/filter.js";
 import { listObjects, unwrapTags, type NamedObject } from "../revision/objects.js";
 import { revisions } from "../revision/parse.js";
+import { expandRevision } from "../revision/ranges.js";
 import type { Pack } from "../objects/pack.js";
 import { Chooser } from "../packs/choose.js";
 import { addCruft, addFromPacks, readPackNames } from "../packs/collect.js";
@@ -405,11 +405,11 @@ class PackCommand {
         }
         throw fatal(`not a rev '${line}'`);
       }
-      const found = isOid(line, repo.algo) ? [{ oid: line, name: "", hidden: false }] : parseRevision(repo, line);
+      const found = isOid(line, repo.algo) ? [{ oid: line, name: "", exclude: false }] : expandRevision(repo, line);
       if (!found) throw fatal(`bad revision '${line}'`, "REVISION_NOT_FOUND");
       for (const r of found) {
         if (!repo.odb.has(r.oid)) throw fatal(`bad object ${line.replace(/^\^/, "")}`, "OBJECT_NOT_FOUND");
-        if (r.hidden !== not) exclude.push(r.oid);
+        if (r.exclude !== not) exclude.push(r.oid);
         else include.push({ oid: r.oid, name: "path" in r ? (r.path ?? "") : "" });
       }
     }
