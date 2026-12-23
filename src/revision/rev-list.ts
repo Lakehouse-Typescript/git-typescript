@@ -101,6 +101,8 @@ export class RevisionQuery {
   /** Paths as typed, relative to the current directory. */
   readonly pathArgs: BStr[] = [];
   walkReflogs = false;
+  /** How many revisions came before that option: it only looks at the logs of those after it. */
+  private beforeReflogs = { include: 0, exclude: 0 };
   noWalk: "sorted" | "unsorted" | null = null;
   leftRight = false;
   cherryMark = false;
@@ -483,7 +485,10 @@ export class RevisionQuery {
       case "--exclude-first-parent-only": s.excludeFirstParentOnly = true; break;
       case "--ancestry-path": s.ancestryPath ??= []; break;
       case "-g":
-      case "--walk-reflogs": this.walkReflogs = true; break;
+      case "--walk-reflogs":
+        this.walkReflogs = true;
+        this.beforeReflogs = { include: this.include.length, exclude: this.exclude.length };
+        break;
       case "--merge": this.merge = true; break;
       case "--topo-order": s.sort = "topo"; break;
       case "--date-order": s.sort = "date"; break;
@@ -587,11 +592,13 @@ export class RevisionQuery {
     if (s.ancestryPath || log.wholeHistory) s.simplifyHistory = false;
     if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
     s.prune = !this.paths.empty || this.simplifyByDecoration;
-    if (this.exclude.length || s.sort !== "none" || s.simplifyMerges || s.ancestryPath) s.limited = true;
+    if (s.sort !== "none" || s.simplifyMerges || s.ancestryPath) s.limited = true;
     if (s.leftOnly || s.rightOnly || this.cherryMark || this.cherryPick || this.children) s.limited = true;
+    const narrowed = s.limited;
+    if (this.exclude.length) s.limited = true;
     if (s.maxCount < 0) s.maxCount = -1;
     if (s.skip < 0) s.skip = 0;
-    this.refuseConflicts();
+    this.refuseConflicts(narrowed);
     if (this.children) s.ancestry = true;
     if (log.encoding !== undefined) filter.encoding = log.encoding;
     filter.prepare();
@@ -601,7 +608,7 @@ export class RevisionQuery {
     if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length && !this.noWalk) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
   }
 
-  private refuseConflicts(): void {
+  private refuseConflicts(narrowed: boolean): void {
     const { settings: s, log } = this;
     if (log.combinedAllPaths && log.mergeDiff !== "combined" && log.mergeDiff !== "dense") throw fatal("--combined-all-paths makes no sense without -c or --cc", "INVALID_ARGUMENT");
     if (s.maxCountOldest >= 0) {
@@ -610,8 +617,9 @@ export class RevisionQuery {
     }
     if (log.graph && log.linearBreak !== null) throw together("--show-linear-break", "--graph");
     if (this.walkReflogs) {
-      if (this.exclude.length) throw fatal(`cannot walk reflogs for ${this.exclude[0]!.name}`, "INVALID_ARGUMENT");
-      if (s.limited) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
+      const bad = this.exclude[this.beforeReflogs.exclude];
+      if (bad) throw fatal(`cannot walk reflogs for ${bad.name}`, "INVALID_ARGUMENT");
+      if (narrowed) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
     }
     if ((s.ancestry || log.graph) && this.children) throw together("--parents", "--children");
     if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");
@@ -672,7 +680,7 @@ export class RevisionQuery {
     const config = repo.config.get("log.date");
     const mode = log.date ?? (config === null ? DATE_NORMAL : parseDate(repo, config));
     this.reflogs = new ReflogWalk(repo, log.dateGiven ? mode : null, mode);
-    for (const it of this.include) if (it.name !== "" && repo.odb.tryInfo(it.oid)?.type === "commit") this.reflogs.add(it.name);
+    for (const it of this.include.slice(this.beforeReflogs.include)) if (it.name !== "" && repo.odb.tryInfo(it.oid)?.type === "commit") this.reflogs.add(it.name);
   }
 
   /** Selects by nothing but what is reachable from where. */
@@ -729,7 +737,7 @@ export class RevisionQuery {
 
   *walk(w = this.machine()): Generator<WalkedCommit> {
     let steps: Iterable<Step>;
-    if (this.reflogs) steps = w.along(this.reflogs.run());
+    if (this.reflogs) steps = w.along(this.reflogs.run(this.exclude.map((x) => x.oid)));
     else {
       w.start(this.starts());
       steps = this.noWalk ? w.only(this.noWalk === "sorted") : w.run();

@@ -47,7 +47,7 @@ export function mergeBase(c: Invocation): number {
       if (all) throw fatal("options '--independent' and '--all' cannot be used together", "USAGE");
       return show(reduceHeads(repo, args.map((x) => commit(repo, x))), true);
     case "octopus":
-      return show(octopusBases(repo, args.map((x) => commit(repo, x))), all);
+      return show(octopusBases(repo, args.toReversed().map((x) => commit(repo, x)).reverse()), all);
     case "fork-point": {
       if (args.length < 1 || args.length > 2) throw p.usageError();
       const found = fork(repo, args[0]!, args[1] ?? "HEAD");

@@ -1,8 +1,10 @@
 import type { ReflogEntry } from "../refs/backend.js";
+import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, formatDate, parseDate, type DateMode } from "../util/date.js";
 import { RefShortener } from "../refs/shorten.js";
+import { isAncestor } from "./graph.js";
 import { revisions } from "./parse.js";
 
 export interface ReflogStep {
@@ -71,7 +73,8 @@ export class ReflogWalk {
     return true;
   }
 
-  *run(): Generator<ReflogStep> {
+  /** All entries but those about commits that `hidden` ones lead to. */
+  *run(hidden: readonly Oid[] = []): Generator<ReflogStep> {
     for (;;) {
       let best: Source | null = null;
       let entry: ReflogEntry | null = null;
@@ -85,6 +88,7 @@ export class ReflogWalk {
       if (!best || !entry) return;
       const at = best.dates ? formatDate({ time: entry.time, tz: entry.tz }, this.date ?? this.dateMode, this.repo.ctx.clock) : String(best.next);
       best.next++;
+      if (isAncestor(this.repo, entry.new, hidden)) continue;
       yield { entry, selector: `${best.name}@{${at}}`, shortSelector: `${this.names.shorten(best.name)}@{${at}}` };
     }
   }
