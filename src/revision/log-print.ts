@@ -54,7 +54,7 @@ export interface LogDiff {
   always: boolean;
   allPaths: boolean;
   /** Compare with the parents a commit really has, not those it is shown with. */
-  realParents: boolean;
+  realParents?: boolean;
   follow: FileFollower | null;
 }
 
