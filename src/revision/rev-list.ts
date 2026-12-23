@@ -600,7 +600,7 @@ export class RevisionQuery {
     const config = repo.config.get("log.date");
     const mode = log.date ?? (config === null ? DATE_NORMAL : parseDate(repo, config));
     this.reflogs = new ReflogWalk(repo, log.dateGiven ? mode : null, mode);
-    for (const it of this.include) if (!it.implied || it.name !== "") this.reflogs.add(it.name);
+    for (const it of this.include) if (it.name !== "" && repo.odb.tryInfo(it.oid)?.type === "commit") this.reflogs.add(it.name);
   }
 
   /** The commits among the revisions, tags followed. */
