@@ -248,11 +248,15 @@ function splitArguments(repo: Repository, r: Request, words: BStr[]): Split {
   const onlyRef = dash === 1 || r.command === "switch";
   const at = lookUp(repo, arg);
   if (at === null) {
-    if ((r.guess ?? repo.config.bool("checkout.guess", true)) && r.newName === null && r.track === null && !r.detach && !r.patch && (onlyRef || rest.length === 0)) {
+    if ((r.guess ?? repo.config.bool("checkout.guess", true)) && r.newName === null && r.track === null && !r.patch && (onlyRef || rest.length === 0)) {
       const isFile = !onlyRef && looksLikePath(repo, arg);
       const ref = guessRemoteBranch(repo, arg, r.command);
       if (ref !== null) {
         if (isFile) throw fatal(`'${arg}' could be both a local file and a tracking branch.\nPlease use -- (and optionally --no-guess) to disambiguate`);
+        const { oid } = lookUp(repo, ref)!;
+        if (repo.peelTo(oid, "tree") === null) throw fatal(`unable to read tree (${oid})`);
+        if (branchName(repo, arg) === null) throw badBranchName(repo, `'${arg}' is not a valid branch name`);
+        if (r.detach) throw fatal("'--detach' cannot be used with '-b/-B/--orphan'");
         return { ...none, guessed: { name: arg, ref }, paths: rest };
       }
     }

@@ -138,7 +138,7 @@ class Adder {
   private guess(): void {
     const { repo, o } = this;
     if (this.given !== null) {
-      if (lookUp(repo, this.start, true) !== null) return;
+      if (this.commit() !== null) return;
       const remote = guessRemoteBranch(repo, this.start, "worktree add");
       if (remote !== null) this.follow(this.start, remote);
       return;
@@ -184,12 +184,21 @@ class Adder {
     checkOrphan(this.options, o);
   }
 
+  /** What the start is; objects of other types get an error. */
+  private commit(): (Named & { commit: Oid }) | null {
+    const { repo, start, c } = this;
+    const at = lookUp(repo, start, true);
+    if (at === null) return null;
+    if (at.commit !== null) return at as Named & { commit: Oid };
+    const type = repo.odb.typeOf(at.oid);
+    if (type) c.ctx.error(`object ${at.oid} is a ${type}, not a commit`);
+    return null;
+  }
+
   private find(): Named & { commit: Oid } {
     const { repo, start, o, c } = this;
-    const at = lookUp(repo, start, true);
-    if (at !== null && at.commit !== null) return at as Named & { commit: Oid };
-    const type = at && repo.odb.typeOf(at.oid);
-    if (type) for (let i = 0; i < 2; i++) c.ctx.error(`object ${at.oid} is a ${type}, not a commit`);
+    const at = this.commit();
+    if (at !== null) return at;
     if (start === "HEAD" && !o.quiet) {
       if (!this.headIsBorn() && repo.refs.list("refs/heads/").length > 0) c.ctx.warning("HEAD points to an invalid (or orphaned) reference.\n");
       if (this.given === null) this.adviseOrphan();

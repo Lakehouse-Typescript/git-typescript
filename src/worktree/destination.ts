@@ -41,7 +41,7 @@ export function guessRemoteBranch(repo: Repository, name: BStr, command: string)
   const found: { remote: BStr; ref: BStr }[] = [];
   for (const r of remotesOf(repo).all()) {
     const to = applyRefspecs(r.fetchSpecs, `refs/heads/${name}`);
-    if (to && repo.refs.oid(to.dst) !== null) found.push({ remote: r.name, ref: to.dst });
+    if (to && lookUp(repo, to.dst, true) !== null) found.push({ remote: r.name, ref: to.dst });
   }
   const best = found.length === 1 ? found[0] : found.find((f) => f.remote === preferred);
   if (best || found.length === 0) return best?.ref ?? null;
