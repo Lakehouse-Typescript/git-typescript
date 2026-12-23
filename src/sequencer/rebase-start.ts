@@ -254,8 +254,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
   const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
   if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));
   if (ok) state.write(TODO, formatTodo(repo, list));
-  repo.refs.rememberHead(p.head);
-  if (!moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`)) {
+  if (!moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`, p.head)) {
     await giveUp(1);
     ctx.error("could not detach HEAD");
     return 1;
