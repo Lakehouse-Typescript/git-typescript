@@ -12,6 +12,8 @@ export interface NestedOptions {
   stdout?: "inherit" | "pipe" | "ignore" | Output;
   stderr?: "inherit" | "pipe" | "ignore" | Output;
   cls?: string;
+  /** What the traces say about the directory and changes to the environment. */
+  shown?: { cwd?: BStr; env?: Record<string, BStr | undefined> };
 }
 export interface NestedResult {
   status: number;
@@ -35,7 +37,7 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
   const out = new MemoryOutput();
   const err = new MemoryOutput();
   const pick = (how: NestedOptions["stdout"], own: Output, mine: Output): Output => (how === "inherit" ? own : how === undefined || typeof how === "string" ? mine : how);
-  const t = ctx.traceChild(["git", ...args], { cls: o.cls });
+  const t = ctx.traceChild(["git", ...args], { cls: o.cls, ...o.shown });
   const child = new Context({
     platform: ctx.platform,
     env,

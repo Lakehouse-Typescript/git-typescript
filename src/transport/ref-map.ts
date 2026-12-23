@@ -29,6 +29,8 @@ export interface MapOptions {
   refmap?: readonly Refspec[] | null;
   /** Keep everything below refs/prefetch/. */
   prefetch?: boolean;
+  /** Get tags as if the remote's refspecs named them. */
+  pruneTags?: boolean;
 }
 
 export interface RefMap {
@@ -47,13 +49,15 @@ export const LOOKUP: readonly ((name: BStr) => BStr)[] = [
   (n) => `refs/remotes/${n}/HEAD`,
 ];
 
-const TAGS: Refspec = { raw: "refs/tags/*:refs/tags/*", force: false, negative: false, pattern: true, matching: false, exact: false, src: "refs/tags/*", dst: "refs/tags/*" };
+/** Every tag, to its own place. */
+export const ALL_TAGS: Refspec = { raw: "refs/tags/*:refs/tags/*", force: false, negative: false, pattern: true, matching: false, exact: false, src: "refs/tags/*", dst: "refs/tags/*" };
 
 /** Work out what to fetch: what the command line names, or else what is set up for the remote. */
 export function mapRefs(repo: Repository, remote: Remote, theirs: readonly RemoteRef[], named: readonly Refspec[], o: MapOptions): RefMap {
   const listed = theirs.filter((r) => !isNullOid(r.oid));
   const byName = new Map(listed.map((r) => [r.name, r]));
-  const own = o.prefetch ? prefetched(remote.fetchSpecs) : remote.fetchSpecs;
+  const setUp = [...remote.fetchSpecs, ...(o.pruneTags ? [ALL_TAGS] : [])];
+  const own = o.prefetch ? prefetched(setUp) : setUp;
   const specs = o.prefetch ? prefetched(named) : named;
   let targets: FetchTarget[] = [];
   let followTags = o.tags === "follow";
@@ -62,10 +66,11 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
     for (const s of specs) targets.push(...matching(listed, byName, s, "merge"));
     targets = targets.filter((t) => t.exact || !excluded(specs, t.name));
     followTags &&= specs.some((s) => s.dst !== null);
-    for (const s of o.refmap ?? own) {
+    const places = o.refmap ?? own.filter((s) => s !== ALL_TAGS);
+    for (const s of places) {
       if (s.negative) continue;
       for (const t of targets) {
-        const dst = t.exact ? undefined : applyRefspecs([s, ...(o.refmap ?? own).filter((x) => x.negative)], t.name)?.dst;
+        const dst = t.exact ? undefined : applyRefspecs([s, ...places.filter((x) => x.negative)], t.name)?.dst;
         if (dst) aside.push({ ...t, dst: localName(dst), force: s.force, use: "none" });
       }
     }
@@ -74,7 +79,7 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
     targets = usual(repo, remote, listed, byName, own);
     followTags &&= targets.some((t) => t.dst !== null);
   }
-  if (o.tags === "all") targets.push(...matching(listed, byName, TAGS, "not-for-merge"));
+  if (o.tags === "all") targets.push(...matching(listed, byName, ALL_TAGS, "not-for-merge"));
   else if (followTags) targets.push(...tagsToFollow(repo, theirs, targets));
   return { targets: unique(repo, valid(repo, [...targets, ...aside])), followTags };
 }

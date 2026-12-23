@@ -213,11 +213,12 @@ export class Context implements ConfigEnvironment {
   }
 
   /** Announce a child process in the traces. */
-  traceChild(argv: readonly BStr[], o: { cls?: string; name?: BStr; shell?: boolean; hook?: string; env?: EnvChange } = {}): ChildTrace {
+  traceChild(argv: readonly BStr[], o: { cls?: string; name?: BStr; shell?: boolean; hook?: string; env?: EnvChange; cwd?: BStr } = {}): ChildTrace {
     const [program, ...args] = argv as [BStr, ...BStr[]];
     const shown = [o.name ?? program, ...args];
     if (this.trace.enabled("")) {
-      this.trace.argv("", "run_command", shown, this.shownChange(o.env ?? {}));
+      const cd = o.cwd === undefined ? "" : ` cd ${shQuotePretty(o.cwd)};`;
+      this.trace.argv("", "run_command", shown, cd + this.shownChange(o.env ?? {}));
       const started = o.shell ? shellArgv(argv) : argv;
       const path = this.programPath(started[0]!);
       if (path !== null) this.trace.argv("", "start_command", [path, ...started.slice(1)]);

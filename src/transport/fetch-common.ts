@@ -74,7 +74,7 @@ export interface FetchPackResult {
   connected: boolean;
 }
 
-export function isDeepening(o: FetchPackOptions): boolean {
+export function isDeepening(o: Pick<FetchPackOptions, "depth" | "since" | "not">): boolean {
   return (o.depth ?? 0) > 0 || o.since !== undefined || !!o.not?.length;
 }
 
