@@ -25,6 +25,8 @@ export interface RefStoreOptions {
   typeOf?: (oid: Oid) => ObjectType | null;
   /** Runs the reference-transaction hook; returns false to refuse. */
   hook?: RefHook;
+  /** Whether that hook runs anything. */
+  hooked?: () => boolean;
 }
 
 /** All refs of one worktree, on top of whichever storage the repository uses. */
@@ -114,6 +116,12 @@ export class RefStore {
     const t = this.transaction();
     t.delete(name, old, opts);
     t.commit();
+  }
+  /** Set or remove a note to ourselves such as AUTO_MERGE: no log, and nothing happens when there is nothing to remove. */
+  setNote(name: BStr, value: Oid | null): void {
+    const opts = { noDeref: true, skipLog: true };
+    if (value !== null) this.update(name, value, undefined, opts);
+    else if (this.o.hooked?.() || this.readRaw(name)) this.delete(name, undefined, opts);
   }
   setSymref(name: BStr, target: BStr, opts: { message?: BStr } = {}): void {
     const t = this.transaction();

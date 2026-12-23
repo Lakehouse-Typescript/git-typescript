@@ -79,7 +79,8 @@ export async function applyAutostash(repo: Repository, oid: Oid, o: { keep?: boo
   if (!o.keep) {
     const labels = o.labels ? [`--label-ours=${o.labels[0]}`, `--label-theirs=${o.labels[1]}`, `--label-base=${o.labels[2]}`] : [];
     const applied = await run(["apply", ...labels, oid]);
-    for (const f of ["AUTO_MERGE", "MERGE_LABELS"]) removeFile(ctx.fs, repo.gitPath(f));
+    repo.refs.setNote("AUTO_MERGE", null);
+    removeFile(ctx.fs, repo.gitPath("MERGE_LABELS"));
     if (applied) {
       ctx.err("Applied autostash.\n");
       return;

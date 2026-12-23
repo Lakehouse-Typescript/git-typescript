@@ -88,7 +88,7 @@ function merge(am: Am, base: string, theirs: string): boolean {
     const ours = ix.writeTree();
     const r = mergeTrees(repo, base, ours, theirs, mergeOptions(repo, labels));
     if (!applyTreeMerge(repo, ix, wt, ours, r, "merge")) return false;
-    writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${r.tree}\n`);
+    repo.refs.setNote("AUTO_MERGE", r.tree);
     if (!r.clean) writeText(ctx.fs, repo.gitPath("MERGE_LABELS"), `${labels.base}\n${labels.ours}\n${labels.theirs}\n`);
     if (!o.quiet) printMergeMessages(repo, r);
     ctx.stdout.flush();

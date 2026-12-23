@@ -105,7 +105,8 @@ export function clearOperationState(repo: Repository): void {
     picking = true;
   }
   if (picking && isLastPick(repo)) removeTree(fs, repo.gitPath("sequencer"));
-  for (const f of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_LABELS", "SQUASH_MSG", "AUTO_MERGE"]) removeFile(fs, repo.gitPath(f));
+  for (const f of ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_LABELS", "SQUASH_MSG"]) removeFile(fs, repo.gitPath(f));
+  repo.refs.setNote("AUTO_MERGE", null);
 }
 
 // ---- hooks

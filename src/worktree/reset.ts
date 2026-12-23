@@ -96,8 +96,8 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
     const action = ctx.env["GIT_REFLOG_ACTION"];
     const old = repo.head();
     const message = action ? `${action}: updating ` : null;
-    if (old !== null) refs.update("ORIG_HEAD", old, undefined, { noDeref: true, message: message === null ? "" : `${message}ORIG_HEAD` });
-    refs.update("HEAD", to, undefined, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
+    if (old !== null) refs.update("ORIG_HEAD", old, refs.oid("ORIG_HEAD"), { noDeref: true, message: message === null ? "" : `${message}ORIG_HEAD` });
+    refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
   }
   clearOperationState(repo);
   mergeAutostash.setAside(repo);

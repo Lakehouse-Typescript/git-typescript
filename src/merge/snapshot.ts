@@ -68,6 +68,6 @@ export class Snapshot {
     const tree = ix.writeTree();
     const head = repo.head();
     if (head !== null && repo.node(head).tree === tree) repo.ctx.out("Already up to date.\n");
-    else writeText(repo.ctx.fs, repo.gitPath("AUTO_MERGE"), `${tree}\n`);
+    else repo.refs.setNote("AUTO_MERGE", tree);
   }
 }

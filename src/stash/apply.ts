@@ -81,7 +81,7 @@ function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, curre
   }
   const r = mergeTrees(repo, s.baseTree, current, s.tree, { ...mergeOptions(repo, labels), ...(o.style ? { style: o.style } : {}) });
   if (!applyTreeMerge(repo, ix, wt, current, r, "merge")) return "refused";
-  writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${r.tree}\n`);
+  repo.refs.setNote("AUTO_MERGE", r.tree);
   if (talk) printMergeMessages(repo, r);
   if (r.clean) return "applied";
   writeText(ctx.fs, repo.gitPath("MERGE_LABELS"), `${labels.base}\n${labels.ours}\n${labels.theirs}\n`);

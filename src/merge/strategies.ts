@@ -80,7 +80,7 @@ export function ort(i: StrategyInput, more: Partial<TreeMergeOptions>): Strategy
     return 2;
   }
   if (!applyTreeMerge(repo, ix, wt, headTree, r, "merge")) return 2;
-  writeText(ctx.fs, repo.gitPath("AUTO_MERGE"), `${r.tree}\n`);
+  repo.refs.setNote("AUTO_MERGE", r.tree);
   if (talk) printMergeMessages(repo, r);
   if (r.clean) return 0;
   writeText(ctx.fs, repo.gitPath("MERGE_LABELS"), `${baseName(repo, i.bases)}\n${head.name}\n${theirs.name}\n`);

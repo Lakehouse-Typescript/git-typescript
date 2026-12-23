@@ -396,6 +396,7 @@ export class Repository {
       },
       typeOf: (oid) => this.odb.typeOf(oid),
       hook: this.refHook,
+      hooked: () => this.hasHook("reference-transaction"),
     });
   }
 
