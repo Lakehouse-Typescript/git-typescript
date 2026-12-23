@@ -1,7 +1,6 @@
 import type { Invocation } from "../cli/command.js";
 import { isUsageRequest, Options } from "../cli/options.js";
 import { runGit } from "../cli/nested.js";
-import { clearOperationState } from "../commit/create.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
 import { parseBool } from "../config/config.js";
@@ -11,7 +10,7 @@ import { mergeAutostash } from "../merge/autostash.js";
 import { fetchedSources, mergeSource, notMergeable, upstreamNames, type MergeSource } from "../merge/heads.js";
 import { Merge, MergeRequest } from "../merge/merge.js";
 import { isStrategy, unknownStrategy } from "../merge/custom.js";
-import { leaveConflicts } from "../merge/rerere.js";
+import { clearMergeState } from "../merge/state.js";
 import type { Repository } from "../repository.js";
 import { DEFAULT_LOG_ENTRIES, logEntries } from "../revision/merge-message.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -178,16 +177,13 @@ function editsByDefault({ ctx }: Invocation, r: MergeRequest): boolean {
 
 async function resume(c: Invocation, mode: "abort" | "quit" | "continue"): Promise<number> {
   const { ctx, repo } = c;
-  const merging = exists(ctx.fs, repo.gitPath("MERGE_HEAD"));
   const cwd = ctx.cwd;
   if (mode === "quit") {
-    if (!merging) return 0;
-    leaveConflicts(repo);
-    clearOperationState(repo);
+    clearMergeState(repo);
     await mergeAutostash.finish(repo, { keep: true });
     return 0;
   }
-  if (!merging) throw fatal(mode === "abort" ? "There is no merge to abort (MERGE_HEAD missing)." : "There is no merge in progress (MERGE_HEAD missing).");
+  if (!exists(ctx.fs, repo.gitPath("MERGE_HEAD"))) throw fatal(mode === "abort" ? "There is no merge to abort (MERGE_HEAD missing)." : "There is no merge in progress (MERGE_HEAD missing).");
   if (mode === "continue") return (await runGit(ctx, ["commit"], { stdin: "inherit", stdout: "inherit", cwd })).status;
   const stash = mergeAutostash.take(repo);
   const { status } = await runGit(ctx, ["reset", "--merge"], { stdout: "inherit", cwd });
