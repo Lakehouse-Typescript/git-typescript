@@ -212,12 +212,15 @@ export class LaneGraph {
 
   /** Where text starts. */
   get columns(): number {
-    return this.width + 2 * this.indented;
+    return this.clamp(this.width) + 2 * this.indented;
+  }
+  private clamp(width: number): number {
+    return Math.min(width, 2 * this.limit + 2);
   }
   private finish(r: Row, commit = false): { text: string; commit: boolean } {
     // Rows that are wider than the limit still have a blank in the end, unless the last lane was pushed there.
     const full = this.pushed && !commit && this.before.length === this.limit;
-    return { text: r.text(this.style, Math.max(full ? 0 : r.length + 1, Math.min(this.width, 2 * this.limit + 2) + 2 * this.indented)), commit };
+    return { text: r.text(this.style, Math.max(full ? 0 : r.length + 1, this.columns)), commit };
   }
 
   /** The lanes below the commit, for text that needs more rows. */
@@ -229,8 +232,8 @@ export class LaneGraph {
   gap(): string {
     if (this.phase !== "commit") return this.row().text;
     this.settle();
-    if (this.parents.length > 2 && this.leansLeft) return this.lanes(this.before, Math.max(this.width, 2 * this.before.length + 1), this.at + 1);
-    return this.lanes(this.before, this.width);
+    if (this.parents.length > 2 && this.leansLeft) return this.lanes(this.before, this.clamp(Math.max(this.width, 2 * this.before.length + 1)), this.at + 1);
+    return this.lanes(this.before, this.clamp(this.width));
   }
 
   /** Lanes from `moved` on stand a bit to the right. */
@@ -238,7 +241,7 @@ export class LaneGraph {
     const r = new Row();
     lanes.forEach((l, i) => r.put(i < moved ? 2 * i : 2 * i + 1, "|", l.color));
     if (lanes.length > this.limit) r.stop = 2 * this.limit;
-    return r.text(this.style, Math.min(width, 2 * this.limit + 2));
+    return r.text(this.style, width);
   }
 
   /** Stands for commits that were not shown. */
