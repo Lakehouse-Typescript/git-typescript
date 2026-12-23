@@ -22,8 +22,7 @@ export function externalFor(driver: DiffDriver, opts: DiffOptions, cx: ShowConte
   const ctx = repo?.ctx ?? cx.ctx;
   const env = ctx?.env["GIT_EXTERNAL_DIFF"];
   if (ctx && env) return { command: env, trustExitCode: ctx.envBool("GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE", false) };
-  const set = repo?.config.get("diff.external");
-  return set ? { command: set, trustExitCode: repo!.config.bool("diff.trustexitcode", false) } : null;
+  return opts.external;
 }
 
 const modeText = (m: number): string => m.toString(8).padStart(6, "0");

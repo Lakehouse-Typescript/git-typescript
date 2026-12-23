@@ -89,7 +89,7 @@ function show(pairs: DiffPair[], d: DiffOptions, cx: ShowContext): void {
   const left = diffcore(pairs, d, cx);
   showDiff(left, d, cx);
   // Formats that say nothing do not change the answer here.
-  if (!d.forgives) d.found.changes = left.length > 0;
+  if (!d.byContents) d.found.changes = left.length > 0;
 }
 
 export function finish(d: DiffOptions): number {

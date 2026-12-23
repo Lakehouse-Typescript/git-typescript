@@ -177,7 +177,6 @@ export class LogCommand {
       diff.addFormat("patch");
     }
     if (!diff.formats.size && d.format) diff.addFormat(d.format);
-    if (!diff.formats.size && diff.exitCode) diff.addFormat("no-output");
     diff.recursive = true;
     diff.rotateLoosely = true;
     if (log.showTrees) diff.showTrees = true;

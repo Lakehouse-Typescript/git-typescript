@@ -15,7 +15,7 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
   const { out, prefix } = look;
   const title = (text: string): void => out.write((prefix === null ? text : `${prefix} ${text}`) + "\n");
   const both = look.verbose > 1;
-  const options = (src: string, dst: string): DiffOptions => {
+  const options = (src: "c" | "i", dst: "i" | "w"): DiffOptions => {
     const d = new DiffOptions(repo);
     d.loadUiConfig(repo.config);
     d.itaInvisible = true;
@@ -24,16 +24,17 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
     if (o.color) d.color = o.color;
     if (look.ignoreSubmodules) d.ignoreSubmodules = look.ignoreSubmodules;
     if (both) {
-      d.srcPrefix = src;
-      d.dstPrefix = dst;
-    }
+      d.srcPrefix = `${src}/`;
+      d.dstPrefix = `${dst}/`;
+    } else d.nameSides(src, dst);
+    d.extDiff = false;
     d.finish();
     return d;
   };
   let head = repo.head();
   if (look.amend && head !== null) head = repo.node(head).parents[0] ?? null;
   const tree = head === null ? null : repo.peelTo(head, "tree");
-  const cached = options("c/", "i/");
+  const cached = options("c", "i");
   if (both && look.result.staged.length) {
     if (look.committing && prefix !== null) out.write(prefix + "\n");
     title("Changes to be committed:");
@@ -42,6 +43,6 @@ export function statusPatches(repo: Repository, look: StatusLook, ix: Index, wt:
   if (!both || (look.result.unstaged.length === 0 && look.result.unmerged.size === 0)) return;
   title(DIVIDER);
   title("Changes not staged for commit:");
-  const files = options("i/", "w/");
+  const files = options("i", "w");
   showDiff(diffcore(diffFiles(repo, ix, wt, files), files, { wt }), files, { wt, out });
 }

@@ -10,6 +10,7 @@ import { fatal, GitError } from "../util/errors.js";
 import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import type { Output } from "../util/io.js";
 import { checkDiffConfig } from "./config.js";
+import type { ExternalProgram } from "./external.js";
 import { MAX_SCORE, type DiffFormat, type DiffPair } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
 
@@ -128,6 +129,10 @@ export class DiffOptions {
   /** For submodules without a setting of their own. */
   submoduleDefault: SubmoduleIgnore = "untracked";
   extDiff = false;
+  /** The exit code depends on what external programs say. */
+  private asksPrograms = false;
+  /** diff.external */
+  external: ExternalProgram | null = null;
   textconv = false;
   /** --textconv was given. */
   textconvAsked = false;
@@ -144,7 +149,6 @@ export class DiffOptions {
   itaInvisible: boolean | null = null;
   maxDepth: number | null = null;
   suppressBlankEmpty = false;
-  /** Only literally one path, followed across renames. */
   /** Go on beyond renames; "merges" looks at each parent of a merge by itself. */
   follow: false | "path" | "merges" = false;
   /** Asked for on the command line, not by configuration. */
@@ -156,6 +160,8 @@ export class DiffOptions {
   quick = false;
   /** Set by the machinery when anything differed or --check found problems. */
   found: DiffFindings = { changes: false, checkFailed: false };
+  /** How many patches were shown, over all comparisons made with these options. */
+  patchesShown = 0;
   /** Called with the final list instead of printing it. */
   onPairs: ((pairs: DiffPair[]) => void) | null = null;
 
@@ -195,9 +201,18 @@ export class DiffOptions {
     return this.wsAll || this.wsChange || this.wsAtEol || this.wsCrAtEol || this.ignoreBlankLines || this.ignoreRegex.length > 0;
   }
 
+  /** Whether only a look at the contents tells if a file counts as changed: external programs may have their own opinion. */
+  get byContents(): boolean {
+    return this.forgives || this.asksPrograms;
+  }
+
   /** With --quiet, once the answer cannot change any more. */
   get settled(): boolean {
-    return this.quick && this.found.changes && !this.filter && !this.picks && !this.forgives;
+    return this.quick && this.found.changes && !this.filter && !this.picks && !this.forgives && !(this.asksPrograms && this.hasPrograms);
+  }
+
+  private get hasPrograms(): boolean {
+    return this.external !== null || !!this.repo?.ctx.env["GIT_EXTERNAL_DIFF"] || !!this.config?.entries.some((e) => e.key.startsWith("diff.") && e.key.endsWith(".command"));
   }
 
   has(f: DiffFormat): boolean {
@@ -258,6 +273,8 @@ export class DiffOptions {
     }
     if (c.bool("diff.relative", false) && this.repo) this.relative = this.repo.prefix;
     this.extDiff = true;
+    const program = c.get("diff.external");
+    if (program) this.external = { command: program, trustExitCode: c.bool("diff.trustexitcode", false) };
     this.textconv = true;
     this.itaInvisible = true;
     this.loadPrefixConfig(c);
@@ -315,6 +332,7 @@ export class DiffOptions {
       this.exitCode = true;
       this.quick = true;
     }
+    this.asksPrograms = this.exitCode && this.extDiff;
     if (this.maxDepth !== null && this.pathspec?.items.some((it) => !it.literal && it.lead !== it.match)) throw fatal("max-depth cannot be used with wildcard pathspecs");
   }
 }

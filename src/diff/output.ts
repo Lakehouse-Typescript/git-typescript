@@ -42,20 +42,16 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   const out = cx.out;
   const lead = opts.linePrefix;
   const total = pairs.length;
-  /** Some changes may turn out not to count, so ids are not enough to tell. */
-  const selective = opts.forgives;
-  const program = (p: DiffPair): boolean => opts.extDiff && (externalFor(DriverSet.of(opts.repo, cx).forPath(p.two.path), opts, cx)?.trustExitCode ?? false);
   const hidden = new Painter(NOWHERE, opts, colors, { silent: true });
   const differs = (p: DiffPair, i: number): boolean => showPatch(p, opts, { ...cx, out: NOWHERE }, { painter: hidden, counter: i + 1, total });
 
   let separate = false;
   if (["raw", "name-only", "name-status", "check"].some((f) => opts.formats.has(f as "raw"))) {
     pairs.forEach((p, i) => {
-      const ask = program(p);
-      if (selective || ask) {
-        if (differs(p, i)) found.changes = true;
-        else if (!ask) return;
-      } else found.changes = true;
+      if (opts.byContents) {
+        if (!differs(p, i)) return;
+        found.changes = true;
+      }
       if (opts.has("raw") || opts.has("name-status")) out.write(rawLine(p, opts));
       else if (opts.has("name-only")) out.write(lead + pathField(shownPath(p.two.path, opts), opts));
       else if (checkPair(p, opts, cx, colors)) found.checkFailed = true;
@@ -77,21 +73,16 @@ export function showDiff(pairs: DiffPair[], opts: DiffOptions, cx: ShowContext):
   if (opts.has("dirstat") && !byLines) showDirstat(pairs, opts, cx, null);
   if (opts.has("summary") && showSummary(pairs, opts, cx)) separate = true;
 
-  if (opts.has("no-output")) {
-    if (!opts.exitCode) return;
-    pairs.some((p, i) => {
-      if (!(selective || program(p)) || differs(p, i)) found.changes = true;
-      return found.changes;
-    });
-  }
+  if (opts.has("no-output") && opts.exitCode && opts.byContents && pairs.some(differs)) found.changes = true;
   if (opts.has("patch")) {
     if (separate) out.write((opts.nul ? "\0" : `${lead}\n`) + (cx.patchLead ?? ""));
     const painter = new Painter(out, opts, colors, { defer: opts.colorMoved !== "no" && color, bare: cx.nested !== undefined, dual: cx.nested?.dual ?? false });
-    patches.forEach((p, i) => {
-      if (showPatch(p, opts, cx, { painter, counter: i + 1, total: patches.length })) found.changes = true;
-    });
+    for (const p of patches) {
+      if (showPatch(p, opts, cx, { painter, counter: ++opts.patchesShown, total: patches.length })) found.changes = true;
+    }
     painter.flush((lines) => markMoved(lines, opts));
   }
+  if (!opts.byContents) found.changes = pairs.length > 0;
 }
 
 const pathField = (path: BStr, opts: DiffOptions): BStr => (opts.nul ? `${path}\0` : `${quotePath(path, quotesHigh(opts.repo))}\n`);
