@@ -1,3 +1,5 @@
+import type { Config } from "../config/config.js";
+import type { Context } from "../context.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { promisorRemotes } from "./lazy-fetch.js";
@@ -9,7 +11,7 @@ export const encodeField = (s: BStr): BStr => s.replace(/[^!-~]|[%,;]/g, (c) => 
 export function advertisedPromisors(repo: Repository): BStr | null {
   const { config } = repo;
   if (!config.bool("promisor.advertise")) return null;
-  const fields = fieldNames(config.get("promisor.sendfields"));
+  const fields = fieldNames(repo.ctx, config, "promisor.sendFields");
   const out: BStr[] = [];
   for (const name of promisorRemotes(repo)) {
     const url = config.get(`remote.${name}.url`);
@@ -26,9 +28,10 @@ export function advertisedPromisors(repo: Repository): BStr | null {
 
 export type PromisorField = "partialCloneFilter" | "token";
 
-/** The field names in a list from the configuration that mean something. */
-export function fieldNames(list: BStr | null): PromisorField[] {
+/** The field names that a setting lists. */
+export function fieldNames(ctx: Context, config: Config, key: string, quiet = false): PromisorField[] {
   const known: readonly PromisorField[] = ["partialCloneFilter", "token"];
-  const words = (list ?? "").split(/[, \t\n]+/).map((w) => w.toLowerCase());
-  return [...new Set(words)].flatMap((w) => known.filter((k) => k.toLowerCase() === w));
+  const words = (config.get(key.toLowerCase()) ?? "").split(",").map((w) => w.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").toLowerCase());
+  if (!quiet) for (const w of words) if (w !== "" && !known.some((k) => k.toLowerCase() === w)) ctx.warning(`unsupported field '${w}' in '${key}' config`);
+  return known.filter((k) => words.includes(k.toLowerCase()));
 }

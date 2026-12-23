@@ -10,7 +10,7 @@ export function remoteFilter(repo: Repository, remote: BStr): BStr | undefined {
   const v = repo.config.get(`remote.${remote}.partialclonefilter`);
   if (!v) return undefined;
   try {
-    return filterText(parseFilter(v));
+    return filterText(parseFilter(v, { auto: true }));
   } catch (e) {
     if (e instanceof GitError) return undefined;
     throw e;

@@ -1,3 +1,4 @@
+import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -7,6 +8,13 @@ import type { Greeting } from "./remote-refs.js";
 
 /** Where an exchange belongs; listing refs needs no repository. */
 export type Place = Pick<Repository, "ctx" | "config">;
+
+/** Who wants to talk. */
+export interface Party {
+  ctx: Context;
+  config: Config;
+  repo: Repository | null;
+}
 
 /** Our name and, when configured, the id of this session, as far as the server wants to know them. */
 export function introduce(repo: Place, greeting: Greeting): BStr[] {

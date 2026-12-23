@@ -31,12 +31,14 @@ export function followHead(repo: Repository, remote: Remote, theirs: readonly Re
   if (mode.how === "never") return;
   const target = headTarget(theirs);
   if (target === null) return;
-  const room = `refs/remotes/${name}/`;
-  const ours = `${room}HEAD`;
+  // The HEAD of a mirror is its own.
+  const mirror = remote.mirror && repo.bare;
+  const room = mirror ? "refs/heads/" : `refs/remotes/${name}/`;
+  const ours = mirror ? "HEAD" : `${room}HEAD`;
   const tracking = room + target;
   if (!refs.exists(tracking)) return;
   const t = refs.transaction();
-  t.symref(ours, tracking, mode.how === "always" ? undefined : null, { message: o.action });
+  t.symref(ours, tracking, mirror || mode.how === "always" ? undefined : null, { message: o.action });
   try {
     t.commit();
     return;

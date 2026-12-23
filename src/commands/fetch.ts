@@ -90,7 +90,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     .bool("negotiate-only", "do not fetch a packfile; instead, print ancestors of negotiation tips", (v) => (o.negotiateOnly = v))
     .str("filter", "args", "object filtering", (v) => {
       o.noFilter = v === null;
-      o.filter = v === null ? null : combineFilters(ctx, o.filter, parseFilter(v));
+      o.filter = v === null ? null : combineFilters(ctx, o.filter, parseFilter(v, { auto: true }));
     })
     .bool("auto-maintenance", "run 'maintenance --auto' after fetching", (v) => (o.maintenance = v))
     .bool("auto-gc", "run 'maintenance --auto' after fetching", (v) => (o.maintenance = v))

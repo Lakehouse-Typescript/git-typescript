@@ -92,6 +92,8 @@ export class FetchSession {
   connected = true;
   /** How the ends of our history move with this fetch. */
   shallow: ShallowChange | null = null;
+  /** What to leave out. */
+  filter: BStr | undefined;
   /** The refs to be fetched. */
   chosen: readonly RemoteRef[] = [];
   /** The server's own ends of history. */
@@ -108,6 +110,7 @@ export class FetchSession {
     readonly o: FetchPackOptions,
   ) {
     this.fsck = readFsckSettings(repo, "fetch");
+    this.filter = o.filter;
     this.deepen = isDeepening(o);
     this.since = o.since === undefined ? null : approxidate(o.since, repo.ctx.clock).time;
   }

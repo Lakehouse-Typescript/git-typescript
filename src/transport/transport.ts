@@ -1,9 +1,7 @@
-import type { Config } from "../config/config.js";
-import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
-import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import type { Party } from "./capability.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport } from "./native.js";
@@ -13,13 +11,6 @@ import type { SendPackOptions } from "./send-pack.js";
 import type { RemoteRef } from "./remote-refs.js";
 import type { Remote } from "./remote.js";
 import { helperPrefix, isLocalPath, isUrl } from "./url.js";
-
-/** Who wants to talk; listing refs needs no repository. */
-export interface Party {
-  ctx: Context;
-  config: Config;
-  repo: Repository | null;
-}
 
 export interface TransportOptions {
   /** Name in packet traces and complaints. */

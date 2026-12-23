@@ -1,8 +1,9 @@
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import type { Channel } from "./channel.js";
-import { checkServerOptions, introduce, type Place } from "./capability.js";
+import { checkServerOptions, introduce, type Party } from "./capability.js";
 import { PacketWriter } from "./pktline.js";
+import { acceptPromisors, promisorReply } from "./promisor-accept.js";
 import { parseRefLine, type Greeting, type RemoteRef } from "./remote-refs.js";
 
 export interface ListOptions {
@@ -12,7 +13,7 @@ export interface ListOptions {
 }
 
 /** Ask a server for its refs, unless it has listed them already. */
-export async function listRemoteRefs(at: Place, channel: Channel, greeting: Greeting, o: ListOptions = {}): Promise<RemoteRef[]> {
+export async function listRemoteRefs(at: Party, channel: Channel, greeting: Greeting, o: ListOptions = {}): Promise<RemoteRef[]> {
   const { ctx } = at;
   checkServerOptions(o.serverOptions, greeting, (s) => ctx.hint(s));
   if (greeting.version < 2) return greeting.refs;
@@ -22,6 +23,9 @@ export async function listRemoteRefs(at: Place, channel: Channel, greeting: Gree
   w.line("command=ls-refs\n");
   for (const c of introduce(at, greeting)) w.line(c);
   if (caps.has("object-format")) w.line(`object-format=${algo.name}`);
+  const promisors = caps.get("promisor-remote");
+  const reply = at.repo && promisors !== null ? promisorReply(acceptPromisors(at.repo, promisors)) : null;
+  if (reply !== null) w.line(`promisor-remote=${reply}`);
   for (const s of o.serverOptions ?? []) w.line(`server-option=${s}`);
   w.mark("delim").line("peel\n").line("symrefs\n");
   if (caps.lists("ls-refs", "unborn")) w.line("unborn\n");

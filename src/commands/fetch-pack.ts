@@ -84,7 +84,7 @@ export async function fetchPack(c: Invocation & { repo: Repository }): Promise<n
     session = { channel, greeting: await readGreeting(channel.reader) };
   } else session = await openSession(ctx, url, { config, service: "git-upload-pack", program, version: preferredVersion(ctx, config), verbose: !!o.verbose, who: o.who });
   const { channel, greeting } = session;
-  const refs = await listRemoteRefs(repo, channel, greeting);
+  const refs = await listRemoteRefs({ ctx, config: repo.config, repo }, channel, greeting);
   const seen = new Set<BStr>();
   const asked = list.filter((s) => {
     const key = `${s.exact} ${s.name}`;

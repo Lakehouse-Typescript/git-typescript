@@ -1,5 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import { isAncestor } from "../revision/graph.js";
+import { filterText } from "../revision/filter.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { introduce } from "./capability.js";
@@ -7,6 +8,7 @@ import { FIRST_WINDOW, growWindow, MAX_IN_VAIN, skipRest } from "./fetch-classic
 import type { FetchSession } from "./fetch-common.js";
 import type { Negotiator } from "./negotiate.js";
 import { hungUp, PacketWriter, type PacketReader } from "./pktline.js";
+import { acceptPromisors, automaticFilter } from "./promisor-accept.js";
 import type { RemoteRef } from "./remote-refs.js";
 import { readShallowLines, ShallowChange } from "./shallow.js";
 import { demultiplex, RemoteText } from "./sideband.js";
@@ -26,6 +28,12 @@ export async function fetchV2(s: FetchSession, wants: readonly RemoteRef[], down
   const { trace } = repo.ctx;
   const { caps } = s.greeting;
   if (!caps.has("fetch")) throw fatal("server doesn't support 'fetch'", "UNSUPPORTED");
+  const promisors = caps.get("promisor-remote");
+  const accepted = promisors === null ? [] : acceptPromisors(repo, promisors, s.advertised.length > 0);
+  if (s.filter === "auto") {
+    const all = automaticFilter(repo.ctx, accepted);
+    s.filter = all ? filterText(all) : undefined;
+  }
   const n = s.negotiator(repo, s.advertised);
   const common = new Set<Oid>();
   const talk = new Requests(s, wants, n, common);
@@ -76,10 +84,10 @@ class Requests {
       for (const x of o.not ?? []) w.line(`deepen-not ${x}`);
       if (o.deepenRelative) w.line("deepen-relative\n");
     } else if (repo.shallow.size || s.deepen) throw fatal("Server does not support shallow requests", "UNSUPPORTED");
-    const filter = o.filter !== undefined && caps.lists("fetch", "filter");
-    if (filter) w.line(`filter ${o.filter}`);
-    else if (o.filter !== undefined) repo.ctx.warning("filtering not recognized by server, ignoring");
-    repo.ctx.trace.data("fetch", filter ? "filter/effective" : "filter/none", filter ? o.filter! : "");
+    const filter = s.filter !== undefined && caps.lists("fetch", "filter");
+    if (filter) w.line(`filter ${s.filter}`);
+    else if (s.filter !== undefined) repo.ctx.warning("filtering not recognized by server, ignoring");
+    repo.ctx.trace.data("fetch", filter ? "filter/effective" : "filter/none", filter ? s.filter! : "");
     const protocols = config.get("fetch.uriprotocols");
     if (protocols !== null && caps.lists("fetch", "packfile-uris")) w.line(`packfile-uris ${protocols}`);
     const byName = caps.lists("fetch", "ref-in-want");

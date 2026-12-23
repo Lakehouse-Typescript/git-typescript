@@ -74,6 +74,7 @@ export function parseFilter(text: BStr, o: FilterParseOptions = {}): FilterSpec 
 /** Join repeated `--filter` options. */
 export function combineFilters(ctx: Context, a: FilterSpec | null, b: FilterSpec): FilterSpec {
   if (!a) return b;
+  if (a.kind === "auto" || b.kind === "auto") throw fatal("an 'auto' filter is incompatible with any other filter", "INVALID_ARGUMENT");
   for (const p of a.kind === "combine" ? [b] : [a, b]) ctx.trace.log("", `Add to combine filter-spec: ${encodePart(filterText(p))}`);
   return { kind: "combine", parts: [...(a.kind === "combine" ? a.parts : [a]), b] };
 }

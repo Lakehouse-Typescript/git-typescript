@@ -3,7 +3,7 @@ import type { HashAlgo, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { traceGreeting } from "./capability.js";
+import { traceGreeting, type Party } from "./capability.js";
 import { LinkChannel, type Channel } from "./channel.js";
 import { connect, preferredVersion, type ConnectOptions } from "./connect.js";
 import { FetchSession } from "./fetch-common.js";
@@ -15,7 +15,7 @@ import { PacketTrace, PacketWriter } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
 import { sendPack, type SendPackOptions } from "./send-pack.js";
-import type { Party, Transport, TransportOptions } from "./transport.js";
+import type { Transport, TransportOptions } from "./transport.js";
 import { parseAddress, splitHostPort } from "./url.js";
 
 export interface Session {
