@@ -75,7 +75,11 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
   }
 }
 
-function surroundings({ ctx, repo }: HookHost, opts: HookOptions): { cwd: BStr; env: Record<string, BStr> } {
+interface Place {
+  cwd: BStr;
+  env: Record<string, BStr>;
+}
+function surroundings({ ctx, repo }: HookHost, opts: HookOptions): Place {
   if (!repo) return { cwd: ctx.cwd, env: changedEnv({ ...ctx.env }, opts.env) };
   const { workTree, gitDir } = repo;
   const cwd = workTree ?? ctx.cwd;
@@ -83,15 +87,16 @@ function surroundings({ ctx, repo }: HookHost, opts: HookOptions): { cwd: BStr; 
 }
 
 /** Scripts are started by the path that git shows for them, when it is right from where they run. */
-function program(host: HookHost, h: Hook, cwd: BStr): BStr {
-  const shown = shownCommand(host, h);
+function program(host: HookHost, h: Hook, { cwd, env }: Place): BStr {
+  let shown = shownCommand(host, h);
+  if (env["GIT_DIR"] === "." && h.name === null && shown.startsWith(cwd + "/")) shown = shown.slice(cwd.length + 1);
   return h.name !== null || resolve(cwd, shown) === resolve("/", h.command) ? shown : h.command;
 }
 
 function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): number {
   const { ctx } = host;
   const place = surroundings(host, opts);
-  const r = ctx.run([program(host, h, place.cwd), ...args], {
+  const r = ctx.run([program(host, h, place), ...args], {
     ...place,
     shell: h.name !== null,
     stdin: input ?? "ignore",
@@ -133,7 +138,7 @@ function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: 
     const place = surroundings(host, opts);
     const more = args.map((a) => " " + shQuote(a)).join("");
     hooks.forEach((h, i) => {
-      const line = h.name === null ? `exec ${shQuote(program(host, h, place.cwd))}${more}` : `exec sh -c ${shQuote(`${h.command} "$@"`)} ${shQuote(h.command)}${more}`;
+      const line = h.name === null ? `exec ${shQuote(program(host, h, place))}${more}` : `exec sh -c ${shQuote(`${h.command} "$@"`)} ${shQuote(h.command)}${more}`;
       ctx.fs.writeFile(`${dir}/${i}.sh`, unbin(line + "\n"));
       ctx.fs.writeFile(`${dir}/${i}.in`, input ?? new Uint8Array(0));
     });
@@ -194,11 +199,10 @@ export async function runHookLive(repo: Repository, event: BStr, args: readonly 
 export function startHook(repo: Repository, h: Hook, event: BStr, args: readonly BStr[], opts: HookStreamOptions, stdin: "pipe" | "ignore", stdout: "pipe" | "stderr" = "stderr"): { live: ChildProcess; trace: ReturnType<Repository["ctx"]["traceChild"]> } {
   const { ctx } = repo;
   const trace = ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null });
-  const cwd = opts.cwd ?? repo.workTree ?? repo.gitDir;
-  const argv = [program({ ctx, config: repo.config, repo }, h, cwd), ...args];
+  const place = { cwd: opts.cwd ?? repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) };
+  const argv = [program({ ctx, config: repo.config, repo }, h, place), ...args];
   const live = ctx.platform.processes!.spawn(stdout === "stderr" ? ["sh", "-c", h.name === null ? 'exec "$0" "$@" 1>&2' : `{ ${h.command} "$@"\n} 1>&2`, ...argv] : argv, {
-    cwd,
-    env: hookEnv(repo, opts.env),
+    ...place,
     shell: stdout === "pipe" && h.name !== null,
     stdin,
     stdout: stdout === "pipe" ? "pipe" : "inherit",

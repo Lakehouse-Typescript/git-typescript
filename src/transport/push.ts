@@ -1,6 +1,6 @@
 import { follow, shortBranch } from "../refs/tracking.js";
 import { isNullOid, type Oid } from "../objects/hash.js";
-import { runHook } from "../hooks.js";
+import { runHook, type HookOptions } from "../hooks.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { checkPush, type Lease } from "./push-check.js";
@@ -126,7 +126,11 @@ function prePush(repo: Repository, remote: Remote, url: BStr, updates: readonly 
   if (!repo.hasHook("pre-push")) return true;
   const settled = new Set(["non-fast-forward", "stale", "updated-since", "up-to-date"]);
   const lines = updates.filter((u) => !settled.has(u.status)).map((u) => `${u.from ?? "(delete)"} ${u.new} ${u.name} ${u.old}\n`);
-  return !runHook(repo, "pre-push", [remote.name, url], { stdin: lines.join("") });
+  // Unlike with other hooks, what it prints is ours.
+  const { stdout } = repo.ctx;
+  stdout.flush();
+  const out: HookOptions = stdout.fd !== null ? { stdout: { fd: stdout.fd } } : { onOutput: (b) => stdout.write(b) };
+  return !runHook(repo, "pre-push", [remote.name, url], { ...out, stdin: lines.join("") });
 }
 
 /** Our idea of where the server's refs are moves along. */
