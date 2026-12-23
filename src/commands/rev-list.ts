@@ -208,7 +208,7 @@ class RevList {
     for (const [on, name] of [[this.counting, "--count"], [this.diskUsage !== "no", "--disk-usage"]] as const) if (this.missingOnly && on) throw together("--missing-only", name);
     if (!q.given && !q.stdinGiven && !this.testing) throw this.usage();
     // Options for changes are understood, but there is nothing to show them with.
-    const merges = log.mergePatch && ["combined", "dense", "remerge"].includes(log.mergeDiff ?? "");
+    const merges = log.mergePatch === "all";
     const { diff } = this;
     if (log.recursive || log.fullDiff || merges || diff.picks || diff.filter !== null || [...diff.formats].some((f) => f !== "no-output")) throw this.usage();
     if (log.verbose) this.header = true;
