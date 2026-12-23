@@ -413,7 +413,6 @@ class RevList {
     });
     for (const it of q.items) {
       const end = unwrapTags(repo, it.oid);
-      if (!this.selective()) for (const t of end.tags) walk.checkTag(t.oid, t.object, t.type, this.named.has(t.object));
       if (it.exclude) {
         for (const t of end.tags) walk.hideOne(t.oid);
         if (end.type !== null && end.type !== "commit") walk.hide(end.oid);

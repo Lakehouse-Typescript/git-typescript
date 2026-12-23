@@ -16,6 +16,7 @@ import { defaultDecorations, type Decorations } from "./decorations.js";
 import { combineFilters, parseFilter, type FilterSpec } from "./filter.js";
 import { followable } from "./follow.js";
 import { alternateTips } from "../refs/alternates.js";
+import { isValidRefName } from "../refs/names.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
 import { patchTwins } from "./patch-twins.js";
@@ -23,6 +24,7 @@ import { expandRevision, type RevisionItem } from "./ranges.js";
 import { RefSets } from "./ref-sets.js";
 import { ReflogWalk, type ReflogStep } from "./reflog-walk.js";
 import { ChangedPaths } from "../commit-graph/paths.js";
+import { TagTargets } from "./tag-targets.js";
 import { TreeComparer } from "./tree-same.js";
 import { HistoryWalk, type Entry, type GraphLinks, type Start, type Step, type WalkHooks, type WalkSettings } from "./walk.js";
 
@@ -604,7 +606,7 @@ export class RevisionQuery {
     const it = expandRevision(repo, name, { quiet: true, single: true });
     if (!it) {
       const branch = repo.headRef();
-      if (branch?.startsWith("refs/heads/") && repo.refs.oid(branch) === null) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
+      if (branch?.startsWith("refs/heads/") && isValidRefName(branch) && repo.refs.oid(branch) === null) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
       throw fatal("your current branch appears to be broken", "REVISION_NOT_FOUND");
     }
     it.forEach((x) => this.add(x));
@@ -662,10 +664,10 @@ export class RevisionQuery {
 
   /** The commits among the revisions, tags followed. */
   starts(): Start[] {
-    const { repo } = this;
     const out: Start[] = [];
+    const targets = new TagTargets(this.repo, this.items, (oid) => this.excludePromisor || (this.o.lost?.(oid, "") ?? false));
     for (const it of this.items) {
-      const oid = repo.peelTo(it.oid, "commit");
+      const oid = targets.commit(it);
       if (oid === null) continue;
       out.push({ oid, hidden: it.exclude, left: it.side === "left", bottom: it.exclude, name: it.name });
     }

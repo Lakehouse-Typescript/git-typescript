@@ -55,10 +55,11 @@ export class Exporter {
   run(query: RevisionQuery, known: readonly Oid[]): void {
     const { settings } = this;
     if (settings.done) this.put("feature done\n");
+    const starts = query.starts();
     const names = this.collectRefs(query);
     const walk = query.machine();
     for (const oid of known) walk.drop(oid);
-    walk.start(query.starts().map((s) => ({ ...s, name: names.get(s.oid) ?? s.name })));
+    walk.start(starts.map((s) => ({ ...s, name: names.get(s.oid) ?? s.name })));
     for (const { entry } of query.noWalk ? walk.only(query.noWalk === "sorted") : walk.run()) this.commit(entry.node.oid, entry.parents, entry.source ?? "");
     this.finishRefs(walk);
     for (const { raw } of settings.refspecs) if (/^\+?:/.test(raw)) this.put(`reset ${raw.slice(raw.indexOf(":") + 1)}\nfrom ${this.nullOid}\n\n`);

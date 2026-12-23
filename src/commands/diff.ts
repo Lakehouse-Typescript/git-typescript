@@ -12,6 +12,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Index } from "../index/index.js";
 import { isLnk, isReg } from "../platform/types.js";
 import type { Repository } from "../repository.js";
+import { unwrapTags } from "../revision/objects.js";
 import type { RevisionItem } from "../revision/ranges.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import { protectedConfig } from "../setup.js";
@@ -160,9 +161,13 @@ class RepositoryDiff {
   private sort(): void {
     const { repo } = this;
     for (const it of this.q.items) {
-      const type = repo.odb.typeOf(it.oid);
-      const oid = type === "tag" ? (repo.peelTo(it.oid, "tree") ?? repo.peelTo(it.oid, "blob") ?? it.oid) : it.oid;
-      if (type === "commit" || type === "tree" || repo.odb.typeOf(oid) === "tree") this.trees.push(it);
+      const { oid, type, tags } = unwrapTags(repo, it.oid);
+      const said = tags[tags.length - 1]?.type;
+      if (said !== undefined && said !== type) {
+        if (type) repo.ctx.error(`object ${oid} is a ${said}, not a ${type}`);
+        throw fatal(`invalid object '${it.name}' given.`);
+      }
+      if (type === "commit" || type === "tree") this.trees.push(it);
       else {
         if (this.blobs.length === 2) throw fatal(`more than two blobs given: '${it.name}'`);
         this.blobs.push({ ...it, oid });

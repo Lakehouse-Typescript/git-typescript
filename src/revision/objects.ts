@@ -198,21 +198,6 @@ export class ObjectWalk {
     }
   }
 
-  /** Refuse a tag that takes its object for something else. `seen`: it was named on its own as well. */
-  checkTag(tag: Oid, object: Oid, type: ObjectType, seen: boolean): void {
-    const { ctx, odb } = this.repo;
-    const is = odb.tryInfo(object)?.type;
-    if (is === type) return;
-    const bad = (oid: Oid): GitError => new GitError("OBJECT_TYPE_MISMATCH", `bad object ${oid}`);
-    if (is && (seen || this.trees.has(object) || this.blobs.has(object))) {
-      ctx.error(`object ${object} is a ${is}, not a ${type}`);
-      ctx.error(`bad tag pointer to ${object} in ${tag}`);
-      throw bad(tag);
-    }
-    if (is) ctx.error(`object ${object} is a ${type}, not a ${is}`);
-    throw bad(object);
-  }
-
   /** Looking at an object fetches it, if a promisor has it. */
   private has(oid: Oid): boolean {
     const { odb } = this.repo;
