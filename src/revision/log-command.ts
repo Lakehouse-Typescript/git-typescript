@@ -37,6 +37,8 @@ export interface LogDefaults {
   merges: MergeDiff;
   /** List commits without changes. */
   always: boolean;
+  /** Look at all of history, and at changes even if they are not shown. */
+  full?: boolean;
   objects?: boolean;
   /** Obey log.follow. */
   follow?: boolean;
@@ -95,7 +97,10 @@ export class LogCommand {
     });
     this.applyConfig();
     if (this.lineArgs.length) this.query.settings.limited = true;
+    if (d.full) this.query.settings.simplifyHistory = false;
     const { log } = this.query;
+    // Counts as if it came before all options for changes.
+    if (this.quiet) this.diff.addFormat("no-output");
     this.query.parse(rest);
     // Settings do not touch the raw format when it was asked for.
     const raw = log.formatGiven && log.format?.kind === "raw";
@@ -162,10 +167,9 @@ export class LogCommand {
   private settleDiff(): ShowContext {
     const { diff, query, d } = this;
     const { log } = query;
-    if (this.quiet) diff.addFormat("no-output");
     if (this.lineArgs.length && !diff.formats.size) diff.addFormat("patch");
     if (log.mergePatch !== "none" && !diff.formats.size) {
-      this.mergesOnly = log.mergePatch === "merges" && !d.format && !diff.exitCode && !this.selective;
+      this.mergesOnly = log.mergePatch === "merges" && !d.format && !diff.exitCode && !log.fullDiff && !this.selective;
       diff.addFormat("patch");
     }
     if (!diff.formats.size && d.format) diff.addFormat(d.format);
@@ -202,8 +206,8 @@ export class LogCommand {
     const format = log.format ?? { kind: "medium" };
     const user = format.kind === "user" || format.kind === "reference";
     const { selective } = this;
-    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode || log.mergeDiff === "remerge";
-    let merges = log.mergeDiff ?? (query.settings.firstParent ? "first-parent" : this.d.merges);
+    const wanted = diff.formats.size > (diff.has("no-output") ? 1 : 0) || selective || diff.exitCode || log.mergePatch === "merges" || log.mergeDiff === "remerge" || this.d.full === true;
+    let merges = log.mergeDiff ?? (query.settings.firstParent && !this.d.full ? "first-parent" : this.d.merges);
     if (merges === "separate" && query.settings.firstParent) merges = "first-parent";
     const logDiff: LogDiff | null = wanted
       ? {

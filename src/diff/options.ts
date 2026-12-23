@@ -201,7 +201,8 @@ export class DiffOptions {
     return this.formats.has(f);
   }
   addFormat(f: DiffFormat): void {
-    this.formats.delete("no-output");
+    // The ones that go with no other format do not go with -s either.
+    if (f !== "name-only" && f !== "name-status" && f !== "check") this.formats.delete("no-output");
     this.formats.add(f);
   }
   /** Whether output needs file contents. */
@@ -311,7 +312,6 @@ export class DiffOptions {
       this.exitCode = true;
       this.quick = true;
     }
-    if (this.formats.has("no-output") || this.exitCode) this.recursive = true;
     if (this.maxDepth !== null && this.pathspec?.items.some((it) => !it.literal && it.lead !== it.match)) throw fatal("max-depth cannot be used with wildcard pathspecs");
   }
 }

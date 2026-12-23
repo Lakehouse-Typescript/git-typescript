@@ -3,6 +3,7 @@ import type { BStr } from "../util/bytes.js";
 import { bin, splitLines } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { posixRegExp, regexProblem } from "../util/regex.js";
+import { S_IFDIR } from "../platform/types.js";
 import { fetchContents, sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import { DriverSet, type DiffDriver } from "./driver.js";
@@ -29,6 +30,7 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
       if (p.status === "U") return false;
       const { one, two } = p;
       if (one.mode === 0 && two.mode === 0) return false;
+      if ((one.mode || two.mode) === S_IFDIR) throw fatal("unable to read files to diff");
       const d1 = opts.textconv && one.mode ? drivers.converter(one) : null;
       const d2 = opts.textconv && two.mode ? drivers.converter(two) : null;
       if (d1 === d2 && one.mode && two.mode && one.oid === two.oid && !isNullOid(one.oid) && !one.worktree && !two.worktree && !one.read && !two.read) return false;

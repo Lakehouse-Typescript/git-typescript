@@ -6,7 +6,8 @@ import { showCommitDiff } from "../diff/commit-diff.js";
 import { diffFiles as compareFiles, diffTreeIndex, diffTrees, side } from "../diff/compare.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, showDiff, warnRenameLimit, type ShowContext } from "../diff/output.js";
-import { prepareDiff, runDiff } from "../diff/run.js";
+import { diffcore } from "../diff/diffcore.js";
+import { prepareDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide, DiffStatus } from "../diff/types.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
 import { S_IFDIR } from "../platform/types.js";
@@ -54,15 +55,18 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
   }
   completeDiffOptions(c);
   d.loadBasicConfig(repo.config);
+  let strange = false;
   const q = new RevisionQuery(repo, {
     diff: d,
     objects: true,
     own,
     unknown: () => {
-      throw usage(ctx, text);
+      strange = true;
+      return 1;
     },
   });
   q.parse(c.args);
+  if (strange) throw usage(ctx, text);
   if (q.log.recursive) d.recursive = true;
   if (q.log.showTrees) d.showTrees = true;
   if (q.log.mergePatch !== "none" && d.formats.size === 0 && (q.log.mergeDiff === "dense" || text !== TREE_USAGE)) d.formats.add("patch");
@@ -79,6 +83,13 @@ export function combiner(d: DiffOptions, cx: ShowContext, dense: boolean) {
 
 export function betweenTrees(repo: Repository, a: Oid, b: Oid, d: DiffOptions, cx: ShowContext): DiffPair[] {
   return d.follow ? new FileFollower(repo, d, cx).compare(a, b) : diffTrees(repo, a, b, d);
+}
+
+function show(pairs: DiffPair[], d: DiffOptions, cx: ShowContext): void {
+  const left = diffcore(pairs, d, cx);
+  showDiff(left, d, cx);
+  // Formats that say nothing do not change the answer here.
+  if (!d.forgives) d.found.changes = left.length > 0;
 }
 
 export function finish(d: DiffOptions): number {
@@ -108,7 +119,7 @@ export function diffFiles(c: Invocation): number {
   repo.enterWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);
   const how = combines(q) ?? (stage === undefined && d.has("patch") ? { dense: true } : null);
-  runDiff(compareFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
+  show(compareFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 
@@ -137,7 +148,7 @@ export function diffIndex(c: Invocation): number {
     return 128;
   }
   const how = combines(q);
-  runDiff(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
+  show(diffTreeIndex(repo, tree, repo.readIndex(), cx.wt ?? null, d, { cached, matchMissing, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 
@@ -193,7 +204,7 @@ export function diffTree(c: Invocation): number {
     if (printer) printer.show({ ...repo.node(oid), parents, shown: parents, unread: false, mark: "", boundary: false, left: false, twin: false });
     else showCommitDiff(repo, oid, parents, d, cx, { ...shown, ...(follow ? { compare: (from, to) => follow.compare(from, to) } : {}), header: () => void (log.noCommitId || out.write(d.linePrefix + [oid, ...(q.parents ? parents : [])].join(" ") + end)) });
   };
-  const compare = (x: Oid, y: Oid): void => runDiff(betweenTrees(repo, treeOf(c, x), treeOf(c, y), d, cx), d, cx);
+  const compare = (x: Oid, y: Oid): void => show(betweenTrees(repo, treeOf(c, x), treeOf(c, y), d, cx), d, cx);
 
   const revs = q.items;
   if (mergeBase) {

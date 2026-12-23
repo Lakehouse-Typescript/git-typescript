@@ -1,6 +1,6 @@
 import type { Repository } from "../repository.js";
 import { isFolded, type Index, type IndexEntry } from "../index/index.js";
-import { isDir, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
+import { isDir, S_IFDIR, S_IFGITLINK, S_IFMT, S_IFREG } from "../platform/types.js";
 import type { Oid } from "../objects/hash.js";
 import { canonMode, MODE_GITLINK, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { bin, type BStr } from "../util/bytes.js";
@@ -352,7 +352,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
 /** Bytes of one side; empty when it does not exist. */
 export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | null): Uint8Array {
   if (s.data) return s.data;
-  if (s.mode === 0) return (s.data = new Uint8Array(0));
+  if (s.mode === 0 || s.mode === S_IFDIR) return (s.data = new Uint8Array(0));
   if (s.read) return (s.data = s.read());
   if ((s.mode & S_IFMT) === S_IFGITLINK) {
     let text = "Subproject commit ";

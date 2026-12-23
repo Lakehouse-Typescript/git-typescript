@@ -41,7 +41,7 @@ export function whatchanged(c: Invocation): number {
     if (known) kept = !o.startsWith("--no-");
     return known;
   };
-  const l = new LogCommand(c, { merges: "off", always: false, format: "raw", own });
+  const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", own });
   if (!kept) {
     c.ctx.err(FAREWELL);
     throw fatal("refusing to run without --i-still-use-this", "INVALID_ARGUMENT");

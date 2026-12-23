@@ -30,21 +30,20 @@ export function remerge(repo: Repository, ours: Oid, theirs: Oid): { tree: Oid; 
 
 /** Pairs as patches show them: with what was said about their paths, and with paths that have nothing else to show. */
 export function withRemarks(pairs: DiffPair[], remarks: Remarks, opts: DiffOptions): DiffPair[] {
-  // Shortened paths are no longer the ones the merge spoke of.
-  if (opts.relative) return pairs;
   const seen = new Set<BStr>();
   for (const p of pairs) {
     const path = p.one.path;
     seen.add(path);
     const lines = remarks.get(path);
-    if (lines) p.remarks = lines;
+    // Shortened paths are no longer the ones the merge spoke of.
+    if (lines && !opts.relative) p.remarks = lines;
   }
-  if (opts.picks || (opts.filter && !allows(opts.filter, "U"))) return pairs;
   const more: DiffPair[] = [];
-  for (const [path, lines] of remarks) {
+  const wanted = !opts.picks && (!opts.filter || allows(opts.filter, "U"));
+  if (wanted) for (const [path, lines] of remarks) {
     if (seen.has(path) || !(opts.pathspec?.matches(path) ?? true)) continue;
     const none = { path, mode: 0, oid: "", dirty: 0 };
-    more.push({ one: none, two: { ...none }, status: "U", score: 0, remarks: lines });
+    more.push({ one: none, two: { ...none }, status: "U", score: 0, remarks: opts.relative ? [] : lines });
   }
-  return more.length ? [...pairs, ...more].sort((a, b) => cmp(a.one.path, b.one.path)) : pairs;
+  return [...pairs, ...more].sort((a, b) => cmp(a.one.path, b.one.path));
 }

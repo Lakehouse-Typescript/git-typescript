@@ -28,8 +28,8 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   if (opts.breakScore !== null) pairs = mergeBroken(pairs);
   if (opts.picks) pairs = pickaxe(pairs, opts, cx);
   if (opts.orderFile !== null) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
-  if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
   pairs = settle(pairs);
+  if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
   if (opts.filter) pairs = filtered(pairs, opts.filter);
   opts.found.changes = pairs.length > 0;
   return pairs;

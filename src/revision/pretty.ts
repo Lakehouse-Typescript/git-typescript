@@ -869,7 +869,7 @@ export class PrettyPrinter {
     const { name, email } = this.person(i);
     const mail = kind === "email" || kind === "mboxrd";
     const date = (mode: DateMode): BStr => formatDate(i.date ?? { time: 0, tz: 0 }, mode, this.repo.ctx.clock);
-    if (mail) return `${mailbox("From", name, email, this.encoding, this.o.email?.encodeHeaders ?? true)}\nDate: ${date({ type: "rfc", local: false })}\n`;
+    if (mail) return `${mailbox("From", name, email, this.encoding, false)}\nDate: ${date({ type: "rfc", local: false })}\n`;
     if (kind === "fuller") return `Tagger:     ${name} <${email}>\nTaggerDate: ${date(this.date)}\n`;
     return `Tagger: ${name} <${email}>\n` + (kind === "medium" ? `Date:   ${date(this.date)}\n` : "");
   }

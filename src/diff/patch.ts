@@ -66,6 +66,7 @@ export interface PatchState {
 export function showPatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState): boolean {
   const { one, two } = p;
   if (kindOf(one) === S_IFDIR || kindOf(two) === S_IFDIR) return false;
+  if (p.remarks?.length === 0) return false;
   const drivers = DriverSet.of(opts.repo, cx);
   const program = opts.extDiff ? externalFor(drivers.forPath(two.path), opts, cx) : null;
   if (p.status === "U" && !p.remarks) {

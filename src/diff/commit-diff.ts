@@ -29,12 +29,17 @@ export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly 
   const tree = repo.node(commit).tree;
   let shown = false;
   const against = (from: Oid | null, parent: Oid | null, remarks?: Remarks): void => {
+    const { found } = opts;
+    const before = opts.forgives && found.changes;
     const pairs = diffcore(o.compare?.(from, tree, parent ?? parents[0] ?? null) ?? diffTrees(repo, from, tree, opts), opts, cx);
     const patches = remarks && withRemarks(pairs, remarks, opts);
-    if ((patches ?? pairs).length === 0 && !o.always) return;
-    o.header(parent);
-    shown = true;
-    showDiff(pairs, opts, { ...cx, patches });
+    if ((patches ?? pairs).length > 0) {
+      o.header(parent);
+      shown = true;
+      showDiff(pairs, opts, { ...cx, patches });
+    }
+    // The last commit decides, but where some changes do not count any commit does.
+    found.changes = before || (opts.forgives ? found.changes : pairs.length > 0);
   };
   if (parents.length === 0) {
     if (o.root) against(null, null);
