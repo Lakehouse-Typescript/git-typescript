@@ -54,7 +54,8 @@ function readEntry(repo: Repository, line: BStr, nul: boolean, missing: boolean)
   if (name.includes("/")) throw fatal(`path ${name} contains slash`, "INVALID_ARGUMENT");
   const wanted = modeType(mode);
   if (type !== wanted) throw fatal(`entry '${name}' object type (${type}) doesn't match mode type (${wanted})`, "OBJECT_TYPE_MISMATCH");
-  const found = repo.odb.tryInfo(oid)?.type;
+  // Only what is here counts; nothing is fetched for this.
+  const found = repo.odb.has(oid) ? repo.odb.tryInfo(oid)?.type : undefined;
   if (found === undefined) {
     if (!missing && type !== "commit") throw fatal(`entry '${name}' object ${oid} is unavailable`, "OBJECT_NOT_FOUND");
   } else if (found !== type) {
