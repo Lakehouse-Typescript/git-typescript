@@ -111,12 +111,19 @@ export class ObjectWalker {
 
   private async walk(oids: readonly Oid[]): Promise<boolean> {
     const { ctx, odb, algo } = this.repo;
-    const queue: { oid: Oid; type: ObjectType | null }[] = [];
-    const seen = new Set<Oid>();
+    interface Wanted {
+      oid: Oid;
+      type: ObjectType | null;
+    }
+    const queue: Wanted[] = [];
+    const waiting = new Map<Oid, Wanted | null>();
     const add = (oid: Oid, type: ObjectType | null): void => {
-      if (seen.has(oid)) return;
-      seen.add(oid);
-      queue.push({ oid, type });
+      const had = waiting.get(oid);
+      if (had) had.type ??= type;
+      if (had !== undefined) return;
+      const w = { oid, type };
+      waiting.set(oid, w);
+      queue.push(w);
       if (!odb.has(oid, true)) void this.loose(oid).catch(() => {});
     };
     const done = this.o.recover ? null : new Finished(this.repo);
@@ -125,6 +132,7 @@ export class ObjectWalker {
     for (let i = 0; i < queue.length; i++) {
       const { oid, type } = queue[i]!;
       queue[i] = null!;
+      waiting.set(oid, null);
       if (!odb.has(oid, true) && !(await this.obtain(oid))) {
         ctx.error(`Unable to find ${oid} under ${this.stores[0]!.url}`);
         ctx.err(`Cannot obtain needed ${type ?? "object"} ${oid}\n`);
