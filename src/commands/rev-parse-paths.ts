@@ -23,14 +23,14 @@ export class PathPrinter {
   }
 
   commonDir(): BStr {
-    return this.print(this.repo.commonDir, this.below(this.shownCommonDir()));
+    return this.print(this.repo.commonDir, this.below(this.repo.shownCommonDir));
   }
 
   /** A path in the git directory, moved to where the environment and the settings say. */
   gitPath(p: BStr): BStr {
     const { repo } = this;
     if (/^info\/+grafts$/.test(p)) p = "info/grafts";
-    const shown = this.moved(p) ?? this.inside(isShared(p) ? this.shownCommonDir() : repo.layout.shownGitDir, p);
+    const shown = this.moved(p) ?? this.inside(isShared(p) ? repo.shownCommonDir : repo.layout.shownGitDir, p);
     // Relative names in these settings count from the top of the work tree.
     const base = repo.workTree !== null && repo.prefix !== "" ? repo.workTree : repo.ctx.cwd;
     return this.print(isAbs(shown) ? shown : `${base}/${shown}`, this.below(shown));
@@ -44,18 +44,13 @@ export class PathPrinter {
     if (p === "index" && env["GIT_INDEX_FILE"]) return env["GIT_INDEX_FILE"];
     if (env["GIT_OBJECT_DIRECTORY"]) return under(env["GIT_OBJECT_DIRECTORY"], "objects");
     const { objectPayload } = repo.layout;
-    if (objectPayload !== null) return under(isAbs(objectPayload) ? objectPayload : this.inside(this.shownCommonDir(), objectPayload), "objects");
+    if (objectPayload !== null) return under(isAbs(objectPayload) ? objectPayload : this.inside(repo.shownCommonDir, objectPayload), "objects");
     const hooks = repo.config.path("core.hookspath", repo.ctx);
     return hooks === null ? null : under(hooks, "hooks");
   }
 
   private inside(dir: BStr, p: BStr): BStr {
     return dir === "." ? p : `${dir}/${p}`;
-  }
-
-  private shownCommonDir(): BStr {
-    const { repo } = this;
-    return repo.ctx.env["GIT_COMMON_DIR"] || (repo.commonDir === repo.gitDir ? repo.layout.shownGitDir : repo.commonDir);
   }
 
   /** A path from the top of the work tree as seen from the current directory. */

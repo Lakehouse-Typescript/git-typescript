@@ -5,7 +5,7 @@ import { Repository } from "../repository.js";
 import { protectedConfig } from "../setup.js";
 import type { BStr } from "../util/bytes.js";
 import { adviceColor } from "../util/advice.js";
-import { ExitError, fatal, GitError } from "../util/errors.js";
+import { ExitError, GitError } from "../util/errors.js";
 import { PipeClosed } from "../util/io.js";
 import { Invocation, type CommandFn } from "./command.js";
 import { isCompletionRequest, isUsageRequest } from "./options.js";
@@ -52,6 +52,20 @@ export function userConfig(ctx: Context): { config: Config; repo: Repository | n
   return { config: repo?.config ?? protectedConfig(ctx), repo };
 }
 
+/** Tell where the repository was found, for GIT_TRACE_SETUP. */
+function traceSetup({ ctx, workTree, prefix, layout, shownCommonDir }: Repository): void {
+  if (workTree !== null) ctx.trace.repo(workTree);
+  if (!ctx.trace.enabled("SETUP")) return;
+  const facts = {
+    git_dir: layout.shownGitDir,
+    git_common_dir: shownCommonDir,
+    worktree: workTree,
+    cwd: workTree !== null && layout.prefix !== null ? workTree : ctx.cwd,
+    prefix: prefix || null,
+  };
+  for (const [name, value] of Object.entries(facts)) ctx.trace.log("SETUP", `setup: ${name}: ${value ?? "(null)"}`);
+}
+
 /** Run a built-in command inside this process, sharing its surroundings. Failures come back as a status. */
 export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
   const spec = COMMANDS[name];
@@ -68,14 +82,14 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     ctx.signLocks = () => repo?.config.bool("core.lockfilepid", false) ?? false;
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;
-    if (repo?.workTree) ctx.trace.repo(repo.workTree);
+    if (repo) traceSetup(repo);
     const page = (): void => paging.apply(() => repo?.config ?? userConfig(ctx).config);
     const consult = (): void => {
       if (spec.setup !== "none") paging.consult(repo?.config ?? protectedConfig(ctx), name);
     };
     if (!spec.ownPager && !help) consult();
     page();
-    if (spec.workTree && !help && !completion && repo && repo.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
+    if (spec.workTree && !help && !completion) repo?.requireWorkTree();
     ctx.trace.command(name);
     const mod = await spec.load();
     const f = mod[spec.fn] as CommandFn | undefined;

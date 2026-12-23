@@ -105,11 +105,10 @@ export function diffFiles(c: Invocation): number {
   });
   if (q.items.length) throw usage(ctx, FILES_USAGE);
   d.recursive = true;
+  repo.requireWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);
-  const { wt } = cx;
-  if (!wt) throw fatal("this operation must be run in a work tree");
   const how = combines(q) ?? (stage === undefined && d.has("patch") ? { dense: true } : null);
-  runDiff(compareFiles(repo, repo.readIndex(), wt, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
+  runDiff(compareFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine: how ? combiner(d, cx, how.dense) : undefined }), d, cx);
   return finish(d);
 }
 

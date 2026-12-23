@@ -27,6 +27,8 @@ export interface Layout {
   /** Directory of the objects when it is not "objects". */
   objectPayload: BStr | null;
   bare: boolean;
+  /** core.bare and core.worktree are both set, so there is no telling. */
+  muddled: boolean;
   version: number;
   extensions: Map<BStr, BStr | null>;
   /** Found through GIT_DIR rather than by walking up. */
@@ -116,6 +118,7 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
   if (f.problem && !how.ignoreFormat) throw fatal(f.problem, "UNSUPPORTED");
   applyStorageEnv(ctx, f);
   const envTree = ctx.env["GIT_WORK_TREE"];
+  const muddled = envTree === undefined && f.bare === true && f.workTree !== null;
   let workTree: BStr | null;
   let configured = true;
   const implicit = !ctx.envBool("GIT_IMPLICIT_WORK_TREE", true);
@@ -123,8 +126,10 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     workTree = ctx.abs(envTree);
     requireParents(ctx, envTree.endsWith("/") ? workTree : dirname(workTree));
     workTree = real(ctx, workTree);
+  } else if (muddled) {
+    ctx.warning("core.bare and core.worktree do not make sense");
+    workTree = null;
   } else if (f.workTree !== null && gitDirIsMain(gitDir, commonDir, f)) {
-    if (f.bare) ctx.warning("core.bare and core.worktree do not make sense");
     const path = isAbs(f.workTree) ? f.workTree : `${gitDir}/${f.workTree}`;
     if (how.enter && path !== f.workTree) enter(ctx, path, f.workTree);
     workTree = real(ctx, normalizeAbs(path));
@@ -137,10 +142,10 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     // A linked worktree has files even when the main repository is bare.
     workTree = f.bare && gitDir === commonDir ? null : how.found;
   }
-  if (f.bare && f.workTree !== null && envTree === undefined) workTree = null;
   const prefix = workTree === null ? null : prefixFor(workTree, ctx.cwd);
-  // With a work tree of its own the name has to fit from where the user is.
-  if (configured && workTree !== null && (prefix || (how.found !== null && how.found !== ctx.cwd))) shown = isAbs(shown) ? shown : real(ctx, gitDir);
+  // With a work tree of its own, or none, the name has to fit from where the user is.
+  const above = how.found !== null && how.found !== ctx.cwd;
+  if (!isAbs(shown) && (workTree === null ? above : configured && (prefix || above))) shown = real(ctx, gitDir);
   return {
     gitDir,
     commonDir,
@@ -152,6 +157,7 @@ function build(ctx: Context, gitDir: BStr, shown: BStr, how: { explicit: boolean
     refPayload: f.refs.payload,
     objectPayload: f.objects.payload,
     bare: workTree === null && f.bare !== false ? true : f.bare === true && envTree === undefined && gitDir === commonDir,
+    muddled,
     version: f.version,
     extensions: f.extensions,
     explicit: how.explicit,
@@ -181,6 +187,7 @@ export function openLayout(ctx: Context, gitDir: BStr, workTree: BStr | null): L
     refPayload: f.refs.payload,
     objectPayload: f.objects.payload,
     bare: workTree === null,
+    muddled: false,
     version: f.version,
     extensions: f.extensions,
     explicit: true,

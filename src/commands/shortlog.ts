@@ -3,7 +3,6 @@ import { Options } from "../cli/options.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffOutput } from "../diff/run.js";
 import { Mailmap, mailmap } from "../mailmap.js";
-import { SHA1 } from "../objects/hash.js";
 import { Repository } from "../repository.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import { collectLog, CommitCollector, Shortlog, type ShortlogGroup } from "../revision/shortlog.js";
@@ -11,15 +10,6 @@ import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal } from "../util/errors.js";
 
 const USAGE = ["git shortlog [<options>] [<revision-range>] [[--] <path>...]", "git log --pretty=short | git shortlog [<options>]"];
-
-/** Lets options be read where there is no repository. */
-const nowhere = (c: Invocation): Repository => {
-  const gitDir = c.ctx.cwd + "/.git";
-  return new Repository(c.ctx, {
-    gitDir, commonDir: gitDir, workTree: c.ctx.cwd, shownGitDir: ".git", prefix: "", algo: SHA1, refFormat: "files",
-    refPayload: null, objectPayload: null, bare: false, version: 0, extensions: new Map(), explicit: false,
-  });
-};
 
 /** `<width>,<first>,<rest>`; parts that are missing keep their default. */
 function parseWrap(v: BStr | null): { width: number; first: number; rest: number } | null {
@@ -30,7 +20,7 @@ function parseWrap(v: BStr | null): { width: number; first: number; rest: number
 
 export function shortlog(c: Invocation): number {
   const { ctx } = c;
-  const repo = c.maybeRepo ?? nowhere(c);
+  const repo = c.maybeRepo ?? Repository.absent(ctx);
   const o = { groups: [] as ShortlogGroup[], email: false, summary: false, numbered: false, wrap: null as ReturnType<typeof parseWrap> };
   const by = (g: ShortlogGroup | null): void => {
     if (!g) o.groups.length = 0;

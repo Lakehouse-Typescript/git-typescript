@@ -328,7 +328,8 @@ class RevParse {
       case "--git-common-dir": return p.commonDir();
       case "--absolute-git-dir": return p.real(repo.gitDir);
       case "--show-toplevel": {
-        const top = repo.requireWorkTree();
+        const top = repo.workTree;
+        if (top === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
         return p.print(top, top);
       }
       case "--show-prefix": return repo.prefix;

@@ -106,6 +106,9 @@ export class Repository {
   shownGitPath(p: BStr): BStr {
     return this.show(this.gitPath(p));
   }
+  get shownCommonDir(): BStr {
+    return this.ctx.env["GIT_COMMON_DIR"] || (this.commonDir === this.gitDir ? this.layout.shownGitDir : this.commonDir);
+  }
   show(abs: BStr): BStr {
     if (isInside(this.gitDir, abs)) {
       const rest = abs.slice(this.gitDir.length + 1);
@@ -124,7 +127,7 @@ export class Repository {
     return `${this.requireWorkTree()}/${path}`;
   }
   requireWorkTree(): BStr {
-    if (this.workTree === null) throw fatal("this operation must be run in a work tree", "INVALID_ARGUMENT");
+    if (this.workTree === null) throw fatal(this.layout.muddled ? "unable to set up work tree using invalid config" : "this operation must be run in a work tree", "INVALID_ARGUMENT");
     return this.workTree;
   }
   /** Work-tree path for something the user typed in ctx.cwd; throws when it lies outside. */
