@@ -172,7 +172,7 @@ export class Pathspec {
         if (p === null && opts.anyTree) throw fatal(`'${original}' is outside the directory tree`);
         if (p === null) throw fatal(`${original}: '${rest}' is outside repository${repo.workTree ? ` at '${repo.workTree}'` : ""}`);
         match = p;
-        if (repo.prefix !== "" && match.startsWith(repo.prefix)) prefixLen = repo.prefix.length;
+        if (!isAbs(rest)) prefixLen = keptPrefix(repo.prefix, rest);
       }
       if (trailing && match !== "" && !match.endsWith("/")) match += "/";
       const plain = literal || !/[*?[\\]/.test(match.slice(prefixLen));
@@ -350,6 +350,18 @@ export class Pathspec {
     const none = !this.items.some((it, i) => !it.exclude && used.has(i));
     return this.items.filter((it, i) => (it.exclude ? none : !used.has(i)));
   }
+}
+
+/** How much of the prefix a relative path does not leave again. */
+function keptPrefix(prefix: BStr, rest: BStr): number {
+  const dirs = prefix.split("/").slice(0, -1);
+  let at = dirs.length;
+  let least = at;
+  for (const part of rest.split("/")) {
+    if (part === "..") least = Math.min(least, --at);
+    else if (part !== "" && part !== ".") at++;
+  }
+  return dirs.slice(0, Math.max(0, least)).reduce((n, d) => n + d.length + 1, 0);
 }
 
 function matchingParen(s: BStr): number {
