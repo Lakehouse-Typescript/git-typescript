@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { USAGE } from "../cli/options.js";
 import { openBitmaps } from "../bitmap/open.js";
+import { testBitmap } from "../bitmap/test.js";
 import { BitmapWalk } from "../bitmap/walk.js";
 import { DiffOptions } from "../diff/options.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
@@ -205,7 +206,7 @@ class RevList {
     if (q.excludePromisor && this.missing !== null) throw fatal("options '--exclude_promisor_objects' and '--missing' cannot be used together", "INVALID_ARGUMENT");
     if (this.missingOnly && this.missing !== "print" && this.missing !== "print-info") throw fatal("--missing-only requires --missing=print or --missing=print-info", "INVALID_ARGUMENT");
     for (const [on, name] of [[this.counting, "--count"], [this.diskUsage !== "no", "--disk-usage"]] as const) if (this.missingOnly && on) throw together("--missing-only", name);
-    if (!q.given && !q.stdinGiven) throw this.usage();
+    if (!q.given && !q.stdinGiven && !this.testing) throw this.usage();
     // Options for changes are understood, but there is nothing to show them with.
     const merges = log.mergePatch && ["combined", "dense", "remerge"].includes(log.mergeDiff ?? "");
     const { diff } = this;
@@ -224,10 +225,13 @@ class RevList {
   run(): number {
     const { ctx } = this.c;
     if (this.testing) {
-      throw fatal(openBitmaps(this.repo) ? "--test-bitmap: not available yet" : "failed to load bitmap indexes");
+      testBitmap(this.repo, this.query.items.map((x) => x.oid));
+      return 0;
     }
     if (this.progressTitle !== null) this.progress = Progress.delayed(ctx, this.progressTitle, 0);
-    if (!this.bitmaps || !this.fromBitmaps()) this.walk();
+    const summary = this.counting || this.diskUsage !== "no";
+    // Sums have a way of their own, and what cannot give them is tried again for the list.
+    if (!this.bitmaps || !(this.fromBitmaps() || (summary && this.fromBitmaps()))) this.walk();
     this.progress?.stop();
     return this.summary();
   }
@@ -483,9 +487,9 @@ class RevList {
     const { repo, query: q } = this;
     const { settings: s } = q;
     if (this.bisect || this.missing !== null || s.prune || s.maxCount >= 0 || !q.plain) return false;
-    if (!this.counting && this.diskUsage === "no" && !q.objects) return false;
     const index = openBitmaps(repo);
-    const walk = index && BitmapWalk.run(repo, index, { include: q.include.map((x) => x.oid), exclude: q.exclude.map((x) => x.oid), filter: q.objectFilter, filterProvided: this.filterProvided });
+    if (!index || (!this.counting && this.diskUsage === "no" && !q.objects)) return false;
+    const walk = BitmapWalk.run(repo, index, { include: q.include.map((x) => x.oid), exclude: q.exclude.map((x) => x.oid), filter: q.objectFilter, filterProvided: this.filterProvided });
     if (!walk) return false;
     const types: ObjectType[] = q.objects ? ["commit", "tree", "blob", "tag"] : ["commit"];
     const { skipPacks } = q;

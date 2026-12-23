@@ -8,10 +8,12 @@ import { ewahChecksum, LOOKUP_TABLE, TYPE_ORDER } from "./file.js";
 import { openBitmaps, type BitmapIndex } from "./open.js";
 
 /** Compare the bitmap of a commit with a walk through its history, and say so on stderr. */
-export function testBitmap(repo: Repository, commit: Oid): void {
+export function testBitmap(repo: Repository, commits: readonly Oid[]): void {
   const { ctx } = repo;
   const index = openBitmaps(repo);
   if (!index) throw fatal("failed to load bitmap indexes");
+  if (commits.length !== 1) throw fatal("you must specify exactly one commit to test");
+  const commit = commits[0]!;
   const { files, source, midx, count } = index;
   const top = files[files.length - 1]!;
   const loaded = top.flags & LOOKUP_TABLE ? `${top.count} entries` : `${top.count} entries loaded`;

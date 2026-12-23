@@ -64,6 +64,7 @@ export class BitmapIndex {
 
 const report = (repo: Repository, e: unknown): void => {
   if (!(e instanceof GitError)) throw e;
+  if (e.code === "NOT_FOUND") return repo.ctx.warning(e.message);
   for (const line of e.message.split("\n")) repo.ctx.error(line);
 };
 
