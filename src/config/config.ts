@@ -346,7 +346,8 @@ export class Config {
   bool(key: BStr): boolean | null;
   bool(key: BStr, fallback: boolean): boolean;
   bool(key: BStr, fallback: boolean | null = null): boolean | null {
-    const e = this.entry(key);
+    // Messages show the key as the caller writes it.
+    const e = this.entry(key) ?? this.entry(key.toLowerCase());
     if (!e) return fallback;
     const v = parseBool(e.value);
     if (v === null) throw fatal(`bad boolean config value '${e.value}' for '${key}'`, "CONFIG_INVALID");
@@ -356,7 +357,6 @@ export class Config {
   int(key: BStr): number | null;
   int(key: BStr, fallback: number): number;
   int(key: BStr, fallback: number | null = null): number | null {
-    // Messages show the key as the caller writes it.
     const e = this.entry(key) ?? this.entry(key.toLowerCase());
     return e ? entryInt(e, undefined, key) : fallback;
   }

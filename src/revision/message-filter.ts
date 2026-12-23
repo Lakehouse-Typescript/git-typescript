@@ -6,7 +6,7 @@ import type { BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
 import { fatal } from "../util/errors.js";
 import { posixRegExp } from "../util/regex.js";
-import { reencode } from "../worktree/convert.js";
+import { reencode, sameEncoding } from "../worktree/convert.js";
 import { outputEncoding } from "./pretty.js";
 
 export type PatternType = "basic" | "extended" | "fixed" | "perl";
@@ -21,10 +21,14 @@ export class MessageFilter {
   allMatch = false;
   invert = false;
   mailmap: Mailmap | null = null;
+  /** Encoding the patterns are in; "" for commits as they are. */
+  encoding: BStr;
   /** Notes that count as part of the message. */
   notes: ((oid: Oid) => BStr) | null = null;
 
-  constructor(readonly repo: Repository) {}
+  constructor(readonly repo: Repository) {
+    this.encoding = outputEncoding(repo);
+  }
 
   add(field: Field, pattern: BStr): void {
     // Every line of a pattern is one of its own.
@@ -53,12 +57,14 @@ export class MessageFilter {
     this.prepare();
     const re = this.compiled!;
     const c = this.repo.commit(oid);
-    if (re.author.length && !this.person(re.author, c.author)) return false;
-    if (re.committer.length && !this.person(re.committer, c.committer)) return false;
+    const from = c.encoding ?? "UTF-8";
+    const same = this.encoding === "" || sameEncoding(from, this.encoding);
+    const shown = (text: BStr): BStr => (same ? text : (reencode(text, from, this.encoding) ?? text));
+    if (re.author.length && !this.person(re.author, shown(c.author))) return false;
+    if (re.committer.length && !this.person(re.committer, shown(c.committer))) return false;
     if (re.reflog.length && !re.reflog.some((r) => r.test(reflogMessage ?? ""))) return false;
     if (!re.message.length) return true;
-    let text = c.message;
-    if (c.encoding !== null) text = reencode(text, c.encoding, outputEncoding(this.repo)) ?? text;
+    let text = shown(c.message);
     if (this.notes) text += (text.endsWith("\n") ? "" : "\n") + this.notes(oid);
     const hit = (r: RegExp): boolean => lineMatch(r, text);
     return (this.allMatch ? re.message.every(hit) : re.message.some(hit)) !== this.invert;

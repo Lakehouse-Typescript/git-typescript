@@ -572,6 +572,7 @@ export class RevisionQuery {
     this.refuseConflicts();
     if (this.children) s.ancestry = true;
     if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");
+    if (log.encoding !== undefined) filter.encoding = log.encoding;
     filter.prepare();
     if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.checkReflogs();
