@@ -6,7 +6,7 @@ import { versionCompare } from "../util/versioncmp.js";
 import { wildRegExp } from "../util/wildmatch.js";
 import type { Atom, AtomScope } from "./atoms.js";
 import { RefItem, refKind, type RefKind } from "./item.js";
-import { isValidRefName } from "./names.js";
+import { isPseudoRef, isValidRefName } from "./names.js";
 
 export interface RefFilter {
   /** Prefix all refs share, such as "refs/tags/". */
@@ -73,7 +73,7 @@ export function listRefs(repo: Repository, f: RefFilter): RefItem[] {
   // A marker that no ref could follow is no marker.
   const after = f.startAfter?.startsWith("refs/") ? f.startAfter : null;
   if (f.rootRefs && !f.startAfter) for (const r of refs.backend.listRoot()) {
-    if (r.name === "FETCH_HEAD" || r.name === "MERGE_HEAD") continue;
+    if (isPseudoRef(r.name)) continue;
     const oid = refs.oid(r.name);
     if (oid) take(r.name, oid, r.symref ?? null, "root");
   }

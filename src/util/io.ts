@@ -149,13 +149,13 @@ export class Input {
     }
     return parts.length ? concat(parts) : new Uint8Array(0);
   }
-  /** Next record without its terminator, or null at the end. */
-  readRecord(term: number): BStr | null {
+  /** Next record, without its terminator unless `keepEnd`, or null at the end. */
+  readRecord(term: number, keepEnd = false): BStr | null {
     let from = this.at;
     for (;;) {
       const i = this.buf.indexOf(term, from);
       if (i >= 0) {
-        const s = bin(this.buf, this.at, i);
+        const s = bin(this.buf, this.at, keepEnd ? i + 1 : i);
         this.at = i + 1;
         return s;
       }

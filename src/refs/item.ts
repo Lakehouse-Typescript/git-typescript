@@ -110,6 +110,23 @@ export class ObjectView {
     if (oid === null || type === null) throw fatal(`parse_object_buffer failed on ${this.oid} for ${this.ref}`, "OBJECT_CORRUPT");
     return { view: new ObjectView(this.repo, oid, this.ref), type };
   }
+  /** The object after all tags; complains and gives null when one of them lies about its target. */
+  follow(): ObjectView | null {
+    let v: ObjectView = this;
+    while (v.type === "tag") {
+      const next = v.target();
+      const type = this.repo.odb.typeOf(next.view.oid);
+      if (type !== next.type) {
+        const { ctx } = this.repo;
+        if (type === null) return null;
+        ctx.error(`object ${next.view.oid} is a ${type}, not a ${next.type}`);
+        ctx.error(`bad tag pointer to ${next.view.oid} in ${v.oid}`);
+        return null;
+      }
+      v = next.view;
+    }
+    return v;
+  }
   /** What an annotated tag finally points at; null for anything else. */
   peel(): ObjectView | null {
     if (this.type !== "tag") return null;
@@ -125,6 +142,11 @@ export class ObjectView {
     }
     return v;
   }
+}
+
+/** The object behind any number of tags; complains and gives null when a tag lies about its target. */
+export function followTags(repo: Repository, oid: Oid): Oid | null {
+  return new ObjectView(repo, oid, oid).follow()?.oid ?? null;
 }
 
 /** The commit an object leads to; says what it is when there is none. */
@@ -160,21 +182,9 @@ export class RefItem {
     if (this.commit !== undefined) return this.commit;
     this.commit = null;
     if (!this.repo.odb.has(this.oid)) return null;
-    let v = this.object;
-    while (v.type === "tag") {
-      const next = v.target();
-      const type = this.repo.odb.typeOf(next.view.oid);
-      if (type !== next.type) {
-        const { ctx } = this.repo;
-        if (type === null) return null;
-        ctx.error(`object ${next.view.oid} is a ${type}, not a ${next.type}`);
-        ctx.error(`bad tag pointer to ${next.view.oid} in ${v.oid}`);
-        return null;
-      }
-      v = next.view;
-    }
-    if (v.type === "commit") this.commit = v.oid;
-    else if (o.explain) this.repo.ctx.error(`object ${this.oid} is a ${v.type}, not a commit`);
+    const v = this.object.follow();
+    if (v?.type === "commit") this.commit = v.oid;
+    else if (v && o.explain) this.repo.ctx.error(`object ${this.oid} is a ${v.type}, not a commit`);
     return this.commit;
   }
 }

@@ -5,6 +5,7 @@ import { newFormat, parseObjectStorage, parseRefStorage, readFormat, storageText
 import { hashAlgo, SHA1, type HashAlgo } from "./objects/hash.js";
 import { isDir, isLnk, isReg, S_IFMT } from "./platform/types.js";
 import { isValidRefName } from "./refs/names.js";
+import { REFTABLE_STUB, writeRefStubs } from "./refs/stubs.js";
 import { adjustMode, Repository, parseSharedMode } from "./repository.js";
 import { isGitDir, openLayout, protectedConfig } from "./setup.js";
 import type { BStr } from "./util/bytes.js";
@@ -394,20 +395,9 @@ function modesWork(ctx: Context, path: BStr): boolean {
 
 function createRefs(repo: Repository, o: InitOptions, config: Config, existed: boolean): void {
   const { ctx, gitDir, commonDir, layout } = repo;
-  const { fs } = ctx;
-  const elsewhere = layout.refFormat !== "files" || layout.refPayload !== null;
-  if (elsewhere) {
-    // Older programs must still take this for a repository, though not a usable one.
-    writeText(fs, `${gitDir}/HEAD`, "ref: refs/heads/.invalid\n");
-    repo.adjustShared(`${gitDir}/HEAD`, false);
-    mkdirs(fs, `${commonDir}/refs`, (made) => repo.adjustShared(made, true));
-    const why = layout.refPayload !== null ? "repository uses alternate refs storage" : "this repository uses the reftable format";
-    try {
-      writeText(fs, `${commonDir}/refs/heads`, why + "\n");
-    } catch (e) {
-      throw fatal(`could not open '${commonDir}/refs/heads' for writing: ${strerror(e)}`, "FATAL");
-    }
-    repo.adjustShared(`${commonDir}/refs/heads`, false);
+  if (layout.refFormat !== "files" || layout.refPayload !== null) {
+    const why = layout.refPayload !== null ? "repository uses alternate refs storage" : REFTABLE_STUB;
+    writeRefStubs(ctx, gitDir, commonDir, why, (p, d) => repo.adjustShared(p, d));
   }
   repo.refs.backend.init();
   if (existed) {

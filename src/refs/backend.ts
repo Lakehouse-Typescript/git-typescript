@@ -1,8 +1,27 @@
 import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
+import type { Verifier } from "./verify.js";
 
 export type RawRef = { oid: Oid; symref?: undefined } | { symref: BStr; oid?: undefined };
+
+/** Why one update of many was refused, in the words shown to users. */
+export type RejectReason =
+  | "refname conflict"
+  | "reference already exists"
+  | "reference does not exist"
+  | "incorrect old value provided"
+  | "invalid new value provided"
+  | "expected symref but found regular ref";
+
+export class RefRejected extends GitError {
+  constructor(
+    readonly reason: RejectReason,
+    message: string,
+  ) {
+    super(reason === "reference does not exist" ? "REF_NOT_FOUND" : reason === "invalid new value provided" ? "REF_INVALID" : "REF_CONFLICT", message);
+  }
+}
 
 export interface RefRecord {
   name: BStr;
@@ -24,55 +43,44 @@ export interface ReflogEntry {
   message: BStr;
 }
 
-/** Why a ref could not be changed, in the words used for reports. */
-export type RefRejection =
-  | "refname conflict"
-  | "reference already exists"
-  | "reference does not exist"
-  | "incorrect old value provided"
-  | "invalid new value provided"
-  | "expected symref but found regular ref";
-
-export class RefError extends GitError {
-  constructor(
-    message: BStr,
-    readonly reason: RefRejection,
-  ) {
-    super("REF_CONFLICT", message);
-  }
-}
-
-/** One change to one stored ref, with symbolic refs already followed. */
+/** One change to one stored ref, with symbolic refs already followed and the expected value checked. */
 export interface RefChange {
   name: BStr;
-  /** Name to use in messages, when the change reached this ref through another. */
-  via?: BStr;
   /** null deletes; undefined leaves the value alone (verify or log only). */
   value?: RawRef | null;
-  /** Required current value: null for "must not exist". */
-  expect?: RawRef | null;
   /** Reflog entry to add. */
   log?: ReflogEntry;
   /** Create the reflog even where the configuration would not. */
   forceLog?: boolean;
-  /** Only the log changes, as for HEAD when its branch moves. */
-  logOnly?: boolean;
-  /** The change this log entry belongs to. */
-  of?: RefChange;
-  /** Remove just the entry in the main storage, keeping the reflog. */
+  /** The ref goes, its log stays. */
   keepLog?: boolean;
 }
 
-export interface PrepareOptions {
+/** Runs the reference-transaction hook with lines of "<old> <new> <ref>"; false means that it refuses. */
+export type RefHook = (state: "preparing" | "prepared" | "committed" | "aborted", lines: () => BStr) => boolean;
+
+export interface SessionOptions {
+  /** Nobody else sees the repository yet and there are no refs: write many quickly. */
   initial?: boolean;
-  /** Leave out changes that cannot be made and tell why, instead of giving up. */
-  reject?: (change: RefChange, why: RefError) => void;
+  /** What stops a new ref of this name from existing, or null. */
+  blocker: (name: BStr) => BStr | null;
 }
 
-export interface Prepared {
+/** Refs locked together for one transaction. */
+export interface RefSession {
+  /**
+   * Lock one ref and read what is stored; null when there is nothing. `needed`: the caller fails without a value.
+   * Throws RefRejected when other refs are in the way.
+   */
+  lock(name: BStr, needed: boolean): RawRef | null;
+  /** Take what else writing needs, now that every change is known. */
+  prepare(changes: readonly RefChange[]): void;
   commit(): void;
   abort(): void;
 }
+
+/** Gets the entries, oldest first, and says what stays (null removes the log) and where the ref moves; undefined changes nothing. */
+export type ReflogEdit = (entries: ReflogEntry[]) => { entries: ReflogEntry[] | null; value?: Oid } | undefined;
 
 export interface PackRefsOptions {
   all?: boolean;
@@ -90,14 +98,22 @@ export interface RefBackend {
   list(prefix: BStr): RefRecord[];
   /** HEAD and other refs outside refs/, in byte order. */
   listRoot(): RefRecord[];
-  /** Lock everything and check expectations; throws REF_CONFLICT or LOCKED. */
-  prepare(changes: RefChange[], opts?: PrepareOptions): Prepared;
+  begin(o: SessionOptions): RefSession;
   hasReflog(name: BStr): boolean;
   readReflog(name: BStr): ReflogEntry[];
-  /** Replace the whole log (used by expiry). null removes it. */
-  writeReflog(name: BStr, entries: ReflogEntry[] | null): void;
+  /** Change a log while nobody else can touch the ref. */
+  editReflog(name: BStr, edit: ReflogEdit): void;
   listReflogs(): BStr[];
   pack(opts: PackRefsOptions): void;
+  needsPacking(opts: PackRefsOptions): boolean;
+  /** Rename or copy a ref with its log and add `entry` to that, in one step. Done through sessions when missing. */
+  move?(from: BStr, to: BStr, oid: Oid, entry: ReflogEntry, copy: boolean): void;
   /** Create empty storage. */
   init(): void;
+  /** Put refs and logs into empty storage. */
+  fill(refs: readonly RefRecord[], logs: Iterable<readonly [BStr, ReflogEntry[]]>): void;
+  /** Delete the storage with everything in it. */
+  destroy(): void;
+  /** Look for damage; `worktree` is the id of a linked one. Storage as plain files is checked without this. */
+  verify?(worktree: BStr | null, v: Verifier): void;
 }

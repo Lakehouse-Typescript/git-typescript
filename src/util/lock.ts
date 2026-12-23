@@ -5,13 +5,8 @@ import { removeFile } from "./fsutil.js";
 
 /** Text git shows when it cannot take a lock. */
 export function lockMessage(path: BStr, e: unknown): string {
-  let msg = `Unable to create '${path}.lock': ${strerror(e)}.`;
-  if (isErrno(e, "EEXIST")) {
-    msg += "\n\nAnother git process seems to be running in this repository, or the lock file may be stale";
-  } else {
-    msg = `Unable to create '${path}.lock': ${strerror(e)}`;
-  }
-  return msg;
+  const msg = `Unable to create '${path}.lock': ${strerror(e)}`;
+  return isErrno(e, "EEXIST") ? `${msg}.\n\nAnother git process seems to be running in this repository, or the lock file may be stale` : msg;
 }
 
 /** `<path>.lock`, which becomes `path` on commit and disappears on rollback. */
@@ -29,7 +24,7 @@ export class LockFile {
   }
 
   /** Take the lock, waiting up to `timeoutMs` for another holder. */
-  static take(ctx: Context, path: BStr, opts: { timeoutMs?: number; mode?: number } = {}): LockFile {
+  static take(ctx: Context, path: BStr, opts: { timeoutMs?: number; shown?: BStr; mode?: number } = {}): LockFile {
     const until = ctx.platform.now() + (opts.timeoutMs ?? 0);
     let wait = 1;
     for (;;) {
@@ -41,7 +36,7 @@ export class LockFile {
           wait *= 2;
           continue;
         }
-        throw new GitError("LOCKED", lockMessage(path, e), { cause: e });
+        throw new GitError("LOCKED", lockMessage(opts.shown ?? path, e), { cause: e });
       }
     }
   }
@@ -53,7 +48,8 @@ export class LockFile {
     this.ctx.fs.fsync(this.fd);
   }
   closeFile(): void {
-    if (this.fd >= 0) this.ctx.fs.close(this.fd);
+    if (this.fd < 0) return;
+    this.ctx.fs.close(this.fd);
     this.fd = -1;
   }
   commit(path = this.path): void {

@@ -9,9 +9,9 @@ import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { ObjectDatabase } from "./objects/odb.js";
 import { parseTree, type TreeEntry } from "./objects/tree.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
-import { FilesBackend } from "./refs/files.js";
+import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
 import { openReftable } from "./refs/reftable.js";
-import type { RefBackend } from "./refs/backend.js";
+import type { RefBackend, RefHook } from "./refs/backend.js";
 import { RefStore } from "./refs/store.js";
 import { globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { trimEndBytes, type BStr } from "./util/bytes.js";
@@ -335,41 +335,49 @@ export class Repository {
 
   /** Refs as seen from another worktree of this repository. */
   openRefs(gitDir: BStr): RefStore {
-    const { ctx } = this;
-    const { refPayload } = this.layout;
+    const { refPayload, refFormat } = this.layout;
     const base = refPayload === null ? this.commonDir : resolve(this.commonDir, refPayload);
-    const common = {
+    const own = refPayload === null ? gitDir : gitDir === this.commonDir ? base : `${base}/worktrees/${basename(gitDir)}`;
+    return new RefStore(this.refBackend(refFormat, own, base), {
+      algo: this.algo,
+      identity: () => {
+        const i = this.reflogIdent();
+        return { who: `${i.name} <${i.email}>`, time: i.date.time, tz: i.date.tz };
+      },
+      typeOf: (oid) => this.odb.typeOf(oid),
+      hook: this.refHook,
+    });
+  }
+
+  private readonly refHook: RefHook = (state, lines) => {
+    const r = runHook(this, "reference-transaction", [state], { stdin: lines });
+    return r === null || r === 0;
+  };
+
+  /** Storage for refs in the given place. */
+  refBackend(format: "files" | "reftable", gitDir: BStr, commonDir: BStr): RefBackend {
+    const { ctx } = this;
+    const o: FilesBackendOptions = {
       ctx,
-      gitDir: refPayload === null ? gitDir : gitDir === this.commonDir ? base : `${base}/worktrees/${basename(gitDir)}`,
-      commonDir: base,
+      gitDir,
+      commonDir,
       algo: this.algo,
       show: (p: BStr) => this.show(p),
       shouldLog: (n: BStr) => this.shouldLog(n),
       lockTimeout: () => this.config.int("core.filesreflocktimeout", 100),
       packedLockTimeout: () => this.config.int("core.packedrefstimeout", 1000),
+      hook: this.refHook,
+      exists: (r: { name: BStr; oid: Oid }) => {
+        if (this.odb.has(r.oid)) return true;
+        ctx.error(`${r.name} does not point to a valid object!`);
+        return false;
+      },
       peel: (oid: Oid) => this.peelTag(oid),
       adjust: (p: BStr, d: boolean) => this.adjustShared(p, d),
       fsync: false,
       symlinks: () => this.config.bool("core.prefersymlinkrefs", false),
     };
-    const backend: RefBackend = this.layout.refFormat === "reftable" ? openReftable(common, this) : new FilesBackend({ ...common, fsync: this.db !== null && this.fsyncs("reference") });
-    return new RefStore(backend, {
-      algo: this.algo,
-      unfit: (name, oid) => {
-        const type = this.odb.typeOf(oid);
-        if (type === null) return `trying to write ref '${name}' with nonexistent object ${oid}`;
-        if (type !== "commit" && (name === "HEAD" || name.startsWith("refs/heads/"))) return `trying to write non-commit object ${oid} to branch '${name}'`;
-        return null;
-      },
-      identity: () => {
-        const i = this.reflogIdent();
-        return { who: `${i.name} <${i.email}>`, time: i.date.time, tz: i.date.tz };
-      },
-      hook: (state, lines) => {
-        const r = runHook(this, "reference-transaction", [state], { stdin: lines });
-        return r === null || r === 0;
-      },
-    });
+    return format === "reftable" ? openReftable(o, this) : new FilesBackend({ ...o, fsync: this.db !== null && this.fsyncs("reference") });
   }
 
   private shouldLog(name: BStr): boolean {

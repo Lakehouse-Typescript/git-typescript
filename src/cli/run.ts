@@ -29,11 +29,11 @@ export function reportFailure(ctx: Context, e: unknown): number {
       // the message matters more
     }
     if (e.detail !== null) ctx.error(e.detail);
-    ctx.err(`fatal: ${e.message}\n`);
+    ctx.report("fatal: ", e.message);
     return e.exitCode;
   }
   const detail = e instanceof Error ? (ctx.env["GIT_TS_DEBUG"] ? (e.stack ?? e.message) : e.message) : String(e);
-  ctx.err(`fatal: ${detail}\n`);
+  ctx.report("fatal: ", detail);
   return 128;
 }
 

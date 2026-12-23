@@ -41,6 +41,9 @@ export function isRootRef(name: BStr): boolean {
 }
 const IRREGULAR = new Set(["AUTO_MERGE", "BISECT_EXPECTED_REV", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF", "MERGE_AUTOSTASH"]);
 
+/** Files that look like refs but hold more than one value. */
+export const isPseudoRef = (name: BStr): boolean => name === "FETCH_HEAD" || name === "MERGE_HEAD";
+
 export function isPseudoSyntax(name: BStr): boolean {
   return /^[A-Z_-]+$/.test(name);
 }

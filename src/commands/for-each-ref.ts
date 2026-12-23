@@ -7,7 +7,7 @@ import { colorOption, containsOption, mergedOption, newRequest, pointsAtOption, 
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 
-const SYNOPSIS = `[--count=<count>] [--shell|--perl|--python|--tcl]
+export const LIST_SYNOPSIS = `[--count=<count>] [--shell|--perl|--python|--tcl]
                          [(--sort=<key>)...] [--format=<format>]
                          [--include-root-refs] [--points-at=<object>]
                          [--merged[=<object>]] [--no-merged[=<object>]]
@@ -27,7 +27,7 @@ export function list(c: Invocation, name: string, args: readonly BStr[]): void {
   let count = 0;
   let startAfter: BStr | null = null;
   let stdin = false;
-  const p = new Options(ctx, [`${name} ${SYNOPSIS}`]);
+  const p = new Options(ctx, [`${name} ${LIST_SYNOPSIS}`]);
   const quote = (spec: string, style: QuoteStyle, language: string): void => {
     p.bool(spec, `quote placeholders suitably for ${language}`, (v) => (v ? quotes.add(style) : quotes.delete(style)));
   };

@@ -108,8 +108,11 @@ export class Context implements ConfigEnvironment {
   err(s: BStr): void {
     this.stderr.write(s);
   }
+  /** Control characters could mess up the terminal. */
   report(prefix: string, msg: BStr): void {
-    this.stderr.write(`${prefix}${msg}\n`);
+    const end = msg.indexOf("\0");
+    const text = (end < 0 ? msg : msg.slice(0, end)).replace(/[\x01-\x08\x0b-\x1f\x7f]/g, "?");
+    this.stderr.write(`${prefix}${text}\n`);
   }
   warning(msg: BStr): void {
     this.report("warning: ", msg);

@@ -1,15 +1,14 @@
 import type { Context } from "../context.js";
 import type { HashAlgo, Oid } from "../objects/hash.js";
-import { isNullOid } from "../objects/hash.js";
 import { bin, cmp, trimEndBytes, type BStr } from "../util/bytes.js";
 import { formatTz, parseTz } from "../util/date.js";
 import { GitError, isErrno, isMissing } from "../util/errors.js";
 import { appendText, exists, isDirectory, mkdirs, readDirOrEmpty, readOrNull, readText, removeEmptyParents, removeFile, removeTree, writeText } from "../util/fsutil.js";
-import { LockFile, lockMessage } from "../util/lock.js";
+import { LockFile } from "../util/lock.js";
 import { dirname } from "../util/paths.js";
 import { wildmatch } from "../util/wildmatch.js";
-import { RefError, type PackRefsOptions, type PrepareOptions, type Prepared, type RawRef, type RefBackend, type RefChange, type RefRecord, type RefRejection, type ReflogEntry } from "./backend.js";
-import { isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
+import { RefRejected, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type RefSession, type ReflogEntry, type SessionOptions } from "./backend.js";
+import { isPseudoRef, isRootRef, isSafeRefName, isValidRefName, locateRef } from "./names.js";
 
 export interface FilesBackendOptions {
   ctx: Context;
@@ -21,10 +20,13 @@ export interface FilesBackendOptions {
   shouldLog: (name: BStr) => boolean;
   lockTimeout: () => number;
   packedLockTimeout: () => number;
+  /** Refs to objects that are gone stay as they are; says so. */
+  exists: (r: { name: BStr; oid: Oid }) => boolean;
   /** Peel an annotated tag for packed-refs; null when it is not a tag. */
   peel: (oid: Oid) => Oid | null;
   adjust?: (path: BStr, isDirectory: boolean) => void;
   fsync?: boolean;
+  hook?: RefHook;
   /** core.preferSymlinkRefs */
   symlinks?: () => boolean;
 }
@@ -36,8 +38,15 @@ interface PackedRefs {
   stamp: string;
 }
 
-const conflict = (msg: string, reason: RefRejection = "refname conflict"): RefError => new RefError(msg, reason);
-type Fail = (why: string, reason?: RefRejection) => RefError;
+interface Held {
+  lock: LockFile;
+  /** Directories came into being for the lock, so they may be left empty. */
+  madeDirs: boolean;
+  value: RawRef | null;
+}
+
+const conflict = (msg: string): GitError => new GitError("REF_CONFLICT", msg);
+const unresolved = (name: BStr): RefRejected => new RefRejected("reference does not exist", `unable to resolve reference '${name}'`);
 
 export function parseReflogLine(line: BStr, hexsz: number): ReflogEntry | null {
   const tab = line.indexOf("\t");
@@ -60,9 +69,10 @@ export function cleanReflogMessage(msg: BStr): BStr {
   return trimEndBytes(msg.replace(/[ \t\n\v\f\r]+/g, " "));
 }
 
-export function formatReflogLine(e: ReflogEntry): BStr {
+/** Rewritten logs have a tab even where there is no message. */
+export function formatReflogLine(e: ReflogEntry, tab = false): BStr {
   const msg = cleanReflogMessage(e.message);
-  return `${e.old} ${e.new} ${e.who} ${e.time} ${formatTz(e.tz)}${msg === "" ? "" : "\t" + msg}\n`;
+  return `${e.old} ${e.new} ${e.who} ${e.time} ${formatTz(e.tz)}${msg === "" && !tab ? "" : "\t" + msg}\n`;
 }
 
 export class FilesBackend implements RefBackend {
@@ -263,116 +273,62 @@ export class FilesBackend implements RefBackend {
 
   // ---- writing
 
-  /** Another ref in the way: "a" blocks "a/b" and the other way round. */
-  private checkRoom(name: BStr, going: Set<BStr>, coming: Set<BStr>, below: Map<BStr, BStr>): void {
-    const parts = name.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const up = parts.slice(0, i).join("/");
-      if (up === "refs" || !up.startsWith("refs/")) continue;
-      if (coming.has(up)) throw conflict(`cannot process '${up}' and '${name}' at the same time`);
-      if (going.has(up)) continue;
-      let there = false;
-      try {
-        there = this.read(up) !== null;
-      } catch {
-        there = true;
-      }
-      if (there) throw conflict(`'${up}' exists; cannot create '${name}'`);
-    }
-    if (!name.startsWith("refs/")) return;
-    const child = below.get(name);
-    if (child !== undefined && coming.has(child)) throw conflict(`cannot process '${child}' and '${name}' at the same time`);
-    for (const r of this.list(name + "/")) {
-      if (!going.has(r.name)) throw conflict(`'${r.name}' exists; cannot create '${name}'`);
-    }
-  }
-
-  prepare(changes: RefChange[], opts: PrepareOptions = {}): Prepared {
-    const locks = new Map<BStr, LockFile>();
+  begin(o: SessionOptions): RefSession {
+    const locks = new Map<BStr, Held>();
     let packedLock: LockFile | null = null;
     let packedNext: PackedRefs["list"] | null = null;
+    let changes: readonly RefChange[] = [];
+    let dropped: (() => BStr) | null = null;
     const release = (): void => {
-      for (const l of locks.values()) l.rollback();
+      for (const [name, h] of locks) {
+        h.lock.rollback();
+        if (h.madeDirs) this.prune(name);
+      }
+      locks.clear();
       packedLock?.rollback();
     };
-    const going = new Set(changes.filter((c) => c.value === null).map((c) => c.name));
-    const coming = new Set(changes.filter((c) => c.value).map((c) => c.name));
-    const below = new Map<BStr, BStr>();
-    for (const n of coming) {
-      for (let at = n.lastIndexOf("/"); at > 0; at = n.lastIndexOf("/", at - 1)) {
-        const dir = n.slice(0, at);
-        if (below.has(dir)) break;
-        below.set(dir, n);
-      }
-    }
-    const rejected = new Set<RefChange>();
-    try {
-      for (const c of changes) {
-        if (c.of && rejected.has(c.of)) continue;
-        try {
-          this.lockChange(c, locks, going, coming, below);
-        } catch (e) {
-          if (!opts.reject || !(e instanceof RefError)) throw e;
-          rejected.add(c);
-          coming.delete(c.name);
-          going.delete(c.name);
-          opts.reject(c, e);
-        }
-      }
-      if (rejected.size) changes = changes.filter((c) => !rejected.has(c) && !(c.of && rejected.has(c.of)));
-      const drop = changes.filter((c) => c.value === null && !c.logOnly && this.loadPacked().map.has(locateRef(c.name).name));
-      const intoPacked = opts.initial ? changes.filter((c) => c.value?.oid && c.name.startsWith("refs/")) : [];
-      if (drop.length || intoPacked.length) {
+    return {
+      lock: (name, needed) => {
+        const h = this.lockRef(name, needed, o.blocker);
+        locks.set(name, h);
+        return (h.value = this.readLocked(name, needed, o.blocker));
+      },
+      prepare: (list) => {
+        changes = list;
+        const shared = list.filter((c) => c.value === null && locateRef(c.name).kind === "shared");
+        const drop = shared.filter((c) => this.isPacked(c.name));
+        // Removing packed refs counts as a transaction of its own for the hook.
+        const zero = this.o.algo.nullOid;
+        const lines = (): BStr => shared.map((c) => `${zero} ${zero} ${c.name}\n`).join("");
+        if (drop.length) {
+          dropped = lines;
+          this.o.hook?.("preparing", lines);
+        } else if (shared.length) this.o.hook?.("aborted", lines);
+        const direct = o.initial ? list.filter((c) => c.value?.oid && c.name.startsWith("refs/")) : [];
+        if (!drop.length && !direct.length) return;
         packedLock = this.lockPacked();
         const gone = new Set(drop.map((c) => locateRef(c.name).name));
-        const cur = this.loadPacked();
-        const add = new Map(intoPacked.map((c) => [c.name, c.value!.oid!]));
-        packedNext = cur.list.filter((e) => !gone.has(e.name) && !add.has(e.name));
+        const add = new Map(direct.map((c) => [c.name, c.value!.oid!]));
+        packedNext = this.loadPacked().list.filter((e) => !gone.has(e.name) && !add.has(e.name));
         for (const [name, oid] of add) packedNext.push({ name, oid, peeled: this.o.peel(oid) });
         packedNext.sort((a, b) => cmp(a.name, b.name));
-      }
-    } catch (e) {
-      release();
-      throw e;
-    }
-    return {
-      abort: release,
+        if (dropped) this.o.hook?.("prepared", dropped);
+      },
       commit: () => {
         try {
-          for (const c of changes) if (c.value && c.log) this.addLog(c);
-          for (const c of changes) if (c.logOnly && c.log) this.addLog(c);
-          if (packedLock && packedNext) {
-            this.writePacked(packedLock, packedNext);
-            packedLock = null;
-          }
+          for (const c of changes) if (c.log) this.addLog(c);
+          if (packedLock && packedNext) this.writePacked(packedLock, packedNext);
+          if (dropped) this.o.hook?.("committed", dropped);
           for (const c of changes) {
-            const lock = locks.get(c.name)!;
-            const path = this.path(c.name);
-            if (c.logOnly || c.value === undefined) {
-              lock.rollback();
-            } else if (c.value === null) {
+            const h = locks.get(c.name)!;
+            if (c.value === undefined || (c.value?.oid && (h.value?.oid === c.value.oid || (o.initial && c.name.startsWith("refs/"))))) continue;
+            if (c.value === null) {
               if (!c.keepLog) this.dropLog(c.name);
-              removeFile(this.fs, path);
-              lock.rollback();
-              this.prune(c.name);
-            } else if (opts.initial && c.value.oid && c.name.startsWith("refs/")) {
-              lock.rollback();
+              this.removeLoose(this.path(c.name));
+              h.madeDirs = true;
             } else {
-              if (c.value.symref !== undefined && this.o.symlinks?.()) {
-                removeFile(this.fs, path);
-                try {
-                  this.fs.symlink(c.value.symref, path);
-                  lock.rollback();
-                  continue;
-                } catch {
-                  // fall back to a plain file
-                }
-              }
-              lock.write(c.value.symref !== undefined ? `ref: ${c.value.symref}\n` : `${c.value.oid}\n`);
-              if (this.o.fsync) lock.sync();
-              if (isDirectory(this.fs, path)) removeEmptyDirs(this.fs, path);
-              lock.commit();
-              this.o.adjust?.(path, false);
+              this.writeLoose(c.name, c.value, h.lock);
+              h.madeDirs = false;
             }
           }
         } finally {
@@ -380,62 +336,89 @@ export class FilesBackend implements RefBackend {
           this.packed = null;
         }
       },
+      abort: release,
     };
   }
 
-  /** Take the lock on one ref and make sure that the change fits what is there. */
-  private lockChange(c: RefChange, locks: Map<BStr, LockFile>, going: Set<BStr>, coming: Set<BStr>, below: Map<BStr, BStr>): void {
-    const fail: Fail = (why, reason) => conflict(`cannot lock ref '${c.via ?? c.name}': ${why}`, reason);
-    let cur: RawRef | null = null;
-    try {
-      cur = this.read(c.name);
-    } catch (e) {
-      if (!(e instanceof GitError)) throw e;
-      if (c.expect !== undefined) throw fail(`unable to resolve reference '${c.name}': reference broken`, "reference does not exist");
-    }
-    if (c.value && cur === null) {
+  private isPacked(name: BStr): boolean {
+    const at = locateRef(name);
+    return at.kind === "shared" && this.loadPacked().map.has(at.name);
+  }
+
+  private writeLoose(name: BStr, value: RawRef, lock: LockFile): void {
+    const path = this.path(name);
+    if (value.symref !== undefined && this.o.symlinks?.()) {
+      removeFile(this.fs, path);
       try {
-        this.checkRoom(c.name, going, coming, below);
-      } catch (e) {
-        throw e instanceof RefError ? fail(e.message, e.reason) : e;
+        this.fs.symlink(value.symref, path);
+        return;
+      } catch {
+        // fall back to a plain file
       }
     }
-    if (c.expect !== undefined && !c.logOnly) this.verify(c, cur, fail);
-    locks.set(c.name, this.lockRef(this.path(c.name), c, fail));
+    lock.write(value.symref !== undefined ? `ref: ${value.symref}\n` : `${value.oid}\n`);
+    if (this.o.fsync) lock.sync();
+    try {
+      lock.commit();
+    } catch (e) {
+      if (!isErrno(e, "EISDIR", "ENOTEMPTY", "EEXIST")) throw e;
+      removeEmptyDirs(this.fs, path);
+      lock.commit();
+    }
+    this.o.adjust?.(path, false);
   }
 
-  private verify(c: RefChange, cur: RawRef | null, fail: Fail): void {
-    const want = c.expect!;
-    if (want === null) {
-      if (cur) throw fail("reference already exists", "reference already exists");
-      return;
+  private removeLoose(path: BStr): void {
+    try {
+      removeFile(this.fs, path);
+    } catch (e) {
+      // Refs that only exist packed may have a directory of the same name.
+      if (!isErrno(e, "EISDIR", "EPERM") || !isDirectory(this.fs, path)) throw e;
     }
-    if (cur === null) throw fail(`unable to resolve reference '${c.name}'`, "reference does not exist");
-    if (want.symref !== undefined) {
-      if (cur.symref === undefined) throw fail(`expected symref with target '${want.symref}': but is a regular ref`, "expected symref but found regular ref");
-      if (cur.symref !== want.symref) throw fail(`is at ${cur.symref} but expected ${want.symref}`, "incorrect old value provided");
-      return;
-    }
-    if (cur.oid !== want.oid) throw fail(`is at ${cur.oid ?? cur.symref} but expected ${want.oid}`, "incorrect old value provided");
   }
 
-  private lockRef(path: BStr, c: RefChange, fail: Fail): LockFile {
-    const { ctx } = this.o;
-    const dir = dirname(path);
+  private lockRef(name: BStr, needed: boolean, blocker: SessionOptions["blocker"]): Held {
+    const path = this.path(name);
+    let madeDirs = false;
     for (let attempt = 0; ; attempt++) {
       try {
-        return LockFile.take(ctx, path, { timeoutMs: this.o.lockTimeout() });
+        return { lock: LockFile.take(this.o.ctx, path, { timeoutMs: this.o.lockTimeout() }), madeDirs, value: null };
       } catch (e) {
         const cause = (e as GitError).cause;
         if (isErrno(cause, "ENOENT") && attempt < 3) {
-          mkdirs(this.fs, dir, (d) => this.o.adjust?.(d, true));
-          continue;
-        }
-        if (isErrno(cause, "ENOTDIR")) throw fail(lockMessage(path, cause));
-        if (e instanceof GitError) throw conflict(`cannot lock ref '${c.via ?? c.name}': ${e.message}`);
-        throw e;
+          try {
+            mkdirs(this.fs, dirname(path), (d) => {
+              madeDirs = true;
+              this.o.adjust?.(d, true);
+            });
+            continue;
+          } catch (f) {
+            if (!isErrno(f, "ENOTDIR", "EEXIST")) throw f;
+          }
+        } else if (isErrno(cause, "EEXIST")) {
+          throw new RefRejected("reference already exists", (e as Error).message);
+        } else if (!isErrno(cause, "ENOTDIR")) throw e;
+        if (needed) throw unresolved(name);
+        const why = blocker(name);
+        throw why === null ? e : new RefRejected("refname conflict", why);
       }
     }
+  }
+
+  private readLocked(name: BStr, needed: boolean, blocker: SessionOptions["blocker"]): RawRef | null {
+    let raw: RawRef | null;
+    try {
+      raw = this.read(name);
+    } catch (e) {
+      if (e instanceof GitError) throw new GitError(e.code, `unable to resolve reference '${name}': reference broken`);
+      throw e;
+    }
+    const path = this.path(name);
+    if (raw !== null || !isDirectory(this.fs, path)) return raw;
+    removeEmptyDirs(this.fs, path);
+    if (!isDirectory(this.fs, path)) return null;
+    if (needed) throw unresolved(name);
+    throw new RefRejected("refname conflict", blocker(name) ?? `there is a non-empty directory '${this.o.show(path)}' blocking reference '${name}'`);
   }
 
   private lockPacked(): LockFile {
@@ -465,43 +448,64 @@ export class FilesBackend implements RefBackend {
     removeEmptyParents(this.fs, `${b.dir}/${b.name}`, `${b.dir}/${keep}`);
   }
 
+  /** Loose refs that packing would move. */
+  private packable(o: PackRefsOptions): { name: BStr; oid: Oid }[] {
+    const loose = new Map<BStr, RefRecord>();
+    this.walk(this.o.commonDir, "refs/", "refs/", loose);
+    const match = (pats: BStr[] | undefined, n: BStr): boolean => !!pats?.some((p) => wildmatch(p, n));
+    const out: { name: BStr; oid: Oid }[] = [];
+    for (const r of loose.values()) {
+      if (r.broken || r.symref !== undefined || !r.oid || !isValidRefName(r.name) || locateRef(r.name).kind !== "shared") continue;
+      if (match(o.exclude, r.name)) continue;
+      if (o.all || this.isPacked(r.name) || (o.include?.length ? match(o.include, r.name) : r.name.startsWith("refs/tags/"))) out.push({ name: r.name, oid: r.oid });
+    }
+    return out;
+  }
+
+  /** The bigger the packed file, the more loose refs it takes to rewrite it. */
+  needsPacking(o: PackRefsOptions): boolean {
+    const size = this.fs.stat(this.packedPath)?.size ?? 0;
+    const limit = Math.max(16, 5 * Math.floor(Math.log2(Math.max(1, size / 100))));
+    return this.packable(o).length >= limit;
+  }
+
   pack(o: PackRefsOptions): void {
     const lock = this.lockPacked();
+    const { hook } = this.o;
+    const zero = this.o.algo.nullOid;
+    let moved: { name: BStr; oid: Oid }[];
     try {
-      const cur = this.loadPacked();
-      const merged = new Map(cur.list.map((e) => [e.name, e]));
-      const prune: { name: BStr; oid: Oid }[] = [];
-      const loose = new Map<BStr, RefRecord>();
-      this.walk(this.o.commonDir, "refs/", "refs/", loose);
-      const match = (pats: BStr[], n: BStr): boolean => pats.some((p) => wildmatch(p, n));
-      for (const r of loose.values()) {
-        if (r.broken || r.symref !== undefined || !r.oid) continue;
-        if (locateRef(r.name).kind !== "shared") continue;
-        const wanted =
-          !(o.exclude && match(o.exclude, r.name)) &&
-          (o.all || (o.include?.length ? match(o.include, r.name) : r.name.startsWith("refs/tags/")) || merged.has(r.name));
-        if (!wanted) continue;
-        merged.set(r.name, { name: r.name, oid: r.oid, peeled: this.o.peel(r.oid) });
-        prune.push({ name: r.name, oid: r.oid });
-      }
+      moved = this.packable(o).sort((a, b) => cmp(a.name, b.name)).filter((r) => this.o.exists(r));
+      const merged = new Map(this.loadPacked().list.map((e) => [e.name, e]));
+      for (const r of moved) merged.set(r.name, { ...r, peeled: this.o.peel(r.oid) });
+      const lines = (): BStr => moved.map((r) => `${zero} ${r.oid} ${r.name}\n`).join("");
+      hook?.("preparing", lines);
+      hook?.("prepared", lines);
       this.writePacked(lock, [...merged.values()].sort((a, b) => cmp(a.name, b.name)));
-      if (o.prune === false) return;
-      for (const p of prune) {
-        const path = this.path(p.name);
-        let l: LockFile;
-        try {
-          l = LockFile.take(this.o.ctx, path);
-        } catch {
-          continue;
-        }
-        const now = readText(this.fs, path);
-        if (now !== null && now.trim() === p.oid) removeFile(this.fs, path);
-        l.rollback();
-        this.prune(p.name);
-      }
+      hook?.("committed", lines);
     } finally {
       lock.rollback();
     }
+    if (o.prune !== false) for (const r of moved.reverse()) this.pruneLoose(r.name, r.oid);
+  }
+
+  /** Remove the loose copy of a packed ref unless it changed meanwhile. */
+  private pruneLoose(name: BStr, oid: Oid): void {
+    const path = this.path(name);
+    let l: LockFile;
+    try {
+      l = LockFile.take(this.o.ctx, path);
+    } catch {
+      return;
+    }
+    const lines = (): BStr => `${oid} ${this.o.algo.nullOid} ${name}\n`;
+    this.o.hook?.("preparing", lines);
+    this.o.hook?.("prepared", lines);
+    const now = readText(this.fs, path);
+    if (now !== null && trimEndBytes(now) === oid) removeFile(this.fs, path);
+    l.rollback();
+    this.o.hook?.("committed", lines);
+    this.prune(name);
   }
 
   // ---- reflogs
@@ -557,17 +561,60 @@ export class FilesBackend implements RefBackend {
     if (b.name.startsWith("refs/")) removeEmptyParents(this.fs, path, `${b.dir}/logs/${keep}`);
   }
 
-  writeReflog(name: BStr, entries: ReflogEntry[] | null): void {
-    if (entries === null) {
-      this.dropLog(name);
-      return;
-    }
+  /** Replace a whole log. */
+  private writeLog(name: BStr, entries: ReflogEntry[]): void {
     const path = this.logPath(name);
+    if (isDirectory(this.fs, path)) removeEmptyDirs(this.fs, path);
     mkdirs(this.fs, dirname(path), (d) => this.o.adjust?.(d, true));
-    const tmp = path + ".lock";
-    writeText(this.fs, tmp, entries.map(formatReflogLine).join(""));
-    this.fs.rename(tmp, path);
+    const lock = LockFile.take(this.o.ctx, path, { shown: this.o.show(path) });
+    lock.write(entries.map((e) => formatReflogLine(e, true)).join(""));
+    lock.commit();
     this.o.adjust?.(path, false);
+  }
+
+  editReflog(name: BStr, edit: ReflogEdit): void {
+    const held = this.begin({ blocker: () => null });
+    try {
+      held.lock(name, false);
+      const next = edit(this.readReflog(name));
+      if (next) {
+        if (next.entries === null) this.dropLog(name);
+        else this.writeLog(name, next.entries);
+        held.prepare(next.value === undefined ? [] : [{ name, value: { oid: next.value } }]);
+        held.commit();
+      }
+    } finally {
+      held.abort();
+    }
+  }
+
+  fill(refs: readonly RefRecord[], logs: Iterable<readonly [BStr, ReflogEntry[]]>): void {
+    const packed: PackedRefs["list"] = [];
+    const session = this.begin({ blocker: () => null });
+    try {
+      const loose: RefChange[] = [];
+      for (const r of refs) {
+        if (r.symref === undefined && r.name.startsWith("refs/")) {
+          packed.push({ name: r.name, oid: r.oid!, peeled: r.peeled === undefined ? this.o.peel(r.oid!) : r.peeled });
+          continue;
+        }
+        session.lock(r.name, false);
+        loose.push({ name: r.name, value: r.symref !== undefined ? { symref: r.symref } : { oid: r.oid! } });
+      }
+      session.prepare(loose);
+      session.commit();
+    } finally {
+      session.abort();
+    }
+    if (packed.length) this.writePacked(this.lockPacked(), packed.sort((x, y) => cmp(x.name, y.name)));
+    for (const [name, entries] of logs) this.writeLog(name, entries);
+  }
+
+  destroy(): void {
+    const { commonDir } = this.o;
+    for (const r of this.listRoot()) if (!isPseudoRef(r.name)) removeFile(this.fs, this.path(r.name));
+    removeFile(this.fs, this.packedPath);
+    for (const d of ["refs", "logs"]) removeTree(this.fs, `${commonDir}/${d}`);
   }
 
   listReflogs(): BStr[] {
@@ -598,5 +645,3 @@ function removeEmptyDirs(fs: Context["fs"], path: BStr): void {
   look(path);
   if (empty) removeTree(fs, path);
 }
-
-export { isNullOid };

@@ -145,8 +145,9 @@ export class Options {
   num(help: string, set: (n: number) => void): this {
     return this.add({ kind: "number", help, noNeg: true, apply: (v) => set(Number(v)) });
   }
-  sub(name: string, run: () => void): this {
-    return this.add({ kind: "sub", long: name, help: "", apply: run });
+  /** With a description, the usage text lists the subcommand. */
+  sub(name: string, run: () => void, help = ""): this {
+    return this.add({ kind: "sub", long: name, help, apply: run });
   }
   /** Accepted and ignored. */
   noop(spec: string, t: OptTraits = {}): this {
@@ -208,7 +209,7 @@ export class Options {
     });
     let need = true;
     for (const o of this.opts) {
-      if (o.kind === "sub") continue;
+      if (o.kind === "sub" && !o.help) continue;
       if (o.kind === "group") {
         out += "\n";
         need = false;
@@ -225,6 +226,10 @@ export class Options {
         continue;
       }
       let l = "    ";
+      if (o.kind === "sub") {
+        out += (l + o.long!).padEnd(OPT_COLUMN) + o.help + "\n";
+        continue;
+      }
       if (o.kind === "number") l += "-NUM";
       if (o.short) l += o.noDash ? o.short : "-" + o.short;
       if (o.long && o.short) l += ", ";
