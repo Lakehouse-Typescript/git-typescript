@@ -24,6 +24,8 @@ export interface RevisionItem {
 export interface RangeOptions extends FindOptions {
   /** Names that turn out to be missing count as nothing. */
   ignoreMissing?: boolean;
+  /** Told of missing objects; true to keep them. */
+  lost?: (oid: Oid, name: BStr) => boolean;
   /** Reject anything but single objects. */
   single?: boolean;
 }
@@ -64,7 +66,7 @@ export function expandRevision(repo: Repository, arg: BStr, o: RangeOptions = {}
   if (!f) return null;
   if (f.path === undefined && !repo.odb.tryInfo(f.oid)) {
     if (o.ignoreMissing) return [];
-    throw fatal(`bad object ${name}`, "OBJECT_NOT_FOUND");
+    if (!o.lost?.(f.oid, name)) throw fatal(`bad object ${name}`, "OBJECT_NOT_FOUND");
   }
   return [{ ...f, name, exclude }];
 }

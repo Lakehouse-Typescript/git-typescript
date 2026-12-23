@@ -86,6 +86,10 @@ export interface WalkHooks {
   accept(c: CommitNode, reflog: ReflogStep | null): boolean;
   /** Commits on one side of a symmetric difference that are repeated on the other. */
   twins?(left: readonly CommitNode[], right: readonly CommitNode[]): Set<Oid>;
+  /** True for commits to pass over with all they lead to, because they are missing or somebody else's. */
+  absent?(oid: Oid): boolean;
+  /** Told all commits of a range before any is shown; returns those to go on with. */
+  collected?(list: Entry[]): Entry[];
 }
 
 export interface Start {
@@ -117,6 +121,10 @@ export class Entry {
   }
   get left(): boolean {
     return this.has(LEFT);
+  }
+  /** No change in the paths of interest. */
+  get unchanged(): boolean {
+    return this.has(SAME);
   }
   get twin(): boolean {
     return this.has(TWIN);
@@ -220,6 +228,7 @@ export class HistoryWalk {
     if (this.s.prune) this.simplify(e);
     const { parents } = e;
     for (let i = 0; i < parents.length && (i === 0 || !this.s.firstParent); i++) {
+      if (this.hooks.absent?.(parents[i]!)) continue;
       const p = this.entry(parents[i]!);
       p.flags |= e.flags & (LEFT | UP);
       p.source ??= e.source;
@@ -239,6 +248,7 @@ export class HistoryWalk {
     const same: boolean[] = parents.map(() => false);
     for (let i = 0; i < parents.length; i++) {
       if (i > 0 && s.firstParent) break;
+      if (hooks.absent?.(parents[i]!)) continue;
       const p = this.entry(parents[i]!);
       const how = hooks.compare(e.node, p.node);
       if (how === "same") {
@@ -272,6 +282,7 @@ export class HistoryWalk {
 
   start(list: readonly Start[]): void {
     for (const t of list) {
+      if (this.hooks.absent?.(t.oid)) continue;
       const e = this.entry(t.oid);
       if (t.left) e.flags |= LEFT;
       e.source ??= t.name;
@@ -563,7 +574,7 @@ export class HistoryWalk {
       if (s.sort !== "none") list = this.sorted(list);
       if (s.simplifyMerges) list = this.simplifyMerges(list);
       if (this.children) this.collectChildren(list);
-      source = list;
+      source = this.hooks.collected?.(list) ?? list;
     } else source = this.stream();
     yield* this.output(source, s.ancestry && s.prune && s.dense);
   }
@@ -651,6 +662,19 @@ export class HistoryWalk {
         const l = kids.get(p);
         if (l) l.unshift(e.node.oid);
         else kids.set(p, [e.node.oid]);
+      }
+    }
+  }
+
+  /** Excluded commits that listed ones build on. */
+  *borders(list: Iterable<Entry>): Generator<CommitNode> {
+    const seen = new Set<Oid>();
+    for (const e of list) {
+      for (const p of e.parents) {
+        const b = this.entries.get(p);
+        if (!b?.hidden || seen.has(p)) continue;
+        seen.add(p);
+        yield b.node;
       }
     }
   }

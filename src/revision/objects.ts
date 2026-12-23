@@ -31,6 +31,8 @@ export interface ObjectWalkOptions {
   missing?: (oid: Oid, type: ObjectType | null, path: BStr) => boolean;
   /** Do not look into, or list, objects this says no to. */
   want?: (oid: Oid) => boolean;
+  /** Look only at entries of trees that this says yes to. */
+  select?: (path: BStr, tree: boolean) => boolean;
   /** Blobs are taken on trust unless this asks for a check that they exist. */
   checkBlobs?: boolean;
   /** List only commits and tags. */
@@ -247,7 +249,8 @@ export class ObjectWalk {
       const lead = it.path === "" ? "" : it.path + "/";
       eachTreeEntry(data, this.repo.algo, it.oid, (kind, oid, from, to) => {
         if (kind === "commit" || done.has(oid)) return;
-        block.push({ oid, kind, path: lead + bin(data, from, to) });
+        const path = lead + bin(data, from, to);
+        if (!o.select || o.select(path, kind === "tree")) block.push({ oid, kind, path });
       });
       while (block.length) stack.push(block.pop()!);
     }
@@ -277,7 +280,9 @@ export class ObjectWalk {
       const items: { kind: "tree" | "blob"; oid: Oid; path: BStr }[] = [];
       if (data) {
         eachTreeEntry(data, this.repo.algo, oid, (kind, child, from, to) => {
-          if (kind !== "commit") items.push({ kind, oid: child, path: lead + bin(data, from, to) });
+          if (kind === "commit") return;
+          const path = lead + bin(data, from, to);
+          if (!o.select || o.select(path, kind === "tree")) items.push({ kind, oid: child, path });
         });
       }
       for (const i of items) {

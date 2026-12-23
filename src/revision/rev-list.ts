@@ -12,6 +12,7 @@ import { bisectTerms } from "./bisect-terms.js";
 import { defaultDecorations, type Decorations } from "./decorations.js";
 import { combineFilters, parseFilter, type FilterSpec } from "./filter.js";
 import { followable } from "./follow.js";
+import { alternateTips } from "../refs/alternates.js";
 import { LogOptions, optionValue, parseDate, wholeNumber } from "./log-options.js";
 import { MessageFilter } from "./message-filter.js";
 import { patchTwins } from "./patch-twins.js";
@@ -57,6 +58,8 @@ export interface RevisionOptions {
   noWalk?: boolean;
   /** Keep `tree:path` and other objects instead of refusing them. */
   objects?: boolean;
+  /** Told of named objects that are missing; true to go on without them. */
+  lost?: (oid: Oid, name: BStr) => boolean;
 }
 
 const defaults = (): WalkSettings => ({
@@ -89,7 +92,7 @@ export class RevisionQuery {
   children = false;
   /** --objects, --objects-edge and so on. */
   objects = false;
-  edgeHint = false;
+  edgeHint: boolean | "aggressive" = false;
   verifyObjects = false;
   unpacked = false;
   /** List what a commit brings right after it. */
@@ -104,14 +107,15 @@ export class RevisionQuery {
   simplifyByDecoration = false;
   /** The names that count for it. */
   decorations: Decorations | null = null;
-  /** Called instead of failing when an object named is missing. */
-  onMissing: ((oid: Oid) => void) | null = null;
+  /** More to do on the way, for commands that need the machinery itself. */
+  extraHooks: Pick<WalkHooks, "absent" | "collected"> = {};
   /** Compares commits below the chosen paths, if any; can be replaced. */
   comparer: TreeComparer | null = null;
 
   private not = false;
   private fallback: BStr | null;
-  private stdinRead = false;
+  /** --stdin was among the arguments. */
+  stdinGiven = false;
   private readonly sets: RefSets;
   private readonly diffTable: Options | null = null;
 
@@ -154,8 +158,8 @@ export class RevisionQuery {
         }
         if (this.o.own?.(a)) continue;
         if (a === "--stdin") {
-          if (this.stdinRead) throw fatal("--stdin given twice?", "INVALID_ARGUMENT");
-          this.stdinRead = true;
+          if (this.stdinGiven) throw fatal("--stdin given twice?", "INVALID_ARGUMENT");
+          this.stdinGiven = true;
           this.readStdin(paths);
           continue;
         }
@@ -188,7 +192,8 @@ export class RevisionQuery {
   /** Add what one argument names. False when it is no revision. */
   revision(arg: BStr): boolean {
     if (arg === "") return false;
-    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing });
+    const { lost } = this.o;
+    const list = expandRevision(this.repo, arg, { ignoreMissing: this.ignoreMissing, ...(lost ? { lost } : {}) });
     if (!list) return false;
     for (const it of list) this.add(this.not ? { ...it, exclude: !it.exclude } : it);
     this.given = true;
@@ -245,7 +250,7 @@ export class RevisionQuery {
         for (const r of set.refs) {
           if (r.oid === null) continue;
           if (!repo.odb.has(r.oid)) {
-            if (this.ignoreMissing || this.excludePromisor) continue;
+            if (this.ignoreMissing || this.excludePromisor || this.o.lost?.(r.oid, r.name)) continue;
             throw fatal(`bad object ${r.name}`, "OBJECT_NOT_FOUND");
           }
           this.addObject(r.oid, r.name);
@@ -264,7 +269,7 @@ export class RevisionQuery {
         this.indexedObjects = true;
         this.addIndexed();
         break;
-      case "--alternate-refs": this.given = true; break;
+      case "--alternate-refs": this.addAlternates(); break;
       case "--bisect": this.addBisect(); break;
       case "--single-worktree": this.singleWorktree = true; break;
       default:
@@ -279,6 +284,12 @@ export class RevisionQuery {
   }
   private singleWorktree = false;
 
+  private addAlternates(): void {
+    for (const oid of alternateTips(this.repo)) {
+      this.given = true;
+      if (this.repo.odb.has(oid)) this.addObject(oid, ".alternate");
+    }
+  }
   private addHeads(): void {
     const { repo } = this;
     const head = repo.refs.oid("HEAD");
@@ -474,8 +485,11 @@ export class RevisionQuery {
       case "--reverse": s.reverse = !s.reverse; break;
       case "--ignore-missing": this.ignoreMissing = true; break;
       case "--objects": this.objects = true; break;
-      case "--objects-edge":
-      case "--objects-edge-aggressive": this.objects = this.edgeHint = true; break;
+      case "--objects-edge": this.objects = this.edgeHint = true; break;
+      case "--objects-edge-aggressive":
+        this.objects = true;
+        this.edgeHint = "aggressive";
+        break;
       case "--verify-objects": this.objects = this.verifyObjects = true; break;
       case "--unpacked": this.unpacked = true; break;
       case "--in-commit-order": this.inCommitOrder = true; break;
@@ -544,6 +558,7 @@ export class RevisionQuery {
 
   private refuseConflicts(): void {
     const { settings: s, log } = this;
+    if (log.combinedAllPaths && log.mergeDiff !== "combined" && log.mergeDiff !== "dense") throw fatal("--combined-all-paths makes no sense without -c or --cc", "INVALID_ARGUMENT");
     if (s.maxCountOldest >= 0) {
       if (s.maxCount >= 0) throw together("--max-count", "--max-count-oldest");
       if (s.skip > 0) throw together("--skip", "--max-count-oldest");
@@ -563,10 +578,11 @@ export class RevisionQuery {
     const it = expandRevision(repo, name, { quiet: true, single: true });
     if (!it) {
       const branch = repo.headRef();
-      if (branch !== null && branch.startsWith("refs/heads/")) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
+      if (branch?.startsWith("refs/heads/") && repo.refs.oid(branch) === null) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
       throw fatal("your current branch appears to be broken", "REVISION_NOT_FOUND");
     }
     it.forEach((x) => this.add(x));
+    this.given = true;
   }
 
   /** --merge: both sides of an operation in progress, and the paths in conflict. */
@@ -603,6 +619,13 @@ export class RevisionQuery {
     for (const it of this.include) if (it.name !== "" && repo.odb.tryInfo(it.oid)?.type === "commit") this.reflogs.add(it.name);
   }
 
+  /** Selects by nothing but what is reachable from where. */
+  get plain(): boolean {
+    const s = this.settings;
+    const own = { ...defaults(), limited: s.limited, sort: s.sort, simplifyHistory: s.simplifyHistory, maximalOnly: s.maximalOnly };
+    return !this.walkReflogs && !this.noWalk && !this.unpacked && !this.leftRight && !this.cherryMark && !this.cherryPick && !this.filter.active && JSON.stringify(own) === JSON.stringify(s);
+  }
+
   /** The commits among the revisions, tags followed. */
   starts(): Start[] {
     const { repo } = this;
@@ -621,6 +644,7 @@ export class RevisionQuery {
     const names = this.simplifyByDecoration ? (this.decorations ?? defaultDecorations(repo)) : null;
     const packed = this.unpacked ? (oid: Oid): boolean => repo.odb.packs().some((p) => p.index.find(oid) >= 0) : null;
     const h: WalkHooks = {
+      ...this.extraHooks,
       compare: (c, p) => {
         if (names && p !== null) {
           if (names.get(c.oid).length) return "different";
@@ -641,8 +665,7 @@ export class RevisionQuery {
     return w;
   }
 
-  *walk(): Generator<WalkedCommit> {
-    const w = this.machine();
+  *walk(w = this.machine()): Generator<WalkedCommit> {
     let steps: Iterable<Step>;
     if (this.reflogs) steps = w.along(this.reflogs.run());
     else {

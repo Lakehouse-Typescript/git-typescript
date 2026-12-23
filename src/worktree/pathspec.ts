@@ -257,6 +257,15 @@ export class Pathspec {
     return d.startsWith(lead) || lead.startsWith(d + "/");
   }
 
+  /** Whether the part of an item before its first wildcard goes through a directory. */
+  passes(dir: BStr): boolean {
+    return this.items.some((it) => {
+      if (it.exclude) return false;
+      const lead = it.lead.slice(0, dir.length + 1);
+      return it.icase ? lead.toLowerCase() === dir.toLowerCase() + "/" : lead === dir + "/";
+    });
+  }
+
   /** Longest directory that holds everything selected, "" when unknown. */
   commonDir(): BStr {
     let common: BStr | null = null;
