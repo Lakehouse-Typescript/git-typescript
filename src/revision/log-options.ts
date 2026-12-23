@@ -4,7 +4,7 @@ import { NotesSelection } from "../notes.js";
 import type { BStr } from "../util/bytes.js";
 import { parseDateMode, type DateMode } from "../util/date.js";
 import { fatal } from "../util/errors.js";
-import { parsePretty, type PrettyFormat } from "./pretty.js";
+import { asksForNotes, parsePretty, type PrettyFormat } from "./pretty.js";
 
 /** How merges are compared with their parents; null when nothing was asked for. */
 export type MergeDiff = "off" | "separate" | "first-parent" | "combined" | "dense" | "remerge";
@@ -183,8 +183,7 @@ export class LogOptions {
 
   /** Whether to read notes when no option says so. */
   usesNotes(byDefault: boolean): boolean {
-    const { format: f } = this;
-    const inFormat = f?.kind === "user" && /^(?:[^%]|%[^-+ N]|%[-+ ][^N])*%[-+ ]?N/.test(f.text ?? "");
+    const inFormat = this.format !== null && asksForNotes(this.format);
     return this.notes.show ?? ((byDefault && !this.formatGiven) || this.notesByDefault || inFormat);
   }
 

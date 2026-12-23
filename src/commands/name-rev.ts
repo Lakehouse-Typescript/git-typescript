@@ -5,7 +5,7 @@ import type { Repository } from "../repository.js";
 import { CommitNamer, type NamerOptions } from "../revision/name-rev.js";
 import { replaceIds } from "../revision/ids-in-text.js";
 import { revisions } from "../revision/parse.js";
-import { parsePretty, PrettyPrinter } from "../revision/pretty.js";
+import { asksForNotes, parsePretty, PrettyPrinter } from "../revision/pretty.js";
 import { NotesSelection } from "../notes.js";
 import type { BStr } from "../util/bytes.js";
 import { DATE_NORMAL } from "../util/date.js";
@@ -137,7 +137,7 @@ export function formatRev(c: Invocation): number {
   if (mode === null) throw fatal("'--stdin-mode' is required", "USAGE");
   if (mode !== "text" && mode !== "revs" && mode !== "rev") throw fatal("'--stdin-mode' needs to be either text, revs, or rev", "USAGE");
   const parsed = parsePretty(repo, format);
-  const shown = parsed.text !== undefined ? notes.open(repo) : null;
+  const shown = asksForNotes(parsed) ? notes.open(repo) : null;
   const pretty = new PrettyPrinter(repo, parsed, {
     notes: true, email: { subjectPrefix: "" }, ...(parsed.kind === "reference" ? {} : { date: DATE_NORMAL }),
   });

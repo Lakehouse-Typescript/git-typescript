@@ -964,6 +964,10 @@ function expandTabs(line: BStr, stops: number, paint: (s: BStr) => BStr): BStr {
 export function formatCommit(repo: Repository, oid: Oid, format: PrettyFormat, o: PrettyOptions = {}, x: CommitExtras = {}): BStr {
   return new PrettyPrinter(repo, format, o).print(oid, x);
 }
+/** Whether a format has %N in it. */
+export function asksForNotes(f: PrettyFormat): boolean {
+  return f.kind === "user" && /^(?:[^%]|%[^-+ N]|%[-+ ][^N])*%[-+ ]?N/.test(f.text ?? "");
+}
 /** Expand %-placeholders for a commit. */
 export function expandFormat(repo: Repository, oid: Oid, text: BStr, o: PrettyOptions = {}): BStr {
   return formatCommit(repo, oid, { kind: "user", text }, o);
