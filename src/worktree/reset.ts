@@ -7,6 +7,7 @@ import type { Oid } from "../objects/hash.js";
 import { MODE_TREE } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import { ExitError, GitError } from "../util/errors.js";
 import type { SmudgeMeta } from "./convert.js";
 import type { Pathspec } from "./pathspec.js";
 import { loadSparse } from "./sparse.js";
@@ -126,7 +127,13 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr): void {
     const old = repo.head();
     const message = action ? `${action}: updating ` : null;
     if (old !== null) refs.update("ORIG_HEAD", old, refs.oid("ORIG_HEAD"), { noDeref: true, message: message === null ? "" : `${message}ORIG_HEAD` });
-    refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
+    try {
+      refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      ctx.error(`update_ref failed for ref 'HEAD': ${e.message}`);
+      throw new ExitError(1);
+    }
   }
   clearOperationState(repo);
   mergeAutostash.setAside(repo);

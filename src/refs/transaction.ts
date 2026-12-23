@@ -170,14 +170,16 @@ export class RefTransaction {
       const { update } = s;
       const prefix = `cannot lock ref '${update.name}': `;
       try {
-        let raw: RawRef | null;
-        try {
-          raw = session.lock(s.name, !!s.old);
-        } catch (e) {
-          if (e instanceof StorageError) throw e;
-          if (e instanceof RefRejected) throw new RefRejected(e.reason, prefix + e.message);
-          throw e instanceof GitError ? new GitError(e.code, prefix + e.message, { cause: e.cause }) : e;
-        }
+        const take = (name: BStr, needed: boolean): RawRef | null => {
+          try {
+            return session.lock(name, needed);
+          } catch (e) {
+            if (e instanceof StorageError) throw e;
+            if (e instanceof RefRejected) throw new RefRejected(e.reason, prefix + e.message);
+            throw e instanceof GitError ? new GitError(e.code, prefix + e.message, { cause: e.cause }) : e;
+          }
+        };
+        const raw = take(s.name, !!s.old);
         if (head === undefined) head = this.refs.symref("HEAD");
         if (s.name === head && !s.chain.some((c) => c.name === "HEAD")) {
           if (room.has("HEAD")) throw new RefRejected("refname conflict", `multiple updates for 'HEAD' (including one via its referent '${s.name}') are not allowed`);
@@ -197,6 +199,8 @@ export class RefTransaction {
         } else {
           this.check(s, raw, prefix);
         }
+        // The branch of HEAD changes HEAD's log as well.
+        if (s.sideLog) take("HEAD", false);
         this.finalNames.set(update, s.name);
         steps.push(s);
       } catch (e) {
