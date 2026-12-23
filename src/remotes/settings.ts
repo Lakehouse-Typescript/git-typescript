@@ -63,7 +63,7 @@ export interface UrlChange {
 export function changeUrl(repo: Repository, remote: Remote, o: UrlChange): void {
   const key = `remote.${remote.name}.${o.push ? "pushurl" : "url"}`;
   if (o.how === "add") return changeSetting(repo, key, o.url, { append: true });
-  if (o.how === "set" && o.old === null) return changeSetting(repo, key, o.url);
+  if (o.how === "set" && o.old === null) return changeSetting(repo, key, o.url, { untraced: true });
   const pattern = o.how === "delete" ? o.url : o.old!;
   const re = compile(pattern);
   const all = o.push ? remote.pushUrls : remote.urls;

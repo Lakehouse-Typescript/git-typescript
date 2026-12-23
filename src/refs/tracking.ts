@@ -102,10 +102,10 @@ export function follow(repo: Repository, branch: BStr, remote: BStr, merge: read
   if (rebase && merge.length > 1) throw fatal("cannot inherit upstream tracking configuration of multiple refs when rebasing is requested", "CONFIG_INVALID");
   try {
     const f = repo.configFile;
-    f.edit(`branch.${branch}.remote`, remote, { all: true });
+    f.edit(`branch.${branch}.remote`, remote, { all: true, untraced: true });
     f.unset(`branch.${branch}.merge`);
     for (const m of merge) f.add(`branch.${branch}.merge`, m);
-    if (rebase) f.edit(`branch.${branch}.rebase`, "true", { all: true });
+    if (rebase) f.edit(`branch.${branch}.rebase`, "true", { all: true, untraced: true });
   } catch (e) {
     if (!(e instanceof GitError)) throw e;
     ctx.error(e.message);

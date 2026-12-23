@@ -419,7 +419,7 @@ function change(call: Call, name: BStr, value: BStr | null, o: Change): number {
   try {
     // Without a file there is nothing to compare with the pattern.
     const match = ctx.fs.stat(file.path) ? valueTest(call, o.pattern, o.fixed) : undefined;
-    status = file.edit(name, stored, { ...o, match });
+    status = file.edit(name, stored, { ...o, match, untraced: true });
   } catch (e) {
     return editFailure(call, e);
   }

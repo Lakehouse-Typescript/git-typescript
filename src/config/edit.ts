@@ -140,6 +140,8 @@ export interface EditOptions {
   append?: boolean;
   /** Written after the value; must already start with a space, tab or #. */
   comment?: BStr | null;
+  /** Keep quiet about it in traces, as "git config" does. */
+  untraced?: boolean;
 }
 export type EditResult = { text: BStr; status: "ok" | "missing" | "multiple" };
 
@@ -379,6 +381,7 @@ export class ConfigFile {
 
   /** Set or unset; the caller decides what "missing" and "multiple" mean. */
   edit(key: BStr, value: BStr | null, o: EditOptions = {}): EditResult["status"] {
+    if (value !== null && !o.append && !o.match && !o.untraced) this.ctx.trace.setting(key, value);
     const { fs } = this.ctx;
     if (fs.stat(this.path) && !fs.access(this.path, 2)) {
       throw new GitError("CONFIG_INVALID", `file ${this.shown} unwritable: ${strerror({ code: "EACCES" })}`, { exitCode: CANNOT_WRITE });

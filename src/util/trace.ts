@@ -170,6 +170,7 @@ export class Trace {
   settings: () => readonly Setting[] = () => [];
   private patterns: BStr[] = [];
   private variables: BStr[] = [];
+  private told = false;
 
   /** Leave passwords in URLs out of the traces. */
   private redacted(argv: readonly BStr[]): BStr[] {
@@ -210,13 +211,16 @@ export class Trace {
     [value] = this.redacted([value]) as [BStr];
     this.emit("def_param", { scope, param: name, value }, `${name}:${value}`, `def_param scope:${scope} ${name}=${value}`, { cat: `scope:${scope}` });
   }
+  /** A setting that is known or was written now, when the user wants to see it. */
+  setting(key: string, value: BStr, scope = "unknown"): void {
+    if (this.patterns.some((p) => wildmatch(p, key, { ignoreCase: true }))) this.param(key, value, scope);
+  }
   /** The settings and variables the user wants to see. */
   private params(): void {
-    const { patterns, variables } = this;
-    this.patterns = [];
-    this.variables = [];
-    if (patterns.length) for (const e of this.settings()) if (patterns.some((p) => wildmatch(p, e.key, { ignoreCase: true }))) this.param(e.key, e.value ?? "", e.scope);
-    for (const v of variables) if (this.ctx.env[v] !== undefined) this.param(v, this.ctx.env[v]!, "command");
+    if (this.told) return;
+    this.told = true;
+    if (this.patterns.length) for (const e of this.settings()) this.setting(e.key, e.value ?? "", e.scope);
+    for (const v of this.variables) if (this.ctx.env[v] !== undefined) this.param(v, this.ctx.env[v]!, "command");
   }
   command(name: string): void {
     if (!this.on) return;
