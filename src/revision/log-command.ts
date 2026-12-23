@@ -277,9 +277,16 @@ export class LogCommand {
       left = settings.maxCount;
       settings.maxCount = -1;
       if (left === 0) return;
+      // Only commits with something to show count.
+      this.query.extraHooks.enough = () => left === 0;
     }
     const steps = this.query.walk();
-    for (const [w, next] of log.graph ? withUpcoming(steps) : each(steps)) if (p.show(w, next) && --left === 0) break;
+    // Where the border begins shows only when a commit is printed, too late to look ahead.
+    const ahead = log.graph && !(left > 0 && settings.boundary);
+    for (const [w, next] of ahead ? withUpcoming(steps) : each(steps)) {
+      if (left === 0 && !w.boundary) break;
+      if (p.show(w, next) && left > 0) left--;
+    }
   }
 
   /** Print the objects that were named, one by one. */

@@ -93,6 +93,8 @@ export interface WalkHooks {
   trace?(c: CommitNode): { parents: readonly Oid[]; touched: boolean };
   /** Told all commits of a range before any is shown; returns those to go on with. */
   collected?(list: Entry[]): Entry[];
+  /** Whether whoever shows the commits has all it wants, so that only the border is left. */
+  enough?(): boolean;
 }
 
 export interface Start {
@@ -683,7 +685,7 @@ export class HistoryWalk {
         yield { entry: e, boundary: false };
         // Children that come later do not look behind it any more.
         if (rewrite && !s.reverse) e.parents = [];
-        if (--left === 0) break;
+        if (--left === 0 || this.hooks.enough?.()) break;
       }
       for (const e of last) {
         yield { entry: e, boundary: s.boundary && e.has(CHILD_SHOWN) };
