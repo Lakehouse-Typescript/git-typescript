@@ -233,7 +233,7 @@ export class Options {
       if (o.arg !== undefined) {
         const a = o.hint ?? o.arg;
         l += o.kind === "optional" ? (o.long ? `[=${a}]` : `[${a}]`) : ` ${a}`;
-      }
+      } else if (o.hint) l += ` ${o.hint}`;
       const [first, ...more] = o.help.split("\n");
       l = l.length < OPT_COLUMN ? l.padEnd(OPT_COLUMN) : l + "\n" + " ".repeat(OPT_COLUMN);
       out += l + (first ?? "") + "\n";

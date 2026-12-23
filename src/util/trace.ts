@@ -112,15 +112,24 @@ export class Trace {
 
   // ---- GIT_TRACE2
 
+  /** Name of this run in traces and, when configured, on the wire. */
+  sessionId(): string {
+    if (this.sid === "") this.nameSession();
+    return this.sid;
+  }
+  private nameSession(): void {
+    const now = new Date(this.ctx.platform.now());
+    const own = `${now.toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, ".$1000Z")}-${this.hostTag()}-P${pad(this.ctx.platform.pid(), 1).padStart(0)}${Number(this.ctx.platform.pid()).toString(16).padStart(8, "0")}`.replace(/-P\d+([0-9a-f]{8})$/, "-P$1");
+    const parent = this.ctx.env["GIT_TRACE2_PARENT_SID"];
+    this.sid = parent ? `${parent}/${own}` : own;
+    this.depth = parent ? parent.split("/").length : 0;
+  }
+
   /** Begin tracing a command. `config` supplies trace2.* settings from the system and global files. */
   begin(argv: readonly BStr[], version: string, config: (key: string) => BStr | null): void {
     const { env } = this.ctx;
     if (!("GIT_TRACE2" in env || "GIT_TRACE2_EVENT" in env || "GIT_TRACE2_PERF" in env) && env["GIT_TRACE2_PARENT_SID"] === undefined && !this.configured(config)) return;
-    const now = new Date(this.ctx.platform.now());
-    const own = `${now.toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, ".$1000Z")}-${this.hostTag()}-P${pad(this.ctx.platform.pid(), 1).padStart(0)}${Number(this.ctx.platform.pid()).toString(16).padStart(8, "0")}`.replace(/-P\d+([0-9a-f]{8})$/, "-P$1");
-    const parent = env["GIT_TRACE2_PARENT_SID"];
-    this.sid = parent ? `${parent}/${own}` : own;
-    this.depth = parent ? parent.split("/").length : 0;
+    this.nameSession();
     const pick = (name: string, key: string): BStr | undefined => env[name] ?? config(key) ?? undefined;
     this.event = this.sink(pick("GIT_TRACE2_EVENT", "trace2.eventtarget"), "GIT_TRACE2_EVENT", true);
     this.perf = this.sink(pick("GIT_TRACE2_PERF", "trace2.perftarget"), "GIT_TRACE2_PERF", true);

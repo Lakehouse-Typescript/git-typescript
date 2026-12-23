@@ -187,7 +187,8 @@ export function globalSources(ctx: Context): { scope: "system" | "global"; path:
   return out;
 }
 
-function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gitFile: BStr | null): void {
+/** Refuse repositories of other users, unless safe.directory allows them. */
+export function checkOwner(ctx: Context, gitDir: BStr, workTree: BStr | null, gitFile: BStr | null): void {
   const env = ctx.env;
   const faked = ctx.envBool("GIT_TEST_ASSUME_DIFFERENT_OWNER", false);
   if (!faked) {
