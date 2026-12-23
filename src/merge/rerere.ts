@@ -400,11 +400,10 @@ export function rerereGc(repo: Repository, skipLocked = false): void {
 }
 
 /** What commands do after a merge stopped or a commit was made: apply and record. Failing to get the lock is an error. */
-export function runRerere(repo: Repository, autoupdate: boolean | null = null): void {
+export function runRerere(repo: Repository, autoupdate: boolean | null = null, ix: Index = repo.readIndex()): void {
   const r = Rerere.open(repo, true);
   if (!r) return;
   try {
-    const ix = repo.readIndex();
     const solved = r.update(ix);
     const stage = autoupdate ?? repo.config.bool("rerere.autoupdate", false)!;
     if (stage && solved.length) stagePaths(repo, solved);

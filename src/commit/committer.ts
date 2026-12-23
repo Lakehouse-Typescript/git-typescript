@@ -18,6 +18,7 @@ import { printShort } from "../worktree/status-short.js";
 import { collectStatus, type commitReason, type StatusResult } from "../worktree/status.js";
 import { chooseAuthor } from "./author.js";
 import { mergeAutostash } from "../merge/autostash.js";
+import { runRerere } from "../merge/rerere.js";
 import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
 import { draftHelp, draftMessage, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
@@ -225,7 +226,7 @@ export class Committer {
     advanceHead(repo, oid, old, `${reflogAction(repo, `commit${kind}`)}: ${firstLine(message)}`);
     clearOperationState(repo);
     staging.commit();
-    await this.afterwards(oid, old);
+    await this.afterwards(staging, oid, old);
     if (!r.quiet) printCommitSummary(repo, oid, { showDate: showsDate, amended: r.amend });
     await mergeAutostash.finish(repo);
     return 0;
@@ -362,8 +363,9 @@ export class Committer {
   }
 
   /** Everything that follows once the branch points at the new commit. */
-  private async afterwards(oid: Oid, old: Oid | null): Promise<void> {
+  private async afterwards(staging: Staging, oid: Oid, old: Oid | null): Promise<void> {
     const { repo, r, plan } = this;
+    runRerere(repo, null, staging.ix);
     await autoMaintenance(repo, r.quiet);
     commitHook(repo, "post-commit", [], { noEditor: !plan.editor });
     if (r.amend && r.postRewrite && old !== null) postRewrite(repo, "amend", [[old, oid]]);

@@ -91,7 +91,7 @@ export class Staging {
     const paths = tracked(repo, ix, pathspec);
     const lock = repo.lockIndex();
     takeFiles(repo, ix, wt, paths);
-    settle(repo, ix, wt, true);
+    for (const p of settle(repo, ix, wt, true)) repo.ctx.out(`${p}: needs merge\n`);
     ix.draftTo(lock);
     const next = LockFile.take(repo.ctx, repo.gitPath(`next-index-${repo.ctx.platform.pid()}`));
     const own = lastCommitIndex(repo, ix);
@@ -102,12 +102,12 @@ export class Staging {
   }
 }
 
-/** Refresh, and remember the trees while the entries are at hand. */
-function settle(repo: Repository, ix: Index, wt: WorkTree, conflictsOk: boolean): void {
+/** Refresh, and remember the trees while the entries are at hand. Returns the conflicts, when they are fine. */
+function settle(repo: Repository, ix: Index, wt: WorkTree, conflictsOk: boolean): readonly BStr[] {
   wt.useIndex(ix);
   const { unmerged } = wt.refresh(ix);
   if (unmerged.length) {
-    if (conflictsOk) return;
+    if (conflictsOk) return unmerged;
     throw refuseUnmerged(repo, "Committing", unmerged);
   }
   try {
@@ -115,6 +115,7 @@ function settle(repo: Repository, ix: Index, wt: WorkTree, conflictsOk: boolean)
   } catch {
     // Missing objects are reported when the commit is made.
   }
+  return unmerged;
 }
 
 /** The index of HEAD, with what the current index knows about unchanged files. */
