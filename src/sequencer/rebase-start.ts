@@ -107,10 +107,11 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   }
 
   const state = new RebaseState(repo, r.backend === "apply" ? "rebase-apply" : "rebase-merge");
-  const stash = r.autostash ? await createAutostash(repo) : null;
-  if (stash !== null) {
-    state.create();
-    state.write("autostash", `${stash}\n`);
+  if (r.autostash) {
+    await createAutostash(repo, (oid) => {
+      state.create();
+      state.write("autostash", `${oid}\n`);
+    });
   }
   const giveUp = async (status: number): Promise<number> => {
     await restoreAutostash(repo, state);

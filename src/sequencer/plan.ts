@@ -131,13 +131,15 @@ function addUpdateRefs(repo: Repository, list: readonly TodoItem[], head: Oid, p
 
 const MARKER = /^(fixup|squash|amend)!\s+/;
 
-/** Move commits that are meant for an earlier one right behind it. */
+/** Move commits that are meant for an earlier one behind it, after the last one that was meant for it too. */
 function moveFixups(repo: Repository, list: readonly TodoItem[], titles: ReadonlyMap<Oid, BStr>): TodoItem[] {
   const heads: { at: number; oid: Oid; title: BStr }[] = [];
   const first = new Map<BStr, number>();
-  const followers = new Map<number, TodoItem[]>();
+  /** What comes behind a commit now, and the last one that was put there for its sake. */
+  const next = new Map<number, number>();
+  const last = new Map<number, number>();
+  const items = [...list];
   const moved = new Set<number>();
-  const owner = new Map<number, number>();
   list.forEach((t, i) => {
     if (t.oid === null || t.kind === "drop") return;
     const title = titles.get(t.oid) ?? new Titles(repo).of(t.oid, "%s");
@@ -147,16 +149,23 @@ function moveFixups(repo: Repository, list: readonly TodoItem[], titles: Readonl
     if (kind && t.kind === "pick") {
       const to = first.get(rest) ?? byName(repo, heads, rest) ?? heads.find((h) => h.title.startsWith(rest))?.at;
       if (to !== undefined) {
-        const target = owner.get(to) ?? to;
-        followers.set(target, [...(followers.get(target) ?? []), { ...t, kind: kind === "squash" ? "squash" : "fixup", flag: kind === "amend" ? "-C" : "" }]);
+        items[i] = { ...t, kind: kind === "squash" ? "squash" : "fixup", flag: kind === "amend" ? "-C" : "" };
+        const behind = last.get(to) ?? to;
+        const after = next.get(behind);
+        if (after !== undefined) next.set(i, after);
+        next.set(behind, i);
+        last.set(to, i);
         moved.add(i);
-        owner.set(i, target);
       }
     }
     heads.push({ at: i, oid: t.oid, title });
     if (!first.has(title)) first.set(title, i);
   });
-  return list.flatMap((t, i) => (moved.has(i) ? [] : [t, ...(followers.get(i) ?? [])]));
+  const out: TodoItem[] = [];
+  list.forEach((_, i) => {
+    if (!moved.has(i)) for (let at: number | undefined = i; at !== undefined; at = next.get(at)) out.push(items[at]!);
+  });
+  return out;
 }
 
 function byName(repo: Repository, heads: readonly { at: number; oid: Oid }[], name: BStr): number | undefined {

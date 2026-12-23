@@ -148,10 +148,6 @@ export class SquashChain {
   dropLast(head: Oid): void {
     const entries = this.entries();
     entries.pop();
-    if (entries.length === 0) {
-      this.forget();
-      return;
-    }
     this.state.write(ALL, messageOf(this.repo, head));
     this.state.write(CHAIN, entries.join("\n"));
   }

@@ -81,7 +81,7 @@ async function am(repo: Repository, args: readonly BStr[], stdin: Uint8Array | "
 }
 
 async function finishPatches(repo: Repository, state: RebaseState, quiet: boolean): Promise<number> {
-  moveBranch(repo, state, `${reflogAction(repo, "rebase")} (finish)`);
+  if (!moveBranch(repo, state, `${reflogAction(repo, "rebase")} (finish)`, false)) return 1;
   await restoreAutostash(repo, state);
   state.clear();
   await autoMaintenance(repo, quiet);

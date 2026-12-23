@@ -41,8 +41,8 @@ export function reportLocalChanges(repo: Repository, ix: Index, wt: WorkTree, wh
   return staged || unstaged;
 }
 
-/** Put local changes into a stash commit and clean up. Null when there are none. */
-export async function createAutostash(repo: Repository): Promise<Oid | null> {
+/** Put local changes into a stash commit, which `keep` may write down, and clean up. Null when there are none. */
+export async function createAutostash(repo: Repository, keep?: (oid: Oid) => void): Promise<Oid | null> {
   const { ctx } = repo;
   const lock = repo.lockIndex();
   const ix = repo.readIndex();
@@ -58,12 +58,13 @@ export async function createAutostash(repo: Repository): Promise<Oid | null> {
   if (r.status !== 0 || oid === "") throw fatal("Cannot autostash");
   ctx.out(`Created autostash: ${revisions(repo).abbrev(oid)}\n`);
   ctx.stdout.flush();
-  resetHard(repo);
+  keep?.(oid);
+  resetHard(repo, keep ? "could not reset --hard" : undefined);
   return oid;
 }
 
 /** Make index and files what HEAD has. */
-export function resetHard(repo: Repository): void {
+export function resetHard(repo: Repository, complaint = "could not discard worktree changes"): void {
   const head = repo.head();
   const lock = repo.lockIndex();
   try {
@@ -72,7 +73,7 @@ export function resetHard(repo: Repository): void {
     const r = unpackTrees(repo, ix, wt, { trees: [head === null ? null : repo.node(head).tree], merge: true, update: true, reset: "tracked", command: "reset" });
     if (!r.ok) {
       reportFailures(repo, r.failures, "reset");
-      throw fatal("could not reset --hard");
+      throw fatal(complaint);
     }
     ix.clearUndo();
     ix.writeTo(lock);

@@ -555,8 +555,9 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       return null;
     }
     if (skipping || !changed) {
-      if (!repo.refs.readRaw("MERGE_HEAD")) {
-        for (const f of ["MERGE_MSG"]) removeFile(ctx.fs, repo.gitPath(f));
+      if (!repo.refs.readRaw("MERGE_HEAD") || !state.has("message")) {
+        removeFile(ctx.fs, repo.gitPath("MERGE_MSG"));
+        if (melding) chain.forget();
         return null;
       }
       if (skipping) return null;

@@ -19,7 +19,7 @@ export async function finishRebase(r: Rebase): Promise<number> {
   const now = r.head();
   const before = state.line("orig-head");
   const branch = state.line("head-name") ?? "";
-  moveBranch(repo, state, r.reflog("finish"));
+  if (!moveBranch(repo, state, r.reflog("finish"), true)) return 1;
   if (o.verbose && before !== null) printStat(repo, before, now, { plain: true, brief: true });
   r.flushRewritten();
   const pairs = (state.read("rewritten-list") ?? "").split("\n").filter((l) => l !== "");
@@ -32,14 +32,25 @@ export async function finishRebase(r: Rebase): Promise<number> {
   return ok ? 0 : 1;
 }
 
-/** Let the branch point to the new commits and go back to it. */
-export function moveBranch(repo: Repository, state: RebaseState, action: BStr): void {
+/** Let the branch point to the new commits and go back to it. `careful`: not when somebody else has moved it. */
+export function moveBranch(repo: Repository, state: RebaseState, action: BStr, careful: boolean): boolean {
   const branch = state.line("head-name") ?? "";
-  const before = state.line("orig-head");
+  const before = careful ? state.line("orig-head") : null;
   const now = repo.head();
-  if (!branch.startsWith("refs/") || now === null) return;
-  repo.refs.update(branch, now, before, { message: `${action}: ${branch} onto ${state.line("onto")}` });
-  repo.refs.setSymref("HEAD", branch, { message: `${action}: returning to ${branch}` });
+  if (!branch.startsWith("refs/") || now === null) return true;
+  const attempt = (f: () => void, lead: BStr, what: BStr): boolean => {
+    try {
+      f();
+      return true;
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      repo.ctx.error(lead + e.message);
+      if (careful) repo.ctx.error(`could not update ${what}`);
+      return false;
+    }
+  };
+  return attempt(() => repo.refs.update(branch, now, before ?? undefined, { message: `${action}: ${branch} onto ${state.line("onto")}` }), `update_ref failed for ref '${branch}': `, branch)
+    && attempt(() => repo.refs.setSymref("HEAD", branch, { message: `${action}: returning to ${branch}` }), "", `HEAD to ${branch}`);
 }
 
 /** Give local changes back that were put aside at the start. */

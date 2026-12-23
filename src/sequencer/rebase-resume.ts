@@ -5,7 +5,7 @@ import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { ExitError, fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { resumePatches } from "./rebase-apply.js";
 import { clearRebase, restoreAutostash } from "./rebase-finish.js";
@@ -78,12 +78,19 @@ function refuseUnresolved(repo: Repository): void {
 
 async function abort(repo: Repository, state: RebaseState, before: Oid, branch: BStr): Promise<number> {
   const site = new Site(repo);
-  if (!site.reset(repo.node(before).tree)) throw fatal(`could not move back to ${before}`);
+  const stay = (): Error => fatal(`could not move back to ${before}`);
+  if (!site.reset(repo.node(before).tree)) throw stay();
   const action = `${reflogAction(repo, "rebase")} (abort): returning to ${branch.startsWith("refs/") ? branch : before}`;
-  if (branch.startsWith("refs/")) {
-    if (repo.refs.oid(branch) !== before) repo.refs.update(branch, before, undefined, { message: action });
-    repo.refs.setSymref("HEAD", branch, { message: action });
-  } else repo.refs.update("HEAD", before, undefined, { noDeref: true, message: action });
+  try {
+    if (branch.startsWith("refs/")) {
+      if (repo.refs.oid(branch) !== before) repo.refs.update(branch, before, undefined, { message: action });
+      repo.refs.setSymref("HEAD", branch, { message: action });
+    } else repo.refs.update("HEAD", before, undefined, { noDeref: true, message: action });
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    repo.ctx.error(e.message);
+    throw stay();
+  }
   for (const f of LEFTOVERS) removeFile(repo.ctx.fs, repo.gitPath(f));
   await restoreAutostash(repo, state);
   clearRebase(repo, state);
