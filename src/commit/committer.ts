@@ -106,7 +106,7 @@ export class Committer {
   // ---- status
 
   private collect(staging: Staging): StatusResult {
-    return collectStatus(this.repo, staging.ix, staging.wt, { ...this.s.collectOptions(null), against: this.base });
+    return collectStatus(this.repo, staging.ix, staging.wt, { ...this.s.collectOptions(null), against: this.base, allStaged: this.r.all });
   }
   private long(staging: Staging, look: StatusLook, patches: () => void): LongStatus {
     return new LongStatus(this.repo, look, {

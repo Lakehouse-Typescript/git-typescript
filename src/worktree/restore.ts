@@ -4,7 +4,7 @@ import { FileMerger, blobToMerge } from "../merge/driver.js";
 import type { Merge3Options } from "../merge/merge3.js";
 import { conflictStyle } from "../merge/options.js";
 import type { Oid } from "../objects/hash.js";
-import { S_IFGITLINK, S_IFMT } from "../platform/types.js";
+import { isDir, S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
@@ -159,9 +159,10 @@ class Restorer {
     writer.prepare(this.writes);
     for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
     for (const e of this.writes) {
-      const link = o.recurse === true && (e.mode & S_IFMT) === S_IFGITLINK;
+      const isLink = (e.mode & S_IFMT) === S_IFGITLINK;
+      const link = o.recurse === true && isLink;
       const st = wt.lstat(e.path);
-      if (st && !link && wt.isUnchanged(ix, e, st)) continue;
+      if (st && !link && ((isLink && isDir(st.mode)) || wt.isUnchanged(ix, e, st))) continue;
       const before = writer.written;
       writer.add(e);
       if (link) links += writer.written - before;

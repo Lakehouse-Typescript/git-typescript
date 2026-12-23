@@ -24,6 +24,8 @@ export interface StatusOptions {
   pathspec?: Pathspec | null;
   /** Compare the index with this tree or commit instead of HEAD; null for an empty tree. */
   against?: Oid | null;
+  /** All changes have just been staged; what was left out then, untracked files in submodules, is no news. */
+  allStaged?: boolean;
 }
 export interface StatusResult {
   /** HEAD against the index. */
@@ -99,7 +101,7 @@ function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   d.pathspec = o.pathspec ?? null;
   if (o.ignoreSubmodules) d.ignoreSubmodules = o.ignoreSubmodules;
   const ig = c.get("diff.ignoresubmodules");
-  d.submoduleDefault = ig === null ? "none" : submoduleIgnore(ig, "diff.ignoresubmodules");
+  d.submoduleDefault = ig === null ? (o.allStaged ? "untracked" : "none") : submoduleIgnore(ig, "diff.ignoresubmodules");
   if (o.untracked === "no" && d.submoduleDefault === "none") d.submoduleDefault = "untracked";
   const limit = c.int("status.renamelimit") ?? c.int("diff.renamelimit");
   if (limit !== null) d.renameLimit = limit;

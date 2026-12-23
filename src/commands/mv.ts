@@ -4,7 +4,7 @@ import type { Index } from "../index/index.js";
 import { isDir, isGitlink, isLnk, isReg, type FileSystem, type Stat } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { reconnect, gitmodulesClean, renameInGitmodules, stageGitmodules } from "../submodule/relocate.js";
-import { populatedGitDir } from "../submodule/repo.js";
+import { checkGitFile, populatedGitDir } from "../submodule/repo.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
@@ -152,6 +152,7 @@ class Mover {
       if (entry) {
         if (!isGitlink(entry.mode)) throw fatal(`Directory ${from} is in index and no submodule?`);
         if (!gitmodulesClean(ix, this.wt)) throw fatal("Please stage your changes to .gitmodules or stash them to proceed");
+        checkGitFile(this.repo, from);
         m.kind = "submodule";
         const git = this.lstat(`${from}/.git`);
         if (git && !isDir(git.mode)) m.gitDir = populatedGitDir(this.repo, from) ?? undefined;
