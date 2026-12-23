@@ -77,7 +77,9 @@ function stagedTree(repo: Repository, ix: Index, s: StashEntry, current: Oid): O
 function mergeIn(repo: Repository, ix: Index, wt: WorkTree, s: StashEntry, current: Oid, o: ApplyRequest): ApplyOutcome {
   const { ctx } = repo;
   const labels = { ours: o.labels?.ours ?? "Updated upstream", theirs: o.labels?.theirs ?? "Stashed changes", base: o.labels?.base ?? "Stash base" };
-  const talk = !o.quiet && mergeVerbosity(repo) > 0;
+  const verbosity = o.quiet ? 0 : mergeVerbosity(repo);
+  const talk = verbosity > 0;
+  if (verbosity > 2) ctx.out(`Merging ${labels.ours} with ${labels.theirs}\n`);
   if (s.tree === s.baseTree) {
     if (talk) ctx.out("Already up to date.\n");
     return "applied";
