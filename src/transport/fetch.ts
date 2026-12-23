@@ -205,6 +205,8 @@ class Fetch {
       this.locks.push(...packs.flatMap((p) => (p.kept ? [`${p.base}.keep`] : [])));
       if (failed || !reportUnfound(repo.ctx, wanted.filter((x) => x.status !== "shallow"))) return false;
       this.noteShallow(targets, asked, wanted);
+      const now = new Map(wanted.map((x) => [x.name, x.oid]));
+      for (const x of targets) if (!x.exact) x.oid = now.get(x.name) ?? x.oid;
       return trace.regionAsync("fetch", "consume_refs", () => this.complete(targets, connected));
     }
     return this.store(targets);

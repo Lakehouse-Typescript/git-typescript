@@ -64,7 +64,7 @@ interface Hop {
 
 export interface ClientOptions {
   remote?: { proxy: BStr | null; proxyAuthMethod: BStr | null } | null;
-  /** Asked before going anywhere, redirections included; throws when a protocol is not allowed. */
+  /** Whether a protocol may be used for an address that the user did not give. */
   allowed?: (scheme: BStr) => boolean;
   family?: 4 | 6 | undefined;
 }
@@ -90,7 +90,7 @@ export class HttpClient {
     private readonly ctx: Context,
     config: Config,
     url: BStr,
-    private readonly o: ClientOptions = {},
+    readonly o: ClientOptions = {},
   ) {
     const { network } = ctx.platform;
     if (!network) throw fatal("this platform has no network", "UNSUPPORTED");

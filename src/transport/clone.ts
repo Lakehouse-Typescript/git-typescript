@@ -405,6 +405,9 @@ class Clone {
       promisor: filter !== undefined,
       ...o.history,
     });
+    // Asked for by name, refs may have moved since they were listed.
+    const now = new Map(wanted.map((w) => [w.name, w.oid]));
+    for (const r of s.head ? [...s.wanted, s.head] : s.wanted) r.oid = now.get(r.name) ?? r.oid;
     try {
       if (got.failed === "status") throw fatal("remote transport reported error", "REMOTE_ERROR");
       if (got.failed) throw fatal("remote did not send all necessary objects", "PROTOCOL_ERROR");

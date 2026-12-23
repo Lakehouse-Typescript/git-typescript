@@ -261,6 +261,10 @@ export class ObjectWalker {
         ctx.warning(`alternate disabled by http.followRedirects: ${at}`);
         continue;
       }
+      if (this.client.o.allowed?.(at.slice(0, at.indexOf(":"))) === false) {
+        ctx.warning(`ignoring alternate with restricted protocol: ${at}`);
+        continue;
+      }
       ctx.warning(`adding alternate object store: ${at}`);
       this.stores.push({ url: at, packs: null });
     }

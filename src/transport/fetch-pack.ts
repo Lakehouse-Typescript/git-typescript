@@ -39,6 +39,9 @@ export async function fetchPack(repo: Repository, channel: Channel, greeting: Gr
   const wants = s.deepen || o.refetch ? chosen : chosen.filter((r) => !s.isComplete(r.oid));
   if (can) await fetchClassic(s, wants, can);
   else await fetchV2(s, wants);
+  // Asked for by name, refs may have moved since they were listed.
+  const now = new Map(wants.map((r) => [r.name, r.oid]));
+  for (const x of task.sought) if (!x.exact) x.oid = now.get(x.name) ?? x.oid;
   if (s.shallow) {
     s.connected = await checkConnected(repo, chosen.map((r) => r.oid), { fresh: true, shallowFile: s.shallow.path });
     if (!s.connected) {
