@@ -2,7 +2,7 @@ import type { FileSystem, Platform, Zlib } from "../platform/types.js";
 import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, isMissing } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
-import { join, normalizeAbs, isAbs } from "../util/paths.js";
+import { join } from "../util/paths.js";
 import { findAlternates } from "./alternates.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
 import { openMidx, type MultiPackIndex } from "./midx.js";
@@ -39,13 +39,25 @@ export interface OdbOptions {
   fetchMissing?: (oids: Oid[]) => boolean;
 }
 
+/** Room for the header of a loose object. */
+const MAX_HEADER = 32;
+
 /** Splits "<type> <size>\0" off an inflated loose object. */
 export function parseLooseHeader(b: Uint8Array): { type: BStr; size: number; at: number } | null {
   const nul = b.indexOf(0);
-  if (nul < 0 || nul > 64) return null;
+  if (nul < 0 || nul >= MAX_HEADER) return null;
   const m = /^([^ ]*) (0|[1-9]\d*)$/.exec(bin(b, 0, nul));
   if (!m) return null;
   return { type: m[1]!, size: Number(m[2]), at: nul + 1 };
+}
+
+function headerProblem(b: Uint8Array, oid: Oid): string {
+  return b.subarray(0, MAX_HEADER).includes(0) ? `unable to parse ${oid} header` : `header for ${oid} too long, exceeds ${MAX_HEADER} bytes`;
+}
+
+function inflateProblem(e: unknown): string {
+  const { message } = e as Error;
+  return message === "need dictionary" ? "inflate: needs dictionary" : `inflate: data stream error (${message})`;
 }
 
 /** One "objects" directory. */
@@ -134,6 +146,8 @@ export class ObjectDatabase implements PackHome {
   readonly cache = new BaseCache();
   private stores: Store[] | null = null;
   private lastPack: Pack | null = null;
+  /** What was said about alternates already. */
+  private readonly complaints = new Set<string>();
   /** Objects that exist only in this process, such as the empty tree. */
   private readonly virtual = new Map<Oid, RawObject>();
   /** Replacement map from refs/replace, installed by the repository. */
@@ -180,10 +194,18 @@ export class ObjectDatabase implements PackHome {
   // ---- stores and alternates
 
   private all(): Store[] {
-    if (this.stores) return this.stores;
+    return (this.stores ??= this.openStores());
+  }
+  private openStores(old: readonly Store[] = []): Store[] {
+    const known = new Map(old.map((s) => [s.dir, s]));
+    const store = (dir: BStr, local: boolean): Store => known.get(dir) ?? new Store(this, dir, local);
     const { extraAlternates: extra, options } = this;
-    const others = findAlternates(this.fs, { own: this.dir, extra, cwd: options.cwd ?? "/" }, (m) => this.error(m));
-    return (this.stores = [new Store(this, this.dir, true), ...others.map((d) => new Store(this, d, false))]);
+    const complain = (m: string): void => {
+      if (!this.complaints.has(m)) this.error(m);
+      this.complaints.add(m);
+    };
+    const others = findAlternates(this.fs, { own: this.dir, extra, cwd: options.cwd ?? "/" }, complain);
+    return [store(this.dir, true), ...others.map((d) => store(d, false))];
   }
 
   /** Directories searched, ours first. */
@@ -191,9 +213,10 @@ export class ObjectDatabase implements PackHome {
     return this.all().map((s) => s.dir);
   }
 
-  /** Pick up packs and loose objects that appeared since the last look. */
+  /** Pick up alternates, packs and loose objects that appeared since the last look. */
   refresh(): void {
     if (!this.stores) return;
+    this.stores = this.openStores(this.stores);
     for (const s of this.stores) {
       if (s.packs) s.packs = s.rescan(s.packs);
       s.forgetLoose();
@@ -330,8 +353,9 @@ export class ObjectDatabase implements PackHome {
 
   tryInfo(oid: Oid, replace = true): FullObjectInfo | null {
     if (replace) oid = this.replaced(oid);
+    const v = this.virtual.get(oid);
+    if (v) return { type: v.type, size: v.data.length, where: "cached", diskSize: 0, deltaBase: this.algo.nullOid };
     for (let round = 0; ; round++) {
-      const v = this.virtual.get(oid);
       const at = this.inPacks(oid);
       if (at) {
         try {
@@ -355,17 +379,17 @@ export class ObjectDatabase implements PackHome {
           continue;
         }
       }
-      const path = this.inLoose(oid);
-      if (path) {
+      let damaged = false;
+      for (const { path } of this.looseCopies(oid)) {
         const raw = this.platform.fs.readFile(path);
         const h = this.looseHead(raw, oid, path);
         if (h) {
           if (!isObjectType(h.type)) throw fatal("invalid object type", "OBJECT_CORRUPT");
           return { type: h.type, size: h.size, where: "loose", diskSize: raw.length, deltaBase: this.algo.nullOid };
         }
-        return null;
+        damaged = true;
       }
-      if (v) return { type: v.type, size: v.data.length, where: "cached", diskSize: 0, deltaBase: this.algo.nullOid };
+      if (damaged) return null;
       if (round === 0) {
         this.refresh();
         continue;
@@ -383,16 +407,15 @@ export class ObjectDatabase implements PackHome {
     try {
       head = this.platform.zlib.inflatePrefix(raw, 48);
     } catch (e) {
-      this.error(`inflate: data stream error (${(e as Error).message})`);
-      this.error(`unable to unpack ${oid} header`);
-      void path;
+      if (!raw.length) this.error(`object file ${this.shown(path)} is empty`);
+      else {
+        this.error(inflateProblem(e));
+        this.error(`unable to unpack ${oid} header`);
+      }
       return null;
     }
     const h = parseLooseHeader(head);
-    if (!h) {
-      this.error(`unable to parse ${oid} header`);
-      return null;
-    }
+    if (!h) this.error(headerProblem(head, oid));
     return h;
   }
 
@@ -417,8 +440,8 @@ export class ObjectDatabase implements PackHome {
     return this.tryInfo(oid)?.type ?? null;
   }
 
-  /** The object, or null when it is nowhere to be found. Corrupt objects throw. */
-  tryRead(oid: Oid, replace = true): RawObject | null {
+  /** The object, or null when it is nowhere to be found. Corrupt objects throw, `quiet` without details. */
+  tryRead(oid: Oid, replace = true, quiet = false): RawObject | null {
     const asked = oid;
     if (replace) oid = this.replaced(oid);
     for (let round = 0; ; round++) {
@@ -432,8 +455,8 @@ export class ObjectDatabase implements PackHome {
           continue;
         }
       }
-      const path = this.inLoose(oid);
-      if (path) return this.readLoose(path, oid);
+      const loose = this.readAnyLoose(oid, quiet);
+      if (loose) return loose;
       const v = this.virtual.get(oid);
       if (v) return v;
       if (round === 0) {
@@ -465,11 +488,27 @@ export class ObjectDatabase implements PackHome {
     return o;
   }
 
-  readLoose(path: BStr, oid: Oid): RawObject {
+  /** The first loose copy that is in order. */
+  private readAnyLoose(oid: Oid, quiet: boolean): RawObject | null {
+    let problem: GitError | null = null;
+    for (const { path } of this.looseCopies(oid)) {
+      try {
+        return this.readLoose(path, oid, quiet);
+      } catch (e) {
+        if (!(e instanceof GitError)) throw e;
+        problem ??= e;
+      }
+    }
+    if (problem) throw problem;
+    return null;
+  }
+
+  readLoose(path: BStr, oid: Oid, quiet = false): RawObject {
+    const say = (m: string): void => void (quiet || this.error(m));
     const raw = this.platform.fs.readFile(path);
     const corrupt = (): GitError => fatal(`loose object ${oid} (stored in ${this.shown(path)}) is corrupt`, "OBJECT_CORRUPT");
     if (raw.length === 0) {
-      this.error(`object file ${this.shown(path)} is empty`);
+      say(`object file ${this.shown(path)} is empty`);
       throw corrupt();
     }
     let data: Uint8Array;
@@ -479,22 +518,22 @@ export class ObjectDatabase implements PackHome {
     } catch (e) {
       const h = this.looseHead(raw, oid, path);
       if (h) {
-        if ((e as { code?: string }).code !== "Z_BUF_ERROR") this.error(`inflate: data stream error (${(e as Error).message})`);
-        this.error(`corrupt loose object '${oid}'`);
+        if ((e as { code?: string }).code !== "Z_BUF_ERROR") say(inflateProblem(e));
+        say(`corrupt loose object '${oid}'`);
       }
       throw corrupt();
     }
     const h = parseLooseHeader(data);
     if (!h || !isObjectType(h.type)) {
-      this.error(`unable to parse ${oid} header`);
+      say(headerProblem(data, oid));
       throw corrupt();
     }
     if (consumed < raw.length) {
-      this.error(`garbage at end of loose object '${oid}'`);
+      say(`garbage at end of loose object '${oid}'`);
       throw corrupt();
     }
     if (data.length - h.at !== h.size) {
-      this.error(`corrupt loose object '${oid}'`);
+      say(`corrupt loose object '${oid}'`);
       throw corrupt();
     }
     return { type: h.type, data: data.subarray(h.at) };
@@ -633,6 +672,24 @@ export class ObjectDatabase implements PackHome {
       for (let i = 0; i < 256; i++) {
         const two = (i < 16 ? "0" : "") + i.toString(16);
         for (const n of [...s.loose(two, true)].sort()) yield { oid: two + n, path: `${s.dir}/${two}/${n}` };
+      }
+    }
+  }
+
+  /** Every object name once: loose objects first, then packs in their own order, which is fast to read. */
+  *allByLocation(): Generator<Oid> {
+    const seen = new Set<Oid>();
+    for (const { oid } of this.looseObjects(true)) {
+      if (seen.has(oid)) continue;
+      seen.add(oid);
+      yield oid;
+    }
+    for (const p of this.packs()) {
+      for (const i of p.order().positions) {
+        const oid = p.index.oidAt(i);
+        if (seen.has(oid)) continue;
+        seen.add(oid);
+        yield oid;
       }
     }
   }

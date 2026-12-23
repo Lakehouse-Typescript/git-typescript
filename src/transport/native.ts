@@ -10,6 +10,7 @@ import { FetchSession } from "./fetch-common.js";
 import { fetchPack, type FetchPackOptions, type FetchPackResult, type Sought } from "./fetch-pack.js";
 import { findCommon } from "./fetch-v2.js";
 import { listRemoteRefs, type ListOptions } from "./ls-refs.js";
+import { askObjectInfo, type InfoField, type RemoteInfo } from "./object-info.js";
 import { PacketTrace, PacketWriter } from "./pktline.js";
 import type { PushUpdate } from "./push-match.js";
 import { readGreeting, type Greeting, type RemoteRef } from "./remote-refs.js";
@@ -104,6 +105,11 @@ export class NativeTransport implements Transport {
     return findCommon(new FetchSession(this.repo, channel, greeting, [], { who: this.o.who, serverOptions: this.o.serverOptions ?? [], tips, include }), tips);
   }
 
+  async objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]> {
+    const { channel, greeting } = await this.use("git-upload-pack");
+    return askObjectInfo(this.by, channel, greeting, oids, fields);
+  }
+
   async push(updates: readonly PushUpdate[], o: SendPackOptions): Promise<boolean> {
     const session = await this.use("git-receive-pack");
     const { channel, greeting } = session;
@@ -135,7 +141,10 @@ export class NativeTransport implements Transport {
     const { channel } = session;
     if (session.open && !how && !channel.stateless) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
     await channel.finish();
-    await channel.close();
+    const gone = channel.close();
+    // Nobody has to wait for what the other end thinks of a break.
+    if (how) gone.catch(() => {});
+    else await gone;
   }
 }
 

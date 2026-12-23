@@ -1,8 +1,12 @@
 import type { BStr } from "./bytes.js";
 import { fatal } from "./errors.js";
 
-/** Text with "%(field)", "%%", "%n" and "%xNN" in it, taken apart once. `field` returns null for names it does not know. */
-export function fieldFormat<T>(format: BStr, command: string, field: (name: BStr) => ((x: T) => BStr) | null): (x: T) => BStr {
+/**
+ * Text with "%(field)", "%%", "%n" and "%xNN" in it, taken apart once. `field`
+ * returns null for names it does not know. A `lenient` format knows only the
+ * first two, and takes any other "%" for itself.
+ */
+export function fieldFormat<T>(format: BStr, command: string, field: (name: BStr) => ((x: T) => BStr) | null, lenient = false): (x: T) => BStr {
   const parts: (BStr | ((x: T) => BStr))[] = [];
   let text = "";
   for (let at = 0; ; ) {
@@ -10,9 +14,13 @@ export function fieldFormat<T>(format: BStr, command: string, field: (name: BStr
     text += format.slice(at, i < 0 ? undefined : i);
     if (i < 0) break;
     const hex = /^x([0-9a-fA-F]{2})/.exec(format.slice(i + 1, i + 4));
-    if (format[i + 1] === "%" || format[i + 1] === "n") {
-      text += format[i + 1] === "n" ? "\n" : "%";
+    const next = format[i + 1];
+    if (next === "%" || (next === "n" && !lenient)) {
+      text += next === "n" ? "\n" : "%";
       at = i + 2;
+    } else if (lenient && next !== "(") {
+      text += "%";
+      at = i + 1;
     } else if (hex) {
       text += String.fromCharCode(parseInt(hex[1]!, 16));
       at = i + 4;

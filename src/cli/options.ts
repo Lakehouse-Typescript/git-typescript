@@ -256,7 +256,7 @@ export class Options {
       if (o.arg !== undefined) {
         const a = o.hint ?? o.arg;
         l += o.kind === "optional" ? (o.long ? `[=${a}]` : `[${a}]`) : ` ${a}`;
-      } else if (o.hint) l += ` ${o.hint}`;
+      } else if (o.aliasOf && this.parsed) l += " ...";
       const [first, ...more] = o.help.split("\n");
       l = l.length < OPT_COLUMN ? l.padEnd(OPT_COLUMN) : l + "\n" + " ".repeat(OPT_COLUMN);
       out += l + (first ?? "") + "\n";
@@ -298,8 +298,17 @@ export class Options {
   }
   private readonly sameMode = new Map<string, Opt>();
 
+  /** Whether the command itself speaks from now on; its usage text shows aliases a bit differently. */
+  private parsed = false;
+
   /** Parse and return what is left. */
   parse(args: readonly BStr[], f: ParseFlags = {}): BStr[] {
+    const rest = this.take(args, f);
+    this.parsed = true;
+    return rest;
+  }
+
+  private take(args: readonly BStr[], f: ParseFlags): BStr[] {
     const rest: BStr[] = [];
     const hasSubs = this.opts.some((o) => o.kind === "sub");
     if (args.length === 1 && !f.noHelp) {

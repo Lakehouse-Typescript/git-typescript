@@ -13,7 +13,7 @@ export async function receivePack(c: Invocation): Promise<void> {
     .bool("skip-connectivity-check", "", (v) => (o.skipConnectivityCheck = v), { hidden: true })
     .bool("stateless-rpc", "", (v) => (o.stateless = v), { hidden: true })
     .bool("http-backend-info-refs", "", (v) => (o.advertiseOnly = v), { hidden: true })
-    .bool("advertise-refs", "alias of --http-backend-info-refs", (v) => (o.advertiseOnly = v), { aliasOf: "http-backend-info-refs", hint: "..." })
+    .bool("advertise-refs", "alias of --http-backend-info-refs", (v) => (o.advertiseOnly = v), { aliasOf: "http-backend-info-refs" })
     .bool("reject-thin-pack-for-testing", "", () => {}, { hidden: true });
   const args = options.parse(c.args);
   if (args.length > 1) throw options.usageFatal("too many arguments");

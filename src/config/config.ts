@@ -350,6 +350,13 @@ export class Config {
     return entryInt(e);
   }
 
+  /** A number that has no sign. */
+  size(key: BStr): number | null {
+    const e = this.entry(key);
+    if (e?.value?.includes("-")) throw badNumber(e, "invalid unit");
+    return e ? entryInt(e) : null;
+  }
+
   /** A number, or a boolean word. */
   boolOrInt(key: BStr): number | boolean | null {
     const e = this.entry(key);
@@ -574,9 +581,10 @@ export function entryColor(e: ConfigEntry): BStr {
 export function entryInt(e: ConfigEntry, fits: (n: number) => boolean = () => true): number {
   let n = e.value === null ? "invalid unit" : parseInteger(e.value);
   if (typeof n === "number" && !fits(n)) n = "out of range";
-  if (typeof n === "string") {
-    const src = e.origin === "command line" ? "" : where(e);
-    throw fatal(`bad numeric config value '${e.value ?? ""}' for '${e.key}'${src}: ${n}`, "CONFIG_INVALID");
-  }
+  if (typeof n === "string") throw badNumber(e, n);
   return n;
+}
+function badNumber(e: ConfigEntry, why: string): GitError {
+  const src = e.origin === "command line" ? "" : where(e);
+  return fatal(`bad numeric config value '${e.value ?? ""}' for '${e.key}'${src}: ${why}`, "CONFIG_INVALID");
 }

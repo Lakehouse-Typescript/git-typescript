@@ -13,7 +13,7 @@ import { withTempFiles } from "./tempfile.js";
 import type { DiffSide } from "./types.js";
 
 /** A file as the textconv program of its driver shows it. */
-export function convertedText(s: DiffSide, d: DiffDriver, opts: DiffOptions, cx: DiffContext): BStr {
+export function convertedText(s: DiffSide, d: DiffDriver, opts: Pick<DiffOptions, "repo">, cx: DiffContext): BStr {
   if (s.mode === 0) return "";
   if (s.text !== undefined) return s.text;
   const { repo } = opts;

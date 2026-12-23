@@ -7,6 +7,7 @@ import { fatal } from "../util/errors.js";
 import type { FetchPackOptions, FetchPackResult, Sought } from "./fetch-common.js";
 import type { ListOptions } from "./ls-refs.js";
 import { NativeTransport } from "./native.js";
+import type { InfoField, RemoteInfo } from "./object-info.js";
 import type { PushUpdate } from "./push-match.js";
 import type { SendPackOptions } from "./send-pack.js";
 import type { RemoteRef } from "./remote-refs.js";
@@ -43,6 +44,8 @@ export interface Transport {
   fetch(sought: Sought[], o: FetchPackOptions): Promise<FetchPackResult>;
   /** Only find out which commits below `tips` the other end has too. Null after a warning when it cannot tell. */
   negotiate(tips: readonly Oid[], include?: readonly Oid[]): Promise<Oid[] | null>;
+  /** Facts about objects without fetching them, in the order asked; null for objects the other end does not have. */
+  objectInfo(oids: readonly Oid[], fields: readonly InfoField[]): Promise<(RemoteInfo | null)[]>;
   /** Whether the server lets refs be deleted; known after listForPush. */
   readonly canDelete: boolean;
   /** Carry out updates and note in each what became of it. False when something else went wrong. */
@@ -57,8 +60,7 @@ export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>)
   try {
     result = await work(t);
   } catch (e) {
-    // Nobody has to wait for what the other end thinks of that.
-    t.close("break").catch(() => {});
+    await t.close("break").catch(() => {});
     throw e;
   }
   await t.close();

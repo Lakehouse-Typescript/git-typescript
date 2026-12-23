@@ -52,6 +52,17 @@ export class Mailmap {
     return t ? { name: t.name ?? name, email: t.email ?? email } : { name, email };
   }
 
+  /** A commit or tag with the people of its header replaced. */
+  mapHeader(text: BStr): BStr {
+    const end = text.indexOf("\n\n") + 1 || text.length;
+    const head = text.slice(0, end).replace(/^(author|committer|tagger) ([^<\n]*)<([^>\n]*)>/gm, (all: BStr, role: BStr, name: BStr, email: BStr) => {
+      const was = trimBytes(name);
+      const is = this.map(was, email);
+      return is.name === was && is.email === email ? all : `${role} ${is.name} <${is.email}>`;
+    });
+    return head + text.slice(end);
+  }
+
   /** Everything the repository's configuration names, later files taking precedence. */
   static load(repo: Repository | null): Mailmap {
     const m = new Mailmap();

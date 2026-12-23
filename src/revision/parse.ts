@@ -32,6 +32,8 @@ export interface FindOptions {
   want?: Wanted;
   /** Do not explain or warn. */
   quiet?: boolean;
+  /** Full ids are what they are, also when a ref has such a name. */
+  idsOnly?: boolean;
   /** Index for `:path`; read from disk when missing. */
   index?: Index;
 }
@@ -369,20 +371,33 @@ export class Revisions {
       const e = ix.get(path, stage) ?? this.fromSparseDir(ix, path, stage);
       return e ? { oid: e.oid, mode: e.mode, path } : null;
     }
-    const colon = topColon(spec);
-    if (colon < 0) return null;
-    const left = this.single(spec.slice(0, colon), { ...o, want: "treeish" });
-    if (left === null) return null;
-    const tree = this.repo.peelTo(left, "tree");
-    if (tree === null) return null;
-    let path = spec.slice(colon + 1);
-    path = this.relativePath(path) ?? path;
+    const at = this.place(spec, o);
+    if (at === null) return null;
+    const { tree, path } = at;
     const clean = path.replace(/\/+$/, "").replace(/^\/+/, path.startsWith("/") ? "/" : "");
     if (clean === "") return { oid: tree, mode: MODE_TREE, path, tree };
     const e = this.repo.treeEntry(tree, clean);
     if (!e || (path.endsWith("/") && (e.mode & S_IFMT) !== MODE_TREE)) return null;
     return { oid: e.oid, mode: e.mode, path, tree };
   }
+  /** The tree and the path in it that `<tree-ish>:<path>` speaks of; there may be nothing at that path. */
+  place(spec: BStr, o: FindOptions = {}): { tree: Oid; path: BStr } | null {
+    const colon = topColon(spec);
+    if (colon < 1) return null;
+    const left = this.single(spec.slice(0, colon), { ...o, want: "treeish" });
+    const tree = left === null ? null : this.repo.peelTo(left, "tree");
+    if (tree === null) return null;
+    const path = spec.slice(colon + 1);
+    return { tree, path: this.relativePath(path) ?? path };
+  }
+
+  /** Whether the name rests on a short id that several objects share. */
+  isAmbiguous(spec: BStr): boolean {
+    const m = /^([0-9a-fA-F]+)[~^0-9]*$/.exec(spec);
+    if (!m || m[1]!.length < MIN_ABBREV || m[1]!.length >= this.repo.algo.hexsz) return false;
+    return this.expandShort(m[1]!, m[0] === m[1] ? undefined : "committish").length > 1;
+  }
+
   private fromSparseDir(ix: Index, path: BStr, stage: number): { oid: Oid; mode: number } | null {
     if (stage !== 0 || !ix.sparse) return null;
     for (const e of ix.entries) if ((e.mode & S_IFMT) === MODE_TREE && path.startsWith(e.path)) return this.repo.treeEntry(e.oid, path.slice(e.path.length));
@@ -391,7 +406,7 @@ export class Revisions {
 
   /** `./x` and `../x` count from the user's directory. */
   private relativePath(path: BStr): BStr | null {
-    if (!/^\.\.?(\/|$)/.test(path)) return null;
+    if (!/^\.\.?\//.test(path)) return null;
     const top = this.repo.workTree;
     if (top === null) throw fatal("relative path syntax can't be used outside working tree", "INVALID_ARGUMENT");
     const abs = normalizeAbs(join(join(top, this.repo.prefix), path));
@@ -442,7 +457,7 @@ export class Revisions {
     );
   }
   /** For `tree:path` and `:path`: what exactly is missing. */
-  diagnose(spec: BStr): GitError | null {
+  diagnose(spec: BStr, prefix: BStr = this.repo.prefix): GitError | null {
     const { repo } = this;
     const onDisk = (p: BStr): boolean => {
       if (repo.workTree === null) return false;
@@ -466,12 +481,12 @@ export class Revisions {
         return n < 0 ? null : n + 1;
       };
       const at = has(path);
-      if (at !== null) return missing(`path '${typed}' is in the index, but not at stage ${stage}\nhint: Did you mean ':${at}:${typed}'?`);
-      const full = repo.prefix + typed;
-      const at2 = repo.prefix === "" ? null : has(full);
+      if (at !== null) return missing(`path '${path}' is in the index, but not at stage ${stage}\nhint: Did you mean ':${at}:${path}'?`);
+      const full = prefix + typed;
+      const at2 = prefix === "" ? null : has(full);
       if (at2 !== null) return missing(`path '${full}' is in the index, but not '${typed}'\nhint: Did you mean ':${at2}:${full}' aka ':${at2}:./${typed}'?`);
-      if (onDisk(typed)) return missing(`path '${typed}' exists on disk, but not in the index`);
-      return missing(`path '${typed}' does not exist (neither on disk nor in the index)`);
+      if (onDisk(prefix + path)) return missing(`path '${path}' exists on disk, but not in the index`);
+      return missing(`path '${path}' does not exist (neither on disk nor in the index)`);
     }
     const colon = spec.startsWith(":") ? -1 : topColon(spec);
     if (colon < 0) return null;
@@ -481,9 +496,9 @@ export class Revisions {
     const tree = left === null ? null : repo.peelTo(left, "tree");
     if (tree === null) return missing(`invalid object name '${name}'.`);
     const path = this.relativePath(typed) ?? typed;
-    if (onDisk(typed)) return missing(`path '${typed}' exists on disk, but not in '${name}'`);
-    const full = repo.prefix + typed;
-    if (repo.prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${typed}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${typed}'?`);
+    if (onDisk(prefix + path)) return missing(`path '${path}' exists on disk, but not in '${name}'`);
+    const full = prefix + typed;
+    if (prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${typed}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${typed}'?`);
     return missing(`path '${path}' does not exist in '${name}'`);
   }
 
@@ -573,7 +588,7 @@ export class Revisions {
   private basic(spec: BStr, o: FindOptions): Oid | null {
     const { repo } = this;
     if (isOid(spec.toLowerCase(), repo.algo)) {
-      if (!o.quiet && this.warnAmbiguous && repo.config.bool("advice.objectnamewarning", true) && this.findRef(spec)) {
+      if (!o.quiet && !o.idsOnly && this.warnAmbiguous && repo.config.bool("advice.objectnamewarning", true) && this.findRef(spec)) {
         repo.ctx.warning(`refname '${spec}' is ambiguous.`);
         repo.ctx.err(
           "Git normally never creates a ref that ends with 40 hex characters\nbecause it will be ignored when you just specify 40-hex. These refs\nmay be created by mistake. For example,\n\n  git switch -c $br $(git rev-parse ...)\n\nwhere \"$br\" is somehow empty and a 40-hex ref is created. Please\nexamine these refs and maybe delete them. Turn this message off by\nrunning \"git config set advice.objectNameWarning false\"\n",
@@ -708,12 +723,12 @@ export class Revisions {
   }
 }
 
-/** The colon that separates a revision from a path, ignoring any inside braces. */
+/** The colon that separates a revision from a path, ignoring any inside of `^{...}` and `@{...}`. */
 export function topColon(s: BStr): number {
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === "{") depth++;
+    if (c === "{" && (depth || s[i - 1] === "^" || s[i - 1] === "@")) depth++;
     else if (c === "}" && depth) depth--;
     else if (c === ":" && !depth) return i;
   }

@@ -183,6 +183,10 @@ export class Input {
   atEof(): boolean {
     return !this.fill(1);
   }
+  /** Whether the next record is here already, so that reading it cannot block. */
+  hasRecord(term: number): boolean {
+    return this.buf.indexOf(term, this.at) >= 0;
+  }
   /** Leave out the next byte if it is this one. */
   skipByte(c: number): void {
     if (this.fill(1) && this.buf[this.at] === c) this.at++;
