@@ -8,6 +8,7 @@ import { RecurseOption } from "../submodule/recurse-option.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { exists } from "../util/fsutil.js";
+import { originOf } from "../worktree/origin.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { PatchOptions } from "../worktree/patch-select.js";
 import { Pathspec } from "../worktree/pathspec.js";
@@ -81,7 +82,10 @@ export async function reset(c: Invocation): Promise<number> {
           const r = wt.refresh(ix);
           reportRefresh(ctx, ix, r, quiet ? null : "Unstaged changes after reset:");
         }
-      } else if (!resetFiles(repo, ix, target.commit, kind, recurse.on(repo))) throw fatal(`Could not reset index file to revision '${rev}'.`);
+      } else {
+        const files = { recurse: recurse.on(repo), origin: target.commit === null ? {} : originOf(repo, rev, target.commit), progress: !quiet && ctx.stderr.isTTY };
+        if (!resetFiles(repo, ix, target.commit, kind, files)) throw fatal(`Could not reset index file to revision '${rev}'.`);
+      }
       ix.writeTo(lock);
     } finally {
       lock.rollback();

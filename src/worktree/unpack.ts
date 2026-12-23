@@ -6,9 +6,12 @@ import type { Repository } from "../repository.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
+import { Progress } from "../util/progress.js";
 import { PathRules } from "../util/path-safety.js";
+import type { SmudgeMeta } from "./convert.js";
 import { Ignore } from "./ignore.js";
 import { loadSparse, type SparsePatterns } from "./sparse.js";
+import { EntryWriter } from "./writer.js";
 import type { WorkTree } from "./worktree.js";
 import { forgetSubmodules, submodules } from "../submodule/modules.js";
 import { moveSubmodule } from "../submodule/move.js";
@@ -48,6 +51,10 @@ export interface UnpackOptions {
   trivialOnly?: boolean;
   /** Return after the first problem. */
   stopEarly?: boolean;
+  /** Where the files come from, for filters that ask. */
+  origin?: SmudgeMeta;
+  /** Show how the update of the files goes. */
+  progress?: boolean;
 }
 /**
  * modified: the file has local changes. overwrite: the index entry has. The
@@ -613,22 +620,27 @@ class Unpacker {
   // ---- files
 
   private updateFiles(wt: WorkTree): boolean {
+    const { o } = this;
+    const entries = this.out.filter((e) => this.writes.has(e) && !(e.skipWorktree && this.sparse !== null));
+    const progress = o.progress ? Progress.delayed(this.repo.ctx, "Updating files", this.removals.length + entries.length) : null;
+    const writer = new EntryWriter(wt, { origin: o.origin, progress, showLate: o.progress });
     wt.useIndex(this.ix);
     wt.writing = "checkout";
     // What leaves is looked up in .gitmodules as it was, what comes in the new one.
     if (wt.recurse) submodules(this.repo);
-    for (const { path, link } of this.removals) wt.remove(path, { link });
+    for (const { path, link } of this.removals) {
+      wt.remove(path, { link });
+      writer.step();
+    }
     wt.forgetMade();
     const modules = this.ix.get(".gitmodules");
-    if (modules && this.writes.delete(modules) && !modules.skipWorktree) {
+    if (modules && this.writes.has(modules) && !modules.skipWorktree) {
       wt.checkout(modules, { force: true });
+      writer.step();
       forgetSubmodules(this.repo);
     }
-    let good = true;
-    for (const e of this.out) {
-      if (!this.writes.has(e) || (e.skipWorktree && this.sparse !== null)) continue;
-      if (!wt.checkout(e, { force: true })) good = false;
-    }
+    for (const e of entries) if (e !== modules) writer.add(e);
+    const good = writer.finish();
     wt.writing = "checkin";
     this.ix.workTreeUpdated = true;
     return good;

@@ -10,6 +10,7 @@ import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
 import { Converter, isCrlfText, type SmudgeMeta } from "./convert.js";
+import type { LateFiles } from "./late.js";
 import { followsAlong, moveSubmodule } from "../submodule/move.js";
 import { checkedOutCommit, isPopulated, openSubmodule } from "../submodule/repo.js";
 
@@ -28,6 +29,10 @@ export interface CheckoutOptions {
   /** Do not create files that are missing. */
   onlyExisting?: boolean;
   quiet?: boolean;
+  /** Filters may promise the content for later. */
+  late?: LateFiles;
+  /** Offered every file whose place is cleared; true when somebody else will write it. */
+  handOver?: (e: IndexEntry, abs: BStr) => boolean;
 }
 
 /** What `refresh` could not make clean. */
@@ -77,6 +82,10 @@ export class WorkTree {
     }
     return c;
   }
+  /** The converter for files being written. */
+  writeConverter(): Converter {
+    return this.converter(this.writing);
+  }
   /** Take .gitattributes files that are not in the work tree from this index. */
   useIndex(ix: Index): void {
     this.indexSource = () => ix;
@@ -84,7 +93,6 @@ export class WorkTree {
   }
   /** Forget cached .gitattributes, after they may have changed. */
   resetAttributes(): void {
-    for (const c of this.converters.values()) c.close();
     this.converters.clear();
   }
 
@@ -433,6 +441,7 @@ export class WorkTree {
     }
     if (cut) mkdirs(fs, root.slice(0, -1));
     this.makeParents(place, opts.force ?? false, root);
+    if (opts.handOver?.(e, abs)) return true;
     try {
       if (type === S_IFGITLINK) {
         mkdirs(fs, abs);
@@ -443,28 +452,32 @@ export class WorkTree {
           this.repo.ctx.error(`unable to read sha1 file of ${e.path} (${e.oid})`);
           return false;
         }
-        this.writeBlob(abs, e.path, e.mode, data, { ...opts.meta, blob: e.oid });
+        if (!this.writeBlob(abs, e.path, e.mode, data, { ...opts.meta, blob: e.oid }, opts.late)) return true;
       }
     } catch (err) {
       if (err instanceof GitError) throw err;
       this.repo.ctx.error(`unable to create file ${e.path}: ${strerror(err)}`);
       return false;
     }
-    const now = (opts.refreshStat ?? opts.prefix === undefined) ? fs.lstat(abs) : null;
-    if (now) {
-      fillStat(e, now);
-      e.upToDate = true;
-      e.fsmonitorValid = false;
-    }
+    if (opts.refreshStat ?? opts.prefix === undefined) this.noteWritten(e, abs);
     return true;
+  }
+  /** Record the stat data of the file written for an entry. */
+  noteWritten(e: IndexEntry, abs: BStr): void {
+    const now = this.repo.ctx.fs.lstat(abs);
+    if (!now) return;
+    fillStat(e, now);
+    e.upToDate = true;
+    e.fsmonitorValid = false;
   }
 
   private checkoutSubmodule(e: IndexEntry, st: Stat | null): boolean {
     const { path } = e;
     const { repo, superPrefix } = this;
-    const there = st !== null && isDir(st.mode) && isPopulated(repo, path);
-    // A symbolic link is refused below.
-    if (st && !isDir(st.mode) && (st.mode & S_IFMT) !== S_IFLNK) repo.ctx.fs.unlink(this.abs(path));
+    const populated = st !== null && isPopulated(repo, path);
+    const there = populated && isDir(st.mode);
+    // A symbolic link to some repository is refused below.
+    if (st && !isDir(st.mode) && !populated) repo.ctx.fs.unlink(this.abs(path));
     this.makeParents(path);
     if (!moveSubmodule(repo, path, there ? "HEAD" : null, e.oid, { force: there || st === null, superPrefix })) return false;
     const now = repo.ctx.fs.lstat(this.abs(path));
@@ -473,17 +486,24 @@ export class WorkTree {
     return true;
   }
 
-  /** Put blob content at an absolute path as a file or symlink, converted for `path`. */
-  writeBlob(abs: BStr, path: BStr, mode: number, data: Uint8Array, meta?: SmudgeMeta): void {
+  /** Put blob content at an absolute path as a file or symlink, converted for `path`. False when a filter hands it in later. */
+  writeBlob(abs: BStr, path: BStr, mode: number, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): boolean {
     const { fs } = this.repo.ctx;
     if ((mode & S_IFMT) === S_IFLNK && this.symlinks) {
       let target = "";
       for (const c of data) target += String.fromCharCode(c);
       fs.symlink(target, abs);
-      return;
+      return true;
     }
-    const out = (mode & S_IFMT) === S_IFLNK ? data : this.converter(this.writing).toWorktree(path, data, meta);
-    fs.writeFile(abs, out, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
+    const out = (mode & S_IFMT) === S_IFLNK ? data : this.writeConverter().toWorktree(path, data, meta, late);
+    if (!out) return false;
+    this.createFile(abs, mode, out);
+    return true;
+  }
+
+  /** Write a new file; fails when there is something at the path. */
+  createFile(abs: BStr, mode: number, data: Uint8Array): void {
+    this.repo.ctx.fs.writeFile(abs, data, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
   }
 
   /** Delete a tracked file, or a submodule when there is nothing in it, and the directories it leaves empty. */

@@ -8,6 +8,7 @@ import { shortBranch } from "../refs/tracking.js";
 import type { Repository } from "../repository.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
+import { originOf } from "../worktree/origin.js";
 import { Cleaner, findCleanable } from "../worktree/clean.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { moveHead, resetEntries, resetFiles } from "../worktree/reset.js";
@@ -234,7 +235,7 @@ export class Saver {
 
   private restoreAll(): boolean {
     const { repo, head } = this;
-    if (!this.withIndex((ix) => resetFiles(repo, ix, head, "hard"))) return false;
+    if (!this.withIndex((ix) => resetFiles(repo, ix, head, "hard", { origin: originOf(repo, "HEAD", head) }))) return false;
     moveHead(repo, head, "HEAD");
     return true;
   }

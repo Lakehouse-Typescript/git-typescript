@@ -20,6 +20,7 @@ import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import { exists, readText, writeText } from "../util/fsutil.js";
+import type { SmudgeMeta } from "./convert.js";
 import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
 import { WorkTree } from "./worktree.js";
 
@@ -56,6 +57,10 @@ export interface SwitchOptions {
   explain?: boolean;
   /** Move submodules too. */
   recurse?: boolean;
+  /** Where the files come from, for filters that ask. */
+  origin?: SmudgeMeta;
+  /** Show how the update of the files goes. */
+  progress?: boolean;
 }
 
 /** "abbrev subject", as after "HEAD is now at". */
@@ -91,7 +96,7 @@ const SAVED = "CHECKOUT_AUTOSTASH_HEAD";
  * Bring index and files to `to`, keeping local changes unless forced. "refused", with nothing changed, when something is in the way;
  * with `merge` that is "changes", without a message, as it may well be local changes.
  */
-export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "merge" | "keepIgnored" | "recurse">): "done" | "refused" | "changes" | "failed" {
+export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o: Pick<SwitchOptions, "quiet" | "force" | "merge" | "keepIgnored" | "recurse" | "origin" | "progress">): "done" | "refused" | "changes" | "failed" {
   const { ctx } = repo;
   const lock = repo.lockIndex();
   try {
@@ -104,7 +109,7 @@ export function moveFiles(repo: Repository, from: Oid | null, to: Oid | null, o:
       wt.refresh(ix);
       if (reportUnmerged(repo, ix)) return "refused";
     }
-    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force });
+    const r = unpackTrees(repo, ix, wt, { trees: [], ...how, merge: true, update: true, command: "checkout", stopEarly: o.force, origin: o.origin, progress: o.progress });
     if (!r.ok) {
       if (o.merge && r.failures.length) return "changes";
       reportFailures(repo, r.failures, o.force ? null : "checkout");

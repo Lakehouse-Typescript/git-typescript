@@ -9,8 +9,10 @@ import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { readText } from "../util/fsutil.js";
+import type { SmudgeMeta } from "./convert.js";
 import { Pathspec } from "./pathspec.js";
 import { WorkTree } from "./worktree.js";
+import { EntryWriter } from "./writer.js";
 
 /** Bringing single paths back from the index or from a tree. */
 
@@ -36,6 +38,10 @@ export interface RestoreOptions {
   /** Say how much was done. */
   report?: boolean;
   quiet?: boolean;
+  /** Where the tree comes from, for filters that ask. */
+  origin?: SmudgeMeta;
+  /** Show how waiting for filters goes. */
+  progress?: boolean;
 }
 
 export type Labels = NonNullable<Merge3Options["labels"]>;
@@ -143,20 +149,25 @@ class Restorer {
     } else if (!o.skipUnmerged) refuse("is unmerged");
   }
 
-  /** Change the files. Returns whether all went well. */
-  apply(): boolean {
+  /** Change the files. */
+  apply(): Exclude<Restored, "refused"> {
     const { repo, ix, wt, o } = this;
-    if (!o.worktree) return true;
+    if (!o.worktree) return "done";
     let good = true;
-    let count = 0;
+    const writer = new EntryWriter(wt, { origin: o.origin, showLate: o.progress });
+    let links = 0;
     for (const { path, link } of this.removals) good = wt.remove(path, { link }) && good;
     for (const e of this.writes) {
       const link = o.recurse === true && (e.mode & S_IFMT) === S_IFGITLINK;
       const st = wt.lstat(e.path);
       if (st && !link && wt.isUnchanged(ix, e, st)) continue;
-      if (wt.checkout(e, { force: true })) count += link ? 0 : 1;
-      else good = false;
+      const before = writer.written;
+      writer.add(e);
+      if (link) links += writer.written - before;
     }
+    const complete = writer.finish();
+    if (!complete && !writer.lost) good = false;
+    const count = writer.written - links;
     if (this.conflicts.length) good = this.mergeAgain() && good;
     if (o.report) {
       const { ctx } = repo;
@@ -164,7 +175,7 @@ class Restorer {
       if (this.conflicts.length) ctx.err(`Recreated ${counted(this.conflicts.length, "merge conflict")}\n`);
       if (count || !this.conflicts.length) ctx.err(`Updated ${counted(count, "path")} from ${from}\n`);
     }
-    return good;
+    return !good ? "failed" : complete ? "done" : "incomplete";
   }
 
   private mergeAgain(): boolean {
@@ -184,16 +195,19 @@ class Restorer {
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** "incomplete": a filter did not hand in a file it had promised. */
+export type Restored = "done" | "refused" | "failed" | "incomplete";
+
 /** Restore paths and report on them. When refused, nothing has changed. */
-export function restorePaths(repo: Repository, paths: readonly BStr[], o: RestoreOptions): "done" | "refused" | "failed" {
+export function restorePaths(repo: Repository, paths: readonly BStr[], o: RestoreOptions): Restored {
   const lock = repo.lockIndex();
   try {
     const ix = repo.readIndex();
     const r = new Restorer(repo, ix, paths, o);
     if (!r.plan()) return "refused";
-    const good = r.apply();
+    const outcome = r.apply();
     ix.writeTo(lock);
-    return good ? "done" : "failed";
+    return outcome;
   } finally {
     lock.rollback();
   }

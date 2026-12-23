@@ -8,6 +8,7 @@ import { looksLikePath, refuseBoth } from "../revision/arguments.js";
 import { RecurseOption } from "../submodule/recurse-option.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { originOf } from "../worktree/origin.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { commitOf, guessRemoteBranch, localNameFor, lookUp, notABranch, type Named } from "../worktree/destination.js";
 import { refuseIfUsed } from "../worktree/linked.js";
@@ -34,6 +35,7 @@ class Request {
   guess: boolean | null = null;
   overlay: boolean | null = null;
   quiet = false;
+  progress: boolean | null = null;
   merge = false;
   style: Merge3Options["style"] | null = null;
   /** By --merge itself rather than by --conflict. */
@@ -103,7 +105,7 @@ class Request {
   private declareShared(o: Options): void {
     o.bool("q,quiet", "suppress progress reporting", (v) => (this.quiet = v));
     this.recurse.declare(o);
-    o.bool("progress", "force progress reporting", () => {});
+    o.bool("progress", "force progress reporting", (v) => (this.progress = v));
     o.bool("m,merge", "perform a 3-way merge with the new branch", (v) => {
       this.asked = v;
       this.merge = v;
@@ -295,12 +297,14 @@ function restoreFrom(repo: Repository, r: Request, at: Named | null, paths: read
     recurse: r.recurse.on(repo),
     report,
     quiet: r.quiet,
+    origin: at === null ? {} : originOf(repo, at.name, at.commit ?? at.oid),
+    progress: showsProgress(repo, r),
   };
   const outcome = restorePaths(repo, paths, o);
   if (outcome === "refused") return 1;
   const head = repo.head() ?? repo.algo.nullOid;
   const hook = repo.hook("post-checkout", [head, head, "0"]) ?? 0;
-  return outcome === "failed" ? 255 : hook;
+  return outcome === "failed" ? 255 : outcome === "incomplete" ? 1 : hook;
 }
 
 /** Commands that cannot go on once another branch is checked out. */
@@ -346,8 +350,12 @@ async function go(repo: Repository, r: Request, at: Named | null, guessed: Split
     stay: !making && !r.detach && !guessed && (at === null || (at.name === "HEAD" && at.branch === null)),
     explain: !r.detach && !making,
     recurse: r.recurse.on(repo),
+    origin: to.commit === null ? {} : originOf(repo, at?.name ?? null, to.commit),
+    progress: showsProgress(repo, r),
   });
 }
+
+const showsProgress = ({ ctx }: Repository, r: Request): boolean => r.progress ?? (!r.quiet && ctx.stderr.isTTY);
 
 /** Without a start point, whether index and files are not even looked at. */
 function keepsFiles(repo: Repository, r: Request): boolean {

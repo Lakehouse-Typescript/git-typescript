@@ -6,6 +6,7 @@ import { clearRerere } from "../merge/rerere.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import type { SmudgeMeta } from "./convert.js";
 import type { Pathspec } from "./pathspec.js";
 import { loadSparse } from "./sparse.js";
 import { reportFailures, unpackTrees, type UnpackOptions } from "./unpack.js";
@@ -57,10 +58,19 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
   ix.addMany(fresh);
 }
 
+export interface ResetFilesOptions {
+  /** Move submodules too. */
+  recurse?: boolean;
+  /** Where the files come from, for filters that ask. */
+  origin?: SmudgeMeta;
+  /** Show how the update of the files goes. */
+  progress?: boolean;
+}
+
 /** Bring index and files to `to` for one of the modes that touch files. False, with nothing changed, when that would lose something. */
-export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "hard" | "merge" | "keep", recurse = false): boolean {
+export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "hard" | "merge" | "keep", o: ResetFilesOptions = {}): boolean {
   const wt = new WorkTree(repo, () => ix);
-  wt.recurse = recurse;
+  wt.recurse = o.recurse ?? false;
   const tree = to === null ? null : repo.node(to).tree;
   const head = repo.head();
   if (mode === "keep" && head === null) {
@@ -69,7 +79,7 @@ export function resetFiles(repo: Repository, ix: Index, to: Oid | null, mode: "h
   }
   const how: Partial<UnpackOptions> =
     mode === "hard" ? { reset: "untracked" } : mode === "keep" ? { trees: [repo.node(head!).tree, tree], keepMissing: true } : { dropUnmerged: true };
-  const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset", stopEarly: true });
+  const r = unpackTrees(repo, ix, wt, { trees: [tree], ...how, merge: true, update: true, command: "reset", stopEarly: true, origin: o.origin, progress: o.progress });
   if (!r.ok) {
     reportFailures(repo, r.failures, null);
     return false;

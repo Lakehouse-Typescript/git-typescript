@@ -1,15 +1,17 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import type { SyncPipe } from "../platform/types.js";
-import { bin, concat, unbin, fromHex, type BStr } from "../util/bytes.js";
+import { bin, bytesEqual, unbin, fromHex, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { shQuote } from "../util/quote.js";
+import type { LateFiles } from "./late.js";
 import type { Attributes } from "./attributes.js";
+import { FilterPool } from "./filter-process.js";
 
 /** Translation between work-tree files and stored blobs: line endings, $Id$, encodings and filters. */
 
 type Eol = "lf" | "crlf";
-interface Plan {
+/** What happens to one file. */
+export interface Plan {
   text: "binary" | "text" | "auto";
   /** Line ending wanted in the work tree. */
   out: Eol;
@@ -233,78 +235,23 @@ export function sameEncoding(a: string, b: string): boolean {
   return n(a) === n(b);
 }
 
-// ---- long-running filters
-
-const FLUSH = unbin("0000");
-function pkt(data: Uint8Array): Uint8Array {
-  return concat([unbin((data.length + 4).toString(16).padStart(4, "0")), data]);
-}
-
-class FilterProcess {
-  readonly caps = new Set<string>();
-  constructor(
-    readonly pipe: SyncPipe,
-    readonly cmd: BStr,
-  ) {}
-  private packet(): Uint8Array | null {
-    const h = this.pipe.read(4);
-    if (h.length < 4) throw new Error("the filter ended unexpectedly");
-    const n = parseInt(bin(h), 16);
-    if (n === 0) return null;
-    if (Number.isNaN(n) || n < 4) throw new Error("bad packet from filter");
-    const b = this.pipe.read(n - 4);
-    if (b.length < n - 4) throw new Error("the filter ended unexpectedly");
-    return b;
-  }
-  lines(): BStr[] {
-    const out: BStr[] = [];
-    for (let p = this.packet(); p; p = this.packet()) out.push(bin(p).replace(/\n$/, ""));
-    return out;
-  }
-  send(lines: BStr[]): void {
-    this.pipe.write(concat([...lines.map((l) => pkt(unbin(l + "\n"))), FLUSH]));
-  }
-  sendContent(data: Uint8Array): void {
-    for (let at = 0; at < data.length; at += 65516) this.pipe.write(pkt(data.subarray(at, at + 65516)));
-    this.pipe.write(FLUSH);
-  }
-  content(): Uint8Array {
-    const parts: Uint8Array[] = [];
-    for (let p = this.packet(); p; p = this.packet()) parts.push(p);
-    return parts.length ? concat(parts) : new Uint8Array(0);
-  }
-  handshake(): void {
-    this.send(["git-filter-client", "version=2"]);
-    const hello = this.lines();
-    if (hello[0] !== "git-filter-server") throw new Error("unexpected line '" + hello[0] + "', expected git-filter-server");
-    if (hello[1] !== "version=2") throw new Error("Unexpected version line");
-    this.send(["capability=clean", "capability=smudge", "capability=delay"]);
-    for (const l of this.lines()) if (l.startsWith("capability=")) this.caps.add(l.slice(11));
-  }
-}
-
 export interface SmudgeMeta {
   ref?: BStr;
   treeish?: string;
   blob?: string;
 }
 
-/** One per command run: caches attribute plans and keeps filter processes alive. */
 /** What conversions need from a repository; files outside of one can be converted too. */
 export type ConverterHost = Pick<Repository, "ctx" | "config" | "workTree" | "gitDir"> & { odb: { hash(type: ObjectType, data: Uint8Array): Oid } };
 
 export class Converter {
-  private readonly processes = new Map<BStr, FilterProcess | null>();
   constructor(
     private readonly repo: ConverterHost,
     readonly attributes: Attributes,
-  ) {
-    repo.ctx.onExit(() => this.close());
-  }
+  ) {}
 
-  close(): void {
-    for (const p of this.processes.values()) p?.pipe.end();
-    this.processes.clear();
+  private get filters(): FilterPool {
+    return FilterPool.of(this.repo.ctx, this.repo.workTree ?? this.repo.gitDir);
   }
 
   private plan(path: BStr): Plan {
@@ -336,8 +283,8 @@ export class Converter {
     const out: Eol = eol ?? (autocrlf === "input" ? "lf" : autocrlf ? "crlf" : coreEol === "crlf" ? "crlf" : "lf");
     const enc = a.get("working-tree-encoding");
     let encoding: BStr | null = null;
-    if (enc !== undefined && enc !== "") {
-      if (enc === true || enc === false) throw fatal("true/false are no valid working-tree-encodings");
+    if (enc !== undefined && enc !== false && enc !== "") {
+      if (enc === true) throw fatal("true/false are no valid working-tree-encodings");
       if (!sameEncoding(enc, "UTF-8")) encoding = enc;
     }
     const f = a.get("filter");
@@ -362,19 +309,19 @@ export class Converter {
     return { name: p.filter, clean, smudge, process, required };
   }
 
-  private runFilter(p: Plan, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta): Uint8Array | null {
+  private runFilter(p: Plan, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): Uint8Array | null | "later" {
     const d = this.driver(p);
     if (!d) return null;
     const { ctx } = this.repo;
     if (d.process && ctx.canSpawn) {
-      const r = this.viaProcess(d.process, dir, path, data, meta);
+      const r = this.viaProcess(d.process, dir, path, data, meta, late);
+      if (r === "later") return r;
       if (r !== undefined) return this.settle(r, d.required, dir, path, d.name);
       if (!d[dir]) return this.settle(null, d.required, dir, path, d.name);
     }
     const cmd = d[dir];
     if (cmd === null || cmd === "") {
-      if (d.required && cmd === null) throw fatal(`${path}: ${dir} filter '${d.name}' failed`);
-      return null;
+      return cmd === null ? this.settle(null, d.required, dir, path, d.name) : null;
     }
     if (!ctx.canSpawn) return this.settle(null, d.required, dir, path, d.name);
     const line = cmd.replace(/%([f%])/g, (_, c: string) => (c === "f" ? shQuote(path) : "%"));
@@ -388,26 +335,13 @@ export class Converter {
   }
 
   private settle(r: Uint8Array | null, required: boolean, dir: string, path: BStr, name: BStr): Uint8Array | null {
-    if (r === null && required) throw fatal(`${path}: ${dir} filter '${name}' failed`);
+    if (r === null && required) throw fatal(`${path}: ${dir} filter ${dir === "clean" ? `'${name}'` : name} failed`);
     return r;
   }
 
-  private viaProcess(cmd: BStr, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta): Uint8Array | null | undefined {
-    const { ctx } = this.repo;
-    let f = this.processes.get(cmd);
-    if (f === undefined) {
-      try {
-        ctx.stdout.flush();
-        f = new FilterProcess(ctx.platform.processes!.openPipe([cmd], { shell: true, env: ctx.env, cwd: this.repo.workTree ?? this.repo.gitDir, ...(ctx.stderr.fd !== null ? { stderr: { fd: ctx.stderr.fd } } : {}) }), cmd);
-        f.handshake();
-      } catch (e) {
-        ctx.error(`initialization for subprocess '${cmd}' failed`);
-        void e;
-        f?.pipe.kill();
-        f = null;
-      }
-      this.processes.set(cmd, f);
-    }
+  /** Undefined when the filter does not do this at all. */
+  private viaProcess(cmd: BStr, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): Uint8Array | null | "later" | undefined {
+    const f = this.filters.get(cmd);
     if (!f) return null;
     if (!f.caps.has(dir)) return undefined;
     try {
@@ -417,26 +351,43 @@ export class Converter {
         if (meta.treeish) head.push(`treeish=${meta.treeish}`);
         if (meta.blob) head.push(`blob=${meta.blob}`);
       }
+      const canDelay = dir === "smudge" && late !== undefined && !late.collecting && f.caps.has("delay");
+      if (canDelay) head.push("can-delay=1");
       f.send(head);
       f.sendContent(data);
-      const first = f.lines();
-      let status = first.filter((l) => l.startsWith("status=")).pop()?.slice(7) ?? "";
+      let status = f.status("");
+      if (canDelay && status === "delayed") {
+        late.add(cmd, path);
+        return "later";
+      }
       if (status !== "success") {
         if (status === "abort") f.caps.delete(dir);
         else if (status !== "error") throw new Error("unknown status");
         return null;
       }
       const out = f.content();
-      for (const l of f.lines()) if (l.startsWith("status=")) status = l.slice(7);
+      status = f.status(status);
       if (status !== "success") {
         if (status === "abort") f.caps.delete(dir);
         return null;
       }
       return out;
     } catch {
-      ctx.error(`external filter '${cmd}' failed`);
-      f.pipe.kill();
-      this.processes.delete(cmd);
+      this.filters.discard(f);
+      return null;
+    }
+  }
+
+  /** Delayed files a filter has ready by now; null when it does not answer. */
+  readyFiles(cmd: BStr): BStr[] | null {
+    const f = this.filters.get(cmd);
+    if (!f) return null;
+    try {
+      f.send(["command=list_available_blobs"]);
+      const paths = f.lines().filter((l) => l.startsWith("pathname=")).map((l) => l.slice(9));
+      return f.status("") === "success" ? paths : null;
+    } catch {
+      this.filters.discard(f);
       return null;
     }
   }
@@ -445,7 +396,7 @@ export class Converter {
   toGit(path: BStr, data: Uint8Array, opts: { check?: boolean; indexHasCrlf?: () => boolean; keepCrlf?: boolean } = {}): Uint8Array {
     const p = this.plan(path);
     const f = this.runFilter(p, "clean", path, data);
-    if (f) data = f;
+    if (f && f !== "later") data = f;
     if (p.encoding) data = this.encodeToGit(path, data, p.encoding, !!opts.check);
     if (!opts.keepCrlf) data = this.crlfToGit(path, data, p, opts);
     if (p.ident) data = this.identToGit(data);
@@ -479,7 +430,16 @@ export class Converter {
       problem(`failed to encode '${path}' from ${enc} to UTF-8`);
       return data;
     }
+    if (strict && this.checksRoundTrip(e)) {
+      ctx.trace.log("", `Checking roundtrip encoding for ${enc}...`, "convert.ts:1");
+      const back = encodeText(t, enc);
+      if (back === null || !bytesEqual(back, data)) throw fatal(`encoding '${path}' from ${enc} to UTF-8 and back is not the same`);
+    }
     return new TextEncoder().encode(t);
+  }
+  private checksRoundTrip(encoding: string): boolean {
+    const list = this.repo.config.get("core.checkroundtripencoding") ?? "SHIFT-JIS";
+    return list.split(/[, \t\n]+/).some((e) => e !== "" && normalizeEncoding(e) === encoding);
   }
 
   private crlfToGit(path: BStr, data: Uint8Array, p: Plan, opts: { check?: boolean; indexHasCrlf?: () => boolean }): Uint8Array {
@@ -527,9 +487,24 @@ export class Converter {
     return unbin(s.replace(/\$Id:[^$\n]*\$/g, "$$Id$$"));
   }
 
-  /** Blob content to file content. */
-  toWorktree(path: BStr, data: Uint8Array, meta?: SmudgeMeta): Uint8Array {
+  /** Blob content to file content; null when the filter hands it in later. */
+  toWorktree(path: BStr, data: Uint8Array, meta?: SmudgeMeta): Uint8Array;
+  toWorktree(path: BStr, data: Uint8Array, meta: SmudgeMeta | undefined, late: LateFiles | undefined): Uint8Array | null;
+  toWorktree(path: BStr, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): Uint8Array | null {
     const p = this.plan(path);
+    data = late?.collecting ? new Uint8Array(0) : this.apply(path, data, p);
+    const r = this.runFilter(p, "smudge", path, data, meta, late);
+    return r === "later" ? null : (r ?? data);
+  }
+
+  /** What to do with a file that no filter program has to see, else null. */
+  planWithoutFilter(path: BStr): Plan | null {
+    const p = this.plan(path);
+    return this.driver(p) ? null : p;
+  }
+
+  /** Everything but the filter program. */
+  apply(path: BStr, data: Uint8Array, p: Plan): Uint8Array {
     if (p.ident) data = this.identToWorktree(data);
     data = this.crlfToWorktree(data, p);
     if (p.encoding && data.length) {
@@ -538,7 +513,7 @@ export class Converter {
       if (e === null) this.repo.ctx.error(`failed to encode '${path}' from UTF-8 to ${p.encoding}`);
       else data = e;
     }
-    return this.runFilter(p, "smudge", path, data, meta) ?? data;
+    return data;
   }
 
   private crlfToWorktree(data: Uint8Array, p: Plan): Uint8Array {

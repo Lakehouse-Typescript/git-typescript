@@ -25,6 +25,7 @@ export function readTree(c: Invocation): number {
   let dryRun = false;
   let sparse = true;
   let quiet = false;
+  let verbose = false;
   let superPrefix: BStr = "";
   const recurse = new RecurseOption();
   const o = new Options(ctx, [
@@ -32,7 +33,7 @@ export function readTree(c: Invocation): number {
   ])
     .str("index-output", "file", "write resulting index to <file>", (v) => (output = v), { noNeg: true })
     .bool("empty", "only empty the index", (v) => (empty = v))
-    .bool("v,verbose", "be verbose", () => {})
+    .bool("v,verbose", "be verbose", (v) => (verbose = v))
     .group("Merging")
     .flag("m", "perform a merge in addition to a read", () => (merge = true))
     .bool("trivial", "3-way merge if no file level merging required", (v) => (trivial = v))
@@ -111,6 +112,7 @@ export function readTree(c: Invocation): number {
         dryRun,
         stopEarly: true,
         command: "merge",
+        progress: verbose,
       });
       if (!r.ok) {
         if (!quiet) reportFailures(repo, r.failures, null, superPrefix);
