@@ -159,3 +159,16 @@ export function readSide(fs: FileSystem, algo: HashAlgo, path: BStr, magic: "RID
   for (let i = 0; i < count; i++) out[i] = u32(b, 12 + i * 4);
   return out;
 }
+
+/** Checksum of the first `size` bytes of an open file. */
+export function sumFile(ctx: Context, fd: number, size: number, algo: HashAlgo): Oid {
+  const h = ctx.platform.createHash(algo.name);
+  const buf = new Uint8Array(1 << 20);
+  for (let at = 0; at < size; ) {
+    const n = ctx.fs.read(fd, buf, 0, Math.min(buf.length, size - at), at);
+    if (n === 0) throw fatal("premature end of pack file, some bytes missing");
+    h.update(buf.subarray(0, n));
+    at += n;
+  }
+  return h.digest();
+}

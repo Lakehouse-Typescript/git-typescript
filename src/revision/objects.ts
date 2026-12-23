@@ -44,6 +44,11 @@ export interface ObjectListOptions extends ObjectWalkOptions {
   edge?: (commit: Oid) => void;
   /** Pass over some commits and what only they hold, but go on to their parents. */
   skipCommit?: (commit: Oid) => boolean;
+  /**
+   * Look for what the excluded commits have only at paths that changed. Much faster
+   * in big trees, but files that merely moved are listed again.
+   */
+  sparse?: boolean;
 }
 
 /**
@@ -120,6 +125,33 @@ export class ObjectWalk {
         if (kind === "tree") todo.push(child);
         else if (kind === "blob") this.done.add(child);
       });
+    }
+  }
+
+  /** Hide what `hidden` trees hold, but only at the paths where `wanted` trees have something else. */
+  hideChanged(hidden: Iterable<Oid>, wanted: Iterable<Oid>): void {
+    const { algo, odb } = this.repo;
+    const todo: { hidden: Set<Oid>; wanted: Set<Oid> }[] = [{ hidden: new Set(hidden), wanted: new Set(wanted) }];
+    while (todo.length) {
+      const at = todo.pop()!;
+      for (const t of at.hidden) this.done.add(t);
+      if (at.hidden.size === 0 || [...at.wanted].every((t) => this.done.has(t))) continue;
+      const below = new Map<BStr, { hidden: Set<Oid>; wanted: Set<Oid> }>();
+      const look = (tree: Oid, side: "hidden" | "wanted"): void => {
+        const o = odb.tryRead(tree);
+        if (o?.type !== "tree") return;
+        eachTreeEntry(o.data, algo, tree, (kind, child, from, to) => {
+          if (kind === "blob" && side === "hidden") this.done.add(child);
+          if (kind !== "tree") return;
+          const name = bin(o.data, from, to);
+          let b = below.get(name);
+          if (!b) below.set(name, (b = { hidden: new Set(), wanted: new Set() }));
+          b[side].add(child);
+        });
+      };
+      for (const t of at.hidden) look(t, "hidden");
+      for (const t of at.wanted) if (!at.hidden.has(t)) look(t, "wanted");
+      todo.push(...below.values());
     }
   }
 
@@ -304,8 +336,8 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
     else if (end.type !== null) walk.hide(end.oid);
   }
   const list: CommitNode[] = [];
-  for (const c of commits.length ? walkCommits(repo, { include: commits, exclude: hidden }) : []) list.push(c);
-  if (hidden.length) hideEdges(repo, walk, list, o.edge);
+  for (const c of commits.length ? walkCommits(repo, { include: commits, exclude: hidden, want: o.want }) : []) list.push(c);
+  if (hidden.length) hideEdges(repo, walk, list, o.edge, o.sparse);
   for (const c of list) {
     if (o.skipCommit?.(c.oid)) continue;
     if (walk.commit(c, named.has(c.oid))) yield { oid: c.oid, type: "commit", path: "" };
@@ -314,7 +346,8 @@ export function* listObjects(repo: Repository, o: ObjectListOptions): Generator<
 }
 
 /** Hide the trees of the excluded commits that listed ones build on. */
-export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly CommitNode[], edge?: (commit: Oid) => void): void {
+export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly CommitNode[], edge?: (commit: Oid) => void, sparse = false): void {
+  const trees: Oid[] = [];
   const inside = new Set(list.map((c) => c.oid));
   const seen = new Set<Oid>();
   for (const c of list) {
@@ -323,8 +356,10 @@ export function hideEdges(repo: Repository, walk: ObjectWalk, list: readonly Com
       seen.add(p);
       const n = repo.tryNode(p);
       if (!n) continue;
-      walk.hideTree(n.tree);
+      if (sparse) trees.push(n.tree);
+      else walk.hideTree(n.tree);
       edge?.(p);
     }
   }
+  if (trees.length) walk.hideChanged(trees, list.map((c) => c.tree));
 }

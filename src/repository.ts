@@ -1,6 +1,6 @@
 import { Config, type IncludeContext } from "./config/config.js";
 import { ConfigFile } from "./config/edit.js";
-import { fetchOnDemand, fetchPromised } from "./transport/lazy-fetch.js";
+import { fetchOnDemand, fetchPromised, promisorRemotes } from "./transport/lazy-fetch.js";
 import type { Context } from "./context.js";
 import { identFor, type Ident, type IdentOptions } from "./ident.js";
 import { encodeCommit, parseCommit, parseCommitLinks, parseTag, type CommitData } from "./objects/commit.js";
@@ -258,6 +258,7 @@ export class Repository {
         fsyncLoose: this.fsyncs("loose-object"),
         adjust: (p, d) => this.adjustShared(p, d),
         onError: (m) => ctx.error(m),
+        shownDir: ctx.env["GIT_OBJECT_DIRECTORY"] || (this.commonDir === this.gitDir ? `${this.layout.shownGitDir}/objects` : undefined),
         fetchMissing: (oids) => (this.promisorFetch ?? fetchOnDemand)(this, oids),
       });
       const alt = ctx.env["GIT_ALTERNATE_OBJECT_DIRECTORIES"];
@@ -282,6 +283,11 @@ export class Repository {
   prefetch(oids: Iterable<Oid>): void {
     const missing = [...new Set(oids)].filter((o) => !this.odb.has(o, true));
     if (missing.length) fetchPromised(this, missing);
+  }
+
+  /** Whether objects may be missing because a remote promised to deliver them on demand. */
+  get partial(): boolean {
+    return this.acceptedPromisors.length > 0 || promisorRemotes(this).length > 0;
   }
 
   private replacements: Map<Oid, Oid> | null = null;
@@ -422,6 +428,14 @@ export class Repository {
     }
     return this.graftMap;
   }
+  /** Let grafted commits have their real parents as well. */
+  addTrueParents(): void {
+    for (const [oid, parents] of this.grafts) {
+      const o = this.shallow.has(oid) ? null : this.odb.tryRead(oid);
+      if (o?.type === "commit") this.grafts.set(oid, [...new Set([...parents, ...parseCommitLinks(o.data, this.algo, oid).parents])]);
+    }
+  }
+
   private shallowSet: Set<Oid> | null = null;
   get shallowPath(): BStr {
     const e = this.ctx.env["GIT_SHALLOW_FILE"];
@@ -464,10 +478,12 @@ export class Repository {
   knownNode(oid: Oid): CommitNode | null {
     return this.nodes.get(oid) ?? null;
   }
-  node(oid: Oid): CommitNode {
+  /** `child` is the commit that names this one as its parent. */
+  node(oid: Oid, child: Oid = oid): CommitNode {
     const n = this.tryNode(oid);
-    if (!n) throw new GitError("OBJECT_NOT_FOUND", `Could not read ${oid}\nfatal: Failed to traverse parents of commit ${oid}`);
-    return n;
+    if (n) return n;
+    this.ctx.error(`Could not read ${oid}`);
+    throw fatal(`Failed to traverse parents of commit ${child}`, "OBJECT_NOT_FOUND");
   }
 
   commit(oid: Oid): CommitData {

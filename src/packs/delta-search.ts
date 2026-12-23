@@ -27,16 +27,10 @@ const WORTH = 0.75;
 
 /** The contents of an object, from the copy that was picked if that one is sound. */
 export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
-  if (it.pack && !it.pack.bad.has(it.offset)) {
-    try {
-      return it.pack.read(it.offset).data;
-    } catch {
-      // The general reader reports the damage and looks for another copy.
-    }
-  }
-  const o = odb.tryRead(it.oid, false);
-  if (!o) throw new Error(`object ${it.oid} cannot be read`);
-  return o.data;
+  const { data } = odb.readAt(it.oid, it.pack, it.offset);
+  // The size came from the header, which can be damaged as well.
+  if (!it.reused) it.size = data.length;
+  return data;
 }
 
 /**
@@ -81,7 +75,8 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
         const src = c.item;
         const room = o.depth - src.depth - target.height;
         if (room <= 0) continue;
-        const limit = Math.floor(cost / weight(src.depth + 1 + target.height));
+        // Just as short and with a shorter chain is better, too.
+        const limit = Math.ceil(cost / weight(src.depth + 1 + target.height)) - 1;
         if (limit <= 0 || target.size - src.size > limit || target.size < src.size / 32) continue;
         if (o.allowBase && !o.allowBase(target, src)) continue;
         if (!c.index) {
@@ -91,7 +86,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
         const d = c.index.encode(load(self), limit);
         if (!d) continue;
         best = c;
-        cost = d.length * weight(src.depth + 1 + target.height) - 1;
+        cost = d.length * weight(src.depth + 1 + target.height);
         target.base = src;
         target.delta = d;
         target.deltaSize = d.length;

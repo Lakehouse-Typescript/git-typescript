@@ -232,6 +232,8 @@ export interface WalkOptions {
   firstParent?: boolean;
   /** Children before parents always; otherwise newest first as far as the walk can tell. */
   topo?: boolean;
+  /** Do not go to commits this says no to; they need not exist. */
+  want?: (oid: Oid) => boolean;
 }
 
 /**
@@ -250,15 +252,16 @@ export function* walkCommits(repo: Repository, o: WalkOptions): Generator<Commit
   }
   const seen = new Set<Oid>();
   const q = new CommitQueue();
-  const add = (oid: Oid): void => {
+  const add = (oid: Oid, child?: Oid): void => {
     if (seen.has(oid)) return;
     seen.add(oid);
-    q.push(repo.node(oid));
+    if (o.want && !o.want(oid)) return;
+    q.push(repo.node(oid, child));
   };
   for (const i of o.include) add(i);
   for (let c = q.pop(); c; c = q.pop()) {
     yield c;
-    for (const p of o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p);
+    for (const p of o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p, c.oid);
   }
 }
 
@@ -268,11 +271,15 @@ function limited(repo: Repository, o: WalkOptions): CommitNode[] {
   const q = new CommitQueue();
   let wanted = 0;
   const waiting = new Set<Oid>();
-  const add = (oid: Oid, hide: boolean): void => {
+  const add = (oid: Oid, hide: boolean, child?: Oid): void => {
     const had = flags.get(oid);
+    if (had === undefined && o.want && !o.want(oid)) return;
     if (had === undefined) {
       flags.set(oid, hide ? HIDE : 0);
-      q.push(repo.node(oid));
+      // What is hidden may be missing.
+      const n = hide ? repo.tryNode(oid) : repo.node(oid, child);
+      if (!n) return;
+      q.push(n);
       waiting.add(oid);
       if (!hide) wanted++;
     } else if (hide && !had) {
@@ -306,7 +313,7 @@ function limited(repo: Repository, o: WalkOptions): CommitNode[] {
       out.push(c);
       oldest = Math.min(oldest, c.date);
     }
-    for (const p of !hide && o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p, hide);
+    for (const p of !hide && o.firstParent ? c.parents.slice(0, 1) : c.parents) add(p, hide, c.oid);
   }
   return out.filter((c) => flags.get(c.oid) === 0);
 }

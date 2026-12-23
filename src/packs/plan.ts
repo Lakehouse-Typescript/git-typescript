@@ -1,4 +1,5 @@
 import type { ObjectType, Oid } from "../objects/hash.js";
+import type { FullObjectInfo, ObjectInfo } from "../objects/odb.js";
 import { OBJ_OFS_DELTA, OBJ_REF_DELTA, packTypeName, TYPE_CODES, type Pack } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
@@ -26,6 +27,8 @@ export class PackItem {
   /** Longest chain of reused deltas built on this one. */
   height = 0;
   noDelta = false;
+  /** Hash of its path; like paths sort together. */
+  hash = 0;
   /** Number of the path it was found at, when the plan goes by path. */
   group = 0;
   /** Where it was written, -1 before. */
@@ -35,7 +38,6 @@ export class PackItem {
   crc = 0;
   constructor(
     readonly oid: Oid,
-    public hash: number,
     /** Not packed: the receiver has it, so it may serve as a base. */
     public outside: boolean,
   ) {}
@@ -55,6 +57,8 @@ export interface PlanOptions {
   hash?: (path: BStr) => number;
   /** Asked before an object may be stored as a difference to another. */
   allowBase?: (item: PackItem, base: PackItem) => boolean;
+  /** Files that are to be stored whole. */
+  noDelta?: (path: BStr) => boolean;
   /** Compare the versions of each file with each other before looking further. */
   byPath?: boolean;
   onPathProgress?: (done: number, total: number) => void;
@@ -89,33 +93,37 @@ export class PackPlan {
   }
 
   add(oid: Oid, type: ObjectType | null, path: BStr = ""): PackItem | null {
-    return this.place(this.put(oid, type, this.hashOf(path), false), path);
-  }
-
-  addOutside(oid: Oid, type: ObjectType | null, path: BStr): void {
-    this.place(this.put(oid, type, this.hashOf(path), true), path);
-  }
-
-  private readonly paths = new Map<BStr, number>();
-  private place(it: PackItem | null, path: BStr): PackItem | null {
-    if (!it || !this.o.byPath) return it;
-    let n = this.paths.get(path);
-    if (n === undefined) this.paths.set(path, (n = this.paths.size));
-    it.group = n;
+    const it = this.put(oid, type, false);
+    if (it) this.name(it, path);
     return it;
   }
 
-  private put(oid: Oid, type: ObjectType | null, hash: number, outside: boolean): PackItem | null {
+  addOutside(oid: Oid, type: ObjectType | null, path: BStr): void {
+    const it = this.put(oid, type, true);
+    if (it) this.name(it, path);
+  }
+
+  private readonly paths = new Map<BStr, number>();
+  /** Record the path an object was found at. */
+  name(it: PackItem, path: BStr): void {
+    it.hash = this.hashOf(path);
+    if (path !== "" && this.o.noDelta?.(path)) it.noDelta = true;
+    if (!this.o.byPath) return;
+    let n = this.paths.get(path);
+    if (n === undefined) this.paths.set(path, (n = this.paths.size));
+    it.group = n;
+  }
+
+  private put(oid: Oid, type: ObjectType | null, outside: boolean): PackItem | null {
     const had = this.byOid.get(oid);
     if (had) {
       if (!had.outside || outside) return null;
       had.outside = false;
-      had.hash = hash;
       this.outside.splice(this.outside.indexOf(had), 1);
       this.items.push(had);
       return had;
     }
-    const it = new PackItem(oid, hash, outside);
+    const it = new PackItem(oid, outside);
     if (type) it.type = TYPE_CODES[type];
     this.byOid.set(oid, it);
     (outside ? this.outside : this.items).push(it);
@@ -126,6 +134,7 @@ export class PackPlan {
   examine(): void {
     const { reuseDelta = true, reuseObject = true } = this.o;
     const packed: PackItem[] = [];
+    this.fetchLacking();
     for (const it of this.items) this.locate(it, packed);
     for (const it of this.outside) this.locate(it, packed);
     // In pack order the entry headers are read front to back.
@@ -172,6 +181,11 @@ export class PackPlan {
     for (const it of this.items) if (it.type === 0) it.type = this.typeOf(it);
   }
 
+  /** In a partial clone, get everything that is not there in one go. */
+  private fetchLacking(): void {
+    if (this.repo.partial && this.repo.odb.options.fetchMissing) this.repo.prefetch(this.items.filter((i) => !i.pack).map((i) => i.oid));
+  }
+
   private locate(it: PackItem, packed: PackItem[]): void {
     if (!it.pack) {
       const p = this.repo.odb.findPacked(it.oid);
@@ -186,10 +200,12 @@ export class PackPlan {
   }
 
   private measure(it: PackItem): void {
-    const i = this.repo.odb.tryInfo(it.oid, false);
+    const { odb } = this.repo;
+    let i: Partial<FullObjectInfo> & ObjectInfo | null = odb.tryInfo(it.oid, false);
     if (!i) {
       if (it.outside) return;
-      throw fatal(`unable to read ${it.oid}`, "OBJECT_NOT_FOUND");
+      const { type, data } = odb.readAt(it.oid, null, 0);
+      i = { type, size: data.length };
     }
     it.type = TYPE_CODES[i.type];
     it.size = i.size;

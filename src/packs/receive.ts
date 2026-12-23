@@ -4,10 +4,12 @@ import { applyDelta, DeltaError } from "../objects/delta.js";
 import { type HashAlgo, type ObjectType, type Oid } from "../objects/hash.js";
 import { OBJ_BLOB, OBJ_OFS_DELTA, OBJ_REF_DELTA, packTypeName, TYPE_CODES } from "../objects/pack.js";
 import type { Repository } from "../repository.js";
-import { bytesEqual, fromHex, putU32, u32, unbin, type BStr } from "../util/bytes.js";
+import { eachTreeEntry } from "../objects/tree.js";
+import { bin, bytesEqual, fromHex, putU32, u32, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { humanBytes } from "../util/human.js";
-import { createTemp, DEFAULT_INDEX, encodeIndex, encodeReverse, installFile, reverseOrder, sortRows, type IndexRow, type IndexStyle, type Place } from "./index-file.js";
+import { createTemp, DEFAULT_INDEX, encodeIndex, encodeReverse, installFile, reverseOrder, sortRows, sumFile, type IndexRow, type IndexStyle, type Place } from "./index-file.js";
+import { adoptReferenced } from "./adopt.js";
 import { LinkCheck } from "./links.js";
 import { entryHeader } from "./entry.js";
 import { PackStream, PackStreamError, type PackProblem, type StreamEntry } from "./stream.js";
@@ -99,6 +101,8 @@ export class PackIndexer {
   private readonly byOffset = new Map<number, Entry>();
   private readonly wantOid = new Map<Oid, Entry[]>();
   private readonly links: LinkCheck | null;
+  /** What the objects of a promisor pack refer to. */
+  private readonly referenced: Set<Oid> | null;
   private readonly ctx: Context;
   private fd: number;
   private path: BStr | null = null;
@@ -134,6 +138,7 @@ export class PackIndexer {
         )
       : null;
     this.links = options.links ? new LinkCheck(ctx, algo, repo?.grafts) : null;
+    this.referenced = place.repo && options.promisor !== null && options.promisor !== undefined ? new Set() : null;
     this.checkLocal = repo !== null && holdsObjects(repo);
     const big = options.bigFileThreshold ?? 512 << 20;
     this.stream = new PackStream(ctx.platform, algo, {
@@ -280,6 +285,11 @@ export class PackIndexer {
     const links = this.links?.parse(type, oid, data);
     if (this.fsck?.object(type, data, oid)) throw fatal("fsck error in packed object");
     if (links) this.links!.follow(type, oid, data, links);
+    if (this.referenced && type !== "blob") {
+      const { referenced } = this;
+      if (type === "tree") eachTreeEntry(data, this.algo, oid, (kind, child) => void (kind !== "commit" && referenced.add(child)));
+      else for (const m of bin(data, 0, headerEnd(data)).matchAll(/^(?:tree|parent|object) ([0-9a-f]+)$/gm)) referenced.add(m[1]!);
+    }
   }
 
   private collision(oid: Oid, type: ObjectType, data: Uint8Array): void {
@@ -462,9 +472,13 @@ export class PackIndexer {
     };
     if (this.options.keep !== null && this.options.keep !== undefined) kept = note("keep", this.options.keep);
     if (this.options.promisor !== null && this.options.promisor !== undefined) note("promisor", this.options.promisor);
-    if (this.wantsReverse) installFile(this.place, side("rev"), this.encodeReverse(), "tmp_rev_");
+    if (this.wantsReverse) installFile(this.place, names.index ? names.index.slice(0, -4) + ".rev" : side("rev"), this.encodeReverse(), "tmp_rev_");
     installFile(this.place, index, this.encodeIndex(), "tmp_idx_");
     this.place.repo?.odb.refresh();
+    if (this.referenced) {
+      for (const oid of this.made) this.referenced.delete(oid);
+      adoptReferenced(this.place.repo!, this.referenced);
+    }
     return { base, kept };
   }
 
@@ -515,6 +529,12 @@ export class PackIndexer {
 }
 
 /** Whether there is anything to compare incoming objects with. */
+/** Where the empty line after the header of a commit or tag is. */
+function headerEnd(data: Uint8Array): number {
+  for (let i = data.indexOf(10); i >= 0; i = data.indexOf(10, i + 1)) if (data[i + 1] === 10) return i;
+  return data.length;
+}
+
 function holdsObjects(repo: Repository): boolean {
   const { odb, ctx } = repo;
   if (odb.packs().length > 0) return true;
@@ -526,19 +546,6 @@ function holdsObjects(repo: Repository): boolean {
     }
   }
   return false;
-}
-
-/** Checksum of the first `size` bytes of an open file. */
-export function sumFile(ctx: Context, fd: number, size: number, algo: HashAlgo): Oid {
-  const h = ctx.platform.createHash(algo.name);
-  const buf = new Uint8Array(1 << 20);
-  for (let at = 0; at < size; ) {
-    const n = ctx.fs.read(fd, buf, 0, Math.min(buf.length, size - at), at);
-    if (n === 0) throw fatal("premature end of pack file, some bytes missing");
-    h.update(buf.subarray(0, n));
-    at += n;
-  }
-  return h.digest();
 }
 
 export interface ReceivedPack {

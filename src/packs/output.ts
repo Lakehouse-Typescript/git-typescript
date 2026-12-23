@@ -1,8 +1,7 @@
 import type { Repository } from "../repository.js";
 import type { Oid } from "../objects/hash.js";
 import { fromHex, putU32, type BStr } from "../util/bytes.js";
-import { sumFile } from "./receive.js";
-import { createTemp, DEFAULT_INDEX, encodeIndex, encodeMtimes, encodeReverse, installFile, reverseOrder, sortRows, type IndexRow, type IndexStyle } from "./index-file.js";
+import { createTemp, DEFAULT_INDEX, encodeIndex, encodeMtimes, encodeReverse, installFile, reverseOrder, sortRows, sumFile, type IndexRow, type IndexStyle } from "./index-file.js";
 import type { PackItem } from "./plan.js";
 import { PackOutput, type PackWriter } from "./write.js";
 
@@ -62,6 +61,7 @@ export function writePackFiles(repo: Repository, w: PackWriter, items: readonly 
         fs.write(fd, fromHex(sum), 0, algo.rawsz, out.size - algo.rawsz);
       }
       bytes += out.size;
+      w.bytes = bytes;
       if (repo.fsyncs("pack")) fs.fsync(fd);
       const rows: IndexRow[] = sortRows(mine.map((i) => ({ oid: i.oid, offset: i.at, crc: i.crc })));
       const base = `${o.base}-${sum}`;

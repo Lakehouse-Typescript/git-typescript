@@ -1,10 +1,10 @@
-import type { Platform } from "../platform/types.js";
+import type { FileSystem, Platform, Zlib } from "../platform/types.js";
 import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, isMissing } from "../util/errors.js";
 import { mkdirs, readDirOrEmpty, readText } from "../util/fsutil.js";
 import { join, normalizeAbs, isAbs } from "../util/paths.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
-import { BaseCache, Pack } from "./pack.js";
+import { BadEntry, BaseCache, Pack, type PackHome } from "./pack.js";
 
 export interface ObjectInfo {
   type: ObjectType;
@@ -26,6 +26,8 @@ export interface OdbOptions {
   /** Permission fix-up for shared repositories. */
   adjust?: (path: BStr, isDirectory: boolean) => void;
   onError?: (message: string) => void;
+  /** How messages show the object directory. */
+  shownDir?: BStr;
   /** Fetches missing objects of a partial clone; true when something new may be available. */
   fetchMissing?: (oids: Oid[]) => boolean;
 }
@@ -59,7 +61,7 @@ class Store {
   }
 
   rescan(old: Pack[]): Pack[] {
-    const { platform, algo, cache } = this.odb;
+    const { platform } = this.odb;
     const known = new Map(old.map((p) => [p.idxPath, p]));
     const dir = this.dir + "/pack";
     const names = new Set(readDirOrEmpty(platform.fs, dir).map((e) => e.name));
@@ -73,7 +75,7 @@ class Store {
         continue;
       }
       const st = platform.fs.stat(path.slice(0, -4) + ".pack");
-      if (st) out.push(new Pack(platform.fs, platform.zlib, algo, path, st.mtimeSec + st.mtimeNsec / 1e9, this.local, cache));
+      if (st) out.push(new Pack(this.odb, path, st.mtimeSec + st.mtimeNsec / 1e9, this.local));
     }
     out.sort((a, b) => b.mtime - a.mtime || (a.idxPath < b.idxPath ? -1 : 1));
     return out;
@@ -100,7 +102,7 @@ class Store {
   }
 }
 
-export class ObjectDatabase {
+export class ObjectDatabase implements PackHome {
   readonly cache = new BaseCache();
   private stores: Store[] | null = null;
   private lastPack: Pack | null = null;
@@ -111,6 +113,7 @@ export class ObjectDatabase {
   /** Extra alternates, e.g. a quarantine or GIT_ALTERNATE_OBJECT_DIRECTORIES. */
   extraAlternates: BStr[] = [];
   options: OdbOptions;
+  checkEntries = false;
 
   constructor(
     readonly platform: Platform,
@@ -123,8 +126,25 @@ export class ObjectDatabase {
     this.virtual.set(algo.emptyBlob, { type: "blob", data: new Uint8Array(0) });
   }
 
-  private error(msg: string): void {
+  get fs(): FileSystem {
+    return this.platform.fs;
+  }
+  get zlib(): Zlib {
+    return this.platform.zlib;
+  }
+  error(msg: string): void {
     this.options.onError?.(msg);
+  }
+  shown(path: BStr): BStr {
+    const { shownDir } = this.options;
+    return shownDir !== undefined && path.startsWith(this.dir + "/") ? shownDir + path.slice(this.dir.length) : path;
+  }
+  spare(oid: Oid): RawObject | null {
+    if (!this.inPacks(oid) && !this.inLoose(oid)) return null;
+    return this.tryRead(oid, false);
+  }
+  spareType(oid: Oid): ObjectType | null {
+    return this.inPacks(oid) || this.inLoose(oid) ? (this.tryInfo(oid, false)?.type ?? null) : null;
   }
 
   // ---- stores and alternates
@@ -133,15 +153,22 @@ export class ObjectDatabase {
     if (this.stores) return this.stores;
     const out: Store[] = [new Store(this, this.dir, true)];
     this.stores = out;
-    const seen = new Set([this.dir]);
+    const real = (dir: BStr): BStr => {
+      try {
+        return this.platform.fs.realpath(dir);
+      } catch {
+        return dir;
+      }
+    };
+    const seen = new Set([real(this.dir)]);
     const add = (dir: BStr, depth: number): void => {
       const st = this.platform.fs.stat(dir);
       if (!st || (st.mode & 0o170000) !== 0o040000) {
         this.error(`object directory ${dir} does not exist; check .git/objects/info/alternates`);
         return;
       }
-      if (seen.has(dir)) return;
-      seen.add(dir);
+      if (seen.has(real(dir))) return;
+      seen.add(real(dir));
       out.push(new Store(this, dir, false));
       link(dir, depth + 1);
     };
@@ -309,7 +336,7 @@ export class ObjectDatabase {
             },
           };
         } catch (e) {
-          this.markBad(at.pack, at.offset, oid, e);
+          this.markBad(at.pack, at.offset, e);
           round = -1;
           continue;
         }
@@ -355,11 +382,15 @@ export class ObjectDatabase {
     return h;
   }
 
-  private markBad(pack: Pack, offset: number, oid: Oid, e: unknown): void {
-    if (isErrno(e, "EMFILE", "ENFILE", "EIO")) throw e;
-    this.error(`failed to read object ${oid} at offset ${offset} from ${pack.packPath}`);
+  private markBad(pack: Pack, offset: number, e: unknown): void {
+    if (!(e instanceof BadEntry)) throw e;
     pack.bad.add(offset);
     if (this.lastPack === pack) this.lastPack = null;
+  }
+  /** A pack whose copy of the object turned out to be damaged. */
+  private damagedIn(oid: Oid): Pack | null {
+    for (const { pack, offset } of this.packedCopies(oid)) if (pack.bad.has(offset)) return pack;
+    return null;
   }
 
   info(oid: Oid): FullObjectInfo {
@@ -382,7 +413,7 @@ export class ObjectDatabase {
         try {
           return at.pack.read(at.offset);
         } catch (e) {
-          this.markBad(at.pack, at.offset, oid, e);
+          this.markBad(at.pack, at.offset, e);
           round = -1;
           continue;
         }
@@ -399,16 +430,32 @@ export class ObjectDatabase {
         this.refresh();
         continue;
       }
+      const damaged = this.damagedIn(oid);
+      if (damaged) throw fatal(`packed object ${oid} (stored in ${this.shown(damaged.packPath)}) is corrupt`, "OBJECT_CORRUPT");
       if (oid !== asked) throw fatal(`replacement ${oid} not found for ${asked}`, "OBJECT_NOT_FOUND");
       return null;
     }
   }
 
+  /** The object itself (never a replacement), from a certain copy unless that is damaged. */
+  readAt(oid: Oid, pack: Pack | null, offset: number): RawObject {
+    if (pack && !pack.bad.has(offset)) {
+      try {
+        return pack.read(offset);
+      } catch (e) {
+        this.markBad(pack, offset, e);
+      }
+    }
+    const o = this.tryRead(oid, false);
+    if (!o) throw fatal(`unable to read ${oid}`, "OBJECT_NOT_FOUND");
+    return o;
+  }
+
   readLoose(path: BStr, oid: Oid): RawObject {
     const raw = this.platform.fs.readFile(path);
-    const corrupt = (): GitError => fatal(`loose object ${oid} (stored in ${path}) is corrupt`, "OBJECT_CORRUPT");
+    const corrupt = (): GitError => fatal(`loose object ${oid} (stored in ${this.shown(path)}) is corrupt`, "OBJECT_CORRUPT");
     if (raw.length === 0) {
-      this.error(`object file ${path} is empty`);
+      this.error(`object file ${this.shown(path)} is empty`);
       throw corrupt();
     }
     let data: Uint8Array;

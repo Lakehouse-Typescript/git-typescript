@@ -79,6 +79,8 @@ export class PackWriter {
   deltas = 0;
   reused = 0;
   reusedDeltas = 0;
+  /** Size of all output, once finished. */
+  bytes = 0;
   /** Number of the output file being written. */
   file = 0;
 
@@ -162,19 +164,8 @@ export class PackWriter {
     const pack = it.pack!;
     const e = pack.entry(it.offset);
     if ((e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) !== delta) return null;
-    const { index } = pack;
-    const row = pack.orderOf(it.offset);
     const raw = pack.file.slice(it.offset, pack.endOf(it.offset) - it.offset);
-    const crc = index.crcAt(pack.order().positions[row]!);
-    if (crc !== null) {
-      if (this.repo.ctx.platform.zlib.crc32(raw) !== crc) {
-        this.repo.ctx.error(`bad packed object CRC for ${it.oid}`);
-        pack.bad.add(it.offset);
-        return null;
-      }
-    } else if (pack.inflate(e).length !== e.size) {
-      return null;
-    }
+    if (pack.index.version === 1 ? pack.inflate(e).length !== e.size : !pack.crcMatches(it.offset, raw)) return null;
     return raw.subarray(e.dataAt - it.offset);
   }
 }

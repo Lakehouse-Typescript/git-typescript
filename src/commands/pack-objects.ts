@@ -16,12 +16,13 @@ import { writePackFiles } from "../packs/output.js";
 import { Outsiders } from "../packs/outsiders.js";
 import { PackPlan } from "../packs/plan.js";
 import { indexRoots, reflogRoots, refRoots } from "../packs/roots.js";
-import { promisedObjects } from "../packs/promised.js";
-import { hookedObjects, packTimes } from "../packs/stray.js";
+import { promisedObjects } from "../objects/promised.js";
+import { objectTimes, packTimes, recentObjects } from "../packs/stray.js";
 import { PackOutput, PackWriter, writingOrder } from "../packs/write.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, clockFor } from "../util/date.js";
 import { fatal } from "../util/errors.js";
+import { Attributes } from "../worktree/attributes.js";
 import { Progress } from "../util/progress.js";
 import { topoSort } from "../revision/graph.js";
 
@@ -72,6 +73,7 @@ interface Settings {
   thin: boolean;
   pathWalk: boolean;
   shallow: boolean;
+  sparse: boolean;
   honorKeep: boolean;
   keepPacks: Set<BStr>;
   level: number;
@@ -124,6 +126,7 @@ function readConfig(repo: Repository): Settings {
     thin: false,
     pathWalk: config.bool("pack.usepathwalk", false),
     shallow: false,
+    sparse: repo.ctx.envBool("GIT_TEST_PACK_SPARSE", config.bool("pack.usesparse", true)),
     honorKeep: false,
     keepPacks: new Set(),
     level,
@@ -185,7 +188,7 @@ export function packObjects(c: Invocation): number {
       s.cruftCutoff = off || v === null ? null : when(v);
       if (!off) s.cruft = s.cruft || v !== null;
     })
-    .bool("sparse", "use the sparse reachability algorithm", () => {})
+    .bool("sparse", "use the sparse reachability algorithm", (v) => (s.sparse = v))
     .bool("thin", "create thin packs", (v) => (s.thin = v))
     .bool("path-walk", "use the path-walk API to walk objects when possible", (v) => (s.pathWalk = v))
     .bool("shallow", "create packs suitable for shallow fetches", (v) => (s.shallow = v))
@@ -193,7 +196,7 @@ export function packObjects(c: Invocation): number {
     .str("keep-pack", "name", "ignore this pack", (v) => (v === null ? s.keepPacks.clear() : s.keepPacks.add(v)))
     .int("compression", "n", "pack compression level", (v) => (s.level = v))
     .bool("keep-true-parents", "do not hide commits by grafts", (v) => {
-      if (v) repo.grafts.clear();
+      if (v) repo.addTrueParents();
     })
     .bool("use-bitmap-index", "use a bitmap index if available to speed up counting objects", (v) => (s.useBitmap = v))
     .bool("write-bitmap-index", "write a bitmap index together with the pack index", (v) => (s.writeBitmap = v))
@@ -280,10 +283,12 @@ class PackCommand {
     private readonly base: BStr | null,
   ) {
     const { config, ctx } = repo;
+    if (base !== null) repo.odb.checkEntries = true;
     this.chooser = new Chooser(repo, { local: s.local, incremental: s.incremental, honorKeep: s.honorKeep, keep: s.keepPacks });
     this.islands = s.islands && s.revs ? new Islands(repo) : null;
     if (this.islands && s.progress) ctx.err(`Marked ${this.islands.count} island${this.islands.count === 1 ? "" : "s"}, done.\n`);
     const { islands } = this;
+    const attributes = new Attributes(repo);
     this.plan = new PackPlan(repo, {
       window: s.window,
       depth: s.depth,
@@ -294,6 +299,7 @@ class PackCommand {
       hash: s.hashVersion === 2 ? pathHash : nameHash,
       ...(islands ? { allowBase: (it, b) => islands.allows(it.oid, b.oid), rank: (it) => islands.weight(it.oid) } : {}),
       byPath: s.pathWalk && s.revs,
+      noDelta: (path) => attributes.get(path, "delta") === false,
       onExamine: (done, total) => this.step("Counting objects", done, total),
       onProgress: (done, total) => this.step("Compressing objects", done, total),
       onPathProgress: (done, total) => this.step("Compressing objects by path", done, total),
@@ -330,7 +336,11 @@ class PackCommand {
     let mtimes: Map<Oid, number> | null = null;
     if (s.stdinPacks) this.fromPacks();
     else if (s.cruft) mtimes = this.cruft();
-    else if (s.revs) this.fromRevisions();
+    else if (s.revs) {
+      if (s.pathWalk) ctx.trace.enter("pack-objects", "path-walk");
+      this.fromRevisions();
+      if (s.pathWalk) ctx.trace.leave("pack-objects", "path-walk");
+    }
     else this.fromList();
     if (s.includeTag) this.addTags();
     this.counting?.stop();
@@ -344,6 +354,8 @@ class PackCommand {
     }
     this.bar?.stop();
     const w = this.write(mtimes);
+    const totals = { written: w.written, "written/delta": w.deltas, reused: w.reused, "reused/delta": w.reusedDeltas, "pack-reused": 0, "packs-reused": 0 };
+    for (const [k, v] of Object.entries(totals)) ctx.trace.data("pack-objects", k, v);
     if (s.progress) {
       ctx.err(`Total ${w.written} (delta ${w.deltas}), reused ${w.reused} (delta ${w.reusedDeltas}), pack-reused 0 (from 0)\n`);
     }
@@ -417,6 +429,7 @@ class PackCommand {
       missing: (oid, type) => this.mayMiss(oid, type),
       want: promised ? (oid) => !promised(oid) : undefined,
       skipCommit: s.unpacked ? packed : undefined,
+      sparse: s.sparse,
       checkBlobs: s.missing !== "error" || s.bestEffortPromisor,
     });
     for (const x of list) {
@@ -440,7 +453,7 @@ class PackCommand {
     const packs = repo.odb.packs().filter((p) => p.has("promisor"));
     return (oid) => packs.some((p) => p.index.find(oid) >= 0) || (s.excludePromisor && !repo.odb.has(oid, true) && this.expected(oid));
   }
-  private expectedOids: Set<Oid> | null = null;
+  private expectedOids: ReadonlySet<Oid> | null = null;
   /** Whether a promisor pack refers to the object. */
   private expected(oid: Oid): boolean {
     this.expectedOids ??= promisedObjects(this.repo);
@@ -461,7 +474,7 @@ class PackCommand {
     const { repo, s, plan } = this;
     const lists = readPackNames(repo, repo.ctx.stdin.records(), s.stdinPacks === "follow" ? "^!" : "^");
     repo.odb.options.fetchMissing = undefined;
-    addFromPacks(plan, {
+    const named = addFromPacks(plan, {
       include: lists.get("")!,
       exclude: lists.get("^")!,
       open: lists.get("!") ?? [],
@@ -470,6 +483,8 @@ class PackCommand {
       excludePromisor: s.excludePromisor,
       count: () => this.count(),
     });
+    repo.ctx.trace.data("pack-objects", "stdin_packs_found", plan.items.length);
+    repo.ctx.trace.data("pack-objects", "stdin_packs_hints", named);
   }
 
   private cruft(): Map<Oid, number> {
@@ -534,17 +549,16 @@ class PackCommand {
   private turnLoose(): void {
     const { repo, plan, s } = this;
     const { odb } = repo;
-    const keep = new Set<Oid>();
-    if (s.unpackCutoff > 0) for (const oid of hookedObjects(repo)) keep.add(oid);
+    const keep = s.unpackCutoff > 0 ? recentObjects(repo, objectTimes(repo), s.unpackCutoff) : null;
+    const elsewhere = (oid: Oid): boolean => !odb.looseCopies(oid).next().done || [...odb.packedCopies(oid)].some(({ pack }) => !pack.local || this.chooser.keeps(pack));
     for (const p of this.replacedPacks()) {
       const own = p.has("mtimes") ? packTimes(repo, p) : null;
       const { index } = p;
       for (let i = 0; i < index.count; i++) {
         const oid = index.oidAt(i);
         const at = plan.byOid.get(oid);
-        if ((at && !at.outside) || !this.chooser.wants(oid) || odb.hasOwnLoose(oid)) continue;
-        const time = own ? own[i]! : Math.floor(p.mtime);
-        if (time > s.unpackCutoff || keep.has(oid)) odb.loosen(oid, time);
+        if ((at && !at.outside) || (keep && !keep.has(oid)) || elsewhere(oid)) continue;
+        odb.loosen(oid, own ? own[i]! : Math.floor(p.mtime));
       }
     }
   }
@@ -571,6 +585,7 @@ class PackCommand {
         }
       }
       out.finish();
+      w.bytes = out.size;
     } else {
       const names = writePackFiles(repo, w, order, {
         base: ctx.abs(base),
@@ -583,8 +598,9 @@ class PackCommand {
       for (const n of names) ctx.out(n + "\n");
     }
     bar?.stop();
-    ctx.trace.leave("pack-objects", "write-pack-file");
     ctx.trace.data("pack-objects", "write_pack_file/wrote", total);
+    ctx.trace.data("pack-objects", "write_pack_file/wrote_bytes", w.bytes);
+    ctx.trace.leave("pack-objects", "write-pack-file");
     return w;
   }
 }

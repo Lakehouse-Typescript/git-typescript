@@ -103,6 +103,9 @@ export function indexPack(c: Invocation): number {
   if (stdin && !maybeRepo) throw fatal("--stdin requires a git repository");
   if (stdin && explicitAlgo) throw fatal("options '--object-format' and '--stdin' cannot be used together");
   if (packName !== null && !packName.endsWith(".pack")) throw fatal(`packfile name '${packName}' does not end with '.pack'`);
+  if (indexName !== null && !indexName.endsWith(".idx") && (verify || o.reverse !== false)) {
+    throw fatal(`packfile name '${indexName}' does not end with '.idx'`);
+  }
   algo ??= maybeRepo?.algo ?? SHA1;
   o.index = style;
   o.links = strict;

@@ -27,13 +27,12 @@ export function readPackNames(repo: Repository, names: Iterable<BStr>, marks: st
   const byName = new Map(repo.odb.packs().map((p) => [p.name + ".pack", p]));
   const out = new Map<string, Pack[]>([["", []]]);
   for (const m of marks) out.set(m, []);
-  const seen = new Set<BStr>();
-  for (const l of names) {
-    if (l === "" || seen.has(l)) continue;
-    seen.add(l);
-    const mark = marks.includes(l[0]!) ? l[0]! : "";
-    const p = byName.get(l.slice(mark.length));
-    if (!p) throw fatal(`could not find pack '${l.slice(mark.length)}'`);
+  const lines = [...new Set(names)].filter((l) => l !== "");
+  const split = lines.map((l) => (marks.includes(l[0]!) ? { mark: l[0]!, name: l.slice(1) } : { mark: "", name: l }));
+  split.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const { mark, name } of split) {
+    const p = byName.get(name);
+    if (!p) throw fatal(`could not find pack '${name}'`);
     out.get(mark)!.push(p);
   }
   return out;
@@ -51,8 +50,8 @@ export interface FromPacksOptions extends PackLists {
   count?: (n: number) => void;
 }
 
-/** Fill the plan with the contents of whole packs. */
-export function addFromPacks(plan: PackPlan, o: FromPacksOptions): void {
+/** Fill the plan with the contents of whole packs. Returns how many objects got a path. */
+export function addFromPacks(plan: PackPlan, o: FromPacksOptions): number {
   const { repo } = plan;
   const { odb } = repo;
   const excluded = [...o.exclude, ...o.open];
@@ -81,17 +80,15 @@ export function addFromPacks(plan: PackPlan, o: FromPacksOptions): void {
   }
   if (o.unpacked) {
     for (const { oid } of odb.looseObjects()) {
-      if (odb.findPacked(oid)) continue;
+      // Objects in a cruft pack may have come into use again since.
+      if ([...odb.packedCopies(oid)].some((c) => !c.pack.has("mtimes"))) continue;
       const type = odb.tryInfo(oid, false)?.type;
       if (!type) continue;
       add(oid, type, "");
       if (type !== "blob") starts.push({ oid, type });
     }
   }
-  if (!o.follow) {
-    nameByTrees(plan, starts);
-    return;
-  }
+  if (!o.follow) return nameByTrees(plan, starts);
   for (const p of o.open) {
     const { offsets, positions } = p.order();
     for (let i = 0; i < offsets.length; i++) {
@@ -100,27 +97,33 @@ export function addFromPacks(plan: PackPlan, o: FromPacksOptions): void {
     }
   }
   const closed = o.open.length > 0 ? o.exclude : [];
+  const promised = o.excludePromisor ? odb.packs().filter((p) => p.has("promisor")) : [];
+  const leave = [...closed, ...promised];
+  let named = 0;
   const reach = new Reach(repo, {
-    skip: (oid) => closed.length > 0 && holds(closed, oid),
+    skip: (oid) => leave.length > 0 && holds(leave, oid),
     visit: (oid, type, path) => {
       const had = plan.byOid.get(oid);
       if (had) {
-        if (path !== "" && had.hash === 0) had.hash = plan.hashOf(path);
+        if (path === "" || had.hash !== 0) return;
+        plan.name(had, path);
+        named++;
         return;
       }
       if (holds(excluded, oid) || !odb.has(oid, true)) return;
-      if (o.excludePromisor && odb.findPacked(oid)?.pack.has("promisor")) return;
       add(oid, type, path);
     },
   });
   // Commits first, so that trees get their full paths.
   for (const s of starts) if (s.type === "commit") reach.add(s.oid, s.type);
   for (const s of starts) reach.add(s.oid, s.type);
+  return named;
 }
 
 /** Objects found without a path get one from the trees in the plan. */
-function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectType }[]): void {
+function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectType }[]): number {
   const { repo } = plan;
+  let named = 0;
   const seen = new Set<Oid>();
   const visit = (root: Oid): void => {
     const todo: { oid: Oid; path: BStr }[] = [{ oid: root, path: "" }];
@@ -134,7 +137,10 @@ function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectTy
         const it = kind === "commit" ? undefined : plan.byOid.get(child);
         if (!it) return;
         const name = lead + bin(data, from, to);
-        if (it.hash === 0) it.hash = plan.hashOf(name);
+        if (it.hash === 0) {
+          plan.name(it, name);
+          named++;
+        }
         if (kind === "tree") todo.push({ oid: child, path: name });
       });
     }
@@ -144,6 +150,7 @@ function nameByTrees(plan: PackPlan, starts: readonly { oid: Oid; type: ObjectTy
     const n = repo.tryNode(s.oid);
     if (n) visit(n.tree);
   }
+  return named;
 }
 
 export interface CruftOptions {

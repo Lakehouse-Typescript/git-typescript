@@ -1,7 +1,7 @@
 import type { FileSystem, Zlib } from "../platform/types.js";
 import { fromHex, toHex, u32, u64, type BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import { applyDelta, deltaSizes } from "./delta.js";
+import { applyDelta, DeltaError, deltaSizes } from "./delta.js";
 import type { HashAlgo, ObjectType, Oid } from "./hash.js";
 import { WindowedFile } from "./window.js";
 
@@ -180,6 +180,8 @@ export interface PackEntry {
   baseOid?: Oid;
 }
 
+const isDelta = (e: PackEntry): boolean => e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA;
+
 export interface PackedInfo {
   type: ObjectType;
   size: number;
@@ -213,6 +215,29 @@ export class BaseCache {
   }
 }
 
+/** What packs need from the object store they belong to. */
+export interface PackHome {
+  readonly fs: FileSystem;
+  readonly zlib: Zlib;
+  readonly algo: HashAlgo;
+  readonly cache: BaseCache;
+  /** Compare entries with the CRC in the index before using them. */
+  readonly checkEntries: boolean;
+  /** Path as it appears in messages. */
+  shown(path: BStr): BStr;
+  error(message: string): void;
+  /** Another copy of an object whose copy here is damaged. */
+  spare(oid: Oid): { type: ObjectType; data: Uint8Array } | null;
+  spareType(oid: Oid): ObjectType | null;
+}
+
+/** An entry that cannot be read; what is wrong with it has been reported. */
+export class BadEntry extends GitError {
+  constructor() {
+    super("OBJECT_CORRUPT", "the pack is damaged");
+  }
+}
+
 let packSerial = 0;
 
 export class Pack {
@@ -227,15 +252,15 @@ export class Pack {
   readonly name: BStr;
   private readonly marks = new Map<string, boolean>();
 
+  readonly algo: HashAlgo;
+
   constructor(
-    private readonly fs: FileSystem,
-    private readonly zlib: Zlib,
-    readonly algo: HashAlgo,
+    private readonly home: PackHome,
     readonly idxPath: BStr,
     readonly mtime: number,
     readonly local: boolean,
-    private readonly cache: BaseCache,
   ) {
+    this.algo = home.algo;
     this.packPath = idxPath.slice(0, -4) + ".pack";
     this.name = this.packPath.slice(this.packPath.lastIndexOf("/") + 1, -5);
   }
@@ -244,7 +269,7 @@ export class Pack {
   has(ext: string): boolean {
     let v = this.marks.get(ext);
     if (v === undefined) {
-      v = this.fs.stat(this.sidecar(ext)) !== null;
+      v = this.home.fs.stat(this.sidecar(ext)) !== null;
       this.marks.set(ext, v);
     }
     return v;
@@ -254,12 +279,12 @@ export class Pack {
   }
 
   get index(): PackIndex {
-    return (this.indexFile ??= new PackIndex(this.fs, this.idxPath, this.algo));
+    return (this.indexFile ??= new PackIndex(this.home.fs, this.idxPath, this.algo));
   }
 
   get file(): WindowedFile {
     if (!this.data) {
-      const f = new WindowedFile(this.fs, this.packPath);
+      const f = new WindowedFile(this.home.fs, this.packPath);
       const h = f.slice(0, 12);
       if (f.size < 12 + this.algo.rawsz || u32(h, 0) !== 0x5041434b) {
         f.close();
@@ -308,8 +333,7 @@ export class Pack {
         c = b[p++]!;
         d = (d + 1) * 128 + (c & 0x7f);
       }
-      if (d <= 0 || d >= off) throw new GitError("OBJECT_CORRUPT", `delta base offset is out of bound`);
-      return { code, size, dataAt: off + p, baseOffset: off - d };
+      return { code, size, dataAt: off + p, baseOffset: d > 0 && d < off ? off - d : -1 };
     }
     if (code === OBJ_REF_DELTA) {
       const baseOid = toHex(b, p, p + this.algo.rawsz);
@@ -323,64 +347,170 @@ export class Pack {
     const room = this.file.size - this.algo.rawsz - e.dataAt;
     const guess = Math.min(room, e.size + (e.size >>> 6) + 64);
     try {
-      return this.zlib.inflate(this.file.slice(e.dataAt, guess), e.size).data;
+      return this.home.zlib.inflate(this.file.slice(e.dataAt, guess), e.size).data;
     } catch (err) {
       if ((err as { code?: string }).code !== "Z_BUF_ERROR" || guess === room) throw err;
-      return this.zlib.inflate(this.file.slice(e.dataAt, room), e.size).data;
+      return this.home.zlib.inflate(this.file.slice(e.dataAt, room), e.size).data;
     }
   }
 
-  private baseOffsetOf(e: PackEntry): number {
-    if (e.baseOffset !== undefined) return e.baseOffset;
-    const o = this.index.offset(e.baseOid!);
-    if (o < 0) throw new GitError("OBJECT_CORRUPT", `delta base ${e.baseOid} is not in ${this.packPath}`);
-    return o;
+  /** Where the base of a delta is in this pack, or -1. */
+  private baseOf(e: PackEntry): number {
+    if (e.baseOffset === undefined) return this.index.offset(e.baseOid!);
+    return e.baseOffset;
+  }
+  oidAt(off: number): Oid | null {
+    const i = this.orderOf(off);
+    return i < 0 ? null : this.index.oidAt(this.order().positions[i]!);
   }
 
+  private unpack(e: PackEntry): Uint8Array | null {
+    try {
+      const data = this.inflate(e);
+      if (data.length === e.size) return data;
+    } catch (err) {
+      const { code, message } = err as { code?: string; message: string };
+      if (code === undefined || !code.startsWith("Z_")) throw err;
+      if (code !== "Z_BUF_ERROR") this.home.error(`inflate: data stream error (${message})`);
+    }
+    return null;
+  }
+
+  /** The object at `off`. When it is damaged this says how and throws BadEntry. */
   read(off: number): { type: ObjectType; data: Uint8Array } {
+    const { home } = this;
+    const path = (): BStr => home.shown(this.packPath);
     const chain: { at: number; e: PackEntry }[] = [];
     let at = off;
-    let base: { type: ObjectType; data: Uint8Array } | undefined;
+    let base: { type: ObjectType; data: Uint8Array } | null | undefined;
     for (;;) {
-      base = this.cache.get(this.serial + at);
+      base = home.cache.get(this.serial + at);
       if (base) break;
       const e = this.entry(at);
-      if (e.code !== OBJ_OFS_DELTA && e.code !== OBJ_REF_DELTA) {
-        base = { type: packTypeName(e.code), data: this.inflate(e) };
-        if (chain.length > 0) this.cache.put(this.serial + at, base);
-        break;
+      if (isDelta(e)) {
+        chain.push({ at, e });
+        const next = this.baseOf(e);
+        if (next < 0) {
+          const from = e.baseOid ? e.dataAt - this.algo.rawsz : this.refAt(at);
+          home.error(`failed to validate delta base reference at offset ${from} from ${path()}`);
+          chain.pop();
+          base = null;
+          break;
+        }
+        if (chain.length > this.count) throw new GitError("OBJECT_CORRUPT", "delta chain does not end");
+        at = next;
+        continue;
       }
-      chain.push({ at, e });
-      if (chain.length > 100000) throw new GitError("OBJECT_CORRUPT", "delta chain does not end");
-      at = this.baseOffsetOf(e);
+      const type = TYPE_NAMES[e.code];
+      if (!type) home.error(`unknown object type ${e.code} at offset ${at} in ${path()}`);
+      const data = type && this.sound(at) ? this.unpack(e) : null;
+      base = data && { type: type!, data };
+      if (base && chain.length > 0) home.cache.put(this.serial + at, base);
+      break;
     }
     for (let i = chain.length - 1; i >= 0; i--) {
       const { at: here, e } = chain[i]!;
-      base = { type: base.type, data: applyDelta(base.data, this.inflate(e)) };
-      if (i > 0) this.cache.put(this.serial + here, base);
+      if (!base) {
+        const oid = this.oidAt(at);
+        if (oid) {
+          if (!this.bad.has(at)) home.error(`failed to read delta base object ${oid} at offset ${at} from ${path()}`);
+          this.bad.add(at);
+          base = home.spare(oid);
+        }
+      }
+      at = here;
+      if (!base) continue;
+      const ok = this.sound(at);
+      const delta = ok ? this.unpack(e) : null;
+      if (!ok) base = null;
+      else if (!delta) {
+        home.error(`failed to unpack compressed delta at offset ${e.dataAt} from ${path()}`);
+        base = null;
+      }
+      if (!base || !delta) continue;
+      try {
+        base = { type: base.type, data: applyDelta(base.data, delta) };
+      } catch (err) {
+        if (!(err instanceof DeltaError)) throw err;
+        if (err.message) home.error(err.message);
+        home.error("failed to apply delta");
+        base = null;
+        continue;
+      }
+      if (i > 0) home.cache.put(this.serial + here, base);
     }
+    if (!base) throw new BadEntry();
     return base;
+  }
+
+  private sound(off: number): boolean {
+    if (!this.home.checkEntries || this.checked.has(off)) return true;
+    if (!this.crcMatches(off)) return false;
+    this.checked.add(off);
+    return true;
+  }
+  private readonly checked = new Set<number>();
+  /** Whether the bytes of an entry are as the index says; if not, that is reported and the entry shunned. */
+  crcMatches(off: number, bytes?: Uint8Array): boolean {
+    const { index, home } = this;
+    const row = this.order().positions[this.orderOf(off)];
+    const crc = row === undefined ? null : index.crcAt(row);
+    if (crc === null || home.zlib.crc32(bytes ?? this.file.slice(off, this.endOf(off) - off)) === crc) return true;
+    if (!this.bad.has(off)) home.error(`bad packed object CRC for ${index.oidAt(row!)}`);
+    this.bad.add(off);
+    return false;
+  }
+
+  /** Where the base reference of an entry starts. */
+  private refAt(off: number): number {
+    const b = this.file.slice(off, 32);
+    let p = 0;
+    while (b[p++]! & 0x80);
+    return off + p;
   }
 
   /** Type and size without rebuilding the object. */
   typeAndSize(off: number): { type: ObjectType; size: number } {
-    let e = this.entry(off);
-    let size = e.size;
-    if (e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) {
-      // A long Huffman table can fill the first window without giving any output.
-      let window = 256;
-      let head = this.zlib.inflatePrefix(this.file.slice(e.dataAt, window), 20);
-      while (head.length < 20 && head.length < e.size && window < 1 << 16) head = this.zlib.inflatePrefix(this.file.slice(e.dataAt, (window *= 4)), 20);
+    const e = this.entry(off);
+    if (!isDelta(e)) return { type: this.typeOf(off, e), size: e.size };
+    // A long Huffman table can fill the first window without giving any output.
+    let window = 256;
+    let size: number;
+    try {
+      const { zlib } = this.home;
+      let head = zlib.inflatePrefix(this.file.slice(e.dataAt, window), 20);
+      while (head.length < 20 && head.length < e.size && window < 1 << 16) head = zlib.inflatePrefix(this.file.slice(e.dataAt, (window *= 4)), 20);
       size = deltaSizes(head).target;
-      while (e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) e = this.entry(this.baseOffsetOf(e));
+    } catch (err) {
+      const { code, message } = err as { code?: string; message: string };
+      if (code?.startsWith("Z_")) this.home.error(`inflate: data stream error (${message})`);
+      else if (!(err instanceof DeltaError)) throw err;
+      this.home.error("delta data unpack-initial failed");
+      throw new BadEntry();
     }
-    return { type: packTypeName(e.code), size };
+    return { type: this.typeOf(off, e), size };
   }
 
-  typeOf(off: number): ObjectType {
-    let e = this.entry(off);
-    while (e.code === OBJ_OFS_DELTA || e.code === OBJ_REF_DELTA) e = this.entry(this.baseOffsetOf(e));
-    return packTypeName(e.code);
+  typeOf(off: number, e = this.entry(off)): ObjectType {
+    let at = off;
+    const chain: number[] = [];
+    while (isDelta(e) && chain.length <= this.count) {
+      const next = this.baseOf(e);
+      if (next < 0) break;
+      chain.push(at);
+      e = this.entry((at = next));
+    }
+    const type = TYPE_NAMES[e.code];
+    if (type) return type;
+    if (at === off && !isDelta(e)) this.home.error(`unknown object type ${e.code} at offset ${off} in ${this.home.shown(this.packPath)}`);
+    for (; at !== off; at = chain.pop()!) {
+      const oid = this.oidAt(at);
+      if (!oid) continue;
+      this.bad.add(at);
+      const other = this.home.spareType(oid);
+      if (other) return other;
+    }
+    throw new BadEntry();
   }
 
   /** Offsets in pack order with the matching positions in name order. */
@@ -421,10 +551,7 @@ export class Pack {
     const e = this.entry(off);
     let deltaBase = this.algo.nullOid;
     if (e.baseOid) deltaBase = e.baseOid;
-    else if (e.baseOffset !== undefined) {
-      const i = this.orderOf(e.baseOffset);
-      if (i >= 0) deltaBase = this.index.oidAt(this.order().positions[i]!);
-    }
+    else if (e.baseOffset !== undefined) deltaBase = this.oidAt(e.baseOffset) ?? deltaBase;
     return { ...this.typeAndSize(off), diskSize: this.endOf(off) - off, deltaBase };
   }
 
