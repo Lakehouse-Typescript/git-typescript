@@ -167,9 +167,55 @@ export function isAncestor(repo: Repository, anc: Oid, from: Oid | readonly Oid[
   return ((flags.get(anc) ?? 0) & P2) !== 0;
 }
 
-/** Commits only in `a`, and only in `b`. */
-export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; behind: number } {
+/** Numbers for commits that are higher than those of the parents they depend on. */
+class Ranks {
+  private readonly known = new Map<Oid, number>();
+  constructor(
+    private readonly repo: Repository,
+    private readonly least: (c: CommitNode) => number,
+    private readonly depends: (c: CommitNode, parent: CommitNode) => boolean,
+  ) {}
+
+  of(c: CommitNode): number {
+    const { known, repo } = this;
+    const got = known.get(c.oid);
+    if (got !== undefined) return got;
+    const stack = [{ node: c, at: 0, rank: this.least(c) }];
+    for (;;) {
+      const top = stack[stack.length - 1]!;
+      const oid = top.node.parents[top.at];
+      if (oid === undefined) {
+        known.set(top.node.oid, top.rank);
+        stack.pop();
+        if (!stack.length) return top.rank;
+        continue;
+      }
+      const parent = repo.node(oid);
+      if (this.depends(top.node, parent)) {
+        const rank = known.get(oid);
+        if (rank === undefined) {
+          stack.push({ node: parent, at: 0, rank: this.least(parent) });
+          continue;
+        }
+        if (rank >= top.rank) top.rank = rank + 1;
+      }
+      top.at++;
+    }
+  }
+}
+
+/** Topological levels, worked out from whole histories where no commit-graph has them. */
+export const topoLevels = (repo: Repository): Ranks => new Ranks(repo, (c) => c.generation || 1, (c) => !c.generation);
+/** Dates, corrected for commits that claim to be no younger than their parents. */
+const soundDates = (repo: Repository): Ranks => new Ranks(repo, (c) => c.date, (c, parent) => parent.date >= c.date);
+
+const SLACK = 8;
+
+/** Commits only in `a`, and only in `b`. With `levels` the answer does not depend on dates. */
+export function aheadBehind(repo: Repository, a: Oid, b: Oid, levels?: Ranks): { ahead: number; behind: number } {
   if (a === b) return { ahead: 0, behind: 0 };
+  const ranks = levels ?? soundDates(repo);
+  const deepestFirst = (x: CommitNode, y: CommitNode): number => (!levels && (x.generation || y.generation) ? byGeneration(x, y) : ranks.of(y) - ranks.of(x));
   const BOTH = P1 | P2;
   const flags = new Map<Oid, number>([[a, P1], [b, P2]]);
   const waiting = new Set<Oid>([a, b]);
@@ -178,6 +224,8 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; 
   q.push(repo.node(b));
   /** Queued commits seen from one side only. */
   let single = 2;
+  /** Commits still looked at when the walk seems to be over. */
+  let slack = SLACK;
   /** The deepest commit that left the queue as such. */
   let deepest: CommitNode | null = null;
   // Late discoveries can turn counted commits into shared ones, so count at the end.
@@ -198,7 +246,8 @@ export function aheadBehind(repo: Repository, a: Oid, b: Oid): { ahead: number; 
     const c = q.pop();
     if (!c) break;
     // Shared commits can still reach one of the others when dates are out of order.
-    if (single === 0 && (!deepest || deepestFirst(c, deepest) > 0)) break;
+    if (single > 0 || (deepest && deepestFirst(c, deepest) <= 0)) slack = SLACK;
+    else if (levels || --slack < 0) break;
     waiting.delete(c.oid);
     const f = flags.get(c.oid)!;
     if (f !== BOTH) {

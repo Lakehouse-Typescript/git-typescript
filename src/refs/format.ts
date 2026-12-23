@@ -28,6 +28,9 @@ interface Block {
 const isBlock = (n: Node): n is Block => typeof n !== "string" && "open" in n;
 
 function pad(s: BStr, width: number, position: Position): BStr {
+  // What is aligned ends at a NUL.
+  const nul = s.indexOf("\0");
+  if (nul >= 0) s = s.slice(0, nul);
   const room = width - displayWidth(s, false);
   if (room <= 0) return s;
   const left = position === "left" ? 0 : position === "right" ? room : room >> 1;

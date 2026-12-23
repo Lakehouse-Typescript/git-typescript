@@ -170,6 +170,8 @@ export class RefItem {
   private target: ObjectView | null | undefined;
   /** Commit behind the ref, once findCommit() has looked. */
   commit: Oid | null | undefined;
+  /** What the ref leads to instead of a commit, until somebody was told. */
+  private other: ObjectType | null = null;
 
   constructor(
     readonly repo: Repository,
@@ -188,12 +190,15 @@ export class RefItem {
   }
   /** Commit behind the ref, or null for refs to other things and tags that lie about their target. */
   findCommit(o: { explain?: boolean } = {}): Oid | null {
-    if (this.commit !== undefined) return this.commit;
-    this.commit = null;
-    if (!this.repo.odb.has(this.oid)) return null;
-    const v = this.object.follow();
-    if (v?.type === "commit") this.commit = v.oid;
-    else if (v && o.explain) this.repo.ctx.error(`object ${this.oid} is a ${v.type}, not a commit`);
+    if (this.commit === undefined) {
+      const v = this.repo.odb.has(this.oid) ? this.object.follow() : null;
+      this.commit = v?.type === "commit" ? v.oid : null;
+      if (v && this.commit === null) this.other = v.type;
+    }
+    if (o.explain && this.other !== null) {
+      this.repo.ctx.error(`object ${this.oid} is a ${this.other}, not a commit`);
+      this.other = null;
+    }
     return this.commit;
   }
 }

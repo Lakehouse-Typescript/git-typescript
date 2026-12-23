@@ -7,7 +7,7 @@ import { Mailmap } from "../mailmap.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { Describer, type DescribeOptions } from "../revision/describe.js";
-import { aheadBehind } from "../revision/graph.js";
+import { aheadBehind, topoLevels } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { sanitizeSubject } from "../revision/pretty.js";
 import { listWorktrees } from "../worktree/linked.js";
@@ -72,6 +72,9 @@ export class AtomScope {
   }
   get trailers(): TrailerConfig {
     return this.once("trailers", () => new TrailerConfig(this.repo.config, this.ctx));
+  }
+  get levels(): ReturnType<typeof topoLevels> {
+    return this.once("levels", () => topoLevels(this.repo));
   }
   get worktrees(): Map<BStr, BStr> {
     return this.once("worktrees", () => {
@@ -572,12 +575,13 @@ const ATOMS: Record<string, (q: Request) => Made> = {
   "ahead-behind": (q) => {
     const base = baseCommit(q);
     const counts = new Map<RefItem, BStr>();
+    const levels = q.scope.levels;
     return {
       prepare: (items) => {
         for (const x of items) {
           const c = x.findCommit({ explain: true });
           if (c === null) continue;
-          const { ahead, behind } = aheadBehind(q.repo, c, base);
+          const { ahead, behind } = aheadBehind(q.repo, c, base, levels);
           counts.set(x, `${ahead} ${behind}`);
         }
       },
