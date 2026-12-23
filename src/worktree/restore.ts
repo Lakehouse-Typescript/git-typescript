@@ -215,7 +215,7 @@ export function restorePaths(repo: Repository, paths: readonly BStr[], o: Restor
     const r = new Restorer(repo, ix, paths, o);
     if (!r.plan()) return "refused";
     const outcome = r.apply();
-    ix.writeTo(lock);
+    if (o.staged || o.tree === null || ix.changed) ix.writeTo(lock);
     return outcome;
   } finally {
     lock.rollback();

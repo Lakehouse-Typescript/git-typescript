@@ -3,7 +3,7 @@ import { isUsageRequest, Options, USAGE } from "../cli/options.js";
 import type { Config } from "../config/config.js";
 import { showCombined } from "../diff/combined.js";
 import { diffFiles, diffTreeIndex, side, type RefreshOption } from "../diff/compare.js";
-import { sameContent, sideSize } from "../diff/content.js";
+import { sideBytes, sideSize } from "../diff/content.js";
 import { FileComparison } from "../diff/no-index.js";
 import { addDiffOptions, DiffOptions } from "../diff/options.js";
 import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js";
@@ -17,7 +17,7 @@ import { unwrapTags } from "../revision/objects.js";
 import type { RevisionItem } from "../revision/ranges.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import { protectedConfig } from "../setup.js";
-import type { BStr } from "../util/bytes.js";
+import { bytesEqual, type BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { usesUtf8 } from "../util/regex.js";
@@ -246,7 +246,7 @@ class RepositoryDiff {
       const st = cx.wt!.lstat(file.path);
       if (st && st.size !== sideSize(file === one ? two : one, this.repo, cx)) return true;
     }
-    return !sameContent(one, two, this.repo, cx);
+    return !bytesEqual(sideBytes(one, this.repo, cx), sideBytes(two, this.repo, cx));
   }
   private treeOf(oid: Oid): Oid {
     const t = this.repo.peelTo(oid, "tree");

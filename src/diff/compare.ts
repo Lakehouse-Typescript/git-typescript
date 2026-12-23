@@ -339,7 +339,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     }
     let now: DiffSide | null = side(path, e.mode, e.oid);
     if (!o.cached && wt && !e.skipWorktree && !e.assumeValid) {
-      const w = worktreeSide(repo, wt, ix, e, opts, o.refresh);
+      const w = worktreeSide(repo, wt, ix, e, opts, o.refresh && e.stage === 0);
       if (w) now = w.side;
       else if (!o.matchMissing) now = null;
     }

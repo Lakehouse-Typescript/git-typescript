@@ -117,11 +117,17 @@ export function decodeText(b: Uint8Array, encoding: string): string | null {
     if (/^ISO-?2022-?JP$/.test(e)) label = "iso-2022-jp";
     if (/^ISO-?8859-?(\d+)$/.test(e)) label = "iso-8859-" + /(\d+)$/.exec(e)![1];
     if (/^CP(125\d)$/.test(e)) label = "windows-" + e.slice(2);
-    return new TextDecoder(label.toLowerCase(), { fatal: true, ignoreBOM: true }).decode(data);
+    label = label.toLowerCase();
+    // With ignoreBOM Node drops a leading 0xff of windows-1252 text.
+    const text = new TextDecoder(label, { fatal: true, ignoreBOM: label.startsWith("utf") }).decode(data);
+    return /^(shift_jis|ibm866|cp866)$/.test(label) && movesControls(label) ? text.replace(/[\x1a\x1c\x7f]/g, (c) => (c === "\x1c" ? "\x1a" : c === "\x7f" ? "\x1c" : "\x7f")) : text;
   } catch {
     return null;
   }
 }
+
+/** Some decoders know the control characters of old PCs, which trade places with three of the usual ones. */
+const movesControls = (label: string): boolean => new TextDecoder(label).decode(Uint8Array.of(0x1a)) === "\x1c";
 
 function decode32(b: Uint8Array, e: string): string | null {
   let little = e.startsWith("UTF-32LE");
@@ -565,6 +571,7 @@ export class Converter {
     return s.loneLf > 0 ? "lf" : "none";
   }
   eolAttr(path: BStr): string {
+    this.plan(path);
     const { text, eol } = askedFor(this.attributes.all(path));
     if (text === null || text === "binary") return text === null ? "" : "-text";
     return (text === "auto" ? "text=auto" : "text") + (eol ? ` eol=${eol}` : "");

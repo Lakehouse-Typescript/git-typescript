@@ -187,7 +187,7 @@ function takeFiles(repo: Repository, ix: Index, wt: WorkTree, paths: readonly BS
 function stage(repo: Repository, ix: Index, wt: WorkTree, path: BStr, st: Stat): void {
   const { ctx } = repo;
   const old = ix.get(path);
-  if (old && wt.isUnchanged(ix, { ...old, upToDate: false }, st)) return;
+  if (old && wt.isFresh(ix, { ...old, upToDate: false }, st)) return;
   try {
     ix.add(wt.entryFor(ix, path, st), { replace: true });
   } catch (e) {
