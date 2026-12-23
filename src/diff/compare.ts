@@ -134,7 +134,7 @@ export function listTree(repo: Repository, tree: Oid, each: (path: BStr, mode: n
 }
 
 /** Current state of a tracked path in the work tree, relative to its entry. Null when it is gone. */
-export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions): { changed: boolean; side: DiffSide } | null {
+export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: IndexEntry, opts: DiffOptions, refresh = false): { changed: boolean; side: DiffSide } | null {
   const st = wt.lstat(e.path);
   if (!st) return null;
   if ((st.mode & S_IFMT) === 0o040000 && (e.mode & S_IFMT) !== S_IFGITLINK) {
@@ -155,20 +155,24 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
     // The commit is known unless another one is checked out.
     return { changed: true, side: side(e.path, mode, dirty & DIRTY_COMMITS ? repo.algo.nullOid : e.oid, { worktree: true, dirty }) };
   }
-  const changed = wt.isModified(ix, e, st, { ignoreValid: false }) || e.intentToAdd;
-  // When only the stat data is old, content is equal and the known id can be shown.
-  if (!changed) return { changed: false, side: side(e.path, e.mode, e.oid) };
+  // Commands that care have refreshed the index; to the others old stat data is a change.
+  if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && wt.refreshEntry(ix, e, st))) return { changed: false, side: side(e.path, e.mode, e.oid) };
   return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true }) };
 }
 
 /** Receives paths that are to be shown against two versions at once. */
 type Combine = (two: DiffSide, parents: DiffSide[]) => void;
 
-export interface IndexFilesOptions {
+export interface IndexFilesOptions extends RefreshOption {
   /** The version of unmerged paths to compare with. */
   stage?: number;
   /** For unmerged paths that both sides have. */
   combine?: Combine;
+}
+
+interface RefreshOption {
+  /** Compare contents where stat data differs, and bring the entries up to date that turn out equal. */
+  refresh?: boolean;
 }
 
 /** Index against the work tree (`git diff-files`, `git diff`). */
@@ -203,12 +207,12 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
     }
     if ((e.mode & S_IFMT) === MODE_TREE || e.skipWorktree || e.assumeValid) continue;
     if (e.intentToAdd && opts.itaInvisible !== false) {
-      const now = worktreeSide(repo, wt, ix, e, opts);
+      const now = worktreeSide(repo, wt, ix, e, opts, o.refresh);
       if (now) out.added(now.side);
       else out.removed(side(e.path, e.mode, e.oid));
       continue;
     }
-    const now = worktreeSide(repo, wt, ix, e, opts);
+    const now = worktreeSide(repo, wt, ix, e, opts, o.refresh);
     if (!now) {
       out.removed(side(e.path, e.mode, e.oid));
       continue;
@@ -218,7 +222,7 @@ export function diffFiles(repo: Repository, ix: Index, wt: WorkTree, opts: DiffO
   return out.pairs;
 }
 
-export interface TreeIndexOptions {
+export interface TreeIndexOptions extends RefreshOption {
   cached?: boolean;
   /** -m: treat files missing from the work tree as unchanged. */
   matchMissing?: boolean;
@@ -309,7 +313,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
     }
     let now: DiffSide | null = side(path, e.mode, e.oid);
     if (!o.cached && wt && !e.skipWorktree && !e.assumeValid) {
-      const w = worktreeSide(repo, wt, ix, e, opts);
+      const w = worktreeSide(repo, wt, ix, e, opts, o.refresh);
       if (w) now = w.side;
       else if (!o.matchMissing) now = null;
     }

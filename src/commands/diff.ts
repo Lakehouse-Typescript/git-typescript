@@ -9,6 +9,7 @@ import { diffStatus, warnRenameLimit, type ShowContext } from "../diff/output.js
 import { diffOutput, prepareDiff, runDiff } from "../diff/run.js";
 import type { DiffPair, DiffSide } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
+import type { Index } from "../index/index.js";
 import { isLnk, isReg } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { RevisionItem } from "../revision/ranges.js";
@@ -18,6 +19,7 @@ import type { BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { Pathspec } from "../worktree/pathspec.js";
+import { writeIfPossible } from "../worktree/status-settings.js";
 import { baseWithHead, combiner } from "./diff-plumbing.js";
 import { COMMON_DIFF_HELP } from "./diff-usage.js";
 
@@ -215,6 +217,13 @@ class RepositoryDiff {
   private pairs(list: DiffPair[], cx: ShowContext): void {
     runDiff(list, this.d, cx);
   }
+  /** Show what `compare` finds, and keep what it learned about files that only look changed. */
+  private withFiles(cx: ShowContext, compare: (ix: Index, refresh: boolean) => DiffPair[]): void {
+    const { repo } = this;
+    const ix = repo.readIndex();
+    this.pairs(compare(ix, repo.config.bool("diff.autorefreshindex", true)), cx);
+    if (ix.changed) writeIfPossible(ix);
+  }
   private treeOf(oid: Oid): Oid {
     const t = this.repo.peelTo(oid, "tree");
     if (t === null) throw fatal(`unable to read tree (${oid})`);
@@ -238,7 +247,7 @@ class RepositoryDiff {
     repo.requireWorkTree();
     const asked = mergeDiff === "combined" || mergeDiff === "dense";
     const combine = asked || (stage === undefined && d.has("patch")) ? combiner(d, cx, mergeDiff !== "combined") : undefined;
-    this.pairs(diffFiles(repo, repo.readIndex(), cx.wt!, d, { stage, combine }), cx);
+    this.withFiles(cx, (ix, refresh) => diffFiles(repo, ix, cx.wt!, d, { stage, combine, refresh }));
   }
 
   private index(tree: RevisionItem, cx: ShowContext): void {
@@ -249,7 +258,7 @@ class RepositoryDiff {
     const { mergeDiff } = q.log;
     const combine = mergeDiff === "combined" || mergeDiff === "dense" ? combiner(d, cx, mergeDiff === "dense") : undefined;
     const from = opts.has("--merge-base") ? baseWithHead(this.c, tree) : tree.oid;
-    this.pairs(diffTreeIndex(repo, this.treeOf(from), repo.readIndex(), cx.wt ?? null, d, { cached, combine }), cx);
+    this.withFiles(cx, (ix, refresh) => diffTreeIndex(repo, this.treeOf(from), ix, cx.wt ?? null, d, { cached, combine, refresh }));
   }
 
   /** The first tree named itself is the result of merging the others. */

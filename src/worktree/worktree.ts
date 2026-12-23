@@ -221,6 +221,14 @@ export class WorkTree {
     return e.upToDate || ((e.mode & S_IFMT) !== S_IFGITLINK && !e.intentToAdd && !this.typeChanged(e, st) && !this.modeChanged(e, st) && this.statMatches(e, st) && !this.isRacy(ix, e));
   }
 
+  /** Take over the stat data when the content is unchanged; false when it is not. */
+  refreshEntry(ix: Index, e: IndexEntry, st: Stat): boolean {
+    if (this.isModified(ix, e, st)) return false;
+    fillStat(e, st);
+    ix.changed = true;
+    return (e.upToDate = true);
+  }
+
   /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
   refresh(ix: Index, opts: { ignoreValid?: boolean; paths?: (p: BStr) => boolean } = {}): Refreshed {
     const out: Refreshed = { modified: [], missing: [], unmerged: [], typed: [] };

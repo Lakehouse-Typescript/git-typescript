@@ -47,6 +47,8 @@ export function diffStat(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
     }
     if (renamed) f.from = shownPath(one.path, opts);
     const equal = one.mode !== 0 && two.mode !== 0 && !one.dirty && !two.dirty && same(one, two, opts, cx);
+    // Only the stat data was old.
+    if (equal && !renamed && one.mode === two.mode) continue;
     if (drivers.isBinary(one, repo, cx) || drivers.isBinary(two, repo, cx)) {
       f.binary = true;
       if (!equal) {

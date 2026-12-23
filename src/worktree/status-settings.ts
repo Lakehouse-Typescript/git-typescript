@@ -172,6 +172,10 @@ function configuredMode(repo: Repository, e: ConfigEntry): UntrackedMode {
 export function saveRefreshed(repo: Repository, ix: Index, wt: WorkTree): void {
   if (!ix.existed || !repo.ctx.envBool("GIT_OPTIONAL_LOCKS", true)) return;
   if (!ix.changed && !ix.entries.some((e) => wt.isRacy(ix, e))) return;
+  writeIfPossible(ix);
+}
+
+export function writeIfPossible(ix: Index): void {
   try {
     ix.write();
   } catch {
