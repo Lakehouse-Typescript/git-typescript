@@ -7,7 +7,7 @@ import type { Repository } from "../repository.js";
 import { expandFormat } from "../revision/pretty.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { Attributes, type AttributeIndex } from "../worktree/attributes.js";
+import { Attributes } from "../worktree/attributes.js";
 import { Converter, isBinary, type SmudgeMeta } from "../worktree/convert.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import type { ArchiveEntry, Body } from "./format.js";
@@ -45,8 +45,7 @@ export class TreeFiles {
     paths: readonly BStr[],
     private readonly o: FileOptions,
   ) {
-    const index: AttributeIndex = { get: (path: BStr) => repo.treeEntry(subject.tree, path) };
-    this.attributes = o.worktreeAttributes ? new Attributes(repo) : new Attributes(repo, "index", () => index);
+    this.attributes = o.worktreeAttributes ? new Attributes(repo, "checkin", () => null) : new Attributes(repo, "index", undefined, subject.tree);
     this.converter = new Converter(repo, this.attributes);
     this.bigFile = repo.config.int("core.bigfilethreshold", 512 << 20);
     this.drivers = new DriverSet(this.attributes, repo.config, this.bigFile);
@@ -129,7 +128,7 @@ export class TreeFiles {
     return unbin(s.replace(/\$Format:([^$]*)\$/g, (_, format: BStr) => expandFormat(this.repo, commit, format, { describes: this.describes })));
   }
 
-  /** `path` is null for a file that is not in the tree. */
+  /** `path` is null for a file without attributes. */
   isBinary(path: BStr | null, start: Uint8Array): boolean {
     return (path === null ? null : this.drivers.forPath(path).binary) ?? isBinary(start);
   }

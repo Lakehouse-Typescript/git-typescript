@@ -77,10 +77,10 @@ function fill(ctx: Context, writer: ArchiveWriter, files: TreeFiles, a: ArchiveA
     if (a.verbose) ctx.err(`${e.path}\n`);
     writer.entry(e);
   });
-  a.extra.forEach(({ path, mode, content }, i) => {
+  a.extra.forEach(({ path, source, mode, content }, i) => {
     // Long paths need a name for the record that carries them: files outside the tree are numbered.
     const oid = (i + 1).toString(16).padStart(16, "0").padEnd(40, "0");
-    writer.entry({ path, source: null, mode, oid, body: content });
+    writer.entry({ path, source, mode, oid, body: content });
   });
   writer.end();
 }

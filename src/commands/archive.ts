@@ -20,7 +20,8 @@ export async function archive(c: Invocation): Promise<number> {
   o.str("o,output", "file", "write the archive to this file", (v) => (output = v));
   o.str("remote", "repo", "retrieve the archive from remote repository <repo>", (v) => (elsewhere = v));
   o.str("exec", "command", "path to the remote git-upload-archive command", (v) => (program = v ?? "git-upload-archive"));
-  let args = o.parse(c.args, { keepUnknown: true, keepDashDash: true, noHelp: true });
+  // A lone question about the options is for these few; -h is answered in full further on.
+  let args = o.parse(c.args, { keepUnknown: true, keepDashDash: true, noHelp: !/^--git-completion-helper/.test(c.args[0] ?? "") });
   const config = c.maybeRepo?.config ?? protectedConfig(ctx);
   if (output === null) return run(ctx.stdout);
   const fd = create(output);
@@ -45,7 +46,7 @@ export async function archive(c: Invocation): Promise<number> {
     if (elsewhere !== null) {
       const remote = new Remotes(ctx, config, c.maybeRepo).get(elsewhere);
       if (!remote) throw fatal(`no URL configured for '${elsewhere}'`);
-      return fetchArchive(ctx, config, remote.urls[0]!, { program, args, out });
+      return fetchArchive(ctx, config, remote.urls[0]!, { program, args, out, cwd: c.maybeRepo?.top ?? ctx.cwd });
     }
     await writeArchive({ ctx, config, repo: () => c.repo, remote: false, out }, args);
     return 0;

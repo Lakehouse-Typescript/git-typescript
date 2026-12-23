@@ -14,8 +14,8 @@ import { writeArchive } from "./write.js";
 const MAX_ARGUMENTS = 63;
 
 /** Let another repository make the archive. */
-export async function fetchArchive(ctx: Context, config: Config, url: BStr, o: { program: BStr; args: readonly BStr[]; out: Output }): Promise<number> {
-  const link = await connect(ctx, url, { config, service: "git-upload-archive", program: o.program, version: 0, who: "git" });
+export async function fetchArchive(ctx: Context, config: Config, url: BStr, o: { program: BStr; cwd: BStr; args: readonly BStr[]; out: Output }): Promise<number> {
+  const link = await connect(ctx, url, { config, service: "git-upload-archive", program: o.program, cwd: o.cwd, version: 0, who: "git" });
   const trace = new PacketTrace(ctx, "git");
   const reader = new PacketReader(link.source, trace);
   const w = new PacketWriter(trace);

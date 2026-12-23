@@ -18,6 +18,8 @@ export const ARCHIVE_USAGE = [
 /** A file that is not in the tree. */
 export interface ExtraFile {
   path: BStr;
+  /** Its own name, when it was read from disk. */
+  source: BStr | null;
   mode: number;
   content: Uint8Array;
 }
@@ -86,7 +88,7 @@ function fileOnDisk(ctx: Context, name: BStr, prefix: BStr): ExtraFile {
   const st = ctx.fs.stat(path);
   if (!st) throw fatal(`File not found: ${name}`);
   if (!isReg(st.mode)) throw fatal(`Not a regular file: ${name}`);
-  return { path: prefix + basename(name), mode: st.mode & 0o100 ? MODE_EXEC : MODE_FILE, content: ctx.fs.readFile(path) };
+  return { path: prefix + basename(name), source: basename(name), mode: st.mode & 0o100 ? MODE_EXEC : MODE_FILE, content: ctx.fs.readFile(path) };
 }
 
 function virtualFile(arg: BStr): ExtraFile {
@@ -104,5 +106,5 @@ function virtualFile(arg: BStr): ExtraFile {
   }
   if (rest[0] !== ":") throw fatal(`missing colon: '${arg}'`);
   if (path === "" && arg[0] !== '"') throw fatal(`empty file name: '${arg}'`);
-  return { path, mode: MODE_FILE, content: unbin(rest.slice(1)) };
+  return { path, source: null, mode: MODE_FILE, content: unbin(rest.slice(1)) };
 }

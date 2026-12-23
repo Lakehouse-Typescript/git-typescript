@@ -8,7 +8,7 @@ export type Body = Uint8Array | { size: number; pour(emit: (data: Uint8Array) =>
 export interface ArchiveEntry {
   /** Path in the archive; directories end with a slash. */
   path: BStr;
-  /** Path in the tree, for attributes; null for other files. */
+  /** Path to look up attributes for, if any. */
   source: BStr | null;
   /** Mode as in a tree. Submodules are directories. */
   mode: number;

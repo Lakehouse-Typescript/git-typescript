@@ -28,8 +28,7 @@ function record(key: BStr, value: BStr): BStr {
 /** Where to cut a path that is too long for the name field; 0 when it cannot be. */
 function cut(path: BStr): number {
   const end = path.endsWith("/") ? path.length - 1 : path.length;
-  if (end <= 155) return Math.max(0, path.lastIndexOf("/", end - 1));
-  return Math.max(0, path.lastIndexOf("/", 155));
+  return Math.max(0, path.lastIndexOf("/", Math.min(end - 1, 154)));
 }
 
 /** Writes archives in the pax interchange format. */
