@@ -576,15 +576,15 @@ export class Index {
   /** Hook run before entries are written, e.g. to mark racy entries. Installed by the work-tree layer. */
   beforeWrite: ((ix: Index) => void) | null = null;
 
-  /** Write through a lock that the caller holds. */
-  writeTo(lock: LockFile): void {
+  /** Write through a lock that the caller holds, to `path` when it is not the index's own. */
+  writeTo(lock: LockFile, path = this.path): void {
     this.beforeWrite?.(this);
     const data = this.encode();
     lock.write(data);
     if (this.repo.fsyncs("index")) lock.sync();
-    lock.commit();
-    this.repo.adjustShared(this.path, false);
-    const st = this.repo.ctx.fs.stat(this.path);
+    lock.commit(path);
+    this.repo.adjustShared(path, false);
+    const st = this.repo.ctx.fs.stat(path);
     if (st) {
       this.timeSec = st.mtimeSec;
       this.timeNsec = st.mtimeNsec;

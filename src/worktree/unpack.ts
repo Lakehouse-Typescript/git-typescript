@@ -1,8 +1,15 @@
-import type { Index } from "../index/index.js";
+import { CacheTree, copyStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
+import { canonMode, MODE_TREE, type TreeEntry } from "../objects/tree.js";
+import { isDir, S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
+import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { pending } from "../util/pending.js";
+import { ExitError } from "../util/errors.js";
+import { listTree } from "../diff/compare.js";
+import { PathRules } from "../util/path-safety.js";
+import { Ignore } from "./ignore.js";
+import { loadSparse, type SparsePatterns } from "./sparse.js";
 import type { WorkTree } from "./worktree.js";
 
 /** Reading trees into the index and bringing the files along. */
@@ -28,18 +35,637 @@ export interface UnpackOptions {
   dryRun?: boolean;
   /** Command named in "would be overwritten by <command>" messages. */
   command?: string;
+  /** Refuse to overwrite ignored files too. */
+  keepIgnored?: boolean;
+  /** Leave the sparse checkout state of entries as it is. */
+  skipSparse?: boolean;
+  /** Fail when a file needs a real merge. */
+  trivialOnly?: boolean;
+  /** Return after the first problem. */
+  stopEarly?: boolean;
 }
+/**
+ * modified: the file has local changes. overwrite: the index entry has. The
+ * rest: what stands in the way of a new, a removed or a bound path.
+ * "merge" only comes with trivialOnly.
+ */
 export interface UnpackFailure {
-  kind: "overwrite" | "directory" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "sparse";
+  kind: "modified" | "overwrite" | "directory" | "untracked-overwritten" | "untracked-removed" | "submodule" | "bind" | "sparse" | "merge";
   paths: BStr[];
+  /** For "bind": what the tree has, when that is not the same path. */
+  entry?: BStr;
 }
 export type UnpackResult = { ok: true } | { ok: false; failures: UnpackFailure[] };
 
+type FailureKind = UnpackFailure["kind"];
+
+/** What a tree has at a path; DIRECTORY when a directory stands where the others have a file, or a file above the path. */
+type Slot = TreeEntry | null | typeof DIRECTORY;
+const DIRECTORY = Symbol("directory");
+
+const isTree = (e: TreeEntry): boolean => (e.mode & S_IFMT) === MODE_TREE;
+const isLink = (mode: number): boolean => (mode & S_IFMT) === S_IFGITLINK;
+const file = (s: Slot): TreeEntry | null => (s === DIRECTORY ? null : s);
+
+class Unpacker {
+  private readonly out: IndexEntry[] = [];
+  /** Files to write, being entries of the result. */
+  private readonly writes = new Set<IndexEntry>();
+  private readonly removals: BStr[] = [];
+  private readonly failures: { kind: FailureKind; path: BStr; entry?: BStr }[] = [];
+  private readonly sparse: SparsePatterns | null;
+  private readonly initial: boolean;
+  private readonly rules: PathRules;
+  private ignore: Ignore | null = null;
+  /** Paths leaving the index, for deciding whether a directory can go. */
+  private readonly leaving = new Set<BStr>();
+  /** Untracked things already reported, so that a directory full of new files counts once. */
+  private readonly blamed = new Set<BStr>();
+
+  constructor(
+    private readonly repo: Repository,
+    private readonly ix: Index,
+    private readonly wt: WorkTree | null,
+    private readonly o: UnpackOptions,
+  ) {
+    this.sparse = o.skipSparse || o.prefix !== undefined ? null : loadSparse(repo);
+    this.rules = new PathRules(repo.config);
+    this.initial = ix.entries.length === 0;
+  }
+
+  run(): UnpackResult {
+    const { o, ix } = this;
+    const root = new CacheTree();
+    let good = false;
+    if (o.prefix !== undefined) this.bind(o.prefix, o.trees[0] ?? null);
+    else good = this.walk("", o.trees.slice(), 0, ix.entries.length, o.merge ? ix.cacheTree : null, root);
+    this.finishDirectories();
+    if (this.failures.length === 0) this.applySparse();
+    if (this.failures.length) return { ok: false, failures: this.grouped() };
+    if (o.dryRun) return { ok: true };
+    ix.entries = this.out;
+    ix.cacheTree = good || root.children.size ? root : null;
+    ix.changed = true;
+    ix.extra.delete("UNTR");
+    if (o.update && this.wt) this.updateFiles(this.wt);
+    return { ok: true };
+  }
+
+  /** Failures by kind; just the first one when nobody wants the rest. */
+  private grouped(): UnpackFailure[] {
+    const { failures } = this;
+    if (this.o.stopEarly) return [{ kind: failures[0]!.kind, paths: [failures[0]!.path], entry: failures[0]!.entry }];
+    const by = new Map<FailureKind, BStr[]>();
+    for (const f of failures) {
+      const l = by.get(f.kind);
+      if (l) l.push(f.path);
+      else by.set(f.kind, [f.path]);
+    }
+    return [...by].map(([kind, paths]) => ({ kind, paths }));
+  }
+
+  /** Read a tree under a directory, next to everything the index has already. */
+  private bind(prefix: BStr, tree: Oid | null): void {
+    const { ix } = this;
+    const gone = new Set<BStr>();
+    if (tree !== null) {
+      this.crossings(prefix, tree);
+      listTree(this.repo, tree, (path, mode, oid) => {
+        if (ix.has(path)) this.fail("bind", path);
+        else {
+          this.take(path, { mode, oid, name: "" }, null);
+          this.displace(path, gone);
+        }
+      }, prefix);
+    }
+    for (const e of ix.entries) if (!gone.has(e.path)) this.out.push(e);
+    this.out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.stage - b.stage));
+  }
+  /** Files of the index that are directories in the tree, or the reverse. */
+  private crossings(dir: BStr, tree: Oid): void {
+    const { ix } = this;
+    for (const e of this.repo.tree(tree)) {
+      const path = dir + e.name;
+      if (isTree(e)) {
+        if (ix.has(path)) this.failures.push({ kind: "bind", path, entry: "" });
+        else if (ix.hasDir(path)) this.crossings(path + "/", e.oid);
+      } else if (ix.hasDir(path)) this.failures.push({ kind: "bind", path: ix.under(path)[0]!.path, entry: "" });
+    }
+  }
+  /** Entries that cannot stay next to a file at `path`, being its parent or below it. */
+  private displace(path: BStr, gone: Set<BStr>): void {
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) if (this.ix.has(path.slice(0, s))) gone.add(path.slice(0, s));
+    if (this.ix.hasDir(path)) for (const e of this.ix.under(path)) gone.add(e.path);
+  }
+
+  // ---- walking
+
+  /**
+   * Visit one directory (`dir` ends in "/") in all trees and the index range
+   * [lo, hi) below it, in index order. Returns whether the outcome is exactly
+   * the last tree, and fills `node` accordingly.
+   */
+  private walk(dir: BStr, trees: (Oid | null | typeof DIRECTORY)[], lo: number, hi: number, known: CacheTree | null, node: CacheTree): boolean {
+    const { entries } = this.ix;
+    const { o } = this;
+    const from = this.out.length;
+    const n = trees.length;
+    const last = trees[n - 1]!;
+    const lists = trees.map((t) => (typeof t === "string" ? this.repo.tree(t) : []));
+    const at: number[] = new Array(n).fill(0);
+    let i = lo;
+    let exact = typeof last === "string";
+    const keyOf = (e: TreeEntry): BStr => (isTree(e) ? e.name + "/" : e.name);
+    for (;;) {
+      // The smallest name among all lists; directories sort as "name/", like the index does.
+      let key: BStr | null = null;
+      for (let t = 0; t < n; t++) {
+        const e = lists[t]![at[t]!];
+        if (!e) continue;
+        const k = keyOf(e);
+        if (key === null || k < key) key = k;
+      }
+      if (i < hi) {
+        const rest = entries[i]!.path;
+        const s = rest.indexOf("/", dir.length);
+        const k = s < 0 ? rest.slice(dir.length) : rest.slice(dir.length, s + 1);
+        if (key === null || k < key) key = k;
+      }
+      if (key === null) break;
+      const deep = key.endsWith("/");
+      const name = deep ? key.slice(0, -1) : key;
+      const slots: Slot[] = new Array(n);
+      for (let t = 0; t < n; t++) {
+        const e = lists[t]![at[t]!];
+        if (e && e.name === name && isTree(e) === deep) {
+          slots[t] = e;
+          at[t]!++;
+        } else {
+          slots[t] = trees[t] === DIRECTORY || hasOther(lists[t]!, at[t]!, name, deep) ? DIRECTORY : null;
+        }
+      }
+      const path = dir + key;
+      let end = i;
+      if (deep) while (end < hi && entries[end]!.path.startsWith(path)) end++;
+      else while (end < hi && entries[end]!.path === path) end++;
+      if (deep) {
+        const mark = this.out.length;
+        const kid = new CacheTree();
+        const old = known?.children.get(name) ?? null;
+        const ids = slots.map((s) => (s === DIRECTORY ? s : s === null ? null : s.oid));
+        const ok = this.settled(ids, old, i, end) ? this.keepAll(i, end, old!, kid) : this.walk(path, ids, i, end, old, kid);
+        if (kid.count >= 0 || kid.children.size) node.children.set(name, kid);
+        if (this.out.length > mark) this.uncover(dir + name, mark);
+        if (!ok || typeof ids[n - 1] !== "string") exact = false;
+      } else {
+        if (!this.decide(path, slots, i, end)) exact = false;
+      }
+      i = end;
+    }
+    if (exact) {
+      node.count = this.out.length - from;
+      node.oid = last as Oid;
+    }
+    return exact;
+  }
+
+  /** A directory replaces a file of the same name and stage that was put in the result before it. */
+  private uncover(path: BStr, below: number): void {
+    for (let i = below - 1; i >= 0 && this.out[i]!.path.startsWith(path); i--) {
+      const { path: p, stage } = this.out[i]!;
+      if (p !== path) continue;
+      let k = below;
+      while (k < this.out.length && this.out[k]!.stage !== stage) k++;
+      if (k === this.out.length) continue;
+      this.writes.delete(this.out[i]!);
+      this.out.splice(i, 1);
+      below--;
+    }
+  }
+
+  /** All trees and the index agree on a directory, and nobody wants its files looked at. */
+  private settled(ids: (Oid | null | typeof DIRECTORY)[], known: CacheTree | null, lo: number, hi: number): boolean {
+    if (!known || known.count !== hi - lo || known.count <= 0 || this.sparse) return false;
+    if (this.o.reset && this.o.update) return false;
+    return ids.every((x) => x === known.oid);
+  }
+  private keepAll(lo: number, hi: number, old: CacheTree, into: CacheTree): boolean {
+    for (let i = lo; i < hi; i++) this.out.push(this.ix.entries[i]!);
+    into.count = old.count;
+    into.oid = old.oid;
+    for (const [k, v] of old.children) into.children.set(k, v);
+    return true;
+  }
+
+  // ---- deciding about one path
+
+  /** Returns whether the result has exactly what the last tree has here. */
+  private decide(path: BStr, slots: Slot[], lo: number, hi: number): boolean {
+    const { o } = this;
+    const want = file(slots[slots.length - 1]!);
+    const before = this.out.length;
+    const { entries } = this.ix;
+    let cur: IndexEntry | null = null;
+    if (hi > lo) {
+      if (entries[lo]!.stage !== 0) {
+        if (!this.unmerged(path, slots, lo, hi)) return false;
+        return this.isExactly(before, want);
+      }
+      cur = entries[lo]!;
+    }
+    if (!o.merge) this.plain(path, slots);
+    else if (slots.length === 1) this.oneWay(path, want, cur);
+    else if (slots.length === 2) this.twoWay(path, file(slots[0]!), want, cur);
+    else this.threeWay(path, slots, cur);
+    return this.isExactly(before, want);
+  }
+  private isExactly(before: number, want: TreeEntry | null): boolean {
+    const n = this.out.length - before;
+    if (want === null) return n === 0;
+    const e = this.out[before];
+    return n === 1 && e!.stage === 0 && !e!.intentToAdd && e!.oid === want.oid && e!.mode === canonMode(want.mode);
+  }
+
+  /** Conflicted paths: put aside, thrown away by a reset, or a reason to stop. */
+  private unmerged(path: BStr, slots: Slot[], lo: number, hi: number): boolean {
+    const { o } = this;
+    if (o.merge && o.skipUnmerged) {
+      for (let i = lo; i < hi; i++) this.out.push(this.ix.entries[i]!);
+      return true;
+    }
+    if (o.merge && !o.reset) {
+      this.fail("overwrite", path);
+      return false;
+    }
+    const want = file(slots[slots.length - 1]!);
+    if (!o.merge) {
+      this.plain(path, slots);
+      return true;
+    }
+    if (want) this.push(path, want, null, true);
+    else {
+      this.leaving.add(path);
+      this.drop(path);
+    }
+    return true;
+  }
+
+  /** Without -m the trees simply replace the index, later ones covering earlier ones. */
+  private plain(path: BStr, slots: Slot[]): void {
+    for (let i = slots.length - 1; i >= 0; i--) {
+      const e = file(slots[i]!);
+      if (e) return void this.out.push(this.entry(path, e));
+    }
+  }
+
+  private oneWay(path: BStr, want: TreeEntry | null, cur: IndexEntry | null): void {
+    if (!want) {
+      if (cur) this.remove(path, cur);
+      return;
+    }
+    if (cur && this.matches(cur, want)) this.keep(cur, true);
+    else this.take(path, want, cur);
+  }
+
+  private twoWay(path: BStr, old: TreeEntry | null, want: TreeEntry | null, cur: IndexEntry | null): void {
+    if (!cur) {
+      if (!want) {
+        if (old) this.remove(path, null);
+      } else if (!old || this.initial) this.take(path, want, null);
+      else if (!sameEntry(old, want)) this.fail("overwrite", path);
+      return;
+    }
+    const isOld = old !== null && this.matches(cur, old);
+    const isNew = want !== null && this.matches(cur, want);
+    if (isNew || (!old && !want) || (old && want && sameEntry(old, want))) this.keep(cur);
+    else if (isOld && !want) this.remove(path, cur);
+    else if (isOld && want) this.take(path, want, cur);
+    else this.fail("overwrite", path);
+  }
+
+  private threeWay(path: BStr, slots: Slot[], cur: IndexEntry | null): void {
+    const n = slots.length;
+    const bases = slots.slice(0, n - 2).map(file);
+    const ours = file(slots[n - 2]!);
+    const theirs = file(slots[n - 1]!);
+    const noBase = slots.slice(0, n - 2).some((b) => b === null);
+    const old = (side: Slot): boolean => slots.slice(0, n - 2).some((b) => b !== DIRECTORY && sameEntry(b, file(side)));
+    const oursOld = old(slots[n - 2]!);
+    const theirsOld = old(slots[n - 1]!);
+    const curIs = (e: TreeEntry | null): boolean => (cur === null ? true : e !== null && this.matches(cur, e));
+
+    // undefined: needs a real merge. null: the path goes.
+    let result: TreeEntry | null | undefined;
+    // Each side equals a different base: one of them took back what the other did.
+    const crossed = oursOld && theirsOld && !sameEntry(ours, theirs);
+    if (!ours && !theirs && bases.some((b) => b === null)) result = null;
+    else if (ours && theirs && sameEntry(ours, theirs)) result = ours;
+    else if (!crossed) {
+      if (noBase && !ours && theirs && slots[n - 2] !== DIRECTORY) result = theirs;
+      else if (noBase && ours && !theirs && slots[n - 1] !== DIRECTORY) result = ours;
+      else if (ours && theirs && theirsOld) result = ours;
+      else if (ours && theirs && oursOld) result = theirs;
+    }
+    if (result === undefined && this.o.aggressive && ((!ours && !theirs) || (!ours && theirsOld) || (!theirs && oursOld))) result = null;
+
+    if (result === null) {
+      if (cur && !curIs(ours)) this.fail("overwrite", path);
+      else if (bases.some((b) => b !== null) || cur) this.remove(path, cur);
+      return;
+    }
+    if (result) {
+      if (cur && this.matches(cur, result)) {
+        this.keep(cur);
+        return;
+      }
+      if (!curIs(ours)) {
+        this.fail("overwrite", path);
+        return;
+      }
+      this.take(path, result, cur);
+      return;
+    }
+    if (!curIs(ours)) {
+      this.fail("overwrite", path);
+      return;
+    }
+    if (this.o.trivialOnly) {
+      this.fail("merge", path);
+      return;
+    }
+    if (cur && !this.clean(cur)) {
+      this.fail("modified", path);
+      return;
+    }
+    const base = crossed ? null : (bases.find((b) => b !== null) ?? null);
+    if (base) this.out.push(this.entry(path, base, 1));
+    if (ours) this.out.push(this.entry(path, ours, 2));
+    if (theirs) this.out.push(this.entry(path, theirs, 3));
+  }
+
+  // ---- outcomes
+
+  private matches(cur: IndexEntry, e: TreeEntry): boolean {
+    return cur.oid === e.oid && cur.mode === canonMode(e.mode) && !cur.intentToAdd;
+  }
+  private entry(path: BStr, e: TreeEntry, stage = 0): IndexEntry {
+    if (!this.rules.ok(path, e.mode)) throw fatalPath(this.repo, path);
+    return makeEntry(path, canonMode(e.mode), e.oid, stage);
+  }
+
+  /** The entry stays. A reset to one tree also restores the file. */
+  private keep(cur: IndexEntry, restore = false): void {
+    this.out.push(cur);
+    const { o, wt } = this;
+    if (!restore || !o.reset || !o.update || !wt || cur.skipWorktree || isLink(cur.mode)) return;
+    const st = wt.lstat(cur.path);
+    if (!st || !wt.isUnchanged(this.ix, cur, st)) this.writes.add(cur);
+  }
+
+  /** The path gets new content. */
+  private take(path: BStr, want: TreeEntry, cur: IndexEntry | null): void {
+    if (cur) {
+      if (!this.clean(cur)) {
+        this.fail("modified", path);
+        return;
+      }
+      this.push(path, want, cur, true);
+      return;
+    }
+    if (this.wanted(path) && !this.vacant(path, "untracked-overwritten")) return;
+    this.push(path, want, null, true);
+  }
+  private push(path: BStr, want: TreeEntry, cur: IndexEntry | null, write: boolean): void {
+    const e = this.entry(path, want);
+    if (cur) {
+      e.skipWorktree = cur.skipWorktree;
+      if (isLink(e.mode) && isLink(cur.mode)) copyStat(e, cur);
+    } else e.skipWorktree = !this.wanted(path);
+    this.out.push(e);
+    if (write) this.writes.add(e);
+  }
+
+  /** The path goes. */
+  private remove(path: BStr, cur: IndexEntry | null): void {
+    if (cur) {
+      if (!this.clean(cur)) {
+        this.fail("modified", path);
+        return;
+      }
+      this.leaving.add(path);
+      if (!cur.skipWorktree) this.drop(path);
+      return;
+    }
+    if (this.wanted(path)) this.vacant(path, "untracked-removed");
+  }
+  private drop(path: BStr): void {
+    this.removals.push(path);
+  }
+
+  private wanted(path: BStr): boolean {
+    return this.sparse === null || this.sparse.includes(path);
+  }
+
+  private fail(kind: FailureKind, path: BStr): void {
+    this.failures.push({ kind, path });
+  }
+
+  // ---- looking at files
+
+  private get blind(): boolean {
+    return !!this.o.indexOnly || this.wt === null;
+  }
+
+  /** Whether a tracked file holds nothing that would be lost. */
+  private clean(cur: IndexEntry): boolean {
+    if (this.blind || this.o.reset || cur.skipWorktree || isLink(cur.mode)) return true;
+    const st = this.wt!.lstat(cur.path);
+    return !st || this.wt!.isUnchanged(this.ix, cur, st);
+  }
+
+  /** Files wanted where a directory is now; settled once everything leaving is known. */
+  private readonly inTheWay: { path: BStr; at: number }[] = [];
+
+  /** Whether an untracked file at or above `path` leaves room for it. */
+  private vacant(path: BStr, kind: "untracked-overwritten" | "untracked-removed"): boolean {
+    const { wt, o } = this;
+    if (this.blind || !wt || o.reset === "untracked" || !o.update) return true;
+    for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
+      const up = path.slice(0, s);
+      if (wt.isRealDir(up)) continue;
+      const st = this.repo.ctx.fs.lstat(wt.abs(up));
+      if (!st) return true;
+      return this.expendable(up, false) || this.blame(kind, up);
+    }
+    const st = this.repo.ctx.fs.lstat(wt.abs(path));
+    if (!st) return true;
+    if (isDir(st.mode)) {
+      if (kind === "untracked-overwritten") this.inTheWay.push({ path, at: this.failures.length });
+      return true;
+    }
+    return this.expendable(path, false) || this.blame(kind, path);
+  }
+  private blame(kind: FailureKind, path: BStr): false {
+    if (!this.blamed.has(path)) {
+      this.blamed.add(path);
+      this.fail(kind, path);
+    }
+    return false;
+  }
+
+  /** Files leaving the index have been checked already, and ignored ones may be overwritten. */
+  private expendable(path: BStr, isDirectory: boolean): boolean {
+    if (this.leaving.has(path)) return true;
+    if (this.o.keepIgnored) return false;
+    this.ignore ??= new Ignore(this.repo, { standard: true, index: () => this.ix });
+    return this.ignore.ignored(path, isDirectory);
+  }
+
+  /** Directories that must make way may only hold files that are leaving anyway. */
+  private finishDirectories(): void {
+    for (const { path, at } of this.inTheWay.reverse()) {
+      const dirty = this.ix.under(path).find((e) => !this.clean(e));
+      if (dirty) this.failures.splice(at, 0, { kind: "modified", path: dirty.path });
+      else if (this.wt!.nested(path) !== null || this.holdsUntracked(path)) this.failures.splice(at, 0, { kind: "directory", path });
+    }
+  }
+  private holdsUntracked(dir: BStr): boolean {
+    for (const d of this.repo.ctx.fs.readdir(this.wt!.abs(dir))) {
+      const path = `${dir}/${d.name}`;
+      if (d.kind === "dir") {
+        if (this.ix.has(path)) {
+          if (!this.leaving.has(path)) return true;
+          continue;
+        }
+        if (this.expendable(path, true)) continue;
+        if (this.holdsUntracked(path)) return true;
+      } else if (this.ix.has(path) ? !this.leaving.has(path) : !this.expendable(path, false)) return true;
+    }
+    return false;
+  }
+
+  // ---- sparse checkout
+
+  /** Bring the skip-worktree bits in line with the patterns, with the file changes that follow. */
+  private applySparse(): void {
+    const { sparse, wt } = this;
+    if (!sparse) return;
+    for (const e of this.out) {
+      if (e.stage !== 0) continue;
+      const skip = !sparse.includes(e.path);
+      if (skip === e.skipWorktree) {
+        if (skip) this.writes.delete(e);
+        continue;
+      }
+      if (skip) {
+        if (wt && !this.blind && !this.writes.has(e) && !this.clean(e)) {
+          this.fail("modified", e.path);
+          continue;
+        }
+        e.skipWorktree = true;
+        this.writes.delete(e);
+        this.drop(e.path);
+      } else {
+        if (this.o.update && !this.writes.has(e) && !this.vacant(e.path, "untracked-overwritten")) continue;
+        e.skipWorktree = false;
+        this.writes.add(e);
+      }
+    }
+  }
+
+  // ---- files
+
+  private updateFiles(wt: WorkTree): void {
+    wt.useIndex(this.ix);
+    for (const p of this.removals) wt.remove(p);
+    wt.forgetMade();
+    for (const e of this.out) {
+      if (!this.writes.has(e) || e.skipWorktree) continue;
+      wt.checkout(e, { force: true });
+    }
+    this.ix.workTreeUpdated = true;
+  }
+}
+
+function fatalPath(repo: Repository, path: BStr): Error {
+  repo.ctx.error(`invalid path '${path}'`);
+  return new ExitError(128);
+}
+
+/** Whether a list has the same name as the other sort of entry. */
+function hasOther(list: TreeEntry[], at: number, name: BStr, deep: boolean): boolean {
+  // "name" sorts before "name/", with only a few names such as "name.c" between them.
+  if (deep) {
+    for (let i = at - 1; i >= 0; i--) {
+      const e = list[i]!;
+      if (e.name === name) return !isTree(e);
+      if (!e.name.startsWith(name)) return false;
+    }
+    return false;
+  }
+  for (let i = at; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.name === name) return isTree(e);
+    if (!e.name.startsWith(name)) return false;
+  }
+  return false;
+}
+function sameEntry(a: TreeEntry | null, b: TreeEntry | null): boolean {
+  return a === null || b === null ? a === b : a.oid === b.oid && canonMode(a.mode) === canonMode(b.mode);
+}
+
 /** Changes `ix` in memory (the caller writes it) and, with `update`, the files. Nothing changes on failure. */
-export function unpackTrees(_repo: Repository, _ix: Index, _wt: WorkTree | null, _o: UnpackOptions): UnpackResult {
-  return pending("reading trees into the index");
+export function unpackTrees(repo: Repository, ix: Index, wt: WorkTree | null, o: UnpackOptions): UnpackResult {
+  return new Unpacker(repo, ix, wt, o).run();
 }
-/** The messages git prints for refused operations. */
-export function reportFailures(_repo: Repository, _failures: readonly UnpackFailure[], _command: string): void {
-  pending("reading trees into the index");
+
+const ORDER: FailureKind[] = ["overwrite", "modified", "directory", "untracked-overwritten", "untracked-removed", "submodule", "bind", "sparse", "merge"];
+
+/** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
+export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null): void {
+  const { ctx } = repo;
+  if (command === null) {
+    const f = failures[0]!;
+    const path = f.paths[0]!;
+    if (f.kind === "merge") ctx.error("Merge requires file-level merging");
+    else if (f.kind === "bind") ctx.error(`Entry '${f.entry ?? path}' overlaps with '${path}'.  Cannot bind.`);
+    else ctx.error(PLAIN[f.kind]!.replace("%s", () => path));
+    return;
+  }
+  const advice = adviceOn(ctx, repo.config, "commitBeforeMerge");
+  const next = command === "checkout" ? "switch branches" : command;
+  const list = (paths: readonly BStr[]): BStr => paths.map((p) => `\t${p}\n`).join("");
+  const sorted = [...failures].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  for (const f of sorted) {
+    const tail = (verb: string): string => (advice ? `Please ${verb} them before you ${next}.` : "");
+    const paths = list(f.paths);
+    switch (f.kind) {
+      case "overwrite":
+      case "modified":
+        ctx.error(`Your local changes to the following files would be overwritten by ${command}:\n${paths}${tail("commit your changes or stash")}`);
+        break;
+      case "directory":
+        ctx.error(`Updating the following directories would lose untracked files in them:\n${paths}`);
+        break;
+      case "untracked-overwritten":
+      case "untracked-removed":
+        ctx.error(`The following untracked working tree files would be ${f.kind.slice(10)} by ${command}:\n${paths}${tail("move or remove")}`);
+        break;
+      case "submodule":
+        ctx.error(`Cannot update submodule:\n${paths}`);
+        break;
+      default:
+        for (const p of f.paths) reportFailures(repo, [{ kind: f.kind, paths: [p] }], null);
+    }
+  }
+  ctx.err("Aborting\n");
 }
+const PLAIN: Partial<Record<FailureKind, string>> = {
+  overwrite: "Entry '%s' would be overwritten by merge. Cannot merge.",
+  modified: "Entry '%s' not uptodate. Cannot merge.",
+  directory: "Updating '%s' would lose untracked files in it",
+  "untracked-overwritten": "Untracked working tree file '%s' would be overwritten by merge.",
+  "untracked-removed": "Untracked working tree file '%s' would be removed by merge.",
+  submodule: "Submodule '%s' cannot checkout new HEAD.",
+  sparse: "Entry '%s' not uptodate. Cannot update sparse checkout.",
+};

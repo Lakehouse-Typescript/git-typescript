@@ -60,10 +60,10 @@ export class LockFile {
     if (this.fd >= 0) this.ctx.fs.close(this.fd);
     this.fd = -1;
   }
-  commit(): void {
+  commit(path = this.path): void {
     if (this.done) return;
     this.closeFile();
-    this.ctx.fs.rename(this.lockPath, this.path);
+    this.ctx.fs.rename(this.lockPath, path);
     this.done = true;
     this.forget();
   }

@@ -18,6 +18,8 @@ import { readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { runHook, type HookOptions } from "./hooks.js";
 import { Index } from "./index/index.js";
+import { LockFile } from "./util/lock.js";
+import { WorkTree } from "./worktree/worktree.js";
 
 /** What history walks need to know about a commit. */
 export interface CommitNode {
@@ -474,7 +476,17 @@ export class Repository {
     return e ? this.ctx.abs(e) : this.gitDir + "/index";
   }
   readIndex(): Index {
-    return Index.read(this, this.indexPath);
+    const ix = Index.read(this, this.indexPath);
+    if (this.workTree !== null) {
+      ix.beforeWrite = (x) => {
+        if (x.entries.length) new WorkTree(this, () => x).markRacy(x);
+      };
+    }
+    return ix;
+  }
+  /** Take the index lock before reading, for commands that will write. */
+  lockIndex(timeoutMs = 0): LockFile {
+    return LockFile.take(this.ctx, this.indexPath, { timeoutMs });
   }
 
   hook(name: string, args: BStr[] = [], opts: HookOptions = {}): number | null {

@@ -1,0 +1,146 @@
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import { readText } from "../util/fsutil.js";
+import { wildmatch } from "../util/wildmatch.js";
+import { parseIgnore, type IgnorePattern } from "./ignore.js";
+
+/** Which tracked files a sparse checkout wants in the work tree. */
+export class SparsePatterns {
+  /** Directory-only patterns, answered from sets instead of by matching. */
+  readonly cone: boolean;
+  /** Everything is wanted. */
+  readonly full: boolean = false;
+  /** Directories wanted with everything below. */
+  readonly recursive = new Set<BStr>();
+  /** Directories of which only the direct files are wanted. */
+  readonly parents = new Set<BStr>();
+  private readonly verdicts = new Map<BStr, boolean | null>();
+  private readonly icase: boolean;
+
+  constructor(
+    readonly repo: Repository,
+    readonly patterns: IgnorePattern[],
+    cone: boolean,
+  ) {
+    this.icase = repo.config.bool("core.ignorecase", false);
+    if (cone) {
+      const root = this.readCone();
+      this.cone = root !== null;
+      this.full = root === "all";
+    } else this.cone = false;
+  }
+
+  /** Fill the sets; null when a pattern does not have the directory form. */
+  private readCone(): "all" | "files" | "none" | null {
+    let root: "all" | "files" | "none" = "none";
+    const bad = (p: IgnorePattern): null => {
+      this.repo.ctx.warning(`unrecognized pattern: '${p.original}'`);
+      this.repo.ctx.warning("disabling cone pattern matching");
+      return null;
+    };
+    for (const p of this.patterns) {
+      const text = p.original;
+      if (text === "/*") {
+        root = "all";
+        continue;
+      }
+      if (text === "!/*/") {
+        if (root === "all") root = "files";
+        continue;
+      }
+      if (p.negative) {
+        const m = /^!(\/.+)\/\*\/$/.exec(text);
+        const dir = m && unescapeCone(m[1]!.slice(1));
+        if (dir === null || !this.recursive.has(dir)) return bad(p);
+        this.recursive.delete(dir);
+        this.parents.add(dir);
+        continue;
+      }
+      if (!p.dirOnly || text.length < 3 || text.includes("**") || text[0] !== "/") return bad(p);
+      const dir = unescapeCone(text.slice(1, -1));
+      if (dir === null) return bad(p);
+      if (this.parents.has(dir)) {
+        this.repo.ctx.warning(`your sparse-checkout file may have issues: pattern '${text}' is repeated`);
+        this.repo.ctx.warning("disabling cone pattern matching");
+        return null;
+      }
+      this.recursive.add(dir);
+      for (let s = dir.lastIndexOf("/"); s > 0; s = dir.lastIndexOf("/", s - 1)) this.parents.add(dir.slice(0, s));
+    }
+    for (const d of this.recursive) this.parents.delete(d);
+    return root;
+  }
+
+  private key(p: BStr): BStr {
+    return this.icase ? p.toLowerCase() : p;
+  }
+
+  /** Whether everything below a directory is wanted ("all"), nothing ("none"), or it depends. */
+  dir(dir: BStr): "all" | "some" | "none" {
+    if (this.full) return "all";
+    if (!this.cone) return "some";
+    if (dir === "") return "some";
+    for (let s = dir.indexOf("/"); ; s = dir.indexOf("/", s + 1)) {
+      if (this.recursive.has(s < 0 ? dir : dir.slice(0, s))) return "all";
+      if (s < 0) break;
+    }
+    return this.parents.has(dir) ? "some" : "none";
+  }
+
+  /** Whether a file is wanted. */
+  includes(path: BStr): boolean {
+    if (this.full) return true;
+    const slash = path.lastIndexOf("/");
+    if (this.cone) {
+      if (slash < 0) return true;
+      const d = path.slice(0, slash);
+      let v = this.verdicts.get(d);
+      if (v === undefined) this.verdicts.set(d, (v = this.dir(d) !== "none"));
+      return v!;
+    }
+    return this.own(path, false) ?? (slash < 0 ? false : (this.dirVerdict(path.slice(0, slash)) ?? false));
+  }
+
+  private dirVerdict(dir: BStr): boolean | null {
+    let v = this.verdicts.get(dir);
+    if (v === undefined) {
+      const s = dir.lastIndexOf("/");
+      v = this.own(dir, true) ?? (s < 0 ? null : this.dirVerdict(dir.slice(0, s)));
+      this.verdicts.set(dir, v);
+    }
+    return v;
+  }
+  private own(path: BStr, isDir: boolean): boolean | null {
+    const base = path.slice(path.lastIndexOf("/") + 1);
+    for (let i = this.patterns.length - 1; i >= 0; i--) {
+      const r = this.patterns[i]!;
+      if (r.dirOnly && !isDir) continue;
+      const t = r.base ? base : path;
+      const hit = r.glob ? wildmatch(r.pattern, t, { pathname: !r.base, ignoreCase: this.icase }) : this.key(r.pattern) === this.key(t);
+      if (hit) return !r.negative;
+    }
+    return null;
+  }
+}
+
+/** Undo the escaping of a directory pattern; null when it holds a live wildcard. */
+function unescapeCone(s: BStr): BStr | null {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === "\\" && i + 1 < s.length) out += s[++i];
+    else if (c === "*" || c === "?" || c === "[") return null;
+    else out += c;
+  }
+  return out;
+}
+
+export const sparseFile = (repo: Repository): BStr => repo.gitPath("info/sparse-checkout");
+
+/** The sparse checkout in force, or null when all files are wanted. */
+export function loadSparse(repo: Repository): SparsePatterns | null {
+  if (!repo.config.bool("core.sparsecheckout", false)) return null;
+  const text = readText(repo.ctx.fs, sparseFile(repo));
+  if (text === null) return null;
+  return new SparsePatterns(repo, parseIgnore(text, "", ""), repo.config.bool("core.sparsecheckoutcone", false));
+}

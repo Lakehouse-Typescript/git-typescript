@@ -33,7 +33,7 @@ export class WorkTree {
 
   constructor(
     readonly repo: Repository,
-    private readonly indexSource?: () => Index | null,
+    private indexSource?: () => Index | null,
   ) {
     this.root = repo.requireWorkTree();
     const c = repo.config;
@@ -50,6 +50,11 @@ export class WorkTree {
       this.converters.set(direction, (c = new Converter(this.repo, a)));
     }
     return c;
+  }
+  /** Take .gitattributes files that are not in the work tree from this index. */
+  useIndex(ix: Index): void {
+    this.indexSource = () => ix;
+    this.resetAttributes();
   }
   /** Forget cached .gitattributes, after they may have changed. */
   resetAttributes(): void {
@@ -74,6 +79,10 @@ export class WorkTree {
     }
     this.lastLinkFree = dir;
     return false;
+  }
+  /** Whether `path` is a directory reached through directories only. */
+  isRealDir(path: BStr): boolean {
+    return !this.behindSymlink(path + "/x");
   }
   forgetDirs(): void {
     this.lastLinkFree = "";
@@ -168,6 +177,13 @@ export class WorkTree {
     // The size alone settles it when no conversion can be involved.
     if (e.size !== 0 && e.size !== sizeForIndex(st.size) && this.converter().isIdentity(e.path)) return true;
     return !this.contentMatches(e, st);
+  }
+
+  /** Stricter than !isModified: old stat data counts as a change, since nobody refreshed the index. */
+  isUnchanged(ix: Index, e: IndexEntry, st: Stat): boolean {
+    if (e.upToDate) return true;
+    if (e.intentToAdd || this.typeChanged(e, st) || this.modeChanged(e, st) || !this.statMatches(e, st)) return false;
+    return !this.isRacy(ix, e) || this.contentMatches(e, st);
   }
 
   /** Update stat data of entries whose content is unchanged. Returns paths that need attention. */
@@ -373,8 +389,9 @@ export class WorkTree {
     if (this.behindSymlink(path)) return true;
     const abs = this.abs(path);
     const st = fs.lstat(abs);
-    if (!st) return true;
-    if (isDir(st.mode)) {
+    if (!st) {
+      // Its directory may be empty all the same.
+    } else if (isDir(st.mode)) {
       try {
         fs.rmdir(abs);
       } catch {
