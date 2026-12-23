@@ -6,7 +6,7 @@ import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
 import { findRefs, type PushStatus, type PushUpdate } from "./push-match.js";
-import { applyRefspecs, type Refspec } from "./refspec.js";
+import { trackingRef, type Refspec } from "./refspec.js";
 
 /** What a ref of the server must point at for a forced push to go ahead. */
 export interface Lease {
@@ -74,7 +74,7 @@ function leaseOn(repo: Repository, u: PushUpdate, o: CheckOptions): "stale" | "u
   if (!lease) return undefined;
   const { nullOid } = repo.algo;
   if (lease.expect !== undefined) return u.old === (lease.expect ?? nullOid) ? "kept" : "stale";
-  const ref = applyRefspecs(o.tracking, u.name)?.dst || null;
+  const ref = trackingRef(o.tracking, u.name);
   const seen = ref === null ? null : repo.refs.oid(ref);
   if ((seen ?? nullOid) !== u.old) return "stale";
   return seen !== null && o.ifIncludes && !integrated(repo, u, seen) ? "updated-since" : "kept";

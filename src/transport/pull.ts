@@ -14,7 +14,7 @@ import { exists } from "../util/fsutil.js";
 import { reportFailures, unpackTrees } from "../worktree/unpack.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { innerGit } from "./inner.js";
-import { applyRefspecs, parseRefspec } from "./refspec.js";
+import { parseRefspec, trackingRef } from "./refspec.js";
 import { remotesOf } from "./remote.js";
 
 export type RebaseMode = "no" | "yes" | "merges" | "interactive";
@@ -201,7 +201,7 @@ class Pull {
       else {
         const src = spec.src.startsWith("refs/") ? spec.src : `refs/heads/${spec.src.replace(/^heads\//, "")}`;
         if (!src.startsWith("refs/heads/")) return null;
-        ref = remote === "." ? src : applyRefspecs(all.known(remote)?.fetchSpecs ?? [], src)?.dst || null;
+        ref = remote === "." ? src : trackingRef(all.known(remote)?.fetchSpecs ?? [], src);
       }
     } else if (branch && (this.remote === null || this.remote === branch.remote)) ref = revisions(repo).tryUpstream(branch.name);
     const full = ref === null ? null : repo.refs.resolve(ref);

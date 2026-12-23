@@ -6,7 +6,7 @@ import type { BStr } from "../util/bytes.js";
 import { checkPush, type Lease } from "./push-check.js";
 import { findSources, matchPush, type PushUpdate } from "./push-match.js";
 import { pushAdvice, PushTable, reportFailedPush } from "./push-report.js";
-import { applyRefspecs, type Refspec } from "./refspec.js";
+import { trackingRef, type Refspec } from "./refspec.js";
 import { remotesOf, type Remote } from "./remote.js";
 import type { SignPolicy } from "./send-pack.js";
 import { asChild } from "./take-pack.js";
@@ -100,8 +100,8 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
   ok &&= sent && updates.every((u) => u.status === "ok" || u.status === "up-to-date");
   if (verbosity >= 0 || !ok) new PushTable(repo, url, { verbose: verbosity > 0, porcelain: !!o.porcelain, updates }).print();
   if (o.setUpstream) setUpstreams(repo, remote, updates, !!o.dryRun, verbosity < 0);
-  const known = knownAs(repo, remote, url);
-  if (!o.dryRun && known) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, known, u, verbosity > 0);
+  const known = remotesOf(repo).trackedBy(remote, url);
+  if (!o.dryRun) for (const u of updates) if (u.status === "ok" || u.status === "up-to-date") noteTracking(repo, known, u, verbosity > 0);
   if (o.porcelain) ctx.out("Done\n");
   else if (verbosity >= 0 && ok && updates.every((u) => u.status === "up-to-date")) ctx.err("Everything up-to-date\n");
   return { ok, updates };
@@ -129,18 +129,11 @@ function prePush(repo: Repository, remote: Remote, url: BStr, updates: readonly 
   return !runHook(repo, "pre-push", [remote.name, url], { stdin: lines.join("") });
 }
 
-/** The remote whose tracking refs a push concerns. A bare address will do when it belongs to just one. */
-function knownAs(repo: Repository, remote: Remote, url: BStr): Remote | null {
-  if (remote.configured) return remote;
-  const same = remotesOf(repo).all().filter((r) => r.configured && (r.urls.includes(url) || r.pushUrls.includes(url)));
-  return same.length === 1 ? same[0]! : null;
-}
-
 /** Our idea of where the server's refs are moves along. */
 export function noteTracking(repo: Repository, remote: Remote, u: PushUpdate, verbose: boolean): void {
   const { ctx, refs } = repo;
   for (const r of u.reports.length ? u.reports : [{}]) {
-    const dst = applyRefspecs(remote.fetchSpecs, r.name ?? u.name)?.dst;
+    const dst = trackingRef(remote.fetchSpecs, r.name ?? u.name);
     if (!dst) continue;
     if (verbose) ctx.err(`updating local tracking ref '${dst}'\n`);
     const now = r.new ?? u.new;

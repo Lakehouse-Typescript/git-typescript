@@ -101,6 +101,11 @@ export function matchPush(repo: Repository, theirs: readonly RemoteRef[], specs:
   return new Matcher(repo, theirs, specs, o).run(sources);
 }
 
+/** What a push would change, leaving out what does not work after complaining about it. */
+export function matchForShow(repo: Repository, theirs: readonly RemoteRef[], specs: readonly Refspec[]): PushUpdate[] {
+  return new Matcher(repo, theirs, specs, {}).tryAll();
+}
+
 class Matcher {
   private readonly ours: Ours[];
   private readonly theirs: RemoteRef[];
@@ -120,9 +125,24 @@ class Matcher {
   run(sources: Sources): PushUpdate[] | null {
     for (const [s, from] of sources) this.assign(s, from);
     if (this.failed) return null;
+    return this.finish();
+  }
+
+  tryAll(): PushUpdate[] {
+    for (const s of this.specs) {
+      if (s.pattern || s.matching || s.negative) continue;
+      const from = s.src === "" ? null : sourceOf(this.repo, this.ours, s.src);
+      if (typeof from === "string") this.complain(from);
+      else this.assign(s, from);
+    }
+    return this.finish();
+  }
+
+  private finish(): PushUpdate[] {
     this.wide();
     if (this.o.followTags) this.followTags();
     if (this.o.prune || this.o.mirror) this.prune();
+    for (const name of this.updates.keys()) if (excluded(this.specs, name)) this.updates.delete(name);
     // What the server has comes first, in its own order.
     const out: PushUpdate[] = [];
     for (const r of this.theirs) {
@@ -205,7 +225,6 @@ class Matcher {
     const patterns = this.specs.filter((s) => s.pattern && !s.negative);
     if (!matching && !patterns.length) return;
     for (const r of this.ours) {
-      if (excluded(this.specs, r.name)) continue;
       const to = this.destination(r.name, patterns, matching);
       if (to && !this.updates.has(to.name)) this.add(to.name, r.oid, r.name, to.force);
     }

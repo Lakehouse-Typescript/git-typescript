@@ -133,7 +133,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (args.length === 1) throw fatal("fetch --all does not take a repository argument", "INVALID_ARGUMENT");
     if (args.length > 1) throw fatal("fetch --all does not make sense with refspecs", "INVALID_ARGUMENT");
     many = remotesOf(repo).all().filter((r) => !r.skipFetchAll).map((r) => r.name);
-    if (many.length === 1 && !o.multiple) [remote, many] = [remotesOf(repo).get(many[0]!), null];
+    if (many.length === 1) [remote, many] = [remotesOf(repo).get(many[0]!), null];
   } else if (!args.length) remote = remotesOf(repo).get(null);
   else if (args[0] === "" && !o.multiple) remote = null;
   else if (o.multiple) many = args.flatMap((a) => members(repo, a) ?? unknownRemote(a));

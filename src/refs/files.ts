@@ -542,7 +542,7 @@ export class FilesBackend implements RefBackend {
       const next = edit(this.readReflog(name));
       if (next) {
         if (next.entries === null) this.dropLog(name);
-        else this.writeLog(name, next.entries);
+        else this.writeLog(name, next.entries, !next.asIs);
         held.prepare(next.value === undefined ? [] : [{ name, value: { oid: next.value } }]);
         held.commit();
       }

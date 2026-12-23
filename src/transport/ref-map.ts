@@ -94,11 +94,12 @@ function usual(repo: Repository, remote: Remote, listed: readonly RemoteRef[], b
     if (!head) throw fatal("couldn't find remote ref HEAD", "NOT_FOUND");
     return [{ name: "HEAD", oid: head.oid, exact: false, dst: null, force: false, use: "merge" }];
   }
+  const told = branch !== null && branch.remote !== null && branch.merge.length > 0;
   const out: FetchTarget[] = [];
   specs.forEach((s, i) => {
     const found = matching(listed, byName, s, "not-for-merge");
     // Without other instructions the first ref that is spelled out is the one to merge.
-    if (i === 0 && !merge.length && !s.pattern && found[0]) found[0].use = "merge";
+    if (i === 0 && !told && !s.pattern && found[0]) found[0].use = "merge";
     out.push(...found);
   });
   const kept = out.filter((t) => t.exact || !excluded(specs, t.name));

@@ -1,7 +1,8 @@
 import type { Context } from "../context.js";
-import { badVariable, type Config } from "../config/config.js";
+import { badVariable, missingValue, type Config } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { defaultBranch } from "../init.js";
 import { isValidRefName } from "../refs/names.js";
@@ -12,6 +13,8 @@ export type RemoteOrigin = "none" | "config" | "remotes" | "branches";
 /** What is known about one other repository, under a name or a bare address. */
 export class Remote {
   origin: RemoteOrigin = "none";
+  /** This repository itself has settings for it, not only the user or the command line. */
+  local = false;
   /** After `insteadOf`. */
   urls: BStr[] = [];
   /** Set explicitly, or through `pushInsteadOf`. Empty when `urls` serve for pushing too. */
@@ -67,6 +70,7 @@ interface Rewrite {
 export class Remotes {
   private readonly byName = new Map<BStr, Remote>();
   private readonly instead: Rewrite[] = [];
+  private readonly checked = new Set<BStr>();
   private readonly pushInstead: Rewrite[] = [];
 
   constructor(
@@ -76,6 +80,8 @@ export class Remotes {
   ) {
     const nameless = config.entries.find((e) => e.key.startsWith("branch..") && !e.key.includes(".", 8));
     if (nameless) throw badVariable(nameless);
+    config.get("remote.pushdefault");
+    for (const e of config.entries) if (e.value === null && /^branch\.[^]+\.(remote|merge|pushremote)$/.test(e.key)) throw missingValue(e);
     for (const base of config.subsections("url")) {
       for (const from of config.list(`url.${base}.insteadof`)) this.instead.push({ base, from });
       for (const from of config.list(`url.${base}.pushinsteadof`)) this.pushInstead.push({ base, from });
@@ -88,6 +94,11 @@ export class Remotes {
       }
       if (name === "") continue;
       this.byName.set(name, this.load(name));
+    }
+    for (const e of config.entries) {
+      if ((e.scope !== "local" && e.scope !== "worktree") || !e.key.startsWith("remote.")) continue;
+      const r = this.byName.get(e.key.slice(7, e.key.lastIndexOf(".")));
+      if (r) r.local = true;
     }
   }
 
@@ -106,7 +117,10 @@ export class Remotes {
     }
     r.fetchRaw = c.list(k("fetch"));
     r.pushRaw = c.list(k("push"));
-    const tag = c.get(k("tagopt"));
+    parseRefspecs(r.fetchRaw, "fetch");
+    parseRefspecs(r.pushRaw, "push");
+    const tag = c.all(k("tagopt")).at(-1)?.value;
+    if (tag === null) this.ctx.warning(`missing value for '${k("tagopt")}'`);
     if (tag === "--no-tags") r.tagOpt = "no-tags";
     else if (tag === "--tags") r.tagOpt = "tags";
     r.prune = c.bool(k("prune"));
@@ -140,7 +154,7 @@ export class Remotes {
 
   /** In order of appearance, legacy files not included. */
   all(): Remote[] {
-    return [...this.byName.values()];
+    return [...this.byName.values()].filter((r) => r.origin === "config");
   }
 
   branch(name: BStr): BranchSetup {
@@ -156,14 +170,21 @@ export class Remotes {
   /** The remote used when none is named. */
   defaultName(branch = this.currentBranch()): { name: BStr; explicit: boolean } {
     if (branch?.remote != null) return { name: branch.remote, explicit: true };
-    const all = [...this.byName.keys()];
-    return { name: all.length === 1 ? all[0]! : "origin", explicit: false };
+    const all = this.all();
+    return { name: all.length === 1 ? all[0]!.name : "origin", explicit: false };
   }
   defaultPushName(branch = this.currentBranch()): { name: BStr; explicit: boolean } {
     if (branch?.pushRemote != null) return { name: branch.pushRemote, explicit: true };
     const d = this.config.get("remote.pushdefault");
     if (d !== null) return { name: d, explicit: true };
     return this.defaultName(branch);
+  }
+
+  /** Whose tracking refs move when something is pushed to `r`: an address without a name can belong to exactly one remote. */
+  trackedBy(r: Remote, url = r.pushTargets[0]): Remote {
+    if (r.configured || !url) return r;
+    const [one, ...more] = this.all().filter((x) => x.pushTargets.includes(url));
+    return one && !more.length ? one : r;
   }
 
   known(name: BStr): Remote | null {
@@ -193,7 +214,25 @@ export class Remotes {
       }
       if (push !== null && !r.pushUrls.length) r.pushUrls = [push];
     }
-    return r.urls.length ? r : null;
+    if (!r.urls.length) return null;
+    this.checkSecrets(r);
+    return r;
+  }
+
+  /** Passwords do not belong into addresses that get written down; how strict to be about that is up to the user. */
+  private checkSecrets(r: Remote): void {
+    if (this.checked.has(r.name)) return;
+    this.checked.add(r.name);
+    const how = this.config.get("transfer.credentialsinurl")?.toLowerCase() ?? "allow";
+    if (how === "allow") return;
+    if (how !== "warn" && how !== "die") throw fatal(`unrecognized value transfer.credentialsInUrl: '${how}'`, "CONFIG_INVALID");
+    for (const u of r.urls) {
+      const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*:)[^/?#@]*@/i.exec(u);
+      if (!m) continue;
+      const text = `URL '${m[1]!}<redacted>@${u.slice(m[0].length)}' uses plaintext credentials`;
+      if (how === "die") throw fatal(text, "INVALID_ARGUMENT");
+      this.ctx.warning(text);
+    }
   }
 
   private legacy(r: Remote, repo: Repository): void {
@@ -201,6 +240,7 @@ export class Remotes {
     if (file !== null) {
       this.nominated(r.name, "remotes");
       r.origin = "remotes";
+      r.local = true;
       for (const line of file.split("\n")) {
         const m = /^(URL|Push|Pull):[ \t\r]*([^]*?)[ \t\r]*$/.exec(line);
         if (!m) continue;
@@ -215,6 +255,7 @@ export class Remotes {
     const text = line.split("\n", 1)[0]!.replace(/^[ \t\r]+|[ \t\r]+$/g, "");
     if (text === "") return;
     r.origin = "branches";
+    r.local = true;
     const hash = text.indexOf("#");
     const head = hash >= 0 ? text.slice(hash + 1) : defaultBranch(repo.ctx, repo.config);
     this.addUrl(r, hash >= 0 ? text.slice(0, hash) : text);

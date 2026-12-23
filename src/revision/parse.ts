@@ -10,6 +10,8 @@ import type { Index } from "../index/index.js";
 import type { CommitNode, Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { approxidate, DATE_NORMAL, formatDate, parseDate } from "../util/date.js";
+import { remotesOf } from "../transport/remote.js";
+import { trackingRef } from "../transport/refspec.js";
 import { fatal, GitError } from "../util/errors.js";
 import { join, normalizeAbs, relative } from "../util/paths.js";
 import { posixRegExp } from "../util/regex.js";
@@ -110,9 +112,8 @@ export class Revisions {
   }
   /** The same for a branch that need not exist yet. */
   configuredUpstream(b: BStr): BStr {
-    const r = this.repo.config.get(`branch.${b}.remote`);
-    const merge = this.repo.config.get(`branch.${b}.merge`);
-    if (merge === null || r === null) throw fatal(`no upstream configured for branch '${b}'`, "REF_NOT_FOUND");
+    const { remote: r, merge: [merge] } = remotesOf(this.repo).branch(b);
+    if (merge === undefined || r === null) throw fatal(`no upstream configured for branch '${b}'`, "REF_NOT_FOUND");
     const t = this.tracking(r, merge);
     if (t === null) throw fatal(`upstream branch '${merge}' not stored as a remote-tracking branch`, "REF_NOT_FOUND");
     return t;
@@ -120,19 +121,17 @@ export class Revisions {
   tryUpstream(short: BStr | null): BStr | null {
     try {
       return this.upstream(short);
-    } catch {
-      return null;
+    } catch (e) {
+      if (e instanceof GitError && e.code === "REF_NOT_FOUND") return null;
+      throw e;
     }
   }
 
   /** Where a remote's ref is kept here, following its fetch refspecs. */
-  tracking(remote: BStr, ref: BStr, kind: "fetch" | "push" = "fetch"): BStr | null {
+  tracking(remote: BStr, ref: BStr): BStr | null {
     if (remote === ".") return ref;
-    for (const s of this.repo.config.list(`remote.${remote}.${kind}`, true)) {
-      const m = mapRefspec(s, ref);
-      if (m !== null) return m;
-    }
-    return null;
+    const r = remotesOf(this.repo).get(remote);
+    return r && trackingRef(r.fetchSpecs, ref);
   }
 
   /** Remote that `git push` would use for a branch; null when nothing in the configuration says. */
@@ -143,14 +142,8 @@ export class Revisions {
 
   /** Destination that the remote's push refspecs give to a branch. `none` when there are no refspecs. */
   pushRefspec(short: BStr): { to: BStr | null; none: boolean } {
-    const specs = this.repo.config.list(`remote.${this.pushRemote(short) ?? "origin"}.push`, true);
-    const full = "refs/heads/" + short;
-    for (const s of specs) {
-      const src = s.slice(s.startsWith("+") ? 1 : 0, Math.max(0, s.indexOf(":")));
-      const to = src === full || src.includes("*") ? mapRefspec(s, full) : null;
-      if (to !== null) return { to, none: false };
-    }
-    return { to: null, none: specs.length === 0 };
+    const specs = remotesOf(this.repo).get(this.pushRemote(short), true)?.pushSpecs ?? [];
+    return { to: trackingRef(specs, `refs/heads/${short}`), none: !specs.length };
   }
 
   /** Full name of the ref that follows where `git push` would send the branch. */
@@ -159,9 +152,12 @@ export class Revisions {
     const b = this.branchOf(short);
     if (b === null) throw fatal("HEAD does not point to a branch", "REF_NOT_FOUND");
     const remote = this.pushRemote(b) ?? "origin";
+    if (remote === "") throw fatal(`branch '${b}' has no remote for pushing`, "REF_NOT_FOUND");
     const full = "refs/heads/" + b;
+    const all = remotesOf(this.repo);
+    const to = all.get(remote, true);
     const track = (r: BStr): BStr => {
-      const t = remote === "." ? null : this.tracking(remote, r);
+      const t = to && trackingRef(all.trackedBy(to).fetchSpecs, r);
       if (t === null) throw fatal(`push destination '${r}' on remote '${remote}' has no local tracking branch`, "REF_NOT_FOUND");
       return t;
     };
@@ -184,7 +180,7 @@ export class Revisions {
     try {
       return this.push(short);
     } catch (e) {
-      if (e instanceof GitError) return null;
+      if (e instanceof GitError && e.code === "REF_NOT_FOUND") return null;
       throw e;
     }
   }
@@ -741,20 +737,6 @@ export function topColon(s: BStr): number {
     else if (c === ":" && !depth) return i;
   }
   return -1;
-}
-
-/** Apply `[+]src:dst` to a ref; null when it does not cover it. */
-export function mapRefspec(spec: BStr, ref: BStr): BStr | null {
-  let s = spec.startsWith("+") ? spec.slice(1) : spec;
-  if (s.startsWith("^")) return null;
-  if (!s.includes(":")) s = `${s}:${s}`;
-  const [src, dst] = [s.slice(0, s.indexOf(":")), s.slice(s.indexOf(":") + 1)];
-  const star = src.indexOf("*");
-  if (star < 0) return src === ref || "refs/heads/" + src === ref ? dst || null : null;
-  const pre = src.slice(0, star);
-  const post = src.slice(star + 1);
-  if (!ref.startsWith(pre) || !ref.endsWith(post) || ref.length < pre.length + post.length) return null;
-  return dst === "" ? null : dst.replace("*", () => ref.slice(pre.length, ref.length - post.length));
 }
 
 export function shortRef(ref: BStr): BStr {

@@ -122,6 +122,15 @@ export function applyRefspecs(specs: readonly Refspec[], src: BStr): { dst: BStr
   return null;
 }
 
+/**
+ * The ref here that follows `ref` of a remote. Negative refspecs only count when another one names `ref` in full:
+ * what an earlier fetch brought is still there.
+ */
+export function trackingRef(specs: readonly Refspec[], ref: BStr): BStr | null {
+  const named = specs.some((s) => !s.negative && !s.pattern && s.src === ref);
+  return applyRefspecs(named ? specs : specs.filter((s) => !s.negative), ref)?.dst || null;
+}
+
 /** Every source that ends up at `dst`. */
 export function sourcesOf(specs: readonly Refspec[], dst: BStr): BStr[] {
   const out: BStr[] = [];

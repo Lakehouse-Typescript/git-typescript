@@ -96,8 +96,8 @@ export interface RefSession {
   abort(): void;
 }
 
-/** Gets the entries, oldest first, and says what stays (null removes the log) and where the ref moves; undefined changes nothing. */
-export type ReflogEdit = (entries: ReflogEntry[]) => { entries: ReflogEntry[] | null; value?: Oid } | undefined;
+/** Gets the entries, oldest first, and says what stays (null removes the log) and where the ref moves; undefined changes nothing. `asIs` keeps empty messages the way new entries have them. */
+export type ReflogEdit = (entries: ReflogEntry[]) => { entries: ReflogEntry[] | null; value?: Oid; asIs?: boolean } | undefined;
 
 export interface PackRefsOptions {
   all?: boolean;

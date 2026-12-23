@@ -2,7 +2,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { isAncestor } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
-import { applyRefspecs } from "../transport/refspec.js";
+import { applyRefspecs, trackingRef } from "../transport/refspec.js";
 import { remotesOf } from "../transport/remote.js";
 import { branchesInUse, busyWith, worktreeUsing } from "../worktree/linked.js";
 import { advise } from "../util/advice.js";
@@ -157,5 +157,5 @@ function pushesTo(repo: Repository, name: BStr): BStr | null {
   const specs = remote.pushSpecs;
   const to = specs.length ? applyRefspecs(specs, ref) : { dst: ref };
   if (to === null) return null;
-  return applyRefspecs(remote.fetchSpecs, to.dst === "" ? ref : to.dst)?.dst || null;
+  return trackingRef(remote.fetchSpecs, to.dst === "" ? ref : to.dst);
 }
