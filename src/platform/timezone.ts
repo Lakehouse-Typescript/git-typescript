@@ -59,11 +59,14 @@ function ruleTime(rule: string, year: number, offset: number): number {
   return base + secs - offset * 60;
 }
 
+/** Zones with a history of their own, though they look like a rule. */
+const NAMED = new Set(["EST5EDT", "CST6CDT", "MST7MDT", "PST8PDT"]);
+
 export function offsetFor(epochSec: number, tz: string | undefined, systemOffset: (epochSec: number) => number): number {
   if (tz === undefined) return systemOffset(epochSec);
   if (tz === "" || tz === "UTC" || tz === "GMT" || tz === "UTC0") return 0;
   if (tz.startsWith(":")) tz = tz.slice(1);
-  const m = /^(<[^>]+>|[A-Za-z]{3,})([+-]?\d{1,3}(?::\d{2}){0,2})(?:(<[^>]+>|[A-Za-z]{3,})([+-]?\d{1,3}(?::\d{2}){0,2})?(?:,([^,]+),([^,]+))?)?$/.exec(tz);
+  const m = NAMED.has(tz) ? null : /^(<[^>]+>|[A-Za-z]{3,})([+-]?\d{1,3}(?::\d{2}){0,2})(?:(<[^>]+>|[A-Za-z]{3,})([+-]?\d{1,3}(?::\d{2}){0,2})?(?:,([^,]+),([^,]+))?)?$/.exec(tz);
   if (m) {
     const std = parseOffset(m[2]!);
     if (!m[3]) return std;

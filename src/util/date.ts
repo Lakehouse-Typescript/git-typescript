@@ -70,206 +70,198 @@ interface Tm {
   sec: number;
 }
 
-function setDate(tm: Tm, year: number, mon: number, day: number, clock: Clock | null, strictFuture: boolean): boolean {
-  if (mon < 1 || mon > 12 || day < 1 || day > 31) return false;
-  if (year !== -1) {
-    if (year >= 1970 && year < 2100) {
-      // as written
-    } else if (year > 70 && year < 100) year += 1900;
-    else if (year < 38 && year >= 0) year += 2000;
-    else return false;
-  }
-  if (year === -1 || !strictFuture || !clock) {
-    if (year === -1 && !clock) return false;
-    tm.year = year;
+/** Set a day when the numbers can be one. With `now`, only when it is not far in the future. */
+function setDay(tm: Tm, year: number, mon: number, day: number, now: Moment | null): boolean {
+  if (!(mon > 0 && mon < 13 && day > 0 && day < 32)) return false;
+  if (!now) {
+    // Without a year that makes sense, another one may follow.
     tm.mon = mon - 1;
     tm.day = day;
-    return true;
   }
-  // Ambiguous orders are read the way that does not land far in the future.
-  if (Date.UTC(year, mon - 1, day) / 1000 > clock.now() + 10 * 86400) return false;
-  tm.year = year;
+  let full = year;
+  if (year === -1) full = now ? new Date(now.time * 1000).getUTCFullYear() : -1;
+  else if (year >= 1970 && year < 2100) full = year;
+  else if (year > 70 && year < 100) full = year + 1900;
+  else if (year >= 0 && year < 38) full = year + 2000;
+  else return false;
+  if (now && tm.hour >= 0 && Date.UTC(full, mon - 1, day, tm.hour, tm.min, tm.sec) / 1000 - now.offset > now.time + 10 * 86400) return false;
+  if (year !== -1) tm.year = full;
   tm.mon = mon - 1;
   tm.day = day;
   return true;
 }
 
-/** Three numbers (or two) separated by "-", "/" or ".". */
-function dateTriple(a: number, sep: string, b: number, c: number, tm: Tm, clock: Clock | null): boolean {
-  if (a > 70) {
-    // yyyy-mm-dd, then yyyy-dd-mm
-    if (setDate(tm, a, b, c, null, false)) return true;
-    if (setDate(tm, a, c, b, null, false)) return true;
-  }
-  if (sep !== ".") {
-    if (setDate(tm, c, a, b, clock, true)) return true;
-    // dd/mm/yy only when the American reading is impossible
-    if (setDate(tm, c, b, a, clock, true)) return true;
-    return setDate(tm, c, a, b, null, false) || setDate(tm, c, b, a, null, false);
-  }
-  return setDate(tm, c, b, a, clock, true) || setDate(tm, c, a, b, clock, true) || setDate(tm, c, b, a, null, false);
+interface Moment {
+  time: number;
+  tm: Tm;
+  /** Seconds east of UTC. */
+  offset: number;
 }
 
-/** Strict parsing of the documented formats. Null when the text is not a complete date. */
+function momentOf(clock: Clock): Moment {
+  const time = clock.now();
+  const offset = clock.offset(time) * 60;
+  return { time, tm: fields(time + offset), offset };
+}
+
+/** Two or three numbers with the same sign between them: a time of day or a date. Returns how much of `s` they are, or 0. */
+function joined(s: string, tm: Tm, now: Moment | null): number {
+  const m = /^(\d+)([-:/.])(\d+)(?:\2(\d+))?/.exec(s);
+  if (!m) return 0;
+  const [a, b, c] = [Number(m[1]), Number(m[3]), m[4] === undefined ? -1 : Number(m[4])];
+  const sign = m[2]!;
+  if (sign === ":") {
+    if (a > 24 || b > 59 || c > 60) return 0;
+    tm.hour = a;
+    tm.min = b;
+    tm.sec = c < 0 ? 0 : c;
+    // Parts of a second look like a day until there is one.
+    const part = tm.year >= 0 && tm.mon >= 0 && tm.day >= 0 ? /^\.\d+/.exec(s.slice(m[0].length)) : null;
+    return m[0].length + (part?.[0].length ?? 0);
+  }
+  if (a > 70 && (setDay(tm, a, b, c, null) || setDay(tm, a, c, b, null))) return m[0].length;
+  const american = (): boolean => setDay(tm, c, a, b, now);
+  const other = (): boolean => setDay(tm, c, b, a, now);
+  return (sign === "." ? other() || american() : american() || other()) ? m[0].length : 0;
+}
+
+/** The hour after a "T", which digits without colons may tell. */
+const EXPECTED = -2;
+
+/** Strict parsing as used for GIT_AUTHOR_DATE and raw commit lines. Returns null when it is not a complete date. */
 export function parseDate(text: BStr, clock: Clock): GitDate | null {
-  let m = /^@(\d+) ([+-]\d{4})\s*$/.exec(text);
-  if (m) return { time: Number(m[1]), tz: parseTz(m[2]!) };
+  let m = /^@(\d+) ([+-]\d{4})(?:\n|$)/.exec(text);
+  if (m) return Number(m[1]) < 2 ** 64 - 1 ? { time: Number(m[1]), tz: parseTz(m[2]!) } : null;
   const tm: Tm = { year: -1, mon: -1, day: -1, hour: -1, min: -1, sec: -1 };
   let tz: number | null = null;
-  let stamp: number | null = null;
-  let s = text;
-  const eat = (n: number): void => {
-    s = s.slice(n);
+  // Seconds since 1970 say what time it is in UTC.
+  let utc = false;
+  const now = momentOf(clock);
+  const word = (w: string): void => {
+    const mon = MONTHS.findIndex((x) => prefixOf(w, x));
+    if (mon >= 0) {
+      tm.mon = mon;
+      return;
+    }
+    const up = w.toUpperCase();
+    const zone = Object.hasOwn(ZONES, up) ? ZONES[up] : undefined;
+    if (zone) tz ??= (zone[0] + zone[1]) * 60;
+    else if (up === "PM" || up === "AM") tm.hour = (tm.hour % 12) + (up === "PM" ? 12 : 0);
   };
-  while (s !== "" && s[0] !== "\n") {
-    if ((m = /^[A-Za-z]+/.exec(s))) {
-      const w = m[0];
-      const mon = MONTHS.findIndex((x) => prefixOf(w, x));
-      const day = DAYS.findIndex((x) => prefixOf(w, x));
-      const zone = ZONES[w.toUpperCase()];
-      const up = w.toUpperCase();
-      if (mon >= 0) {
-        tm.mon = mon;
-        eat(w.length);
-      } else if (day >= 0) {
-        eat(w.length);
-      } else if (zone) {
-        tz ??= (zone[0] + zone[1]) * 60;
-        eat(w.length);
-      } else if (up === "PM" || up === "AM") {
-        if (tm.hour >= 0) tm.hour = (tm.hour % 12) + (up === "PM" ? 12 : 0);
-        eat(2);
-      } else if (up.startsWith("T") && /^T\d/i.test(s) && tm.hour < 0) {
-        eat(1);
-        const t = /^(\d{2})(\d{2})?(\d{2})?(?:\.\d+)?(?![\d:])/.exec(s);
-        if (t) {
-          tm.hour = Number(t[1]);
-          tm.min = Number(t[2] ?? 0);
-          tm.sec = Number(t[3] ?? 0);
-          eat(t[0].length);
-        }
-      } else {
-        eat(w.length);
-      }
-      continue;
+  /** Returns how much of `s` was used. */
+  const number = (s: string): number => {
+    const digits = /^\d+/.exec(s)![0];
+    const n = Number(digits);
+    if (n >= 100000000 && Object.values(tm).every((v) => v === -1)) {
+      Object.assign(tm, fields(n));
+      utc = true;
+      return digits.length;
     }
-    if ((m = /^\d+/.exec(s))) {
-      const digits = m[0];
-      const num = Number(digits);
-      if (num >= 100000000 && digits.length >= 9 && tm.year < 0 && stamp === null) {
-        stamp = num;
-        eat(digits.length);
-        continue;
-      }
-      if ((m = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(s))) {
-        const [h, mi, se] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
-        if (h < 25 && mi < 60 && se <= 60) {
-          tm.hour = h;
-          tm.min = mi;
-          tm.sec = se;
-          eat(m[0].length);
-          continue;
-        }
-      }
-      if ((m = /^(\d+)([-/.])(\d+)\2(\d+)/.exec(s))) {
-        if (dateTriple(Number(m[1]), m[2]!, Number(m[3]), Number(m[4]), tm, clock)) {
-          eat(m[0].length);
-          continue;
-        }
-      }
-      if (digits.length === 8 && tm.year < 0) {
-        const y = Number(digits.slice(0, 4));
-        const mo = Number(digits.slice(4, 6));
-        const d = Number(digits.slice(6));
-        if (y > 1900 && y < 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-          tm.year = y;
-          tm.mon = mo - 1;
-          tm.day = d;
-          eat(8);
-          continue;
-        }
-      }
-      if (digits.length === 4 && num > 1900 && num < 2100) {
-        if (tm.year < 0) tm.year = num;
-      } else if (num > 0 && num < 32 && tm.day < 0) {
-        tm.day = num;
-      } else if (digits.length === 2 && tm.year < 0) {
-        if (num < 10 && tm.day >= 0) tm.year = num + 2000;
-        else if (num >= 70) tm.year = num + 1900;
-        else if (num > 0 && num < 13 && tm.mon < 0) tm.mon = num - 1;
-      } else if (num > 0 && num < 13 && tm.mon < 0) {
-        tm.mon = num - 1;
-      }
-      eat(digits.length);
-      continue;
+    const used = joined(s, tm, now);
+    if (used) return used;
+    if (digits.length === 8) {
+      setDay(tm, Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100, null);
+      return 8;
     }
-    if ((m = /^([+-])(\d+)(?::(\d{2}))?/.exec(s)) && (tm.hour >= 0 || stamp !== null)) {
+    if (digits.length === 6) {
+      const [h, mi, se] = [Math.floor(n / 10000), Math.floor(n / 100) % 100, n % 100];
+      if (h > 24 || mi > 59 || se > 60) return 6;
+      Object.assign(tm, { hour: h, min: mi, sec: se });
+      return 6 + (/^\.\d+/.exec(s.slice(6))?.[0].length ?? 0);
+    }
+    if (tm.hour === EXPECTED) {
+      const [h, mi] = digits.length === 2 ? [n, 0] : digits.length === 4 ? [Math.floor(n / 100), n % 100] : [-1, 0];
+      const valid = h >= 0 && h < 25 && mi < 60;
+      Object.assign(tm, valid ? { hour: h, min: mi, sec: 0 } : { hour: -1 });
+      if (valid) return digits.length;
+    }
+    if (digits.length === 4) {
+      if (n <= 1400 && tz === null) tz = Math.floor(n / 100) * 60 + (n % 100);
+      else if (n > 1900 && n < 2100) tm.year = n;
+    }
+    if (digits.length > 2) return digits.length;
+    if (n > 0 && n < 32 && tm.day < 0) tm.day = n;
+    else if (digits.length === 2 && tm.year < 0 && n < 10 && tm.day >= 0) tm.year = n + 2000;
+    else if (digits.length === 2 && tm.year < 0 && n >= 70) tm.year = n + 1900;
+    else if (n > 0 && n < 13 && tm.mon < 0) tm.mon = n - 1;
+    return digits.length;
+  };
+  for (let s = text; s !== "" && s[0] !== "\n"; ) {
+    if (/^T\d/i.test(s) && tm.hour < 0) {
+      tm.hour = EXPECTED;
+      s = s.slice(1);
+    } else if ((m = /^[A-Za-z]+/.exec(s))) {
+      if (!/^\d/.test(s.slice(m[0].length))) word(m[0]);
+      s = s.slice(m[0].length);
+    } else if (/^\d/.test(s)) s = s.slice(number(s));
+    else if ((m = /^([+-])(\d+)(?::(\d+))?/.exec(s))) {
       const d = m[2]!;
-      let h: number;
-      let mi: number;
-      if (d.length <= 2) {
-        h = Number(d);
-        mi = Number(m[3] ?? 0);
-      } else {
-        h = Math.floor(Number(d) / 100);
-        mi = Number(d) % 100;
+      let [h, mi, ok] = [Number(d.slice(0, 2)), Number(d.slice(2)), d.length === 2 || d.length === 4];
+      let used = 1 + d.length;
+      if (m[3] !== undefined && d.length === 2) {
+        ok = m[3].length === 2;
+        mi = Number(m[3]);
+        used = m[0].length;
       }
-      // One digit is not a zone, and nowhere is more than a day away.
-      if (d.length >= 2 && mi < 60 && h < 24) tz = (m[1] === "-" ? -1 : 1) * (h * 60 + mi);
-      eat(m[0].length);
-      continue;
-    }
-    eat(1);
+      if (ok && h < 24 && mi < 60) tz = (m[1] === "-" ? -1 : 1) * (h * 60 + mi);
+      s = s.slice(used);
+    } else s = s.slice(1);
   }
-  if (stamp !== null) return { time: stamp, tz: tz ?? clock.offset(stamp) };
-  if (tm.year < 0 || tm.mon < 0 || tm.day < 0 || tm.hour < 0) return null;
-  if (tm.year < 1970 || tm.year >= 2100) return null;
-  const local = Date.UTC(tm.year, tm.mon, tm.day, tm.hour, tm.min, tm.sec) / 1000;
+  if (tm.year < 1970 || tm.year >= 2100 || tm.mon < 0 || tm.hour < 0 || tm.min < 0) return null;
+  const local = Date.UTC(tm.year, tm.mon, tm.day, tm.hour, tm.min, Math.max(tm.sec, 0)) / 1000;
+  let time = local;
   if (tz === null) {
-    let off = clock.offset(local);
-    off = clock.offset(local - off * 60);
-    const time = local - off * 60;
-    return time < 0 ? null : { time, tz: off };
-  }
-  const time = local - tz * 60;
-  if (time < 0 || time >= TIME_MAX) return null;
-  return { time, tz };
+    tz = clock.offset(utc ? local : local - clock.offset(local) * 60);
+    if (!utc) time -= tz * 60;
+  } else if (!utc) time -= tz * 60;
+  return time < 0 || time >= TIME_MAX ? null : { time, tz };
+}
+
+/** The calendar in UTC. */
+function fields(time: number): Tm {
+  // Nobody asks for the day of times beyond what the calendar here knows, but the hour counts.
+  const d = new Date((time > 8.64e12 ? 8629999977600 + (time % 86400) : time) * 1000);
+  return { year: d.getUTCFullYear(), mon: d.getUTCMonth(), day: d.getUTCDate(), hour: d.getUTCHours(), min: d.getUTCMinutes(), sec: d.getUTCSeconds() };
 }
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const UNITS: [string, number][] = [["seconds", 1], ["minutes", 60], ["hours", 3600], ["days", 86400], ["weeks", 7 * 86400]];
+const UNITS: Record<string, number> = { second: 1, minute: 60, hour: 3600, day: 86400, week: 7 * 86400 };
 
 /** Relaxed parsing: "yesterday noon", "3.weeks.ago", "last friday". `ok` is false when nothing was understood. */
 export function approxidate(text: BStr, clock: Clock): { time: number; ok: boolean } {
   const exact = parseDate(text, clock);
   if (exact) return { time: exact.time, ok: true };
-  const now = clock.now();
-  const off = clock.offset(now);
-  const wall = (t: number): Tm => {
-    const d = new Date((t + clock.offset(t) * 60) * 1000);
-    return { year: d.getUTCFullYear(), mon: d.getUTCMonth(), day: d.getUTCDate(), hour: d.getUTCHours(), min: d.getUTCMinutes(), sec: d.getUTCSeconds() };
-  };
-  const here = wall(now);
-  let tm: Tm = { ...here, year: -1, mon: -1, day: -1 };
+  const moment = momentOf(clock);
+  const here = moment.tm;
+  const tm: Tm = { ...here, year: -1, mon: -1, day: -1 };
+  // Of the last moment that was worked out.
+  let weekday = weekdayOf(here);
+  let summer = isSummer(moment.time, clock);
   let touched = false;
   let num = 0;
   let clockSaid = false;
-  const epoch = (t: Tm): number => {
-    const local = Date.UTC(t.year, t.mon, t.day, t.hour, t.min, t.sec) / 1000;
-    const o = clock.offset(local - off * 60);
-    return local - o * 60;
-  };
+  // "noon" in the morning is the one of yesterday, unless a day is given.
+  let before = false;
   /** Fill in what was not said, move back by `sec`, and keep going from there. */
-  const settle = (sec: number): number => {
-    if (tm.day < 0) tm.day = here.day;
+  const complete = (): void => {
+    if (tm.day < 0) tm.day = here.day - (before ? 1 : 0);
     if (tm.mon < 0) tm.mon = here.mon;
-    if (tm.year < 0) {
-      tm.year = here.year;
-      if (tm.mon > here.mon) tm.year--;
-    }
-    const t = epoch(tm) - sec;
-    tm = wall(t);
-    return t;
+    if (tm.year < 1900) tm.year = here.year - (tm.mon > here.mon ? 1 : 0);
+  };
+  const at = (time: number): number => {
+    Object.assign(tm, fields(time + clock.offset(time) * 60));
+    weekday = weekdayOf(tm);
+    summer = isSummer(time, clock);
+    return time;
+  };
+  const settle = (sec: number): number => {
+    if (sec !== 0) before = false;
+    complete();
+    const local = Date.UTC(tm.year, tm.mon, tm.day, tm.hour, tm.min, tm.sec) / 1000;
+    const guess = local - clock.offset(local - moment.offset) * 60;
+    // The time is told as it was at the last moment, even when the clocks were changed since.
+    const shift = summer === isSummer(guess, clock) ? 0 : summer ? -3600 : 3600;
+    return at(Math.max(local - clock.offset(guess) * 60 + shift - sec, -1e11));
   };
   const pending = (): void => {
     if (num === 0) return;
@@ -283,196 +275,115 @@ export function approxidate(text: BStr, clock: Clock): { time: number; ok: boole
       else if (n < 38) tm.year = n + 2000;
     }
   };
-  const atHour = (h: number): void => {
-    clockSaid = true;
-    if (tm.hour < h) settle(86400);
-    tm.hour = h;
-    tm.min = 0;
-    tm.sec = 0;
-  };
   const special = (h: number): void => {
     clockSaid = true;
-    if (num !== 0) {
-      pending();
-      tm.hour = h;
-      tm.min = 0;
-      tm.sec = 0;
-    } else atHour(h);
+    pending();
+    if (tm.day < 0 && tm.hour < h) before = true;
+    Object.assign(tm, { hour: h, min: 0, sec: 0 });
   };
-  const word = (w: string): void => {
+  const half = (h: number): void => {
+    clockSaid = true;
+    if (num !== 0) Object.assign(tm, { hour: num, min: 0, sec: 0 });
+    num = 0;
+    tm.hour = (tm.hour % 12) + h;
+  };
+  const fixed: Record<string, () => void> = {
+    now: () => {
+      num = 0;
+      settle(0);
+    },
+    yesterday: () => {
+      num = 0;
+      tm.day = here.day;
+      settle(86400);
+    },
+    today: () => {
+      num = 0;
+      tm.day = here.day;
+      complete();
+      weekday = weekdayOf(here);
+      if (!clockSaid) tm.hour = tm.min = tm.sec = 0;
+    },
+    noon: () => special(12),
+    midnight: () => special(0),
+    tea: () => special(17),
+    never: () => {
+      num = 0;
+      at(0);
+    },
+    am: () => half(0),
+    pm: () => half(12),
+  };
+  /** Returns whether the word means something here. */
+  const word = (w: string): boolean => {
     const l = w.toLowerCase();
     const mon = MONTHS.findIndex((x) => prefixOf(w, x));
     if (mon >= 0) {
       tm.mon = mon;
-      touched = true;
-      return;
+      return true;
     }
-    const is = (s: string): boolean => l === s;
-    if (is("now")) {
-      num = 0;
-      settle(0);
-      touched = true;
-      return;
-    }
-    if (is("yesterday")) {
-      num = 0;
-      settle(86400);
-      touched = true;
-      return;
-    }
-    if (is("today")) {
-      num = 0;
-      settle(0);
-      if (!clockSaid) tm.hour = tm.min = tm.sec = 0;
-      touched = true;
-      return;
-    }
-    if (is("noon")) return special(12), void (touched = true);
-    if (is("midnight")) return special(0), void (touched = true);
-    if (is("tea")) return special(17), void (touched = true);
-    if (is("never")) {
-      tm = wall(0);
-      num = 0;
-      touched = true;
-      return;
-    }
-    if (is("am") || is("pm")) {
-      let h = tm.hour;
-      if (num !== 0) {
-        h = num;
-        num = 0;
-        tm.min = 0;
-        tm.sec = 0;
-      }
-      tm.hour = (h % 12) + (is("pm") ? 12 : 0);
-      clockSaid = true;
-      touched = true;
-      return;
+    if (Object.hasOwn(fixed, l)) {
+      fixed[l]!();
+      return true;
     }
     if (num === 0) {
-      const n = NUMBER_WORDS.indexOf(l);
-      if (n > 0) {
-        num = n;
-        touched = true;
-        return;
-      }
-      if (is("last")) {
-        num = 1;
-        touched = true;
-      }
-      return;
+      num = l === "last" ? 1 : Math.max(NUMBER_WORDS.indexOf(l), 0);
+      return num > 0;
     }
-    const singular = (u: string): boolean => prefixOf(w, u);
-    for (const [u, len] of UNITS) {
-      if (singular(u)) {
-        settle(len * num);
-        num = 0;
-        touched = true;
-        return;
-      }
-    }
-    if (singular("months")) {
-      settle(0);
-      let n = tm.mon - num;
-      num = 0;
-      while (n < 0) {
-        n += 12;
-        tm.year--;
-      }
-      tm.mon = n;
-      touched = true;
-      return;
-    }
-    if (singular("years")) {
-      settle(0);
-      tm.year -= num;
-      num = 0;
-      touched = true;
-      return;
-    }
+    const count = num;
+    const unit = l.replace(/s$/, "");
     const day = DAYS.findIndex((x) => prefixOf(w, x));
-    if (day >= 0) {
-      const t = settle(0);
-      const wd = new Date((t + clock.offset(t) * 60) * 1000).getUTCDay();
-      let diff = wd - day;
-      let n = num - 1;
-      num = 0;
-      if (diff <= 0) n++;
-      diff += 7 * n;
-      settle(diff * 86400);
-      touched = true;
-    }
+    if (Object.hasOwn(UNITS, unit)) settle(UNITS[unit]! * count);
+    else if (day >= 0) {
+      const back = weekday - day;
+      settle((back + 7 * (back <= 0 ? count : count - 1)) * 86400);
+    } else if (unit === "month") {
+      settle(0);
+      const months = tm.year * 12 + tm.mon - count;
+      tm.year = Math.floor(months / 12);
+      tm.mon = months - tm.year * 12;
+    } else if (unit === "year") {
+      settle(0);
+      tm.year -= count;
+    } else return false;
+    num = 0;
+    return true;
   };
   let s = text;
   let m: RegExpExecArray | null;
   while (s !== "") {
     if ((m = /^\d+/.exec(s))) {
       pending();
-      const digits = m[0];
-      const v = Number(digits);
-      if ((m = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/.exec(s)) && Number(m[1]) < 25 && Number(m[2]) < 60) {
-        tm.hour = Number(m[1]);
-        tm.min = Number(m[2]);
-        tm.sec = Number(m[3] ?? 0);
-        clockSaid = true;
-        s = s.slice(m[0].length);
-        touched = true;
+      touched = true;
+      const used = joined(s, tm, moment);
+      if (used) {
+        clockSaid ||= /^\d+:/.test(s);
+        s = s.slice(used);
         continue;
       }
-      if ((m = /^(\d+)([-/.])(\d+)\2(\d+)/.exec(s))) {
-        const t: Tm = { ...tm };
-        if (dateTriple(Number(m[1]), m[2]!, Number(m[3]), Number(m[4]), t, clock)) {
-          tm = t;
-          s = s.slice(m[0].length);
-          touched = true;
-          continue;
-        }
-      }
-      if ((m = /^(\d+)([-/])(\d+)(?![\d-/])/.exec(s))) {
-        const [a, b] = [Number(m[1]), Number(m[3])];
-        const t: Tm = { ...tm };
-        if (a > 1900 && a < 2100 && b >= 1 && b <= 12) {
-          tm.year = a;
-          tm.mon = b - 1;
-          s = s.slice(m[0].length);
-          touched = true;
-          continue;
-        }
-        if (setDate(t, -1, a, b, clock, false) || setDate(t, -1, b, a, clock, false)) {
-          tm = t;
-          s = s.slice(m[0].length);
-          touched = true;
-          continue;
-        }
-      }
-      if (digits.length === 8 && (m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2}):?(\d{2})?:?(\d{2})?)?/i.exec(s)) && Number(m[2]) <= 12 && Number(m[2]) > 0) {
-        tm.year = Number(m[1]);
-        tm.mon = Number(m[2]) - 1;
-        tm.day = Number(m[3]);
-        if (m[4]) {
-          tm.hour = Number(m[4]);
-          tm.min = Number(m[5] ?? 0);
-          tm.sec = Number(m[6] ?? 0);
-        }
-        s = s.slice(m[0].length);
-        touched = true;
-        continue;
-      }
+      const v = Number(m[0]);
       // Leading zeros as in "08" still count, but only for short numbers.
-      if (digits[0] !== "0" || digits.length <= 2) num = v;
-      if (digits.length <= 4) touched = true;
-      s = s.slice(digits.length);
-      continue;
-    }
-    if ((m = /^[A-Za-z]+/.exec(s))) {
-      word(m[0]);
+      if (m[0][0] !== "0" || m[0].length <= 2) num = v;
+      if (num >= 2 ** 31) return { time: 0, ok: false };
       s = s.slice(m[0].length);
-      continue;
-    }
-    s = s.slice(1);
+    } else if ((m = /^[A-Za-z]+/.exec(s))) {
+      s = s.slice(m[0].length);
+      // "5th" and "2pm" follow a number, nothing sensible is followed by one.
+      if (!/^\d/.test(s) && word(m[0])) touched = true;
+    } else s = s.slice(1);
   }
   pending();
   return { time: settle(0), ok: touched };
+}
+
+function weekdayOf(tm: Tm): number {
+  return new Date(Date.UTC(tm.year, tm.mon, tm.day)).getUTCDay();
+}
+
+/** Whether the clocks are ahead of what they show in another part of the same year. */
+function isSummer(time: number, clock: Clock): boolean {
+  const year = new Date(time * 1000).getUTCFullYear();
+  return clock.offset(time) > Math.min(clock.offset(Date.UTC(year, 0, 1) / 1000), clock.offset(Date.UTC(year, 6, 1) / 1000));
 }
 
 export type DateModeType = "normal" | "human" | "relative" | "short" | "iso" | "iso-strict" | "rfc" | "strftime" | "raw" | "unix";
