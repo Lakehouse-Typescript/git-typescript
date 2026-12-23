@@ -3,6 +3,7 @@ import { DiffOptions } from "../diff/options.js";
 import type { DiffPair } from "../diff/types.js";
 import { diffLines } from "../diff/xdiff.js";
 import type { Oid } from "../objects/hash.js";
+import { MODE_GITLINK } from "../objects/tree.js";
 import type { CommitNode, Repository } from "../repository.js";
 import { bin, type BStr } from "../util/bytes.js";
 import type { Pathspec } from "../worktree/pathspec.js";
@@ -80,24 +81,30 @@ function hunks(x: BStr, y: BStr): BStr {
   return out;
 }
 
+const blobs = (p: DiffPair): Oid[] => [p.one, p.two].flatMap((f) => (f.oid !== null && f.mode !== 0 && f.mode !== MODE_GITLINK ? [f.oid] : []));
+
 /** Commits of either list whose change is also in the other one. */
 export function patchTwins(repo: Repository, left: readonly CommitNode[], right: readonly CommitNode[], paths: Pathspec): Set<Oid> {
   const keys = new PatchKeys(repo, paths);
   const found = new Set<Oid>();
   const [few, many] = left.length <= right.length ? [left, right] : [right, left];
-  const byOutline = new Map<BStr, { c: CommitNode; pairs: DiffPair[]; content?: BStr }[]>();
+  type Patch = { c: CommitNode; pairs: DiffPair[]; content?: BStr };
+  const byOutline = new Map<BStr, Patch[]>();
   for (const c of few) {
     const pairs = keys.pairs(c);
-    if (!pairs.length) continue;
     const k = keys.outline(pairs);
     const l = byOutline.get(k);
     if (l) l.push({ c, pairs });
     else byOutline.set(k, [{ c, pairs }]);
   }
+  const alike: { c: CommitNode; pairs: DiffPair[]; same: Patch[] }[] = [];
   for (const c of many) {
     const pairs = keys.pairs(c);
     const same = byOutline.get(keys.outline(pairs));
-    if (!same) continue;
+    if (same) alike.push({ c, pairs, same });
+  }
+  if (repo.partial) repo.prefetch(alike.flatMap((x) => [x.pairs, ...x.same.map((s) => s.pairs)].flat()).flatMap(blobs));
+  for (const { c, pairs, same } of alike) {
     const content = keys.content(pairs);
     for (const s of same) {
       if ((s.content ??= keys.content(s.pairs)) !== content) continue;

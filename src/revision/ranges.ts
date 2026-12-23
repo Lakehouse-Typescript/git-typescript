@@ -92,13 +92,7 @@ function expandRange(repo: Repository, arg: BStr, r: { left: BStr; right: BStr; 
       { ...to, name: r.right, exclude: false },
     ];
   }
-  const [left, right] = [a, b].map((oid) => {
-    const c = repo.peelTo(oid, "commit");
-    if (c !== null) return c;
-    const end = repo.peelTo(oid, "tree") ?? repo.peelTo(oid, "blob") ?? oid;
-    repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(end)}, not a commit`);
-    return null;
-  });
+  const [left, right] = [a, b].map((oid) => revisions(repo).commitOf(oid));
   if (!left || !right) {
     if (o.ignoreMissing) return [];
     throw bad();

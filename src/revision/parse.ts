@@ -432,6 +432,15 @@ export class Revisions {
     const f = this.find(spec, { want: "committish", ...o });
     return f ? this.repo.peelTo(f.oid, "commit") : null;
   }
+  /** The commit an object leads to; null, with an error about it, when that is something else. */
+  commitOf(oid: Oid): Oid | null {
+    const { repo } = this;
+    const c = repo.peelTo(oid, "commit");
+    if (c !== null) return c;
+    const type = repo.odb.typeOf(repo.peelTag(oid) ?? oid);
+    if (type !== null) repo.ctx.error(`object ${oid} is a ${type}, not a commit`);
+    return null;
+  }
   /** Like find(), but "A...B" stands for the merge base of the two; a side left out is HEAD. For checkout, branch and rebase --onto. */
   findOrBase(spec: BStr): Oid | null {
     const dots = spec.indexOf("...");
@@ -526,13 +535,8 @@ export class Revisions {
       const n = m[1] === "" ? 1 : Number(m[1]);
       if (!Number.isSafeInteger(n) || n > 0x7fffffff) return null;
       const base = this.single(spec.slice(0, m.index), { ...o, want: "committish" });
-      const c = base === null ? null : repo.peelTo(base, "commit");
-      if (c === null) {
-        const last = base === null ? null : (repo.peelTag(base) ?? base);
-        const type = last === null ? null : repo.odb.typeOf(last);
-        if (type !== null && !o.quiet) repo.ctx.error(`object ${last} is a ${type}, not a commit`);
-        return null;
-      }
+      const c = base === null ? null : o.quiet ? repo.peelTo(base, "commit") : this.commitOf(base);
+      if (c === null) return null;
       if (op === "^") return n === 0 ? c : (this.readable(c)?.parents[n - 1] ?? null);
       let at: Oid = c;
       for (let i = 0; i < n; i++) {

@@ -366,20 +366,11 @@ class RevParse {
     this.revision(to, r.right);
     this.revision(from, r.left, !r.symmetric);
     if (!r.symmetric) return true;
-    const x = this.commit(from);
-    const y = x === null ? null : this.commit(to);
+    const x = revisions(repo).commitOf(from);
+    const y = x === null ? null : revisions(repo).commitOf(to);
     if (x === null || y === null) return false;
     for (const base of mergeBases(repo, x, y)) this.revision(base, null, true);
     return true;
-  }
-
-  private commit(oid: Oid): Oid | null {
-    const { repo } = this;
-    const c = repo.odb.has(oid) ? repo.peelTo(oid, "commit") : null;
-    if (c !== null) return c;
-    const end = repo.odb.has(oid) ? repo.peelTag(oid) : null;
-    if (end !== null) repo.ctx.error(`object ${end} is a ${repo.odb.typeOf(end)}, not a commit`);
-    return null;
   }
 
   /** `a^@`, `a^!` and `a^-n`. */
@@ -389,7 +380,7 @@ class RevParse {
     const { repo } = this;
     const name = m[1]!;
     const oid = revisions(repo).find(name, { want: "committish", quiet: true })?.oid;
-    const c = oid === undefined ? null : this.commit(oid);
+    const c = oid === undefined ? null : revisions(repo).commitOf(oid);
     if (oid === undefined || c === null) return false;
     const { parents } = repo.node(c);
     const n = m[2]!.startsWith("-") ? (m[3] === "" ? 1 : Number(m[3])) : 0;
