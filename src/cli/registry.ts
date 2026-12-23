@@ -110,6 +110,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   "prune-packed": { load: () => import("../commands/prune-packed.js"), fn: "prunePacked", setup: "need" },
   pull: { load: () => import("../commands/pull.js"), fn: "pull", setup: "need", workTree: true },
   push: { load: () => import("../commands/push.js"), fn: "push", setup: "need" },
+  quiltimport: { load: () => import("../commands/quiltimport.js"), fn: "quiltimport", setup: "need", program: true },
   "range-diff": { load: () => import("../commands/range-diff.js"), fn: "rangeDiff", setup: "need", ownPager: true },
   "read-tree": { load: () => import("../commands/read-tree.js"), fn: "readTree", setup: "need" },
   rebase: { load: () => import("../commands/rebase.js"), fn: "rebase", setup: "need", workTree: true },

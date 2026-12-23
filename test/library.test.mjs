@@ -266,6 +266,20 @@ test("work trees, submodules and archives", async () => {
   assert.equal(new TextDecoder("latin1").decode(tar.subarray(0, 512 * 6)).includes("p/f"), true);
 });
 
+test("a quilt series becomes commits", async () => {
+  const { repo, write, read } = await newRepo();
+  write("f", "1\n2\n3\n");
+  await repo.add();
+  await repo.commit("base");
+  const patch = (from, to) => `--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n${["1", "2", "3"].map((n) => (n === from ? `-${n}\n+${to}\n` : ` ${n}\n`)).join("")}`;
+  write("patches/series", "# first\nnamed.patch\nbare.patch -p1\n");
+  write("patches/named.patch", `From: Grace <grace@example.com>\nSubject: [PATCH] third line\n\nWhy.\n\n${patch("3", "drei")}`);
+  write("patches/bare.patch", patch("1", "eins").replace(" 3\n", " drei\n"));
+  await repo.run(["quiltimport", "--author", "Ada <ada@example.com>"]);
+  assert.equal(read("f"), "eins\n2\ndrei\n");
+  assert.deepEqual((await repo.log()).map((c) => [c.author.name, c.subject]), [["Ada", "bare"], ["Grace", "third line"], ["Ada Lovelace", "base"]]);
+});
+
 test("failures say what went wrong", async () => {
   const { repo } = await newRepo();
   await assert.rejects(repo.show("nope"), (e) => e instanceof Error && /nope/.test(e.message));
