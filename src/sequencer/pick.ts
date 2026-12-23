@@ -78,14 +78,12 @@ export class Picker {
     const text = withTrailers(repo, message, { origin: kind === "pick" && o.recordOrigin ? oid : null, signOff: o.signOff });
     const style = kind === "revert" ? { ...o, strategy: null } : o;
     const outcome = await site.apply(headTree, changeFor(kind, c, parent, base, tree), style);
-    if (outcome === "failed") this.complain(kind, c);
+    if (outcome === "failed") {
+      writeMergeMessage(repo, text);
+      this.complain(kind, c);
+    }
     if (outcome === "refused" || outcome === "failed") throw failed(verb);
     if (outcome === "conflict") return this.stop(kind, c, text);
-    if (o.noCommit) {
-      writeMergeMessage(repo, text);
-      if (kind === "revert") this.remember(kind, oid);
-      return null;
-    }
     const now = site.ix.writeTree();
     const unchanged = now === headTree;
     const wasEmpty = base === tree;
@@ -93,6 +91,11 @@ export class Picker {
     if (unchanged && !allowed && !wasEmpty && o.dropRedundant) {
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
       repo.refs.setNote("AUTO_MERGE", null);
+      return null;
+    }
+    if (o.noCommit) {
+      writeMergeMessage(repo, text);
+      if (kind === "revert") this.remember(kind, oid);
       return null;
     }
     if (o.edit || (unchanged && !allowed)) {
@@ -119,6 +122,7 @@ export class Picker {
     }
     clearPicked(repo);
     printCommitSummary(repo, made, { showDate: true, amended: true, plain: true });
+    repo.ctx.stdout.flush();
     return null;
   }
 
@@ -147,7 +151,7 @@ export class Picker {
     const { repo } = this.site;
     const n = this.o.mainline;
     if (parents.length > 1 && n === 0) repo.ctx.error(`commit ${c.oid} is a merge but no -m option was given.`);
-    else if (n > Math.max(parents.length, 1)) repo.ctx.error(`commit ${c.oid} does not have parent ${n}`);
+    else if (parents.length && n > parents.length) repo.ctx.error(`commit ${c.oid} does not have parent ${n}`);
     else return parents[Math.max(n - 1, 0)] ?? null;
     throw failed(verb);
   }

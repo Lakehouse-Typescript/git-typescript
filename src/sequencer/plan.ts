@@ -234,8 +234,9 @@ class MergePlan {
     const { p, repo } = this;
     this.taken.add("onto");
     // Where the commits left the upstream is where they go to now.
-    const left = p.upstream === null ? undefined : mergeBases(repo, p.upstream, p.head)[0];
-    this.labels.set(left ?? p.upstream ?? p.onto, "onto");
+    const from = p.upstream ?? p.onto;
+    const left = p.upstream === null && !p.rootOnto ? undefined : mergeBases(repo, from, p.head)[0];
+    this.labels.set(left ?? from, "onto");
     const tips: Oid[] = [];
     const ends = new Map<Oid, Oid[]>();
     for (const { c, title } of this.commits) {
@@ -250,6 +251,7 @@ class MergePlan {
       }
     }
     const last = this.commits[this.commits.length - 1]?.c.oid ?? null;
+    this.nameForks([last, ...tips]);
     const done = new Set<Oid>();
     const segments = [...tips.filter((t) => t !== last), last].flatMap((tip) => {
       const s = this.segment(tip, done);
@@ -273,17 +275,33 @@ class MergePlan {
     return out;
   }
 
-  private segment(tip: Oid | null, done: Set<Oid>): Segment | null {
+  /** Give commits a label where several branches start. */
+  private nameForks(tips: readonly (Oid | null)[]): void {
+    const seen = new Set<Oid>();
+    for (const tip of tips) {
+      const { commits, base } = this.descend(tip, seen);
+      if (commits.length && base !== null && seen.has(base)) this.labelFor(base, "branch-point", false);
+    }
+  }
+
+  private descend(tip: Oid | null, done: Set<Oid>): { commits: Planned[]; base: Oid | null } {
     const commits: Planned[] = [];
     let at = tip;
-    for (let x = at === null ? undefined : this.known.get(at); at !== null && x && !done.has(at); x = at === null ? undefined : this.known.get(at)) {
-      commits.unshift(x);
+    while (at !== null && !done.has(at)) {
+      const x = this.known.get(at);
+      if (!x) break;
+      commits.push(x);
       done.add(at);
-      at = x.c.parents[0] === undefined ? null : (this.real(x.c.parents[0]) ?? null);
+      const parent = x.c.parents[0];
+      at = parent === undefined ? null : (this.real(parent) ?? null);
     }
+    return { commits: commits.reverse(), base: at };
+  }
+
+  private segment(tip: Oid | null, done: Set<Oid>): Segment | null {
+    const { commits, base } = this.descend(tip, done);
     if (!commits.length) return null;
-    if (at !== null && done.has(at) && !this.labels.has(at)) this.labelFor(at, "branch-point", false);
-    return { tip: commits[commits.length - 1]!.c.oid === this.commits[this.commits.length - 1]!.c.oid ? null : tip, commits, base: at };
+    return { tip: commits[commits.length - 1]!.c.oid === this.commits[this.commits.length - 1]!.c.oid ? null : tip, commits, base };
   }
 
   /** The line that goes to where a branch starts. */
@@ -291,8 +309,7 @@ class MergePlan {
     const { p, repo } = this;
     if (s.base === null) return item("reset", null, p.merges === "cousins" || p.rootOnto ? "onto" : "[new root]");
     const label = this.labels.get(s.base);
-    if (label === "onto") return item("reset", null, "onto");
-    if (label === undefined && p.merges === "cousins") return item("reset", null, "onto");
+    if (label === "onto" || (label === undefined && p.merges === "cousins")) return item("reset", null, "onto");
     return item("reset", null, `${label ?? revisions(repo).abbrev(s.base)} # ${this.known.get(s.base)?.title ?? new Titles(repo).of(s.base)}`);
   }
 

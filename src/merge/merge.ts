@@ -265,6 +265,7 @@ export class Merge {
     }
     if (!best) {
       before.restore();
+      ctx.stdout.flush();
       ctx.err(names.length > 1 ? "No merge strategy handled the merge.\n" : `Merge with strategy ${names[0]} failed.\n`);
       await mergeAutostash.finish(repo);
       return 2;

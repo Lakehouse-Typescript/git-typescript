@@ -124,6 +124,12 @@ export function resolve(i: StrategyInput): StrategyStatus {
   const { repo, ix } = i;
   const { ctx } = repo;
   if (hasStaged(i) || i.bases.length === 0 || i.others.length > 1) return 2;
+  const wrong = i.options.find((o) => o !== "aggressive");
+  if (wrong !== undefined) {
+    ctx.stdout.flush();
+    ctx.error(`unknown option \`${wrong}'`);
+    return 2;
+  }
   if (!readMerge(i, [...i.bases, i.head.oid, ...i.others.map((h) => h.oid)].map((c) => treeOf(repo, c)))) return 2;
   ctx.out("Trying simple merge.\n");
   if (!ix.unmerged()) return 0;

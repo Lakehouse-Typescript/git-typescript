@@ -31,6 +31,7 @@ export function statesOf(ix: Index, path: BStr): FileStates {
 export function mergeOneFile(repo: Repository, ix: Index, wt: WorkTree, path: BStr, [base, ours, theirs]: FileStates): boolean {
   const { ctx } = repo;
   const complain = (...lines: BStr[]): false => {
+    ctx.stdout.flush();
     ctx.err(lines.map((l) => `ERROR: ${l}\n`).join(""));
     return false;
   };

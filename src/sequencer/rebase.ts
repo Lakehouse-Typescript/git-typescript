@@ -208,6 +208,10 @@ export class Rebase {
       repo.refs.update("HEAD", oid, head, { message: `${this.action}: fast-forward` });
       return this.afterPick(t, c, true);
     }
+    if (melds && root) {
+      ctx.error("cannot fixup root commit");
+      return { stop: 1, again: true };
+    }
     if (melds) {
       chain.add(t, c.message, head, (m) => this.complete(m));
       if (chain.single === null && !meldsNext(this.list)) writeText(ctx.fs, repo.gitPath("SQUASH_MSG"), chain.text);
@@ -219,7 +223,10 @@ export class Rebase {
     const forward = { base, theirs: tree, labels: { base: before, ours: "HEAD", theirs: own }, commits: { base: parent ?? base, theirs: oid } };
     const backward = { base: tree, theirs: base, labels: { base: own, ours: "HEAD", theirs: before }, commits: { base: oid, theirs: parent ?? base } };
     const outcome = await site.apply(headTree, t.kind === "revert" ? backward : forward, { ...o, quiet: true });
-    if (outcome === "failed") ctx.error(`could not ${t.kind === "revert" ? "revert" : "apply"} ${c.short}... ${c.subject}`);
+    if (outcome === "failed") {
+      writeMergeMessage(repo, text);
+      this.complain(t, c);
+    }
     if (outcome === "refused" || outcome === "failed") {
       this.state.writeAuthor(authorOf(repo, oid));
       return { stop: 1, again: true };
@@ -231,7 +238,10 @@ export class Rebase {
       if (!o.dropRedundant) return this.empty(t, c, text);
       ctx.err(`dropping ${oid} ${c.subject} -- patch contents already upstream\n`);
       repo.refs.setNote("AUTO_MERGE", null);
-      if (!meldsNext(this.list)) this.flushRewritten();
+      if (!meldsNext(this.list)) {
+        if (melds && !(await this.leaveOut(head))) return { stop: 1, again: true };
+        this.flushRewritten();
+      }
       if (t.kind !== "edit") return null;
       ctx.err(`Stopped at ${c.short}...  ${t.arg}\n`);
       return this.stopWith(t, c, 0, false);
@@ -246,7 +256,7 @@ export class Rebase {
   get cleanup(): Cleanup {
     const mode = configuredCleanup(this.repo, { warn: false });
     if (mode !== null) return cleanupMode(mode, false);
-    return this.o.signOff && !this.o.trailers.length ? "whitespace" : "verbatim";
+    return this.o.signOff ? "whitespace" : "verbatim";
   }
   /** The message with the trailers that were asked for. */
   complete(message: BStr): BStr {
@@ -345,22 +355,41 @@ export class Rebase {
     return null;
   }
 
+  /** The last addition to a commit is left out. What came before still needs its message. */
+  private async leaveOut(head: Oid): Promise<boolean> {
+    const { repo, chain } = this;
+    chain.dropLast(head);
+    if (meldsNext(this.list)) return true;
+    if (chain.length > 0) {
+      const edit = chain.edits;
+      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, authorOf(repo, head));
+      if (status !== 0) {
+        repo.ctx.error("could not commit staged changes.");
+        return false;
+      }
+    }
+    chain.forget();
+    this.flushRewritten();
+    return true;
+  }
+
   // ---- stopping
 
   private conflict(t: TodoItem, c: NamedCommit, text: BStr, melds: boolean): StepResult {
     const { repo, site, o, state } = this;
-    const { ctx, config } = repo;
+    const { config } = repo;
     const note = !melds && usesTrees(o.strategy) ? conflictNote(site.ix, config.get("commit.cleanup") === "scissors", commentPrefix(repo)) : "";
     writeMergeMessage(repo, text + note);
     state.write("message", text + note);
-    ctx.error(`could not ${t.kind === "revert" ? "revert" : "apply"} ${c.short}... ${c.subject}`);
-    if (adviceOn(ctx, config, "mergeConflict")) this.conflictHelp();
+    this.complain(t, c);
     runRerere(repo, o.rerereAutoupdate);
     site.forget();
     return this.stopWith(t, c, 1, melds);
   }
-  private conflictHelp(): void {
-    this.repo.ctx.hint(`${RESOLVE}
+  private complain(t: TodoItem, c: NamedCommit): void {
+    const { ctx, config } = this.repo;
+    ctx.error(`could not ${t.kind === "revert" ? "revert" : "apply"} ${c.short}... ${c.subject}`);
+    if (adviceOn(ctx, config, "mergeConflict")) ctx.hint(`${RESOLVE}
 Disable this message with "git config set --global advice.mergeConflict false"`);
   }
 
@@ -403,13 +432,12 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     this.setCurrent(oid);
     const out = new MemoryOutput();
     const { parents, tree } = repo.node(oid);
-    if (parents.length < 2) {
+    if (parents.length === 1) {
       const d = new DiffOptions(repo);
       d.recursive = true;
       d.addFormat("patch");
       d.finish();
-      const base = parents.length ? repo.node(parents[0]!).tree : null;
-      showDiff(diffcore(diffTrees(repo, base, tree, d), d), d, { out });
+      showDiff(diffcore(diffTrees(repo, repo.node(parents[0]!).tree, tree, d), d), d, { out });
     }
     state.write("patch", out.text());
     if (!state.has("message")) state.write("message", `${namedCommit(repo, oid).message}\n`);
@@ -442,7 +470,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     if (!dirty) return null;
     ctx.warning(`execution succeeded: ${t.arg}\nbut left changes to the index and/or the working tree.\nCommit or stash your changes, and then run\n\n  git rebase --continue\n\n`);
     state.remove("author-script");
-    return { stop: 1 };
+    return { stop: 1, again: o.reschedule };
   }
   /** Somebody may have edited the list meanwhile. */
   private reread(): void {
@@ -489,8 +517,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     }
     const head = this.head();
     if (!site.move(repo.node(head).tree, repo.node(to).tree, "reset")) return { stop: 1, again: true };
-    if (to !== head) repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")} '${name}'` });
-    else repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")}: '${name}'` });
+    repo.refs.update("HEAD", to, head, { message: `${this.reflog("reset")}: '${name}'` });
     return null;
   }
 
@@ -537,23 +564,10 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const changed = stagedPaths(repo, site.ix, repo.node(head).tree).length > 0;
     const amend = state.line("amend");
     const melding = chain.length > 0;
-    if (amend !== null && head === amend && !changed && melding) {
-      // The last one is left out. What came before still needs its message.
-      chain.dropLast(head);
-      if (chain.length === 0 || meldsNext(this.list)) return null;
-      const edit = chain.edits;
-      const status = await this.nested("continue", { edit, amend: true, file: chain.file, cleanup: edit ? null : "strip", hushed: !edit }, authorOf(repo, head));
-      if (status !== 0) {
-        ctx.error("could not commit staged changes.");
-        return 1;
-      }
-      chain.forget();
-      this.flushRewritten();
-      return null;
-    }
+    if (amend !== null && head === amend && !changed && melding) return (await this.leaveOut(head)) ? null : 1;
     if (skipping || !changed) {
       if (!repo.refs.readRaw("MERGE_HEAD") || !state.has("message")) {
-        removeFile(ctx.fs, repo.gitPath("MERGE_MSG"));
+        for (const f of ["MERGE_MSG", "MERGE_LABELS"]) removeFile(ctx.fs, repo.gitPath(f));
         if (melding) chain.forget();
         return null;
       }
@@ -571,7 +585,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       if (known) ctx.error("could not commit staged changes.");
       return 1;
     }
-    const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) });
+    const status = await this.nested("continue", { edit: true, amend: amend !== null, file: state.path("message"), ...(amend === null ? { env } : {}) }, amend === null ? undefined : repo.commit(head).author);
     if (status !== 0) {
       ctx.error("could not commit staged changes.");
       return 1;

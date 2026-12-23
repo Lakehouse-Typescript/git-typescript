@@ -62,13 +62,13 @@ export async function restoreAutostash(repo: Repository, state: RebaseState, kee
 }
 
 /** Update the other branches that point to rebased commits. */
-function moveBranches({ repo, state, o, action }: Rebase): boolean {
+function moveBranches({ repo, state, o }: Rebase): boolean {
   const good: BStr[] = [];
   const bad: BStr[] = [];
   for (const { name: ref, old, now } of readRefs(state)) {
     if (now === repo.algo.nullOid) continue;
     try {
-      repo.refs.update(ref, now, old, { message: `${action} (finish): ${ref} onto ${state.line("onto")}` });
+      repo.refs.update(ref, now, old, { message: "rewritten during rebase" });
       good.push(ref);
     } catch (e) {
       if (!(e instanceof GitError)) throw e;

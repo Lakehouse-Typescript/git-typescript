@@ -96,14 +96,15 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   const upstreamName = r.root ? null : (r.upstream ?? defaultUpstream(repo));
   const upstream = upstreamName === null ? null : commitNamed(repo, upstreamName, `invalid upstream '${upstreamName}'`);
   const own = findBranch(repo, r.branch);
-  const { onto, name: ontoName } = findOnto(repo, r, upstream, upstreamName, own.head);
+  const { onto, name: ontoName } = findOnto(repo, r, upstream, upstreamName, own);
   if (r.branch !== null && own.branch !== null) refuseIfUsed(repo, own.branch, { ignoreCurrent: true, evenWhenOnIt: true });
 
   const points: RebasePoints = { ...own, upstream: r.keepBase && r.reapply !== false ? onto : upstream, onto, ontoName, restrict: null };
   if ((r.forkPoint ?? (r.upstream === null && !r.keepBase)) && upstreamName !== null) {
     const found = revisions(repo).findRef(upstreamName, { warn: false });
-    if (found && found.count > 1) throw fatal(`Ambiguous refname: '${upstreamName}'`);
-    if (found) points.restrict = forkPoint(repo, found.ref, own.head);
+    if (!found) throw fatal(`No such ref: '${upstreamName}'`);
+    if (found.count > 1) throw fatal(`Ambiguous refname: '${upstreamName}'`);
+    points.restrict = forkPoint(repo, found.ref, own.head);
   }
 
   const state = new RebaseState(repo, r.backend === "apply" ? "rebase-apply" : "rebase-merge");
@@ -121,9 +122,10 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   if (!r.autostash) refuseLocalChanges(repo, "cannot rebase");
 
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
-    const what = own.branch === null ? "HEAD" : `Current branch ${own.branch.replace(/^refs\/heads\//, "")}`;
+    const name = r.branch ?? own.branch?.replace(/^refs\/heads\//, "");
+    const what = name === undefined ? "HEAD" : `Current branch ${name}`;
     if (!r.force) {
-      if (r.branch !== null && !switchTo(repo, own)) return giveUp(1);
+      if (r.branch !== null && !switchTo(repo, own, r.branch)) return giveUp(1);
       if (!o.quiet) ctx.out(`${what} is up to date.\n`);
       return giveUp(0);
     }
@@ -153,17 +155,17 @@ function findBranch(repo: Repository, name: BStr | null): { head: Oid; branch: B
     if (head === null) throw fatal("Could not resolve HEAD to a commit");
     return { head, branch: repo.headRef() };
   }
-  const full = `refs/heads/${name === "-" ? (revisions(repo).expandBranch("@{-1}") ?? "@{-1}") : name}`;
+  const full = `refs/heads/${name}`;
   const at = repo.refs.oid(full);
   if (at !== null) return { head: at, branch: full };
   return { head: commitNamed(repo, name, `no such branch/commit '${name}'`), branch: null };
 }
 
-function findOnto(repo: Repository, r: RebaseRequest, upstream: Oid | null, upstreamName: BStr | null, head: Oid): { onto: Oid; name: BStr } {
+function findOnto(repo: Repository, r: RebaseRequest, upstream: Oid | null, upstreamName: BStr | null, own: { head: Oid; branch: BStr | null }): { onto: Oid; name: BStr } {
   if (r.keepBase) {
-    const onto = singleBase(repo, upstream!, head);
+    const onto = singleBase(repo, upstream!, own.head);
     if (onto === null) throw fatal(`'${upstreamName!}': need exactly one merge base with branch`);
-    return { onto, name: `${upstreamName!}...${r.branch ?? "HEAD"}` };
+    return { onto, name: `${upstreamName!}...${r.branch ?? own.branch?.replace(/^refs\/heads\//, "") ?? "HEAD"}` };
   }
   if (r.onto === null) {
     if (upstream !== null) return { onto: commitNamed(repo, upstreamName!, ""), name: upstreamName! };
@@ -209,8 +211,7 @@ function showUpstreamChanges(repo: Repository, p: RebasePoints, verbose: boolean
 }
 
 /** Go to the branch that was named, when nothing else is to do. */
-function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }): boolean {
-  const name = (to.branch ?? to.head).replace(/^refs\/heads\//, "");
+function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }, name: BStr): boolean {
   const ok = moveHead(repo, to.head, to.branch, `${reflogAction(repo, "rebase")}: checkout ${name}`);
   if (!ok) repo.ctx.error(`could not switch to ${name}`);
   return ok;

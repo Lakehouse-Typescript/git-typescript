@@ -26,7 +26,7 @@ export class PickOptions {
   rerereAutoupdate: boolean | null = null;
   /** Value of --cleanup or commit.cleanup. */
   cleanup: BStr | null = null;
-  /** Whether `cleanup` was asked for with this command. */
+  /** Whether `cleanup` was asked for, so that it counts for the whole sequence. */
   explicitCleanup = false;
   /** Reverts name commits in the reference format. */
   reference = false;

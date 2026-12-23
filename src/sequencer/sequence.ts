@@ -196,7 +196,7 @@ export class Sequence {
   /** Commit what the user resolved. */
   private async commit(): Promise<number> {
     const { o, repo } = this;
-    const status = await commitNested(repo, { edit: o.edit ?? false, verify: true, cleanup: o.explicitCleanup ? o.cleanup : null, sign: o.sign });
+    const status = await commitNested(repo, { edit: o.edit ?? false, verify: true, cleanup: o.edit ? null : "strip", sign: o.sign });
     this.site.forget();
     return status;
   }

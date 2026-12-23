@@ -110,8 +110,10 @@ function byFile(c: Invocation, run: (i: StrategyInput) => StrategyStatus): numbe
   if (now === null) throw noRevision("HEAD");
   const get = (n: BStr): BStr => find(repo, n, noRevision);
   const [head, ...rest] = others.map((n) => namedHead(repo, get(n), n));
-  const oids = bases.map(get);
-  return withIndex(repo, (ix, wt) => run({ repo, ix, wt, bases: oids, head: head ?? { oid: now, name: "HEAD" }, others: rest, options: [] }));
+  // With many heads each step has bases of its own.
+  const options = bases.filter((b) => b.startsWith("-"));
+  const oids = run === octopus ? [] : bases.filter((b) => !options.includes(b)).map(get);
+  return withIndex(repo, (ix, wt) => run({ repo, ix, wt, bases: oids, head: head ?? { oid: now, name: "HEAD" }, others: rest, options: options.map((o) => o.replace(/^--?/, "")) }));
 }
 export const mergeResolve = (c: Invocation): number => byFile(c, resolve);
 export const mergeOctopus = (c: Invocation): number => byFile(c, octopus);

@@ -25,7 +25,9 @@ function declare(c: Invocation, kind: PickKind, o: PickOptions, x: { mode: Resum
   mode("continue", "resume revert or cherry-pick sequence");
   mode("abort", "cancel revert or cherry-pick sequence");
   mode("skip", "skip current commit and continue");
-  p.str("cleanup", "mode", "how to strip spaces and #comments from message", (v) => ([o.cleanup, o.explicitCleanup] = [v, v !== null]), { hint: "<mode>" });
+  p.str("cleanup", "mode", "how to strip spaces and #comments from message", (v) => {
+    if (v !== null) [o.cleanup, o.explicitCleanup] = [v, true];
+  }, { hint: "<mode>" });
   p.flag("n,no-commit", "don't automatically commit", () => (o.noCommit = true));
   p.flag("commit", "opposite of --no-commit", () => (o.noCommit = false));
   p.bool("e,edit", "edit the commit message", (v) => (o.edit = v));
@@ -72,6 +74,7 @@ async function run(c: Invocation, kind: PickKind): Promise<number> {
     warnAutoComment(repo);
     if (kind === "revert") o.reference = config.bool("revert.reference", false);
     o.cleanup = configuredCleanup(repo);
+    o.explicitCleanup = o.cleanup !== null && o.cleanup !== "default";
   }
   const args = p.parse(c.args, { keepUnknown: true });
   const verb = kind === "pick" ? "cherry-pick" : "revert";

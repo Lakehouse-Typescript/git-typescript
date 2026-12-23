@@ -19,7 +19,7 @@ import { TodoEditor } from "./todo-edit.js";
 export type RebaseAction = "continue" | "skip" | "abort" | "quit" | "edit-todo" | "show-current-patch";
 
 function forgetMerge(repo: Repository): void {
-  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS"]) removeFile(repo.ctx.fs, repo.gitPath(f));
+  for (const f of ["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_LABELS", "SQUASH_MSG"]) removeFile(repo.ctx.fs, repo.gitPath(f));
   repo.refs.setNote("AUTO_MERGE", null);
 }
 

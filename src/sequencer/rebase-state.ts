@@ -86,7 +86,7 @@ export class RebaseState {
     if (o.strategy !== null) this.write("strategy", `${o.strategy}\n`);
     if (o.strategyOptions.length) this.write("strategy_opts", `${o.strategyOptions.map((s) => `"${s.replace(/["\\]/g, "\\$&")}"`).join(" ")}\n`);
     if (o.trailers.length) this.write("trailer", o.trailers.map((t) => `${t}\n`).join(""));
-    if (o.root !== null) this.write("squash-onto", o.root);
+    if (o.root !== null) this.write("squash-onto", `${o.root}\n`);
   }
 
   loadOptions(): RebaseOptions {
