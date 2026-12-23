@@ -179,8 +179,10 @@ export class Pathspec {
     const eq = (a: BStr, b: BStr): boolean => (it.icase ? a.slice(0, it.prefixLen) === b.slice(0, it.prefixLen) && a.toLowerCase() === b.toLowerCase() : a === b);
     if (path.length >= m.length && eq(path.slice(0, m.length), m) && (path.length === m.length || it.dirOnly || path[m.length] === "/")) return true;
     if (it.dirOnly && isDir && eq(path, m.slice(0, -1))) return true;
-    if (it.plain || (it.prefixLen && path.slice(0, it.prefixLen) !== m.slice(0, it.prefixLen))) return false;
-    return wildmatch(m.slice(it.prefixLen), path.slice(it.prefixLen), { pathname: it.glob, ignoreCase: it.icase });
+    // What comes after plain text is a pattern of its own: "a**" matches all that begins with "a".
+    const from = Math.max(it.prefixLen, it.lead.length);
+    if (it.plain || (from && !eq(path.slice(0, from), m.slice(0, from)))) return false;
+    return wildmatch(m.slice(from), path.slice(from), { pathname: it.glob, ignoreCase: it.icase });
   }
   private attrsMatch(it: PathspecItem, path: BStr): boolean {
     if (!it.attrs.length) return true;
