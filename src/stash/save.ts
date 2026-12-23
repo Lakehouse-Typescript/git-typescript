@@ -301,63 +301,32 @@ export class Saver {
     return true;
   }
 
-  /** Bring the selected paths back to what HEAD has. */
+  /** Bring the selected paths back to what HEAD has. When that fails, the changes stay in the index, as they are in the files. */
   private restoreSome(): void {
-    const { repo, headTree, spec } = this;
-    const good = this.withIndex((ix) => {
+    const { repo, headTree } = this;
+    const now = this.withIndex((ix) => {
       const wt = new WorkTree(repo, () => ix);
       const changed = new Set(this.staged(ix));
       for (const p of diffTreeIndex(repo, headTree, ix, wt, this.options())) changed.add(p.two.mode ? p.two.path : p.one.path);
-      const before = ix.clone();
-      resetEntries(repo, ix, headTree, { spec: spec! });
-      const back = [...changed].map((p) => ix.get(p)).filter((e) => e !== null);
-      const leaving = new Set([...changed].filter((p) => !ix.has(p)));
-      if (this.obstructed(wt, back, leaving)) {
-        // The changes stay in the index, as they are in the files.
-        this.withFiles(before, wt, [...changed]);
-        this.yieldToDirectories(before, wt, [...changed]);
-        ix.replaceAll(before.entries);
-        return false;
-      }
-      for (const p of leaving) wt.remove(p);
-      for (const e of back) wt.checkout(e, { force: true });
-      return true;
+      this.withFiles(ix, wt, [...changed]);
+      this.yieldToDirectories(ix, wt, [...changed]);
+      return ix.writeTree();
     });
-    if (!good) throw new ExitError(this.status);
+    if (!this.unapply(treePatch(repo, headTree, now, { context: 3, binary: true, pathspec: this.spec }), ["--index"])) throw new ExitError(this.status);
   }
-  /** Tell of the first file that cannot come back because of something untracked. */
-  private obstructed(wt: WorkTree, back: readonly IndexEntry[], leaving: ReadonlySet<BStr>): boolean {
-    const { ctx } = this.repo;
-    const emptied = (dir: BStr): boolean => {
-      const inside = ctx.fs.readdir(wt.abs(dir));
-      return inside.length > 0 && inside.every((e) => (e.kind === "dir" ? emptied(`${dir}/${e.name}`) : leaving.has(`${dir}/${e.name}`)));
-    };
-    const inTheWay = (path: BStr): string | null => {
-      for (let s = path.indexOf("/"); s >= 0; s = path.indexOf("/", s + 1)) {
-        const up = path.slice(0, s);
-        const st = ctx.fs.lstat(wt.abs(up));
-        if (!st) return null;
-        if (!isDir(st.mode)) return leaving.has(up) ? null : "Not a directory";
-      }
-      const st = ctx.fs.lstat(wt.abs(path));
-      return st && isDir(st.mode) && ctx.fs.readdir(wt.abs(path)).length > 0 && !emptied(path) ? "Directory not empty" : null;
-    };
-    for (const e of back) {
-      const why = isGitlink(e.mode) ? null : inTheWay(e.path);
-      if (why === null) continue;
-      ctx.error(`unable to write file '${e.path}' mode ${e.mode.toString(8)}: ${why}`);
-      return true;
-    }
-    return false;
+
+  private unapply(patch: BStr, args: readonly string[]): boolean {
+    const { repo } = this;
+    if (patch === "") return true;
+    const { options } = applyArguments(repo.ctx, repo.config, [...args, "-R"]);
+    options.prefix = "";
+    return new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) === 0;
   }
 
   /** Undo in the files what was saved, and in the index too as far as it was selected. */
   private takeBack(s: Saved): boolean {
     const { repo, o, spec, headTree } = this;
-    const { options } = applyArguments(repo.ctx, repo.config, ["-R"]);
-    options.prefix = "";
-    const patch = treePatch(repo, headTree, s.tree, { context: 1, binary: !o.choose });
-    if (new Applier(repo.ctx, repo, options, repo.config).run([{ name: "<stdin>", text: patch }]) !== 0) {
+    if (!this.unapply(treePatch(repo, headTree, s.tree, { context: 1, binary: !o.choose }), [])) {
       repo.ctx.err("Cannot remove worktree changes\n");
       return false;
     }

@@ -6,6 +6,7 @@ import { MemoryOutput } from "../util/io.js";
 import { applyHunks, type TextHunk } from "./apply-hunks.js";
 import { diffTrees } from "./compare.js";
 import { makeHunks } from "./hunks.js";
+import type { Pathspec } from "../worktree/pathspec.js";
 import { DiffOptions } from "./options.js";
 import { prepareDiff, runDiff } from "./run.js";
 import type { DiffPair } from "./types.js";
@@ -23,7 +24,7 @@ export function treeChanges(repo: Repository, from: Oid | null, to: Oid | null):
 }
 
 /** The same as text. */
-export function treePatch(repo: Repository, from: Oid | null, to: Oid | null, o: { context: number; binary: boolean }): BStr {
+export function treePatch(repo: Repository, from: Oid | null, to: Oid | null, o: { context: number; binary: boolean; pathspec?: Pathspec | null }): BStr {
   const d = new DiffOptions(repo);
   const out = new MemoryOutput();
   d.loadBasicConfig(repo.config);
