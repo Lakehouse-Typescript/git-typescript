@@ -38,7 +38,7 @@ export class UploadSettings {
     this.packUris = config.get("uploadpack.blobpackfileuri") !== null;
     const alive = config.int("uploadpack.keepalive");
     this.keepAlive = alive === null ? 5 : alive === 0 ? 0 : alive;
-    this.maxTreeDepth = config.int("uploadpackfilter.tree.maxdepth");
+    this.maxTreeDepth = config.get("uploadpackfilter.tree.maxdepth") === null ? null : config.int("uploadpackfilter.tree.maxdepth");
     this.packHook = protectedConfig(repo.ctx).get("uploadpack.packobjectshook");
   }
 
