@@ -747,6 +747,6 @@ export function config(c: Invocation): number | Promise<number> {
   const usage = [LIST, GET, SET, UNSET, RENAME, REMOVE, EDIT, COLORBOOL];
   const names = new Options(c.ctx, usage);
   for (const name of Object.keys(SUBCOMMANDS)) names.sub(name, () => {});
-  if (isUsageRequest(c.args) || isCompletionRequest(c.args)) names.parse(c.args);
+  if (isUsageRequest(c.args.slice(0, 1)) || isCompletionRequest(c.args)) names.parse(c.args);
   return oldStyle(new Call(c, new Options(c.ctx, usage)));
 }

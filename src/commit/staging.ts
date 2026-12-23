@@ -68,6 +68,10 @@ export class Staging {
       if (r.status !== 0) throw fatal("interactive add failed");
       const s = new Staging(repo, ix, wt, lock, null);
       s.reread();
+      // Written once more, so that it knows the trees.
+      settle(repo, s.ix, wt, o.dryRun);
+      repo.ctx.fs.writeFile(lock.lockPath, new Uint8Array(0));
+      s.ix.draftTo(lock);
       return s;
     }
     const ix = repo.readIndex();

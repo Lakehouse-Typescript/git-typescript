@@ -119,7 +119,7 @@ class Updater {
     const { ctx, repo } = c;
     const { args } = c;
     const o = this.options();
-    if (isUsageRequest(args) || isCompletionRequest(args)) o.parse(args);
+    if (isUsageRequest(args.slice(0, 1)) || isCompletionRequest(args)) o.parse(args);
     const { ix } = this;
     let lock: LockFile | null = null;
     let lockError: unknown = null;

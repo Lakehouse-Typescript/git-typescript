@@ -138,7 +138,7 @@ export function diffIndex(c: Invocation): number {
   });
   const [one] = q.items;
   const { maxCount, since, until } = q.settings;
-  if (!one || q.items.length !== 1 || one.exclude || maxCount >= 0 || since !== null || until !== null) throw usage(ctx, INDEX_USAGE);
+  if (!one || q.items.length !== 1 || maxCount >= 0 || since !== null || until !== null) throw usage(ctx, INDEX_USAGE);
   d.recursive = true;
   if (!cached) repo.enterWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);
@@ -307,9 +307,11 @@ export function diffPairs(c: Invocation): number {
   d.loadBasicConfig(repo.config);
   const p = new Options(ctx, ["git diff-pairs -z [<diff-options>]"]);
   addDiffOptions(p, d);
-  const rest = p.parse(c.args);
+  const q = new RevisionQuery(repo);
+  q.parse(p.parse(c.args, { keepDashDash: true }));
   if (!d.nul) throw misuse(c, "working without -z is not supported");
-  if (rest.length) throw misuse(c, "pathspec arguments not supported");
+  if (q.pathArgs.length) throw misuse(c, "pathspec arguments not supported");
+  if (q.items.length) throw misuse(c, "revision arguments not allowed");
   if (d.formats.size === 0) d.formats.add("patch");
   const cx = prepareDiff(repo, d, []);
   let batch: DiffPair[] = [];

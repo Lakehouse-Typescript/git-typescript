@@ -45,7 +45,7 @@ export function stash(c: Invocation): number | Promise<number> {
   const [first, ...rest] = c.args;
   const p = new Options(c.ctx, ALL);
   for (const name of Object.keys(SUBCOMMANDS)) p.sub(name, () => {}, "", { hidden: name === "save" });
-  if (isUsageRequest(c.args) || isCompletionRequest(c.args)) p.parse(c.args);
+  if (isUsageRequest(c.args.slice(0, 1)) || isCompletionRequest(c.args)) p.parse(c.args);
   if (first === undefined || first.startsWith("-")) return push(c, c.args, true);
   const run = Object.hasOwn(SUBCOMMANDS, first) ? SUBCOMMANDS[first]! : null;
   if (!run) throw unknownWord(first);
