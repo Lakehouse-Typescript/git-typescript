@@ -9,7 +9,7 @@ import { fatal, GitError, isErrno, strerror } from "../util/errors.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname, isAbs } from "../util/paths.js";
 import { Attributes, type AttrDirection } from "./attributes.js";
-import { Converter, type SmudgeMeta } from "./convert.js";
+import { Converter, isCrlfText, type SmudgeMeta } from "./convert.js";
 import { followsAlong, moveSubmodule } from "../submodule/move.js";
 import { checkedOutCommit, isPopulated, openSubmodule } from "../submodule/repo.js";
 
@@ -53,6 +53,8 @@ export class WorkTree {
   recurse = false;
   /** Path of this repository in the superproject that is moving, with a trailing slash. */
   superPrefix: BStr = "";
+  /** Where files being written take their attributes from first; "checkout" while moving to another tree. */
+  writing: AttrDirection = "checkin";
 
   constructor(
     readonly repo: Repository,
@@ -327,10 +329,7 @@ export class WorkTree {
       indexHasCrlf: () => {
         if (!e || (e.mode & S_IFMT) !== S_IFREG) return false;
         const o = this.repo.odb.tryRead(e.oid);
-        if (!o) return false;
-        const d = o.data;
-        for (let i = d.indexOf(13); i >= 0; i = d.indexOf(13, i + 1)) if (d[i + 1] === 10) return true;
-        return false;
+        return o !== null && isCrlfText(o.data);
       },
     });
   }
@@ -483,7 +482,7 @@ export class WorkTree {
       fs.symlink(target, abs);
       return;
     }
-    const out = (mode & S_IFMT) === S_IFLNK ? data : this.converter("checkout").toWorktree(path, data, meta);
+    const out = (mode & S_IFMT) === S_IFLNK ? data : this.converter(this.writing).toWorktree(path, data, meta);
     fs.writeFile(abs, out, { flag: "wx", mode: mode & 0o100 ? 0o777 : 0o666 });
   }
 

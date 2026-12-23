@@ -9,7 +9,7 @@ import { fatal, isErrno, strerror } from "../util/errors.js";
 import { relative, resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
 import { Attributes } from "../worktree/attributes.js";
-import { Converter, type ConverterHost } from "../worktree/convert.js";
+import { Converter, isCrlfText, type ConverterHost } from "../worktree/convert.js";
 
 export function hashObject(c: Invocation): void {
   const { ctx } = c;
@@ -108,8 +108,6 @@ class ObjectMaker {
     const e = this.repo?.readIndex().get(path);
     if (!e) return false;
     const d = this.repo!.odb.tryRead(e.oid)?.data;
-    if (!d) return false;
-    for (let i = d.indexOf(13); i >= 0; i = d.indexOf(13, i + 1)) if (d[i + 1] === 10) return true;
-    return false;
+    return d !== undefined && isCrlfText(d);
   }
 }

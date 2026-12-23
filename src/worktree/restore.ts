@@ -169,7 +169,7 @@ class Restorer {
 
   private mergeAgain(): boolean {
     const { repo, ix, wt, o } = this;
-    const merger = new FileMerger(repo, wt.converter("checkout").attributes);
+    const merger = new FileMerger(repo, wt.converter().attributes);
     const labels = conflictLabels(repo);
     const style = o.style ?? conflictStyle(repo.config);
     let good = true;

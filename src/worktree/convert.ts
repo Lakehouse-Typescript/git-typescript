@@ -56,6 +56,13 @@ function looksBinary(s: Stats): boolean {
   return s.loneCr > 0 || s.nul > 0 || s.printable >> 7 < s.nonprintable;
 }
 
+/** Text that has CRLF somewhere. */
+export function isCrlfText(b: Uint8Array): boolean {
+  if (b.indexOf(13) < 0) return false;
+  const s = gather(b);
+  return s.crlf > 0 && !looksBinary(s);
+}
+
 /** Quick test used all over: a NUL in the first 8000 bytes. */
 export function isBinary(b: Uint8Array): boolean {
   const i = b.indexOf(0);

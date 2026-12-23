@@ -64,7 +64,7 @@ export function checkoutIndex(c: Invocation): number {
       errors = true;
       return writeTemp(link ? ".merge_link_" : ".merge_file_", new Uint8Array(0));
     }
-    const data = link ? blob.data : wt.converter("checkout").toWorktree(e.path, blob.data, { blob: e.oid });
+    const data = link ? blob.data : wt.converter().toWorktree(e.path, blob.data, { blob: e.oid });
     return writeTemp(link ? ".merge_link_" : ".merge_file_", data);
   };
   const writeTemp = (stem: BStr, data: Uint8Array): BStr => {

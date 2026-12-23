@@ -614,6 +614,7 @@ class Unpacker {
 
   private updateFiles(wt: WorkTree): boolean {
     wt.useIndex(this.ix);
+    wt.writing = "checkout";
     // What leaves is looked up in .gitmodules as it was, what comes in the new one.
     if (wt.recurse) submodules(this.repo);
     for (const { path, link } of this.removals) wt.remove(path, { link });
@@ -628,6 +629,7 @@ class Unpacker {
       if (!this.writes.has(e) || (e.skipWorktree && this.sparse !== null)) continue;
       if (!wt.checkout(e, { force: true })) good = false;
     }
+    wt.writing = "checkin";
     this.ix.workTreeUpdated = true;
     return good;
   }
