@@ -324,7 +324,8 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
 export function contentOf(repo: Repository | null, s: DiffSide, wt?: WorkTree | null): Uint8Array {
   if (s.data) return s.data;
   if (s.mode === 0) return (s.data = new Uint8Array(0));
-  if ((s.mode & S_IFMT) === S_IFGITLINK && !s.file) {
+  if (s.read) return (s.data = s.read());
+  if ((s.mode & S_IFMT) === S_IFGITLINK) {
     let text = "Subproject commit ";
     if (s.worktree && wt) text += wt.gitlinkHead(s.path) ?? s.oid;
     else text += s.oid;

@@ -12,12 +12,20 @@ export interface DiffSide {
   dirty: number;
   /** Content, once someone has read it. */
   data?: Uint8Array;
-  /** Read from this absolute path instead (work-tree files of `--no-index`). */
-  file?: BStr;
+  /** Id of content that is not an object yet, once computed. */
+  hashed?: Oid;
   /** Content comes from the work tree at `path`, through the clean filters. */
   worktree?: boolean;
   /** Intent-to-add entry seen from the index. */
   intent?: boolean;
+  /** Text made by a textconv program. */
+  text?: BStr;
+  /** Whether the content counts as binary, once decided. */
+  binary?: boolean;
+  /** Fetches content that comes from neither the object database nor the work tree. */
+  read?: () => Uint8Array;
+  /** Name of an ordinary file with that content, as the user gave it. */
+  file?: BStr;
 }
 
 /** A Added, C Copied, D Deleted, M Modified, R Renamed, T Type changed, U Unmerged, X unknown. */
@@ -31,8 +39,10 @@ export interface DiffPair {
   score: number;
   /** Half of a pair split by -B. */
   broken?: boolean;
-  /** Renames that use this source, kept for copy detection. */
-  renameUsed?: number;
+  /** Set for renames and copies; shared by all pairs with the same source, which count themselves off to find the last. */
+  source?: { uses: number };
+  /** A modification so large that it is shown as a deletion and a creation. */
+  rewrite?: boolean;
   /** Both sides equal; only -C --find-copies-harder keeps such pairs, as possible sources. */
   unmodified?: boolean;
 }

@@ -1,0 +1,226 @@
+import { S_IFDIR, S_IFGITLINK, S_IFMT } from "../platform/types.js";
+import { modeStr } from "../objects/tree.js";
+import type { Oid } from "../objects/hash.js";
+import { revisions } from "../revision/parse.js";
+import { bin, bytesEqual, splitLines, type BStr } from "../util/bytes.js";
+import { needsQuote, cEscape } from "../util/quote.js";
+import { binaryPatch } from "./binary.js";
+import { sideBytes, sideId } from "./content.js";
+import { DriverSet, type DiffDriver } from "./driver.js";
+import { externalDiff, externalFor } from "./external.js";
+import { hunkRange, type Hunk } from "./hunks.js";
+import { quotesHigh, shownPath } from "./names.js";
+import type { DiffOptions } from "./options.js";
+import type { ShowContext } from "./output.js";
+import type { Painter } from "./painter.js";
+import { showSubmoduleChange } from "./submodule.js";
+import { compareText, hunksOf, type TextDiff } from "./text.js";
+import { convertedText } from "./textconv.js";
+import { lineOptions } from "./pickaxe.js";
+import type { DiffPair, DiffSide } from "./types.js";
+import { blankAtEof } from "./whitespace.js";
+import { WordDiff } from "./words.js";
+
+/** Writing the patch of one changed path. */
+
+const kindOf = (s: DiffSide): number => s.mode & S_IFMT;
+
+/** `prefix` and `path` joined, quoted as one when either needs it. */
+export function prefixed(prefix: BStr, path: BStr, high: boolean): BStr {
+  if (needsQuote(prefix, high) || needsQuote(path, high)) return `"${cEscape(prefix, high)}${cEscape(path, high)}"`;
+  return prefix + path;
+}
+
+export function abbreviate(oid: Oid, opts: DiffOptions, len: number | null): BStr {
+  const { repo } = opts;
+  if (len !== null && len >= oid.length) return oid;
+  if (/^0+$/.test(oid)) return oid.slice(0, len === null || len < 0 ? (repo ? revisions(repo).defaultAbbrev : 7) : Math.max(len, 4));
+  if (repo) return revisions(repo).abbrev(oid, len === null || len < 0 ? null : len);
+  return oid.slice(0, len === null || len < 0 ? 7 : Math.max(len, 4));
+}
+
+export interface PatchState {
+  painter: Painter;
+  /** Position of the pair among all, for external programs. */
+  counter: number;
+  total: number;
+}
+
+/** Print one pair. Returns whether anything counts as a difference. */
+export function showPatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState): boolean {
+  const { one, two } = p;
+  if (kindOf(one) === S_IFDIR || kindOf(two) === S_IFDIR) return false;
+  const drivers = DriverSet.of(opts.repo, cx);
+  const program = opts.extDiff ? externalFor(drivers.forPath(two.path), opts, cx) : null;
+  if (p.status === "U") {
+    if (program) externalDiff(program, null, p, opts, cx, st);
+    else st.painter.raw(`* Unmerged path ${shownPath(one.path, opts)}\n`);
+    return true;
+  }
+  // A file that became something else is shown as deleted and created anew.
+  if (one.mode && two.mode && kindOf(one) !== kindOf(two)) {
+    const none = opts.repo?.algo.nullOid ?? "0".repeat(40);
+    const gone: DiffPair = { one, two: { path: one.path, mode: 0, oid: none, dirty: 0 }, status: "D", score: 0 };
+    const made: DiffPair = { one: { path: two.path, mode: 0, oid: none, dirty: 0 }, two, status: "A", score: 0 };
+    filePatch(gone, opts, cx, st, drivers, program ? { program } : null);
+    filePatch(made, opts, cx, st, drivers, program ? { program } : null);
+    return true;
+  }
+  return filePatch(p, opts, cx, st, drivers, program ? { program } : null);
+}
+
+function filePatch(p: DiffPair, opts: DiffOptions, cx: ShowContext, st: PatchState, drivers: DriverSet, ext: { program: NonNullable<ReturnType<typeof externalFor>> } | null): boolean {
+  const { one, two } = p;
+  const { painter } = st;
+  const { repo } = opts;
+  const high = quotesHigh(repo);
+  const nameA = shownPath(one.path, opts);
+  const nameB = shownPath(two.path, opts);
+  const [preA, preB] = opts.reverse ? [opts.dstPrefix, opts.srcPrefix] : [opts.srcPrefix, opts.dstPrefix];
+
+  if (opts.submodule !== "short" && (one.mode === 0 || kindOf(one) === S_IFGITLINK) && (two.mode === 0 || kindOf(two) === S_IFGITLINK)) {
+    return showSubmoduleChange(p, opts, cx, painter);
+  }
+
+  const idA = sideId(one, repo, cx);
+  const idB = sideId(two, repo, cx);
+  const convA = opts.textconv ? drivers.converter(one) : null;
+  const convB = opts.textconv ? drivers.converter(two) : null;
+  const binary = !opts.text && ((!convA && drivers.isBinary(one, repo, cx)) || (!convB && drivers.isBinary(two, repo, cx)));
+
+  // ---- header
+  const renamed = p.status === "R" || p.status === "C";
+  const head: BStr[] = [];
+  let must = false;
+  if (one.mode === 0) {
+    head.push(`new file mode ${modeStr(two.mode)}`);
+    must = true;
+  } else if (two.mode === 0) {
+    head.push(`deleted file mode ${modeStr(one.mode)}`);
+    must = true;
+  } else if (one.mode !== two.mode) {
+    head.push(`old mode ${modeStr(one.mode)}`, `new mode ${modeStr(two.mode)}`);
+    must = true;
+  }
+  const pct = Math.floor((p.score * 100) / 60000);
+  if (renamed) {
+    const verb = p.status === "R" ? "rename" : "copy";
+    head.push(`similarity index ${pct}%`, `${verb} from ${prefixed("", nameA, high)}`, `${verb} to ${prefixed("", nameB, high)}`);
+    must = true;
+  } else if (p.rewrite) {
+    head.push(`dissimilarity index ${pct}%`);
+    must = true;
+  }
+  if (idA !== idB) {
+    let len = opts.fullIndex ? idA.length : opts.abbrev;
+    if (opts.binary && ((one.mode !== 0 && drivers.isBinary(one, repo, cx)) || (two.mode !== 0 && drivers.isBinary(two, repo, cx)))) len = idA.length;
+    head.push(`index ${abbreviate(idA, opts, len)}..${abbreviate(idB, opts, len)}${one.mode === two.mode ? ` ${modeStr(one.mode)}` : ""}`);
+  }
+  if (ext) return externalDiff(ext.program, head, p, opts, cx, st);
+
+  const labelA = prefixed(preA, one.mode ? nameA : nameB, high);
+  const labelB = prefixed(preB, two.mode ? nameB : nameA, high);
+  let headed = false;
+  const header = (): void => {
+    if (headed) return;
+    headed = true;
+    painter.meta(`diff --git ${labelA} ${labelB}`);
+    for (const h of head) painter.meta(h);
+  };
+  const sideA = one.mode ? labelA : "/dev/null";
+  const sideB = two.mode ? labelB : "/dev/null";
+
+  if (opts.irreversibleDelete && two.mode === 0) {
+    header();
+    return true;
+  }
+  if (binary) {
+    const x = sideBytes(one, repo, cx);
+    const y = sideBytes(two, repo, cx);
+    if (idA === idB || bytesEqual(x, y)) {
+      if (must) header();
+      return must;
+    }
+    header();
+    const ctx = repo?.ctx ?? cx.ctx;
+    if (opts.binary && ctx) painter.raw(binaryPatch(ctx, x, y));
+    else painter.raw(`Binary files ${sideA} and ${sideB} differ\n`);
+    return true;
+  }
+
+  // ---- text
+  const before = convA ? convertedText(one, convA, opts, cx) : bin(sideBytes(one, repo, cx));
+  const after = convB ? convertedText(two, convB, opts, cx) : bin(sideBytes(two, repo, cx));
+  if (must) header();
+  if (p.rewrite) {
+    showRewrite(before, after, sideA, sideB, opts, painter, drivers, two.path);
+    return true;
+  }
+  if (before === after) return must;
+  const own = drivers.forPath(one.path);
+  const other = drivers.forPath(two.path);
+  const driver = own.func ? own : { ...own, func: other.func };
+  const t = compareText(before, after, opts, one.mode ? own : other);
+  const hunks = hunksOf(t, opts, driver);
+  if (hunks.length === 0) return must;
+  header();
+  painter.meta(`--- ${sideA}${nameA.includes(" ") && one.mode ? "\t" : ""}`);
+  painter.meta(`+++ ${sideB}${nameB.includes(" ") && two.mode ? "\t" : ""}`);
+  const rule = drivers.wsRule(repo, two.path);
+  if (opts.wordDiff !== "none") showWords(t, hunks, opts, painter, own, other);
+  else showHunks(t, hunks, opts, painter, rule.blankAtEof ? blankAtEof(t.a, t.b) : 0, rule);
+  return true;
+}
+
+type Rule = ReturnType<DriverSet["wsRule"]>;
+
+/** Walk over the lines of a hunk. */
+export function eachLine(t: TextDiff, h: Hunk, f: (kind: "context" | "old" | "new", index: number) => void): void {
+  let b = h.b0;
+  for (const c of h.changes) {
+    for (; b < c.b; b++) f("context", b);
+    for (let i = 0; i < c.aLen; i++) f("old", c.a + i);
+    for (let i = 0; i < c.bLen; i++) f("new", c.b + i);
+    b = c.b + c.bLen;
+  }
+  for (; b < h.b1; b++) f("context", b);
+}
+
+function showHunks(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, eof: number, rule: Rule): void {
+  void opts;
+  for (const h of hunks) {
+    painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
+    eachLine(t, h, (kind, i) => {
+      const text = kind === "old" ? t.a[i]! : t.b[i]!;
+      painter.put({ kind, text, rule, atEof: kind === "new" && eof > 0 && i + 1 >= eof && /^[\t-\r ]*$/.test(text) });
+    });
+  }
+}
+
+function showWords(t: TextDiff, hunks: readonly Hunk[], opts: DiffOptions, painter: Painter, own: DiffDriver, other: DiffDriver): void {
+  const words = opts.wordRegex !== null ? opts.wordRegExp : (own.words ?? other.words ?? opts.wordRegExp);
+  for (const h of hunks) {
+    painter.put({ kind: "hunk", range: hunkRange(h), func: h.func });
+    const w = new WordDiff((s) => painter.out.write(s), opts, painter.colors, words, lineOptions(opts, own));
+    eachLine(t, h, (kind, i) => {
+      if (kind === "old") w.removed(t.a[i]!);
+      else if (kind === "new") w.added(t.b[i]!);
+      else w.context(t.b[i]!);
+    });
+    w.flush();
+  }
+}
+
+/** Everything old out, everything new in. */
+function showRewrite(before: BStr, after: BStr, sideA: BStr, sideB: BStr, opts: DiffOptions, painter: Painter, drivers: DriverSet, path: BStr): void {
+  const a = splitLines(before);
+  const b = splitLines(after);
+  const range = (n: number): string => (n === 0 ? "0,0" : n === 1 ? "1" : `1,${n}`);
+  painter.meta(`--- ${sideA}${sideA.includes(" ") ? "\t" : ""}`);
+  painter.meta(`+++ ${sideB}${sideB.includes(" ") ? "\t" : ""}`);
+  const rule = drivers.wsRule(opts.repo, path);
+  const eof = rule.blankAtEof ? blankAtEof(a, b) : 0;
+  painter.put({ kind: "hunk", range: `@@ -${opts.irreversibleDelete ? "?,?" : range(a.length)} +${range(b.length)} @@`, func: "" });
+  if (!opts.irreversibleDelete) for (const text of a) painter.put({ kind: "old", text, rule });
+  b.forEach((text, i) => painter.put({ kind: "new", text, rule, atEof: eof > 0 && i + 1 >= eof && /^[\t-\r ]*$/.test(text) }));
+}

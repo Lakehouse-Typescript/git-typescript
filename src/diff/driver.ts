@@ -1,0 +1,160 @@
+import type { Config } from "../config/config.js";
+import { S_IFMT, S_IFREG } from "../platform/types.js";
+import type { Repository } from "../repository.js";
+import type { BStr } from "../util/bytes.js";
+import { fatal, GitError } from "../util/errors.js";
+import { posixRegExp } from "../util/regex.js";
+import { Attributes } from "../worktree/attributes.js";
+import { isBinary } from "../worktree/convert.js";
+import { sideBytes } from "./content.js";
+import type { DiffContext } from "./diffcore.js";
+import { LANGUAGES } from "./languages.js";
+import { algorithmName } from "./options.js";
+import type { DiffSide } from "./types.js";
+import type { DiffAlgorithm } from "./xdiff.js";
+import { wsRuleFor, type WsRule } from "./whitespace.js";
+
+/** Text to show after "@@ ... @@" when a line starts a function, or null. The line comes without its newline. */
+export type FuncMatcher = (line: BStr) => BStr | null;
+
+/** How files of one kind are compared: built in, or set up as diff.<name>.* and chosen by attribute. */
+export interface DiffDriver {
+  name: BStr;
+  /** null: look at the content. */
+  binary: boolean | null;
+  command: BStr | null;
+  trustExitCode: boolean;
+  algorithm: DiffAlgorithm | null;
+  func: FuncMatcher | null;
+  words: RegExp | null;
+  textconv: BStr | null;
+  cacheTextconv: boolean;
+}
+
+const bare = (name: BStr): DiffDriver => ({
+  name, binary: null, command: null, trustExitCode: false, algorithm: null, func: null, words: null, textconv: null, cacheTextconv: false,
+});
+
+/** Rules tried in order; the first that matches decides, and one starting with "!" means "not a function". */
+export function funcMatcher(patterns: BStr, extended: boolean, ignoreCase = false): FuncMatcher {
+  const list = patterns.split("\n");
+  const rules = list.map((p, i) => {
+    const not = p[0] === "!";
+    if (not && i === list.length - 1) throw fatal(`Last expression must not be negated: ${p}`, "CONFIG_INVALID");
+    try {
+      return { not, re: posixRegExp(not ? p.slice(1) : p, { extended, ignoreCase }) };
+    } catch (e) {
+      if (e instanceof GitError) throw fatal(`Invalid regexp to look for hunk header: ${not ? p.slice(1) : p}`, "CONFIG_INVALID");
+      throw e;
+    }
+  });
+  return (line) => {
+    for (const { not, re } of rules) {
+      const m = re.exec(line);
+      if (m) return not ? null : (m[1] ?? m[0]);
+    }
+    return null;
+  };
+}
+
+/** Word pattern: what matches is a word, and so is any other visible character. */
+export function wordRegExp(p: BStr): RegExp {
+  return posixRegExp(p, { extended: true, global: true });
+}
+
+export class DriverSet {
+  private readonly byName = new Map<BStr, DiffDriver | null>();
+  private static readonly cache = new WeakMap<object, DriverSet>();
+  private readonly plain: DiffDriver;
+  constructor(
+    readonly attributes: Attributes | null,
+    private readonly config: Config | null,
+    private readonly bigFile: number,
+  ) {
+    this.plain = this.named("default") ?? bare("default");
+  }
+
+  static of(repo: Repository | null, cx: DiffContext = {}): DriverSet {
+    if (!repo) return (outside ??= new DriverSet(null, null, Infinity));
+    const attributes = cx.wt?.converter().attributes ?? null;
+    const key = attributes ?? repo;
+    let s = DriverSet.cache.get(key);
+    if (!s) {
+      s = new DriverSet(attributes ?? new Attributes(repo), repo.config, repo.config.int("core.bigfilethreshold", 512 * 1024 * 1024));
+      DriverSet.cache.set(key, s);
+    }
+    return s;
+  }
+
+  private named(name: BStr): DiffDriver | null {
+    let d = this.byName.get(name);
+    if (d !== undefined) return d;
+    const lang = LANGUAGES[name];
+    const key = `diff.${name}.`;
+    const c = this.config;
+    const own = c?.entries.some((e) => e.key.startsWith(key)) ?? false;
+    if (!lang && !own) {
+      this.byName.set(name, null);
+      return null;
+    }
+    d = bare(name);
+    if (lang) {
+      d.func = lang.func ?? null;
+      d.words = lang.words ?? null;
+    }
+    if (c && own) {
+      const plain = c.entry(key + "funcname");
+      const ext = c.entry(key + "xfuncname");
+      if (plain || ext) {
+        const late = plain && ext ? c.entries.indexOf(plain) > c.entries.indexOf(ext) : !!plain;
+        d.func = funcMatcher(c.get(key + (late ? "funcname" : "xfuncname"))!, !late);
+      }
+      const b = c.entry(key + "binary");
+      if (b) d.binary = b.value?.toLowerCase() === "auto" ? null : c.bool(key + "binary", true);
+      d.command = c.get(key + "command");
+      d.trustExitCode = c.bool(key + "trustexitcode", false);
+      d.textconv = c.get(key + "textconv");
+      d.cacheTextconv = c.bool(key + "cachetextconv", false);
+      const w = c.get(key + "wordregex");
+      if (w !== null) d.words = wordRegExp(w);
+      const a = c.get(key + "algorithm");
+      if (a !== null) {
+        d.algorithm = algorithmName(a);
+        if (!d.algorithm) throw fatal(`unknown value for config '${key}algorithm': ${a}`, "CONFIG_INVALID");
+      }
+    }
+    this.byName.set(name, d);
+    return d;
+  }
+
+  forPath(path: BStr): DiffDriver {
+    const v = this.attributes?.get(path, "diff");
+    if (v === undefined) return this.plain;
+    if (v === true) return { ...bare("set"), binary: false };
+    if (v === false) return { ...bare("unset"), binary: true };
+    return this.named(v) ?? this.plain;
+  }
+
+  /** The driver, when files of this path are turned into text before comparing. */
+  converter(s: DiffSide): DiffDriver | null {
+    if ((s.mode & S_IFMT) !== S_IFREG) return null;
+    const d = this.forPath(s.path);
+    return d.textconv === null ? null : d;
+  }
+
+  isBinary(s: DiffSide, repo: Repository | null, cx: DiffContext): boolean {
+    if (s.mode === 0) return false;
+    if (s.binary !== undefined) return s.binary;
+    const d = this.forPath(s.path);
+    if (d.binary !== null) return (s.binary = d.binary);
+    if (!s.data && !s.worktree && !s.read && (repo?.odb.tryInfo(s.oid)?.size ?? 0) > this.bigFile) return (s.binary = true);
+    const b = sideBytes(s, repo, cx);
+    return (s.binary = b.length > this.bigFile || isBinary(b));
+  }
+
+  wsRule(repo: Repository | null, path: BStr): WsRule {
+    return wsRuleFor(repo, this.attributes, path);
+  }
+}
+
+let outside: DriverSet | undefined;

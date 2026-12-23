@@ -2,6 +2,7 @@ import type { OptTraits, Options, Spelled } from "../cli/options.js";
 import type { Repository } from "../repository.js";
 import type { Pathspec } from "../worktree/pathspec.js";
 import type { Config } from "../config/config.js";
+import type { Oid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal, GitError } from "../util/errors.js";
 import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
@@ -17,6 +18,16 @@ export interface MovedWs {
   change?: boolean;
   all?: boolean;
   indentation?: boolean;
+}
+
+/** What a comparison came across, besides the pairs themselves. */
+export interface DiffFindings {
+  changes: boolean;
+  checkFailed: boolean;
+  /** Rename limit that would have been enough, when detection was cut short. */
+  limitNeeded?: number;
+  /** Copies were only looked for among changed files. */
+  fewerCopies?: boolean;
 }
 
 /** Everything that decides which differences are shown, and how. */
@@ -64,10 +75,12 @@ export class DiffOptions {
   rewriteScore = 0;
   irreversibleDelete = false;
   filter: { include: Set<string>; exclude: Set<string>; allOrNone: boolean } | null = null;
-  pickaxe: { kind: "S" | "G" | "object"; needle: BStr; regex: boolean; all: boolean } | null = null;
+  pickaxe: { kind: "S" | "G" | "object"; needle: BStr; regex: boolean; all: boolean; ignoreCase?: boolean; oids?: Oid[] } | null = null;
   orderFile: BStr | null = null;
   skipTo: BStr | null = null;
   rotateTo: BStr | null = null;
+  /** For history commands: start at the next path when the named one did not change. */
+  rotateLoosely = false;
   /** Show paths relative to this directory (with trailing slash) and hide the others. */
   relative: BStr | null = null;
   color: ColorWhen = "auto";
@@ -103,7 +116,7 @@ export class DiffOptions {
   /** Show only the "changed" exit status, stop at the first difference. */
   quick = false;
   /** Set by the machinery when anything differed or --check found problems. */
-  found = { changes: false, checkFailed: false };
+  found: DiffFindings = { changes: false, checkFailed: false };
   /** Called with the final list instead of printing it. */
   onPairs: ((pairs: DiffPair[]) => void) | null = null;
 
