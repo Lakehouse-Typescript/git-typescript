@@ -6,6 +6,7 @@ import type { DiffPair, DiffSide } from "../diff/types.js";
 import type { Oid } from "../objects/hash.js";
 import { isLnk, isReg } from "../platform/types.js";
 import type { CommitNode, Repository } from "../repository.js";
+import { TreeLookup } from "../revision/tree-lookup.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import type { GitDate } from "../util/date.js";
 import { Origin } from "./origin.js";
@@ -24,12 +25,14 @@ export interface Draft {
 export class Versions {
   private readonly known = new Map<Oid, Map<BStr, Origin>>();
   private readonly opts: DiffOptions;
+  private readonly trees: TreeLookup;
 
   constructor(
     private readonly repo: Repository,
     private readonly cx: ShowContext,
     readonly draft: Draft | null,
   ) {
+    this.trees = new TreeLookup(repo);
     this.opts = new DiffOptions(repo);
     this.opts.recursive = true;
   }
@@ -59,7 +62,7 @@ export class Versions {
   at(commit: CommitNode, path: BStr): Origin | null {
     const known = this.known.get(commit.oid)?.get(path);
     if (known) return this.make(commit, path, known.mode, known.oid);
-    const e = this.repo.treeEntry(commit.tree, path);
+    const e = this.trees.at(commit.tree, path);
     return e && isBlob(e.mode) ? this.make(commit, path, e.mode, e.oid) : null;
   }
 

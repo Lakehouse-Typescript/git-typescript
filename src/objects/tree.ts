@@ -64,13 +64,13 @@ export function eachTreeEntry(
 }
 
 /**
- * Calls `f` for the entries of a tree that need not be in order. Returns null, or
+ * Calls `f` for the entries of a tree that need not be in order: `id` is where the id starts. Returns null, or
  * what is wrong with it; the entry before the bad one is not passed on then.
  */
 export function scanTree(
   b: Uint8Array,
   algo: HashAlgo,
-  f: (kind: "tree" | "blob" | "commit", oid: Oid, from: number, to: number) => void,
+  f: (kind: "tree" | "blob" | "commit", id: number, from: number, to: number) => void,
 ): { message: string; atOnce: boolean } | null {
   const raw = algo.rawsz;
   const n = b.length;
@@ -79,9 +79,9 @@ export function scanTree(
   const pass = (): void => {
     if (!held) return;
     const { kind, at, from, to } = held;
-    if (kind === S_IFDIR) f("tree", toHex(b, at, at + raw), from, to);
-    else if (kind === S_IFREG || kind === S_IFLNK) f("blob", toHex(b, at, at + raw), from, to);
-    else if (kind === S_IFGITLINK) f("commit", toHex(b, at, at + raw), from, to);
+    if (kind === S_IFDIR) f("tree", at, from, to);
+    else if (kind === S_IFREG || kind === S_IFLNK) f("blob", at, from, to);
+    else if (kind === S_IFGITLINK) f("commit", at, from, to);
   };
   let at = 0;
   while (at < n) {
@@ -126,6 +126,27 @@ export function parseTree(data: Uint8Array, algo: HashAlgo): TreeEntry[] {
   }
   return out;
 }
+
+/** The entry of one name, as `parseTree` has it, without decoding the others. */
+export function findTreeEntry(b: Uint8Array, algo: HashAlgo, name: BStr): TreeEntry | null {
+  const step = algo.rawsz + 1;
+  const { length } = b;
+  const first = name.charCodeAt(0);
+  for (let at = 0; at < length; ) {
+    // Modes have five or six digits.
+    const from = b[at + 5] === 32 ? at + 6 : at + 7;
+    let end = from;
+    if (b[from] === first) while (end - from < name.length && b[end] === name.charCodeAt(end - from)) end++;
+    const same = end - from === name.length;
+    while (b[end] !== 0) if (++end >= length) return search(b, algo, name);
+    if (b[from - 1] !== 32 || end === from || end + step > length) return search(b, algo, name);
+    if (same && end - from === name.length) return { mode: parseInt(bin(b, at, from - 1), 8), name, oid: toHex(b, end + 1, end + step) };
+    at = end + step;
+  }
+  return null;
+}
+/** The same for trees that others have written in their own way, or damaged. */
+const search = (b: Uint8Array, algo: HashAlgo, name: BStr): TreeEntry | null => parseTree(b, algo).find((e) => e.name === name) ?? null;
 
 /** Tree order: names compare as if directories ended in "/". */
 export function compareTreeEntries(a: { name: BStr; mode: number }, b: { name: BStr; mode: number }): number {

@@ -204,6 +204,12 @@ export class Pathspec {
     return this.items.length === 0;
   }
 
+  /** What is asked for as paths that contain everything selected, or null when patterns have a say in it. */
+  plainPaths(): BStr[] | null {
+    const items = this.items.filter((it) => !it.exclude);
+    return items.length && items.every((it) => it.plain && !it.icase && it.match !== "") ? items.map((it) => it.match.replace(/\/$/, "")) : null;
+  }
+
   private itemMatches(it: PathspecItem, path: BStr, isDir: boolean): boolean {
     return this.textMatches(it, path, isDir) && this.attrsMatch(it, path);
   }

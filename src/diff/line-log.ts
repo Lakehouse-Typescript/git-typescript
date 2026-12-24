@@ -1,7 +1,7 @@
 import type { Oid } from "../objects/hash.js";
-import type { TreeEntry } from "../objects/tree.js";
 import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { CommitNode, Repository } from "../repository.js";
+import { TreeLookup } from "../revision/tree-lookup.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { usesUtf8 } from "../util/regex.js";
@@ -37,6 +37,7 @@ export class LineLog {
   private readonly pairs = new Map<Oid, DiffPair[]>();
   private readonly search: DiffOptions;
   private readonly reverse: boolean;
+  private readonly trees: TreeLookup;
 
   constructor(
     private readonly repo: Repository,
@@ -45,6 +46,7 @@ export class LineLog {
     /** `alone`: only commits that were named are shown, as if they had no parents. */
     private readonly o: { firstParent: boolean; alone: boolean },
   ) {
+    this.trees = new TreeLookup(repo);
     const all = (this.search = opts.clone());
     all.pathspec = all.filter = all.orderFile = all.rotateTo = all.skipTo = null;
     this.reverse = opts.reverse;
@@ -144,7 +146,7 @@ export class LineLog {
   private origin(path: BStr, from: Oid | null, to: Oid, renames: () => readonly DiffPair[]): DiffPair | null {
     const { repo, search } = this;
     if (search.relative !== null && !path.startsWith(search.relative)) return null;
-    const { old, now } = this.versions(path, from, to);
+    const { old, now } = this.trees.both(path, from, to);
     if (!now || old?.oid === now.oid) return null;
     const two = side(path, now.mode, now.oid);
     if (old && search.breakScore === null && (old.mode & S_IFMT) !== S_IFDIR) return { one: side(path, old.mode, old.oid), two, status: "M", score: 0 };
@@ -155,20 +157,6 @@ export class LineLog {
       if (pair.one.mode !== 0) return { one: pair.one, two: pair.two, status: "M", score: 0 };
     }
     return { one: side(path, 0, repo.algo.nullOid), two, status: "A", score: 0 };
-  }
-
-  /** What two trees have at a path; looks no further than the first directory that is the same. */
-  private versions(path: BStr, from: Oid | null, to: Oid): { old: TreeEntry | null; now: TreeEntry | null } {
-    const { repo } = this;
-    const parts = path.split("/");
-    let [a, b]: (Oid | null)[] = [from, to];
-    for (let i = 0; ; i++) {
-      const at = (tree: Oid | null): TreeEntry | null => (tree === null ? null : (repo.tree(tree).find((e) => e.name === parts[i]) ?? null));
-      const [old, now] = [at(a), at(b)];
-      if (i === parts.length - 1 || old?.oid === now?.oid) return { old, now };
-      const inside = (e: TreeEntry | null): Oid | null => (e && (e.mode & S_IFMT) === S_IFDIR ? e.oid : null);
-      [a, b] = [inside(old), inside(now)];
-    }
   }
 
   private renames(from: Oid, to: Oid, followed: ReadonlySet<BStr>): DiffPair[] {

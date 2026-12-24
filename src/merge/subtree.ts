@@ -38,7 +38,7 @@ function* subdirectories(repo: Repository, tree: Oid, depth: number, base: BStr 
 
 function subtreeAt(repo: Repository, tree: Oid, path: BStr): Oid | null {
   for (const part of path.split("/")) {
-    const e = repo.tree(tree).find((x) => x.name === part);
+    const e = repo.entry(tree, part);
     if (!e || !isTree(e)) return null;
     tree = e.oid;
   }

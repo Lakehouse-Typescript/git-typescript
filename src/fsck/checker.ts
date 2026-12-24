@@ -27,7 +27,7 @@ type Visit = (child: Known | null, type: ObjectType) => void;
 /** Looks through a whole repository for damage. */
 export class Checker {
   status = 0;
-  readonly known = new KnownObjects();
+  readonly known: KnownObjects;
   private readonly pending: Known[] = [];
   /** Everything there is, when only the connections are of interest. */
   private readonly stored: Known[] = [];
@@ -45,6 +45,7 @@ export class Checker {
   ) {
     const { ctx } = repo;
     this.unreachable = o.unreachable;
+    this.known = new KnownObjects(repo.algo.rawsz);
     const options = new FsckOptions();
     options.strict = o.strict;
     fsckSettings(repo, options);
@@ -107,10 +108,12 @@ export class Checker {
 
   /** The object as `type`; null, after saying so, when it is something else. */
   as(oid: Oid, type: ObjectType): Known | null {
-    const k = this.known.get(oid);
+    return this.used(this.known.get(oid), type);
+  }
+  private used(k: Known, type: ObjectType): Known | null {
     k.type ??= type;
     if (k.type === type) return k;
-    this.repo.ctx.error(`object ${oid} is a ${k.type}, not a ${type}`);
+    this.repo.ctx.error(`object ${k.oid} is a ${k.type}, not a ${type}`);
     return null;
   }
 
@@ -194,9 +197,9 @@ export class Checker {
     const { algo, ctx } = this.repo;
     const links: Known[] = [];
     let ok = true;
-    const problem = scanTree(data, algo, (kind, oid, from, to) => {
+    const problem = scanTree(data, algo, (kind, id, from, to) => {
       if (kind === "commit") return;
-      const c = this.as(oid, kind);
+      const c = this.used(this.known.at(data, id), kind);
       if (!c) ok = false;
       else {
         links.push(c);

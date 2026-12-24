@@ -29,7 +29,7 @@ export function followInTree(repo: Repository, root: Oid, path: BStr): Followed 
       continue;
     }
     const lost: Followed = { kind: links ? "dangling" : "missing" };
-    const e = repo.tree(above.at(-1)!).find((x) => x.name === name);
+    const e = repo.entry(above.at(-1)!, name);
     if (!e) return lost;
     const mode = canonMode(e.mode);
     if (mode === MODE_TREE) {

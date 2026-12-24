@@ -11,7 +11,7 @@ import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { alternateEntries } from "./objects/alternates.js";
 import { ObjectDatabase, type OdbOptions } from "./objects/odb.js";
 import { BaseCache } from "./objects/pack.js";
-import { parseTree, TOO_DEEP, type TreeEntry } from "./objects/tree.js";
+import { findTreeEntry, parseTree, TOO_DEEP, type TreeEntry } from "./objects/tree.js";
 import { BigFiles } from "./packs/big-files.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
 import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
@@ -719,6 +719,10 @@ export class Repository {
     if (oid === this.algo.emptyTree) return [];
     return parseTree(this.odb.read(oid, "tree").data, this.algo);
   }
+  /** What a tree has under a name. */
+  entry(tree: Oid, name: BStr): TreeEntry | null {
+    return tree === this.algo.emptyTree ? null : findTreeEntry(this.odb.read(tree, "tree").data, this.algo, name);
+  }
   blob(oid: Oid): Uint8Array {
     return this.odb.read(oid, "blob").data;
   }
@@ -766,7 +770,7 @@ export class Repository {
     const parts = path.split("/").filter((p) => p !== "");
     if (parts.length === 0) return { mode: S_IFDIR, name: "", oid: tree };
     for (let i = 0; ; i++) {
-      const e: TreeEntry | undefined = this.tree(tree).find((x) => x.name === parts[i]);
+      const e = this.entry(tree, parts[i]!);
       if (!e) return null;
       if (i === parts.length - 1) return path.endsWith("/") && (e.mode & S_IFMT) !== S_IFDIR ? null : e;
       if ((e.mode & S_IFMT) !== S_IFDIR) return null;
