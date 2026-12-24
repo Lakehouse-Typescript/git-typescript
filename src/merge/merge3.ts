@@ -110,7 +110,7 @@ class LineMerge {
         out.push(r);
         continue;
       }
-      const diff = diffLines(this.ours.slice(r.ours.from, r.ours.to), this.theirs.slice(r.theirs.from, r.theirs.to), this.o);
+      const diff = diffLines(this.ours.slice(r.ours.from, r.ours.to), this.theirs.slice(r.theirs.from, r.theirs.to), { ...this.o, indentHeuristic: false });
       if (diff.length === 0) {
         out.push({ ...r, kind: "ours" });
         continue;
