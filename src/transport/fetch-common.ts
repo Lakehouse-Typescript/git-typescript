@@ -80,6 +80,14 @@ export interface FetchPackResult {
   failed?: "objects" | "status";
 }
 
+/** How many commits deep the history should go, as --depth has it. */
+export function parseDepth(text: BStr): number {
+  const m = /^\s*\+?(\d+)([^]*)$/.exec(text);
+  if (!m || Number(m[1]) < 1) throw fatal(`depth ${text} is not a positive number`, "INVALID_ARGUMENT");
+  if (m[2] !== "") throw fatal(`transport: invalid depth option '${text}'`, "INVALID_ARGUMENT");
+  return Number(m[1]);
+}
+
 export function isDeepening(o: Pick<FetchPackOptions, "depth" | "since" | "not">): boolean {
   return (o.depth ?? 0) > 0 || o.since !== undefined || !!o.not?.length;
 }

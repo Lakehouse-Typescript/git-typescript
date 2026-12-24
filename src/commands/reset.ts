@@ -103,11 +103,10 @@ function splitArguments(repo: Repository, words: BStr[]): { rev: BStr; paths: BS
   const first = words[0];
   if (first === undefined) return { rev: "HEAD", paths: [], byPath: false };
   if (first === "--") return { rev: "HEAD", paths: words.slice(1), byPath: words.length > 1 };
-  const name = first === "-" ? "@{-1}" : first;
-  if (words[1] === "--") return { rev: name, paths: words.slice(2), byPath: words.length > 2 };
-  if (revisions(repo).find(name, { want: words.length > 1 ? "treeish" : "committish" }) !== null) {
+  if (words[1] === "--") return { rev: first, paths: words.slice(2), byPath: words.length > 2 };
+  if (revisions(repo).find(first, { want: words.length > 1 ? "treeish" : "committish" }) !== null) {
     refuseBoth(repo, first);
-    return { rev: name, paths: words.slice(1), byPath: words.length > 1 };
+    return { rev: first, paths: words.slice(1), byPath: words.length > 1 };
   }
   requirePath(repo, first, true);
   return { rev: "HEAD", paths: words, byPath: true };

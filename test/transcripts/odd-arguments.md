@@ -1,0 +1,116 @@
+# Arguments that are not quite right
+
+    $ git init -q -b main; mkdir d; seq 3 > a; cp a d/b; git add .; git commit -qm one; seq 5 > a; git commit -qam two; git tag -m v v1
+
+A dash alone is a name for some commands, and an option that nobody knows for others.
+
+    $ git switch -q -c topic; git switch -q -; git log -
+    fatal: unrecognized argument: -
+    [128]
+    $ git log - HEAD; git rev-list - 2>&1 | head -1; git show -; git format-patch -
+    usage: git rev-list [<options>] <commit>... [--] [<path>...]
+    fatal: unrecognized argument: -
+    fatal: unrecognized argument: -
+    fatal: unrecognized argument: -
+    [128]
+
+    $ git log - nope; git log --end-of-options -; git log --oneline -- -
+    fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.
+    Use '--' to separate paths from revisions, like this:
+    'git <command> [<revision>...] -- [<file>...]'
+    fatal: option '-' must come before non-option arguments
+    $ git shortlog - HEAD 2>&1 | head -1; git diff - 2>&1 | head -1; git diff HEAD - 2>&1 | head -1; git bundle create x -
+    error: unrecognized argument: -
+    error: invalid option: -
+    usage: git diff [<options>] [<commit>] [--] [<path>...]
+    error: unrecognized argument: -
+    [1]
+
+    $ git reset --hard -; git reset - HEAD~1; git reset - -- d; git cherry-pick HEAD - 2>&1 | head -1; git blame -s - a; git log --oneline
+    usage: git cherry-pick [--edit] [-n] [-m <parent-number>] [-s] [-x] [--ff]
+    ^ec1972b 1) 1
+    ^ec1972b 2) 2
+    ^ec1972b 3) 3
+    a61a0304 4) 4
+    a61a0304 5) 5
+    a61a030 two
+    ec1972b one
+    fatal: option '-' must come before non-option arguments
+    fatal: option '-' must come before non-option arguments
+    fatal: Failed to resolve '-' as a valid tree.
+
+Switches that were run together, and names that say nothing.
+
+    $ git rm -r-r a 2>&1 | head -1; git rm -r--cached a 2>&1 | head -1; git tag -l-l 2>&1 | head -1; git ls-files -s- 2>&1 | head -1; git branch -mé a b 2>&1 | head -1; git branch --=x 2>&1 | head -1
+    error: unknown option `r'
+    error: unknown option `-cached'
+    error: unknown option `l'
+    error: unknown option `'
+    error: unknown non-ascii option in string: `-é'
+    error: ambiguous option: =x (could be --recurse-submodules or --format)
+
+    $ git cherry-pick --foo ''; git ls-files ':(attr:a]b)x' ''; git column --mode=colum --width=4x
+    fatal: bad revision ''
+    fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+    error: unsupported option 'colum'
+    [129]
+    $ git branch --format='%(refname'; git tag -l --format='%(refname'; git for-each-ref --format='%(refname' --count=1 2>&1 | head -1
+    error: malformed format string %(refname
+    error: malformed format string %(refname
+    fatal: unable to parse format string
+    error: malformed format string %(refname
+    fatal: unable to parse format string
+
+    $ git grep -P '(?<'; git grep -P 'a{2,1}'; git grep -P '['
+    fatal: command line, '(?<': subpattern name expected
+    fatal: command line, 'a{2,1}': numbers out of order in {} quantifier
+    fatal: command line, '[': missing terminating ] for character class
+    [128]
+    $ git fetch --depth=2x .; git fetch --depth=x .; git fetch --depth=0 .
+    fatal: transport: invalid depth option '2x'
+    fatal: depth x is not a positive number
+    fatal: depth 0 is not a positive number
+    [128]
+    $ git stash push a -- d; git stash push -- nope; git stash push -- -- nope
+    error: pathspec ':(prefix:0)--' did not match any file(s) known to git
+    Did you forget to 'git add'?
+    error: pathspec ':(prefix:0)nope' did not match any file(s) known to git
+    Did you forget to 'git add'?
+    error: pathspec ':(prefix:0)--' did not match any file(s) known to git
+    error: pathspec ':(prefix:0)nope' did not match any file(s) known to git
+    Did you forget to 'git add'?
+    [128]
+
+More than a revision needs.
+
+    $ git rev-parse 'HEAD^{}}' 'HEAD^{commit}x}' 'HEAD^{tree}}' 'main@{0}}'; git reflog 'main@{1}x}'
+    a61a030417c34a9f6c2f8ac501829ba54ebf325d
+    a61a030417c34a9f6c2f8ac501829ba54ebf325d
+    3194fec683c364de2ba54dbcf3b70363110696a6
+    a61a030417c34a9f6c2f8ac501829ba54ebf325d
+    ec1972b main@{1}: commit (initial): one
+    warning: log for 'main' only goes back to Tue, 14 Nov 2023 23:16:20 +0100
+    $ git rev-parse '@{-1x}'
+    @{-1x}
+    fatal: ambiguous argument '@{-1x}': unknown revision or path not in the working tree.
+    Use '--' to separate paths from revisions, like this:
+    'git <command> [<revision>...] -- [<file>...]'
+    [128]
+    $ git rev-parse '@{-0}'
+    @{-0}
+    fatal: ambiguous argument '@{-0}': unknown revision or path not in the working tree.
+    Use '--' to separate paths from revisions, like this:
+    'git <command> [<revision>...] -- [<file>...]'
+    [128]
+    $ git rev-parse 'HEAD^{/two}}'
+    HEAD^{/two}}
+    fatal: ambiguous argument 'HEAD^{/two}}': unknown revision or path not in the working tree.
+    Use '--' to separate paths from revisions, like this:
+    'git <command> [<revision>...] -- [<file>...]'
+    [128]
+    $ git rev-parse 'HEAD^{commitx}'
+    HEAD^{commitx}
+    fatal: ambiguous argument 'HEAD^{commitx}': unknown revision or path not in the working tree.
+    Use '--' to separate paths from revisions, like this:
+    'git <command> [<revision>...] -- [<file>...]'
+    [128]

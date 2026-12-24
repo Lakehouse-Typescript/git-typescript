@@ -86,13 +86,11 @@ export class Sequence {
   async start(args: readonly BStr[], usage: () => Error): Promise<number> {
     const { repo } = this;
     this.site.refresh(false);
-    const q = new RevisionQuery(repo, {
-      unknown: () => {
-        throw usage();
-      },
-    });
+    let strange = false;
+    const q = new RevisionQuery(repo, { unknown: () => ((strange = true), 1) });
     q.noWalk = "unsorted";
     q.parse([...(args[0] === "-" ? ["@{-1}", ...args.slice(1)] : args), "--"]);
+    if (strange) throw usage();
     // Pick the oldest commit of a range first.
     if (this.kind === "pick" && !q.noWalk) q.settings.reverse = !q.settings.reverse;
     for (const i of q.items) {

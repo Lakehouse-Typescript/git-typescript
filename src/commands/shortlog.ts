@@ -54,7 +54,7 @@ export function shortlog(c: Invocation): number {
   const query = new RevisionQuery(repo, {
     diff,
     unknown: (args, i) => {
-      throw p.usageError(`unknown option \`${args[i]}'`);
+      throw p.usageError(args[i] === "-" ? "unrecognized argument: -" : `unknown option \`${args[i]}'`);
     },
   });
   if (c.maybeRepo && ctx.stdin.isTTY && !rest.length) rest.push("HEAD");

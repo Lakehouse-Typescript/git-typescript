@@ -103,6 +103,7 @@ export class Pathspec {
     if (globAll && noglobAll) throw fatal("global 'glob' and 'noglob' pathspec settings are incompatible");
     if (literalAll && (globAll || noglobAll || icaseAll)) throw fatal("global 'literal' pathspec setting is incompatible with all other global pathspec settings");
     const items: PathspecItem[] = [];
+    if (args.includes("")) throw fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths");
     for (const original of args) {
       let rest = original;
       let top = false;
@@ -112,7 +113,6 @@ export class Pathspec {
       let glob = false;
       let attrs: AttrTest[] = [];
       let noglob = noglobAll;
-      if (original === "") throw fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths");
       if (!literalAll && original[0] === ":") {
         if (original[1] === "(") {
           const end = matchingParen(original);

@@ -1,6 +1,7 @@
+import type { Context } from "../context.js";
 import { trimBytes, type BStr } from "../util/bytes.js";
 import { RESET } from "../util/color.js";
-import { fatal } from "../util/errors.js";
+import { fatal, type GitError } from "../util/errors.js";
 import { perlQuote, pythonQuote, shQuote, tclQuote } from "../util/quote.js";
 import { displayWidth } from "../util/width.js";
 import { AtomScope, type Atom, type Control, type Position } from "./atoms.js";
@@ -12,8 +13,13 @@ const QUOTERS: Record<QuoteStyle, (s: BStr) => BStr> = { none: (s) => s, shell: 
 
 /** The format has a "%(" without its ")". */
 export class BadFormat extends Error {
-  constructor(readonly at: BStr) {
+  constructor(at: BStr) {
     super(`malformed format string ${at}`);
+  }
+  /** What a command says that cannot go on without it. */
+  refusal(ctx: Context): GitError {
+    ctx.error(this.message);
+    return fatal("unable to parse format string", "INVALID_ARGUMENT");
   }
 }
 

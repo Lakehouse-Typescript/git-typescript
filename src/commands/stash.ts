@@ -83,14 +83,14 @@ async function save_(c: Invocation, args: BStr[], how: "push" | "implied" | "sav
     .bool("a,all", "include ignore files", (v) => (o.untracked = v ? "all" : "none"))
     .str("m,message", "message", "stash message", (v) => (o.message = v));
   if (how !== "save") file.declare(p);
-  let words = p.parse(args, { keepDashDash: how !== "push" });
+  let words = p.parse(args, { keepDashDash: true });
   if (how === "save") {
     if (words.length) o.message = words.join(" ");
     words = [];
   } else if (how === "implied") {
-    if (words[0] === "--") words = words.slice(1);
-    else if (words.length && !patch) throw unknownWord(words[0]!);
+    if (words[0] !== "--" && words.length && !patch) throw unknownWord(words[0]!);
   }
+  if (words[0] === "--") words = words.slice(1);
   const { repo } = c;
   if (file.file !== null && patch) throw fatal("options '--pathspec-from-file' and '--patch' cannot be used together");
   o.paths = file.args(ctx, words, repo);

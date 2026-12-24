@@ -5,7 +5,7 @@ import { parseObjectStorage, parseRefStorage } from "../format.js";
 import { combineFilters, parseFilter } from "../revision/filter.js";
 import { protectedConfig } from "../setup.js";
 import { cloneRepository, type CloneOptions } from "../transport/clone.js";
-import { isDeepening } from "../transport/fetch-common.js";
+import { isDeepening, parseDepth } from "../transport/fetch-common.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 
@@ -77,8 +77,7 @@ export async function clone(c: Invocation): Promise<number> {
 
   if (args.length > 2) throw cli.usageFatal("Too many arguments.");
   if (!args.length) throw cli.usageFatal("You must specify a repository to clone.");
-  if (depth !== null && !(Number(depth) >= 1)) throw fatal(`depth ${depth} is not a positive number`, "INVALID_ARGUMENT");
-  if (depth !== null) o.history.depth = Number(depth);
+  if (depth !== null) o.history.depth = parseDepth(depth);
   if (since !== null) o.history.since = since;
   if (not.length) o.history.not = not;
   if (refFormat !== null && !(o.refs = parseRefStorage(refFormat))) throw fatal(`unknown ref storage format '${refFormat}'`, "INVALID_ARGUMENT");

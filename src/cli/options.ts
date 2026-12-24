@@ -435,7 +435,8 @@ export class Options {
           if (!first) this.unread = "-" + a.slice(at);
           return -1;
         }
-        if (c.charCodeAt(0) > 127) throw this.usageError(`unknown non-ascii option in string: \`${a}'`);
+        if (c.charCodeAt(0) > 127) throw this.usageError(`unknown non-ascii option in string: \`-${a.slice(at)}'`);
+        if (c === "-") throw this.usageError(`unknown option \`${a.slice(at + 1)}'`);
         throw this.usageError(`unknown switch \`${c}'`);
       }
       if (o.stop) return -2;
@@ -489,7 +490,7 @@ export class Options {
           hit = { o, off };
           break outer;
         }
-        if (name === "" || !form.startsWith(name)) continue;
+        if (name === "" ? off || body === "" : !form.startsWith(name)) continue;
         const m = { o, off };
         if (last && canon(last) === canon(m)) continue;
         prev = last;

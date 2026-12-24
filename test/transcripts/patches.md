@@ -518,3 +518,18 @@
     error: No valid patches in input (allow with "--allow-empty")
     [128]
 
+Patches since a commit leave out what it contains, also when all happened in the same second.
+
+    $ git init -q -b main since; cd since; echo c1 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c1; echo c2 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c2; echo c3 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c3; git switch -qc side; echo side > s; git add s; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm side; git switch -q main; echo c4 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c4; echo c5 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c5; GIT_COMMITTER_DATE='@1700000000 +0000' git merge -qm merged side; echo c6 > f; git add f; GIT_COMMITTER_DATE='@1700000000 +0000' git commit -qm c6
+    $ git format-patch HEAD~2; git format-patch --stdout --cover-letter HEAD~3 | grep Subject; git format-patch HEAD~2..; git format-patch -3 HEAD
+    0001-side.patch
+    0002-c6.patch
+    Subject: [PATCH 0/3] *** SUBJECT HERE ***
+    Subject: [PATCH 1/3] side
+    Subject: [PATCH 2/3] c5
+    Subject: [PATCH 3/3] c6
+    0001-side.patch
+    0002-c6.patch
+    0001-side.patch
+    0002-c5.patch
+    0003-c6.patch

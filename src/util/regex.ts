@@ -269,6 +269,6 @@ export function posixRegExp(p: BStr, o: RegexOptions = {}): RegExp {
   try {
     return new RegExp(regexSource(p, o), o.global ? "g" : "");
   } catch (e) {
-    throw new PatternError(p, e instanceof PatternError ? e.why : (e as Error).message, o.from);
+    throw new PatternError(p, e instanceof PatternError ? e.why : (e as Error).message.replace(/^Invalid regular expression: \/[^]*\/\w*: /, ""), o.from);
   }
 }

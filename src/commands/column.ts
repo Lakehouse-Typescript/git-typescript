@@ -1,7 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import type { BStr } from "../util/bytes.js";
-import { columnLayout, formatColumns, type ColumnLayout, type ColumnOptions } from "../util/column.js";
+import { checkStyle, columnLayout, formatColumns, type ColumnLayout, type ColumnOptions } from "../util/column.js";
 import { fatal } from "../util/errors.js";
 
 export function column(c: Invocation): number {
@@ -12,7 +12,10 @@ export function column(c: Invocation): number {
   const o: ColumnOptions = {};
   const p = new Options(ctx, ["git column [<options>]"]);
   p.str("command", "name", "lookup config vars", (v) => (command = v));
-  p.opt("mode", "style", "layout to use", (v, off) => (mode = off ? "never" : v));
+  p.opt("mode", "style", "layout to use", (v, off) => {
+    if (!off) checkStyle(ctx, v ?? "");
+    mode = off ? "never" : v;
+  });
   p.int("raw-mode", "n", "layout to use", (v) => (raw = v), { unsigned: true, noNeg: true });
   p.int("width", "n", "maximum width", (v) => (o.width = v));
   p.str("indent", "string", "padding space on left border", (v) => (o.indent = v ?? ""));

@@ -1,3 +1,4 @@
+import type { Context } from "../context.js";
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { EditorError, launchEditor } from "../commit/editor.js";
@@ -122,7 +123,7 @@ export async function tag(c: Invocation): Promise<number | void> {
     f.patterns = args;
     f.under = ["refs/tags/"];
     f.shortPatterns = true;
-    const format = formatOf(r.format ?? (lines === null || lines <= 0 ? "%(refname:strip=2)" : `%(align:15)%(refname:strip=2)%(end) %(contents:lines=${lines})`), scope);
+    const format = formatOf(ctx, r.format ?? (lines === null || lines <= 0 ? "%(refname:strip=2)" : `%(align:15)%(refname:strip=2)%(end) %(contents:lines=${lines})`), scope);
     let items = listRefs(repo, f);
     scope.prepare(items);
     if (sort) items = sort.sort(items);
@@ -144,7 +145,7 @@ export async function tag(c: Invocation): Promise<number | void> {
   ];
   for (const [on, name] of listOnly) if (on) throw fatal(`the '${name}' option is only allowed in list mode`, "INVALID_ARGUMENT");
   if (mode === "d") return deleteTags(repo, args) ? 0 : 1;
-  if (mode === "v") return verifyTags(repo, args, r.format === null ? null : formatOf(r.format, scope)) ? 0 : 1;
+  if (mode === "v") return verifyTags(repo, args, r.format === null ? null : formatOf(ctx, r.format, scope)) ? 0 : 1;
 
   if (args.length === 0) throw p.usageError();
   if (args.length > 2) throw fatal("too many arguments", "INVALID_ARGUMENT");
@@ -180,11 +181,11 @@ export async function tag(c: Invocation): Promise<number | void> {
   if (old !== null && old !== oid) ctx.out(`Updated tag '${name}' (was ${revisions(repo).abbrev(old)})\n`);
 }
 
-function formatOf(text: BStr, scope: AtomScope): RefFormat {
+function formatOf(ctx: Context, text: BStr, scope: AtomScope): RefFormat {
   try {
     return new RefFormat(text, scope);
   } catch (e) {
-    if (e instanceof BadFormat) throw fatal(e.message);
+    if (e instanceof BadFormat) throw e.refusal(ctx);
     throw e;
   }
 }

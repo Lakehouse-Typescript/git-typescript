@@ -559,7 +559,9 @@ export class Revisions {
     if (spec.endsWith("}")) {
       const at = spec.lastIndexOf("^{");
       if (at > 0) {
-        const kind = spec.slice(at + 2, -1);
+        // Only a search takes all that is there.
+        const inner = spec.slice(at + 2, -1);
+        const kind = inner.startsWith("/") ? inner : inner.replace(/\}[^]*/, "");
         const left = spec.slice(0, at);
         const known = kind === "" || kind === "object" || ["commit", "tree", "blob", "tag"].includes(kind) || kind.startsWith("/");
         if (known) {
@@ -620,7 +622,7 @@ export class Revisions {
         const inner = spec.slice(at + 2, -1);
         const isShorthand = /^(u|upstream|p|push)$/i.test(inner) || (at === 0 && /^-\d+$/.test(inner));
         if (!isShorthand) {
-          if (/^-\d+$/.test(inner)) return null;
+          if (inner.startsWith("-")) return null;
           return this.fromReflog(spec.slice(0, at), inner, o);
         }
       }

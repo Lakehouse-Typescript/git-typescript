@@ -4,7 +4,6 @@ import { repoState } from "../worktree/status.js";
 import type { BStr } from "../util/bytes.js";
 import { BLUE, CYAN, GREEN, RED, RESET } from "../util/color.js";
 import { formatColumns, type ColumnLayout } from "../util/column.js";
-import { fatal } from "../util/errors.js";
 import { displayWidth } from "../util/width.js";
 import { AtomScope } from "./atoms.js";
 import { byReach, listRefs, pointsAt, refMatcher, RefSort } from "./filter.js";
@@ -51,7 +50,7 @@ export function listBranches(repo: Repository, r: BranchListRequest, color: bool
   try {
     formats = { local: new RefFormat(texts.local, scope), remote: new RefFormat(texts.remote, scope) };
   } catch (e) {
-    if (e instanceof BadFormat) throw fatal(e.message);
+    if (e instanceof BadFormat) throw e.refusal(repo.ctx);
     throw e;
   }
   scope.prepare(all);

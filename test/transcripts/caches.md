@@ -140,3 +140,12 @@
     hint: * Use the --sparse option.
     hint: * Disable or modify the sparsity rules.
     hint: Disable this message with "git config set --global advice.updateSparsePath false"
+
+A repository that was moved starts to remember anew where the configuration asks for it.
+
+    $ git init -q -b main there; cd there; echo n > n; git update-index --untracked-cache; git status -s; cd ..; mv there here; cd here; git status -s; git config set core.untrackedCache true; git status -s; git config unset core.untrackedCache; git status -s
+    ?? n
+    ?? n
+    ?? n
+    ?? n
+    warning: untracked cache is disabled on this system or location

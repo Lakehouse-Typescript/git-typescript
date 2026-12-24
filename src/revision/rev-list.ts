@@ -182,7 +182,7 @@ export class RevisionQuery {
     let strange: BStr | null = null;
     for (let i = 0; i < head.length; i++) {
       const a = head[i]!;
-      if (options && a.startsWith("-") && a.length > 1) {
+      if (options && a.startsWith("-")) {
         if (a === "--end-of-options") {
           options = false;
           continue;
@@ -662,6 +662,7 @@ export class RevisionQuery {
     this.items.length = this.include.length = this.exclude.length = 0;
     this.add({ ...it!, exclude: true });
     this.addFallback("HEAD");
+    this.settings.limited = true;
   }
 
   /** --merge: both sides of an operation in progress, and the paths in conflict or, without any, all of them. */

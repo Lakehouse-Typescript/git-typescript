@@ -121,6 +121,14 @@ export class UntrackedCache {
     return w.byte(0).done();
   }
 
+  /** Whether encoded data is for this place. */
+  static fits(b: Uint8Array, algo: HashAlgo, place: BStr): boolean {
+    try {
+      return new Reader(b, algo).places().includes(place);
+    } catch {
+      return false;
+    }
+  }
   /** null when the data makes no sense; it can always be collected again. */
   static decode(b: Uint8Array, algo: HashAlgo): UntrackedCache | null {
     try {
@@ -177,10 +185,13 @@ class Reader {
     return unpackBits(ewah);
   }
 
-  cache(): UntrackedCache {
+  places(): BStr[] {
     const size = this.varint();
     const from = this.take(size);
-    const places = bin(this.b, from, this.at).split("\0").slice(0, -1);
+    return bin(this.b, from, this.at).split("\0").slice(0, -1);
+  }
+  cache(): UntrackedCache {
+    const places = this.places();
     const stats = [this.stat(), this.stat()] as const;
     const c = new UntrackedCache(places, u32(this.b, this.take(4)));
     c.exclude = { stat: stats[0], oid: this.oid() };

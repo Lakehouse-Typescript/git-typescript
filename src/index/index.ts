@@ -508,6 +508,12 @@ export class Index {
   get hasUntracked(): boolean {
     return this.storedUntracked !== null || this.untrackedCache !== null;
   }
+  /** Whether there is a cache that was made for this work tree. */
+  get hasOwnUntracked(): boolean {
+    const place = untrackedPlace(this.repo);
+    const s = this.storedUntracked;
+    return s ? UntrackedCache.fits(s.data, this.repo.algo, place) : (this.untrackedCache?.cache.places.includes(place) ?? false);
+  }
   private paths(): BStr[] {
     return this.list.map((e) => e.path);
   }
@@ -962,7 +968,9 @@ function firstVersion({ ctx, config }: Repository): number {
 function followSettings(ix: Index): void {
   const { repo } = ix;
   const untracked = untrackedSetting(repo.config);
-  if (untracked !== null && untracked !== ix.hasUntracked && (!untracked || repo.workTree !== null)) {
+  // One that belongs to another place starts over: the repository was moved or copied.
+  const right = untracked ? repo.workTree === null || ix.hasOwnUntracked : untracked === null || !ix.hasUntracked;
+  if (!right) {
     ix.untracked = untracked ? newUntrackedCache(repo) : null;
     if (ix.existed) ix.cacheChanged = true;
   }

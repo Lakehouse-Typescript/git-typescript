@@ -9,6 +9,7 @@ import { combineFilters, filterText, parseFilter, type FilterSpec } from "../rev
 import { protectedConfig } from "../setup.js";
 import { fetchSubmodules } from "../submodule/fetch-all.js";
 import { parseRecurse, submodules, type RecurseMode } from "../submodule/modules.js";
+import { parseDepth } from "../transport/fetch-common.js";
 import { FetchHead } from "../transport/fetch-head.js";
 import { fetchMany, passedOn, type PassedOn } from "../transport/fetch-many.js";
 import { fetchFormat } from "../transport/fetch-table.js";
@@ -116,8 +117,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (!repo.shallow.size) throw fatal("--unshallow on a complete repository does not make sense", "INVALID_ARGUMENT");
     depth = INFINITE;
   } else if (o.depth !== null) {
-    depth = /^[+]?\d+$/.test(o.depth) ? Number(o.depth) : 0;
-    if (depth < 1) throw fatal(`depth ${o.depth} is not a positive number`, "INVALID_ARGUMENT");
+    depth = parseDepth(o.depth);
   }
   if (o.porcelain) {
     if (recurseAsked) throw fatal("options '--porcelain' and '--recurse-submodules' cannot be used together", "INVALID_ARGUMENT");

@@ -38,6 +38,14 @@ function applyStyle(w: Wish, text: BStr): BStr | null {
   return null;
 }
 
+/** Apply the value of an option, or refuse it. */
+export function checkStyle(ctx: Context, text: BStr, w: Wish = { when: "never", mode: "column", dense: false }): void {
+  const bad = applyStyle(w, text);
+  if (bad === null) return;
+  ctx.error(`unsupported option '${bad}'`);
+  throw new ExitError(129);
+}
+
 function applyConfig(ctx: Context, w: Wish, e: ConfigEntry): void {
   const bad = e.value === null ? "" : applyStyle(w, e.value);
   if (bad === null) return;
@@ -63,11 +71,7 @@ export function columnLayout(ctx: Context, repo: Pick<Repository, "config"> | nu
   }
   if (arg !== undefined) {
     w.when = "always";
-    const bad = applyStyle(w, arg ?? "");
-    if (bad !== null) {
-      ctx.error(`unsupported option '${bad}'`);
-      throw new ExitError(129);
-    }
+    checkStyle(ctx, arg ?? "", w);
   }
   return { enabled: w.when === "always" || (w.when === "auto" && ctx.stdout.isTTY), mode: w.mode, dense: w.dense };
 }

@@ -187,7 +187,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   if (showProgress && format !== "table") throw fatal("--progress can't be used with --incremental or porcelain formats");
   const named = splitWords(repo, words, after);
   if (!named) throw p.usageError();
-  const query = RevisionQuery.parse(repo, [...named.revs, "--"], { diff: others, objects: true, fallback: repo.bare && contents === null ? "HEAD" : undefined });
+  const query = RevisionQuery.parse(repo, [...named.revs.filter((r) => r !== "-"), "--"], { diff: others, objects: true, fallback: repo.bare && contents === null ? "HEAD" : undefined });
   diff.textconv = others.textconv;
   diff.indentHeuristic = others.indentHeuristic;
   if (name === "annotate") o.date = dateMode("iso");

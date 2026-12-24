@@ -64,6 +64,11 @@ class Translator {
     return s;
   }
 
+  private name(end: string): BStr {
+    if (this.i >= this.p.length) throw this.o.bad("subpattern name expected");
+    return this.until(end, "syntax error in subpattern name (missing terminator?)");
+  }
+
   private last(): number | undefined {
     return this.o.utf8 ? undefined : 0xff;
   }
@@ -164,8 +169,8 @@ class Translator {
     for (const same of [":", "=", "!", "<=", "<!"]) if (this.takes(same)) return end(`(?${same}`);
     if (this.takes("|")) return end("(?:");
     if (this.takes(">")) return this.atomic(end("(?:"));
-    if (this.takes("P<") || this.takes("<")) return capture(this.until(">", "syntax error in subpattern name (missing terminator?)"));
-    if (this.takes("'")) return capture(this.until("'", "syntax error in subpattern name (missing terminator?)"));
+    if (this.takes("P<") || this.takes("<")) return capture(this.name(">"));
+    if (this.takes("'")) return capture(this.name("'"));
     if (this.takes("P=")) return this.reference(this.until(")", "missing closing parenthesis"));
     const flags = /^(\^?[imsxnJU]*)(?:-([imsxnJU]*))?([:)])/.exec(p.slice(this.i));
     if (!flags) throw this.o.bad("unrecognized character after (? or (?-");
