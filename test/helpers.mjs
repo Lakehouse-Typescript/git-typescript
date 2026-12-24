@@ -35,8 +35,15 @@ class Installed extends Git {
     const all = async (s) => Buffer.concat(await s.toArray());
     const [out, err, status] = await Promise.all([all(child.stdout), all(child.stderr), new Promise((r) => child.on("close", r))]);
     const result = { exitCode: status, stdoutBytes: new Uint8Array(out), stdout: out.toString(), stderr: err.toString(), code: status === 0 ? null : "FATAL" };
+    if (status !== 0 && args[0] !== "diff") {
+      const { stdout } = await this.run(["diff", "--name-only", "--diff-filter=U"], { ...o, stdin: "", accept: "any" });
+      if (stdout !== "") result.code = "MERGE_CONFLICT";
+    }
     if (o.accept !== "any" && !(o.accept ?? [0]).includes(status)) throw new GitCommandError(args, result);
     return result;
+  }
+  stream(args, o) {
+    return new ReadableStream({ start: async (to) => (to.enqueue((await this.run(args, o)).stdoutBytes), to.close()) });
   }
 }
 

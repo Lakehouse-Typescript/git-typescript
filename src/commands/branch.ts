@@ -177,7 +177,7 @@ export function branch(c: Invocation): number | void | Promise<number> {
   if (unset) {
     if (args.length > 1) throw fatal("too many arguments to unset upstream", "INVALID_ARGUMENT");
     const name = target("unset upstream of HEAD");
-    if (!config.has(`branch.${name}.merge`)) throw fatal(`branch '${name}' has no upstream information`, "NOT_FOUND");
+    if (!config.has(`branch.${name}.merge`)) throw fatal(`branch '${name}' has no upstream information`, "NO_UPSTREAM");
     unfollow(repo, name);
     return;
   }

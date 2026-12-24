@@ -42,7 +42,7 @@ export function defaultPushSpecs(repo: Repository, remote: Remote): DefaultSpecs
   const all = remotesOf(repo);
   const branch = all.currentBranch();
   if (!branch) {
-    throw fatal(`You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push ${remote.name} HEAD:<name-of-remote-branch>\n`);
+    throw fatal(`You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push ${remote.name} HEAD:<name-of-remote-branch>\n`, "NO_UPSTREAM");
   }
   const { name } = branch;
   const elsewhere = remote.name !== all.defaultName(branch, remote.name).name;
@@ -52,15 +52,16 @@ export function defaultPushSpecs(repo: Repository, remote: Remote): DefaultSpecs
     return { ...same, setUpstream: how === "current" && auto && !branch.merge.length };
   }
   if (how === "upstream" && elsewhere) {
-    throw fatal(`You are pushing to remote '${remote.name}', which is not the upstream of\nyour current branch '${name}', without telling me what to push\nto update which remote branch.`);
+    throw fatal(`You are pushing to remote '${remote.name}', which is not the upstream of\nyour current branch '${name}', without telling me what to push\nto update which remote branch.`, "NO_UPSTREAM");
   }
   if (!branch.merge.length || branch.remote === null) {
     if (auto) return { ...same, setUpstream: true };
     throw fatal(
       `The current branch ${name} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream ${remote.name} ${name}\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n`,
+      "NO_UPSTREAM",
     );
   }
-  if (branch.merge.length > 1) throw fatal(`The current branch ${name} has multiple upstream branches, refusing to push.`);
+  if (branch.merge.length > 1) throw fatal(`The current branch ${name} has multiple upstream branches, refusing to push.`, "NO_UPSTREAM");
   const upstream = branch.merge[0]!;
   if (how !== "upstream" && upstream !== `refs/heads/${name}`) throw mismatch(repo, remote, upstream, how === "unset");
   return { specs: [`refs/heads/${name}:${upstream}`], setUpstream: false };
@@ -72,6 +73,7 @@ function mismatch(repo: Repository, remote: Remote, upstream: BStr, unset: boole
   const avoid = repo.config.get("branch.autosetupmerge") === "simple" ? "" : `\nTo avoid automatically configuring an upstream branch when its name\nwon't match the local branch, see option 'simple' of branch.autoSetupMerge\nin 'git help config'.\n`;
   return fatal(
     `The upstream branch of your current branch does not match\nthe name of your current branch.  To push to the upstream branch\non the remote, use\n\n    git push ${remote.name} HEAD:${short}\n\nTo push to the branch of the same name on the remote, use\n\n    git push ${remote.name} HEAD\n${choose}${avoid}`,
+    "NO_UPSTREAM",
   );
 }
 

@@ -160,12 +160,12 @@ class Pull {
     if (repo.readIndex().unmerged()) {
       ctx.error("Pulling is not possible because you have unmerged files.");
       advice("Fix them up in the work tree, and then use 'git add/rm <file>'\nas appropriate to mark resolution and make a commit.");
-      throw fatal("Exiting because of an unresolved conflict.", "MERGE_CONFLICT");
+      throw fatal("Exiting because of an unresolved conflict.", "IN_PROGRESS");
     }
     if (exists(ctx.fs, repo.gitPath("MERGE_HEAD"))) {
       ctx.error("You have not concluded your merge (MERGE_HEAD exists).");
       advice("Please, commit your changes before merging.");
-      throw fatal("Exiting because of unfinished merge.", "MERGE_CONFLICT");
+      throw fatal("Exiting because of unfinished merge.", "IN_PROGRESS");
     }
   }
 
@@ -185,7 +185,7 @@ class Pull {
     if (!staged && !unstaged) return;
     if (unstaged) ctx.error("cannot pull with rebase: You have unstaged changes.");
     if (staged) ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : "cannot pull with rebase: Your index contains uncommitted changes.");
-    ctx.error("Please commit or stash them.");
+    ctx.error("Please commit or stash them.", "WOULD_OVERWRITE");
     throw new ExitError(128);
   }
 
@@ -317,8 +317,10 @@ class Pull {
       ctx.err(rebasing ? "There is no candidate for rebasing against among the refs that you just fetched.\n" : "There are no candidates for merging among the refs that you just fetched.\n");
       ctx.err("Generally this means that you provided a wildcard refspec which had no\nmatches on the remote end.\n");
     } else if (remote !== null && branch && branch.remote !== remote) {
+      ctx.because("NO_UPSTREAM");
       ctx.err(`You asked to pull from the remote '${remote}', but did not specify\na branch. Because this is not the default configured remote\nfor your current branch, you must specify a branch on the command line.\n`);
     } else if (!branch || !branch.merge.length || branch.remote === null) {
+      ctx.because("NO_UPSTREAM");
       ctx.err(branch ? "There is no tracking information for the current branch.\n" : "You are not currently on a branch.\n");
       ctx.err(rebasing ? "Please specify which branch you want to rebase against.\n" : "Please specify which branch you want to merge with.\n");
       ctx.err("See git-pull(1) for details.\n\n    git pull <remote> <branch>\n\n");

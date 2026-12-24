@@ -194,7 +194,7 @@ export class Repo {
     if (o.follow) args.push("--follow");
     if (o.order) args.push(`--${o.order}-order`);
     if (o.reverse) args.push("--reverse");
-    return [...args, "--end-of-options", ...list(o.revisions), "--", ...pathspecs(o.paths)];
+    return [...args, ...plain("a revision", o.revisions), "--", ...pathspecs(o.paths)];
   }
   /** Commits, newest first. */
   async log(o: LogOptions = {}): Promise<Commit[]> {
@@ -234,7 +234,7 @@ export class Repo {
   }
   private diffTail(o: DiffRequest): string[] {
     const from = o.to === undefined ? o.from : (o.from ?? "HEAD");
-    return ["--end-of-options", ...list(from), ...list(o.to), "--", ...pathspecs(o.paths)];
+    return [...plain("a revision", from), ...plain("a revision", o.to), "--", ...pathspecs(o.paths)];
   }
   /** Changes as data. Defaults to unstaged changes, like `git diff`. A file in conflict is compared with our side of it. */
   async diff(o: DiffRequest = {}): Promise<FileDiff[]> {
@@ -318,8 +318,10 @@ export class Repo {
     try {
       return (o.dirty ? await this.look([...args, "--dirty"]) : await this.text(...args, ...plain("a revision", revision))).trim();
     } catch (e) {
-      if (e instanceof GitCommandError && e.code === "NOT_FOUND") return null;
-      throw e;
+      if (!(e instanceof GitCommandError) || e.code !== "NOT_FOUND") throw e;
+      // Without any tag nobody has looked at the revision.
+      if ((await this.resolve(`${revision}^{}`)) === null) throw new GitError("REVISION_NOT_FOUND", `${revision} is not a revision`);
+      return null;
     }
   }
   /** Where a ref was before, latest first. */
@@ -422,7 +424,14 @@ export class Repo {
   }
   /** Full id of any revision expression; null when it names nothing. */
   async resolve(revision: string): Promise<string | null> {
-    return this.with((r) => revisions(r).find(fromText(revision), { quiet: true })?.oid ?? null);
+    return this.with((r) => {
+      try {
+        return revisions(r).find(fromText(revision), { quiet: true })?.oid ?? null;
+      } catch (e) {
+        if (e instanceof GitError && e.code === "NO_UPSTREAM") return null;
+        throw e;
+      }
+    });
   }
 
   // ---- combining work
@@ -502,7 +511,7 @@ export class Repo {
 
   /** Put changes aside, to be brought back with `stashApply`. Null when there were none. */
   async stash(o: StashOptions = {}): Promise<StashEntry | null> {
-    const args = ["stash", "push", "--quiet"];
+    const args = ["stash", "push"];
     if (o.message !== undefined) args.push("--message", o.message);
     if (o.includeUntracked) args.push("--include-untracked");
     if (o.keepIndex) args.push("--keep-index");
@@ -544,7 +553,7 @@ export class Repo {
   }
   /** Name another repository. `fetch` gets its branches. */
   async addRemote(name: string, url: string): Promise<void> {
-    await this.do(["remote", "add", "--", name, url]);
+    await this.do(["remote", "add", "--", ...plain("a name", name), url]);
   }
   /** Remove a remote with its remote-tracking branches. */
   async removeRemote(name: string): Promise<void> {
@@ -573,7 +582,10 @@ export class Repo {
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).map((l): RefUpdate => {
       const [oldOid, newOid, to] = l.slice(2).split(" ") as [string, string, string];
-      return { from: from(to), to, status: flags[l[0]!] ?? "updated", oldOid: isNull(oldOid) ? null : oldOid, newOid: isNull(newOid) ? null : newOid };
+      const u: RefUpdate = { from: from(to), to, status: flags[l[0]!] ?? "updated", oldOid: isNull(oldOid) ? null : oldOid, newOid: isNull(newOid) ? null : newOid };
+      // This form leaves out the reason. When it was not about the ref itself, there is an error that tells it.
+      if (u.status === "rejected") u.reason = /^error: /m.test(r.stderr) ? "unable to update local ref" : to.startsWith("refs/tags/") ? "would clobber existing tag" : "non-fast-forward";
+      return u;
     });
     return settled(args, r, out);
   }

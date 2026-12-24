@@ -35,8 +35,8 @@ export class RefsRejectedError extends GitCommandError {
 function explain({ stdout, stderr, code, exitCode }: CommandResult, args: readonly string[]): string {
   const told: string[] = [];
   let within = false;
-  // Progress is written over with carriage returns.
-  const lines = stderr.split("\n").map((l) => l.slice(l.lastIndexOf("\r") + 1));
+  // Progress is written over with carriage returns, and nobody has asked for the marks that keep paths from being patterns.
+  const lines = stderr.split("\n").map((l) => l.slice(l.lastIndexOf("\r") + 1).replace(/':\((?:literal|prefix:\d+)(?:,prefix:\d+)?\)/g, "'"));
   for (const [i, line] of lines.entries()) {
     const start = /^(?:fatal|error): (.*)$/.exec(line);
     if (start) within = true;

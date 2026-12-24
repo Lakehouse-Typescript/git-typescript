@@ -204,9 +204,7 @@ test("clone, fetch, push and pull between directories", async () => {
   await b.commit({ message: "three", allowEmpty: true });
   await a.commit({ message: "drei", allowEmpty: true });
   await b.push();
-  const refused = await a.push();
-  assert.deepEqual(refused.map((u) => u.status), ["rejected"]);
-  assert.match(refused[0].reason, /fetch first/);
+  await assert.rejects(a.push(), /^RefsRejectedError: refs\/heads\/main was rejected: fetch first$/);
   assert.deepEqual((await a.push({ force: true })).map((u) => u.status), ["forced"]);
   assert.deepEqual((await a.remotes()).map((r) => [r.name, r.url]), [["origin", path.join(root, "hub.git")]]);
   assert.ok((await git.lsRemote(path.join(root, "hub.git"))).some((r) => r.name === "HEAD"));

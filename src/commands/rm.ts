@@ -172,7 +172,7 @@ function refuse(repo: Repository, ix: Index, wt: WorkTree, list: readonly IndexE
   }
   const hints = adviceOn(ctx, config, "rmHints");
   const tell = (paths: BStr[], one: BStr, many: BStr, hint: BStr): void => {
-    if (paths.length) ctx.error(`${paths.length > 1 ? many : one}${paths.map((p) => `\n    ${p}`).join("")}${hints ? hint : ""}`);
+    if (paths.length) ctx.error(`${paths.length > 1 ? many : one}${paths.map((p) => `\n    ${p}`).join("")}${hints ? hint : ""}`, "WOULD_OVERWRITE");
   };
   const keep = "\n(use --cached to keep the file, or -f to force removal)";
   tell(both, "the following file has staged content different from both the\nfile and the HEAD:", "the following files have staged content different from both the\nfile and the HEAD:", "\n(use -f to force removal)");

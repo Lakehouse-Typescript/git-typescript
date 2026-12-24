@@ -53,7 +53,7 @@ export function updateRef(c: Invocation): number {
   const lookup = (text: BStr, what: string): BStr => {
     if (text.length === zero.length && isNullOid(text)) return zero;
     const oid = revisions(repo).find(text, { idsOnly: true })?.oid;
-    if (oid === undefined) throw fatal(`${text}: not a valid ${what}`);
+    if (oid === undefined) throw fatal(`${text}: not a valid ${what}`, "REVISION_NOT_FOUND");
     return oid;
   };
   const to = value === undefined ? zero : lookup(value, "SHA1");

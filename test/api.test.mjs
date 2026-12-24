@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { inspect } from "node:util";
+import { clone, createGit, GitCommandError, init, open } from "../dist/index.js";
+import { author, gitIn, newRepo, tempDir, writeFile } from "./helpers.mjs";
+
+const own = !process.env.GIT_BINARY;
+
+/** Two branches that both change `f`. */
+async function forked() {
+  const r = await newRepo();
+  r.write("f", "base\n");
+  r.write("g", "kept\n");
+  await r.repo.add();
+  await r.repo.commit("base");
+  await r.repo.switch("side", { create: true });
+  r.write("f", "theirs\n");
+  await r.repo.commit({ message: "side", all: true });
+  await r.repo.switch("main");
+  r.write("f", "ours\n");
+  await r.repo.commit({ message: "main", all: true });
+  return r;
+}
+
+test("paths stand for themselves", async () => {
+  const { repo, write } = await newRepo();
+  const odd = ["*.txt", "[a].txt", ":x", "a.txt", "-n", "sp ace", "ü.txt"];
+  for (const name of odd) write(name, `${name}\n`);
+  await repo.add("*.txt");
+  assert.deepEqual(await repo.listFiles(), ["*.txt"]);
+  await repo.add(["[a].txt", ":x", "-n"]);
+  assert.deepEqual((await repo.status()).untracked, ["a.txt", "sp ace", "ü.txt"]);
+  await repo.add({ pathspec: "*.txt" });
+  assert.deepEqual((await repo.status()).untracked, ["sp ace"]);
+  assert.deepEqual(await repo.clean({ dryRun: true }), ["sp ace"]);
+  await repo.add();
+  await repo.commit("all of them");
+  for (const name of odd) write(name, "changed\n");
+  assert.deepEqual((await repo.diff({ paths: "*.txt" })).map((f) => f.newPath), ["*.txt"]);
+  assert.deepEqual((await repo.diff({ paths: [{ pathspec: "*.txt" }, { pathspec: ":(exclude)a*" }] })).map((f) => f.newPath), ["*.txt", "[a].txt", "ü.txt"]);
+  await repo.restore([":x", "-n"]);
+  await repo.commit({ message: "one", paths: "[a].txt" });
+  assert.deepEqual((await repo.status()).entries.map((e) => e.path).sort(), ["*.txt", "a.txt", "sp ace", "ü.txt"]);
+  assert.deepEqual((await repo.log({ paths: "[a].txt" })).map((c) => c.subject), ["one", "all of them"]);
+  assert.deepEqual((await repo.log({ paths: "[a].txt", follow: true })).map((c) => c.subject), ["one", "all of them"]);
+  await assert.rejects(repo.add("n*pe"), (e) => /^pathspec 'n\*pe' did not match any files$/.test(e.message) && (!own || e.code === "NOT_FOUND"));
+  assert.deepEqual((await repo.grep("changed", { paths: "[a].txt" })).map((m) => m.path), ["[a].txt"]);
+});
+
+test("values never turn into options", async () => {
+  const { dir, repo } = await forked();
+  const bad = `--exec=touch ${path.join(dir, "gotcha")}`;
+  const calls = {
+    switch: () => repo.switch("--detach"), merge: () => repo.merge(["side", bad]), rebase: () => repo.rebase(bad), onto: () => repo.rebase("side", { branch: bad }), cherryPick: () => repo.cherryPick(bad),
+    revert: () => repo.revert(bad), reset: () => repo.reset(bad, "hard"), describe: () => repo.describe(bad), archive: () => repo.archive("--output=x"), blame: () => repo.blame("f", { revision: bad }),
+    grep: () => repo.grep("x", { revision: "--open-files-in-pager=touch x" }), fetch: () => repo.fetch({ remote: "--upload-pack=touch x" }), refspec: () => repo.push({ remote: "origin", refspecs: ["--receive-pack=touch x"] }), pull: () => repo.pull({ branch: "--upload-pack=touch x" }),
+  };
+  for (const [name, call] of Object.entries(calls)) await assert.rejects(call(), { code: "INVALID_ARGUMENT", message: /cannot start with a dash/ }, name);
+  for (const revision of ["--all", "--output=x", "--no-index"]) {
+    await assert.rejects(repo.log({ revisions: revision }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(repo.diff({ from: revision, to: "HEAD" }), { code: "INVALID_ARGUMENT" });
+  }
+  await assert.rejects(repo.addRemote("--mirror", "x"), { code: "INVALID_ARGUMENT" });
+  assert.deepEqual(fs.readdirSync(dir).sort(), [".git", "f", "g"]);
+});
+
+test("changes that are asked for at the same time follow each other", async () => {
+  const { repo, write } = await newRepo();
+  const names = Array.from({ length: 12 }, (_, i) => `f${i}`);
+  await Promise.all(names.map(async (n) => {
+    write(n, n);
+    await repo.add(n);
+  }));
+  assert.deepEqual(await repo.listFiles(), [...names].sort());
+  const [first, state, ...rest] = await Promise.all([repo.commit("one"), repo.status(), ...names.map((n) => repo.createTag(n)), repo.commit({ message: "two", allowEmpty: true })]);
+  assert.equal(first.subject, "one");
+  assert.ok(state.entries.length === 0 || state.entries.length === 12);
+  assert.equal(rest.at(-1).subject, "two");
+  // One that fails holds up nobody.
+  const all = await Promise.allSettled([repo.switch("nope"), repo.createBranch("b"), repo.switch("b")]);
+  assert.deepEqual(all.map((r) => r.status), ["rejected", "fulfilled", "fulfilled"]);
+  assert.equal((await repo.status()).branch, "b");
+  // And neither does one that gives up while it waits.
+  const stop = new AbortController();
+  const calls = [repo.commit({ message: "three", allowEmpty: true }), repo.commit({ message: "never", allowEmpty: true, signal: stop.signal }), repo.commit({ message: "four", allowEmpty: true })];
+  stop.abort();
+  await assert.rejects(calls[1], { name: "AbortError" });
+  await Promise.all([calls[0], calls[2]]);
+  assert.deepEqual((await repo.log({ maxCount: 2 })).map((c) => c.subject), ["four", "three"]);
+});
+
+test("history and output while they are read", async () => {
+  const { repo } = await newRepo();
+  const n = 700;
+  let input = "";
+  for (let i = 1; i <= n; i++) input += `commit refs/heads/main\nmark :${i}\ncommitter A <a@b> ${1e9 + i} +0000\ndata <<E\nNº ${i}\n\nbody\nE\n${i > 1 ? `from :${i - 1}\n` : ""}\n`;
+  await repo.run(["fast-import", "--quiet"], { stdin: input });
+  const seen = [];
+  for await (const c of repo.walk()) seen.push(c.subject);
+  assert.deepEqual(seen, Array.from({ length: n }, (_, i) => `Nº ${n - i}`));
+  let some = 0;
+  for await (const c of repo.walk({ revisions: "main~10" })) {
+    assert.equal(c.subject, `Nº ${n - 10 - some}`);
+    if (++some === 3) break;
+  }
+  await assert.rejects(async () => {
+    for await (const _ of repo.walk({ revisions: "nope" })) assert.fail();
+  }, (e) => !own || e.code === "REVISION_NOT_FOUND");
+  const text = await new Response(repo.stream(["log", "--format=%s"])).text();
+  assert.equal(text.split("\n").length, n + 1);
+  await assert.rejects(new Response(repo.stream(["cat-file", "blob", "HEAD"])).text(), GitCommandError);
+  if (!own) return;
+  const stop = new AbortController();
+  const reader = repo.stream(["-c", "alias.wait=!echo here; sleep 60", "wait"], { signal: stop.signal }).getReader();
+  assert.equal(Buffer.from((await reader.read()).value).toString(), "here\n");
+  stop.abort();
+  await assert.rejects(async () => {
+    while (!(await reader.read()).done);
+  }, { name: "AbortError" });
+});
+
+test("both sides of a conflict", async () => {
+  const { repo, write, read } = await forked();
+  assert.equal(await repo.conflict("f"), null);
+  const r = await repo.merge("side");
+  assert.deepEqual([r.status, r.conflicts], ["conflicts", ["f"]]);
+  const c = await repo.conflict("f");
+  assert.deepEqual([c.path, ...[c.base, c.ours, c.theirs].map((s) => Buffer.from(s.data).toString())], ["f", "base\n", "ours\n", "theirs\n"]);
+  assert.equal(c.ours.mode, 0o100644);
+
+  const [d, ...others] = await repo.diff();
+  assert.deepEqual(others, []);
+  assert.deepEqual([d.kind, d.oldPath, d.newPath], ["unmerged", "f", "f"]);
+  assert.deepEqual(d.hunks[0].lines.map((l) => l.kind[0] + l.text), ["a<<<<<<< HEAD", "cours", "a=======", "atheirs", "a>>>>>>> side"]);
+  assert.deepEqual((await repo.diff({ staged: true })).map((f) => [f.kind, f.newPath, f.hunks.length]), [["unmerged", "f", 0]]);
+
+  // Nothing new starts now, and going on needs the conflict solved.
+  const inTheWay = (e) => !own || e.code === "IN_PROGRESS";
+  for (const start of [() => repo.merge("side"), () => repo.cherryPick("side"), () => repo.revert("HEAD"), () => repo.pull({ remote: ".", branch: "side" }), () => repo.stash(), () => repo.switch("side")]) if (own) await assert.rejects(start(), inTheWay);
+  assert.deepEqual(await repo.resume("merge"), { status: "conflicts", head: r.head, conflicts: ["f"] });
+  write("f", "both\n");
+  await repo.add("f");
+  assert.equal((await repo.resume("merge")).status, "done");
+  assert.equal(read("f"), "both\n");
+  await assert.rejects(repo.resume("merge"), (e) => !own || e.code === "NOT_IN_PROGRESS");
+});
+
+test("one side of a conflict can be missing", async () => {
+  const { repo, write } = await newRepo();
+  write("sub/f", "base\n");
+  await repo.add();
+  await repo.commit("base");
+  await repo.switch("side", { create: true });
+  await repo.remove("sub/f");
+  write("sub/new", "side\n");
+  await repo.add();
+  await repo.commit("side");
+  await repo.switch("main");
+  write("sub/f", "changed\n");
+  write("sub/new", "main\n");
+  await repo.add();
+  await repo.commit("main");
+  assert.deepEqual((await repo.merge("side")).conflicts, ["sub/f", "sub/new"]);
+  const inside = await repo.git.open(path.join(repo.workTree, "sub"));
+  const [f, added] = [await inside.conflict("f"), await inside.conflict("new")];
+  assert.deepEqual([f.path, f.base !== null, f.ours !== null, f.theirs], ["sub/f", true, true, null]);
+  assert.deepEqual([added.base, added.ours !== null, added.theirs !== null], [null, true, true]);
+});
+
+test("names for a commit, and none", async () => {
+  const { repo, write } = await newRepo();
+  write("f", "1\n");
+  await repo.add();
+  const { oid } = await repo.commit("one");
+  assert.equal(await repo.describe(), null);
+  assert.equal(await repo.describe("HEAD", { always: true }), oid.slice(0, 7));
+  await assert.rejects(repo.describe("nope"), { code: "REVISION_NOT_FOUND" });
+  await repo.createTag("light");
+  assert.equal(await repo.describe(), null);
+  await repo.createTag("v1", { message: "v1" });
+  await repo.createTag("w1", { message: "w1" });
+  await repo.commit({ message: "two", allowEmpty: true });
+  assert.equal(await repo.describe("HEAD", { match: "v*", abbrev: 0 }), "v1");
+  assert.match(await repo.describe("HEAD", { exclude: ["v*", "x*"] }), /^w1-1-g[0-9a-f]{7}$/);
+  assert.equal(await repo.describe("HEAD~1", { tags: true, match: "l*" }), "light");
+  write("f", "2\n");
+  assert.match(await repo.describe("HEAD", { dirty: true, match: "v*" }), /^v1-1-g[0-9a-f]{7}-dirty$/);
+  await assert.rejects(repo.describe("HEAD~1", { dirty: true }), { code: "INVALID_ARGUMENT" });
+});
+
+test("what is put aside", async () => {
+  const { repo, write } = await newRepo();
+  write("f", "1\n");
+  await repo.add();
+  await repo.commit("one");
+  assert.equal(await repo.stash(), null);
+  write("f", "2\n");
+  const entry = await repo.stash({ message: "later" });
+  assert.deepEqual([entry.index, entry.message, entry.oid], [0, "On main: later", await repo.resolve("stash")]);
+  assert.equal(await repo.stash(), null);
+  assert.equal((await repo.stashes()).length, 1);
+  assert.equal((await repo.stashApply(0, { drop: true })).status, "done");
+});
+
+test("an upstream that is gone", async () => {
+  const dir = tempDir();
+  const git = gitIn(dir);
+  const hub = await git.init("hub");
+  await hub.commit({ message: "one", allowEmpty: true });
+  await hub.createBranch("topic");
+  const copy = await git.clone("hub", "copy", { branch: "topic" });
+  assert.deepEqual((({ upstream, upstreamGone, ahead }) => [upstream, upstreamGone, ahead])(await copy.status()), ["origin/topic", false, 0]);
+  await hub.deleteBranch("topic", { force: true });
+  await copy.fetch({ prune: true });
+  assert.deepEqual((({ upstream, upstreamGone }) => [upstream, upstreamGone])(await copy.status()), ["origin/topic", true]);
+  await copy.switch("main");
+  assert.equal((await copy.status()).upstreamGone, false);
+});
+
+test("places, settings and undefined options", { skip: !own }, async () => {
+  const dir = tempDir();
+  const set = { author, env: { HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, config: { "init.defaultBranch": "main", "user.useConfigOnly": true } };
+  const repo = await init(path.join(dir, "one"), { ...set, initialBranch: "trunk", bare: undefined });
+  writeFile(repo.directory, "sub/a", "1\n");
+  await repo.add();
+  await repo.commit({ message: "one", author: undefined, date: undefined, amend: undefined, signal: undefined });
+  assert.equal((await repo.status()).branch, "trunk");
+  assert.equal((await repo.run(["rev-parse", "--show-prefix"], { cwd: "sub" })).stdout, "sub/\n");
+  assert.equal((await repo.run(["rev-parse", "--show-prefix"], { cwd: undefined, signal: undefined })).stdout, "\n");
+  assert.equal((await createGit({ ...set, cwd: path.relative(process.cwd(), dir) }).open("one")).directory, repo.directory);
+  assert.equal((await repo.git.with({ author: undefined, cwd: undefined }).open(repo.directory)).git.options.author, author);
+  assert.equal((await open(path.join(repo.directory, "sub"), set)).workTree, repo.directory);
+  const copy = await clone(repo.directory, path.join(dir, "two"), { ...set, depth: undefined, branch: "trunk" });
+  assert.equal((await copy.log({ maxCount: undefined, paths: undefined }))[0].author.name, author.name);
+  const nobody = await init(path.join(dir, "three"), { ...set, author: undefined });
+  await assert.rejects(nobody.commit({ message: "x", allowEmpty: true }), { code: "IDENTITY_MISSING", message: "no email was given and auto-detection is disabled" });
+});
+
+test("a result shows and stores its text once", { skip: !own }, async () => {
+  const r = await gitIn(tempDir()).run(["version"]);
+  assert.equal(JSON.parse(JSON.stringify(r)).stdout, r.stdout);
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(r))).sort(), ["code", "exitCode", "stderr", "stdout"]);
+  assert.doesNotMatch(inspect(r), /Uint8Array/);
+  assert.equal(new TextDecoder().decode(r.stdoutBytes), r.stdout);
+});

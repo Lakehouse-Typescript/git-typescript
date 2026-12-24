@@ -115,7 +115,7 @@ export async function am(c: Invocation): Promise<number> {
       }
       throw fatal(`Stray ${session.shown()} directory found.\nUse "git am --abort" to remove it.`);
     }
-    if (action !== null) throw fatal("Resolve operation not in progress, we are not resuming.");
+    if (action !== null) throw fatal("Resolve operation not in progress, we are not resuming.", "NOT_IN_PROGRESS");
     if (input.rebasing) o.threeWay = true;
     const { prefix } = repo;
     input.paths = paths.map((f) => (prefix === "" || f.startsWith("/") || f === "-" ? f : `${prefix}/${f}`));

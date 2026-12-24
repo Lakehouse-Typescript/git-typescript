@@ -10,7 +10,7 @@ import type { Repository } from "../repository.js";
 import { RevisionQuery } from "../revision/rev-list.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, strerror, type GitError } from "../util/errors.js";
+import { fatal, strerror, type GitError, type GitErrorCode } from "../util/errors.js";
 import { exists, readText, removeFile, removeTree, writeText } from "../util/fsutil.js";
 import { commitNested } from "./commit.js";
 import { namedCommit } from "./message.js";
@@ -67,8 +67,8 @@ export class Sequence {
   private moved(): boolean {
     return (this.read("abort-safety") ?? "").replace(/\s+$/, "") !== this.headOrNull();
   }
-  private fail(message: BStr): GitError {
-    this.repo.ctx.error(message);
+  private fail(message: BStr, code?: GitErrorCode): GitError {
+    this.repo.ctx.error(message, code);
     return failed(this.verb);
   }
 
@@ -120,7 +120,7 @@ export class Sequence {
     const todo = this.read("todo");
     if (todo !== null) {
       const verb = /^\s*(?:revert)\b/.test(todo) ? "revert" : "cherry-pick";
-      repo.ctx.error(`${verb} is already in progress`);
+      repo.ctx.error(`${verb} is already in progress`, "IN_PROGRESS");
       const skip = this.pending() !== null && !this.moved() ? "--skip | " : "";
       if (adviceOn(repo.ctx, repo.config, "sequencerInUse")) repo.ctx.hint(`try "git ${verb} (--continue | ${skip}--abort | --quit)"`);
       throw failed(this.verb);
@@ -174,7 +174,7 @@ export class Sequence {
   private async proceed(): Promise<number> {
     const { repo, site } = this;
     const sequence = this.started();
-    if (!sequence && this.pending() === null) throw this.fail("no cherry-pick or revert in progress");
+    if (!sequence && this.pending() === null) throw this.fail("no cherry-pick or revert in progress", "NOT_IN_PROGRESS");
     if (!sequence) return (await this.commit()) || this.done();
     loadOptions(repo, this.o);
     const list = this.readTodo();
@@ -185,7 +185,7 @@ export class Sequence {
     site.refresh();
     const head = repo.head();
     if (site.ix.unmerged()) {
-      refuseConflicts(repo, this.kind);
+      refuseConflicts(repo, this.kind, "MERGE_CONFLICT");
       throw failed(this.verb);
     }
     if (stagedPaths(repo, site.ix, head === null ? repo.algo.emptyTree : repo.node(head).tree).length) {
@@ -227,7 +227,7 @@ export class Sequence {
     const pending = this.pending();
     const sequence = this.started();
     if (pending !== this.kind) {
-      if (pending !== null || !sequence) throw this.fail(`no ${verb} in progress`);
+      if (pending !== null || !sequence) throw this.fail(`no ${verb} in progress`, "NOT_IN_PROGRESS");
       if (this.moved()) {
         repo.ctx.error("there is nothing to skip");
         if (adviceOn(repo.ctx, repo.config, "resolveConflict")) repo.ctx.hint(`have you committed already?\ntry "git ${verb} --continue"`);
@@ -238,7 +238,7 @@ export class Sequence {
     const status = await this.reset(head);
     if (status !== 0) throw this.fail("failed to skip the commit");
     if (!sequence) return this.done();
-    if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "HEAD").replace(/^refs\/heads\//, "")}' does not have any commits yet`);
+    if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "HEAD").replace(/^refs\/heads\//, "")}' does not have any commits yet`, "REVISION_NOT_FOUND");
     // The reset has ended the sequence when this was the last commit.
     if (!this.started()) return this.done();
     loadOptions(repo, this.o);
@@ -250,7 +250,7 @@ export class Sequence {
     const saved = this.read("head");
     if (saved === null) {
       const head = repo.head();
-      if (this.pending() === null) throw this.fail("no cherry-pick or revert in progress");
+      if (this.pending() === null) throw this.fail("no cherry-pick or revert in progress", "NOT_IN_PROGRESS");
       if (head === null) throw this.fail("cannot abort from a branch yet to be born");
       return this.reset(head);
     }

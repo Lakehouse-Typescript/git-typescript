@@ -98,5 +98,6 @@ test("an idle thread lets the program end, and closing ends work in progress", a
     await git.run(["version"]);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8", timeout: 20000 });
   assert.deepEqual([r.status, r.stdout, r.stderr], [0, "first\n\nABORTED\n", ""]);
-  assert.throws(() => createGit({ threads: 0 }), RangeError);
+  for (const threads of [-1, 1.5, "2"]) assert.throws(() => createGit({ threads }), RangeError);
+  for (const threads of [0, undefined]) assert.match(await createGit({ threads }).version(), /^git version /);
 });

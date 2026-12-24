@@ -77,7 +77,7 @@ export function claimPath(repo: Repository, list: readonly LinkedWorktree[], pat
   const st = fs.lstat(abs);
   if (st) {
     const at = fs.stat(abs);
-    if (!at || !isDir(at.mode) || fs.readdir(abs).length > 0) throw fatal(`'${shown}' already exists`, "INVALID_ARGUMENT");
+    if (!at || !isDir(at.mode) || fs.readdir(abs).length > 0) throw fatal(`'${shown}' already exists`, "ALREADY_EXISTS");
   }
   const old = list.find((w) => w.path === realTarget(repo, abs));
   if (!old || old.id === null) return;

@@ -38,7 +38,7 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
     const wt = new WorkTree(repo, () => ix);
     const { unmerged } = wt.refresh(ix);
     if (unmerged.length) {
-      ctx.because("MERGE_CONFLICT");
+      ctx.because("IN_PROGRESS");
       ctx.out(unmerged.map((p) => `${p}: needs merge\n`).join(""));
       ctx.error("could not write index");
       return { outcome: "refused", showStatus: false };

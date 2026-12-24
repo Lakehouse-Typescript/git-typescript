@@ -121,7 +121,7 @@ class Mover {
       if (o.dryRun) repo.ctx.out(`Checking rename of '${m.from}' to '${m.to}'\n`);
       const problem = this.check(m, queue);
       if (problem === null) this.moves.push(m);
-      else if (problem !== "" && !o.skip) throw fatal(`${problem}, source=${m.from}, destination=${m.to}`, problem === "bad source" ? "NOT_FOUND" : "INVALID_ARGUMENT");
+      else if (problem !== "" && !o.skip) throw fatal(`${problem}, source=${m.from}, destination=${m.to}`, problem === "bad source" ? "NOT_FOUND" : problem.startsWith("destination ") ? "WOULD_OVERWRITE" : "INVALID_ARGUMENT");
     }
     this.refuseNested(this.moves.filter((m) => !m.carried));
   }

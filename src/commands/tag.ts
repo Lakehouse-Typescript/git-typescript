@@ -156,7 +156,7 @@ export async function tag(c: Invocation): Promise<number | void> {
   const ref = `refs/tags/${name}`;
   if (name === "HEAD" || name.startsWith("-") || !isValidRefName(ref)) throw fatal(`'${name}' is not a valid tag name.`, "REF_INVALID");
   const old = repo.refs.oid(ref);
-  if (old !== null && !force) throw fatal(`tag '${name}' already exists`, "REF_CONFLICT");
+  if (old !== null && !force) throw fatal(`tag '${name}' already exists`, "ALREADY_EXISTS");
   if (cleanup !== null && !CLEANUPS.includes(cleanup)) throw fatal(`Invalid cleanup mode ${cleanup}`, "INVALID_ARGUMENT");
 
   const wanted = annotate || edit || text !== null || trailers.length > 0;

@@ -95,7 +95,7 @@ export function mergeOurs(c: Invocation): number {
   if (isUsageRequest(c.args)) return usage(c, "usage: git merge-ours <base>... -- HEAD <remote>...\n");
   const { repo } = c;
   const head = repo.head();
-  if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "").replace("refs/heads/", "")}' does not have any commits yet`);
+  if (head === null) throw fatal(`your current branch '${(repo.headRef() ?? "").replace("refs/heads/", "")}' does not have any commits yet`, "REVISION_NOT_FOUND");
   const ix = repo.readIndex();
   return ours({ repo, ix, wt: new WorkTree(repo, () => ix), bases: [], head: { oid: head, name: "HEAD" }, others: [], options: [] });
 }

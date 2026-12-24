@@ -104,8 +104,8 @@ export async function commit(c: Invocation): Promise<number> {
   const whence = commitReason(repo);
   const what = whence === "merge" ? "merge" : whence === "rebase" ? "rebase" : "cherry-pick";
   if (r.amend) {
-    if (head === null) throw fatal("You have nothing to amend.");
-    if (whence !== "commit") throw fatal(`You are in the middle of a ${what} -- cannot amend.`);
+    if (head === null) throw fatal("You have nothing to amend.", "NOTHING_TO_COMMIT");
+    if (whence !== "commit") throw fatal(`You are in the middle of a ${what} -- cannot amend.`, "IN_PROGRESS");
   }
   if (r.author !== null && r.resetAuthor) throw clash("--reset-author", "--author");
   if (r.fixup !== null) {

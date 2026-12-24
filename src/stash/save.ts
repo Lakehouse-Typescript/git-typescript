@@ -65,7 +65,10 @@ export class Saver {
     this.checkPaths();
     this.ix = this.refreshed();
     const head = repo.head();
-    if (head === null) throw this.refuse("You do not have the initial commit yet");
+    if (head === null) {
+      repo.ctx.because("REVISION_NOT_FOUND");
+      throw this.refuse("You do not have the initial commit yet");
+    }
     this.head = head;
     this.headTree = repo.node(head).tree;
   }
@@ -102,7 +105,7 @@ export class Saver {
     const commit = (tree: Oid, parents: readonly Oid[], message: BStr): Oid => createCommit(repo, { tree, parents, message, sign: false, ...identity(repo) });
 
     if (ix.unmerged()) {
-      ctx.because("MERGE_CONFLICT");
+      ctx.because("IN_PROGRESS");
       ctx.err(ix.rows.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})\n`).join(""));
       throw this.refuse("Cannot save the current index state");
     }

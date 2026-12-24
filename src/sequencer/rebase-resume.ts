@@ -29,7 +29,7 @@ export async function resumeRebase(repo: Repository, action: RebaseAction): Prom
   const { ctx } = repo;
   const patches = new RebaseState(repo, "rebase-apply");
   const state = patches.exists ? patches : new RebaseState(repo);
-  if (!state.exists) throw fatal("no rebase in progress");
+  if (!state.exists) throw fatal("no rebase in progress", "NOT_IN_PROGRESS");
   const merges = state.name === "rebase-merge";
   if (action === "edit-todo") {
     if (!merges) throw fatal("The --edit-todo action can only be used during interactive rebase.");

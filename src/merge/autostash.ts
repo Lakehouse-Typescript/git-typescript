@@ -36,8 +36,8 @@ function listUnmerged(repo: Repository, ix: Index): void {
 export function reportLocalChanges(repo: Repository, ix: Index, wt: WorkTree, what: string): boolean {
   const { staged, unstaged } = hasLocalChanges(repo, ix, wt);
   listUnmerged(repo, ix);
-  if (unstaged) repo.ctx.error(`${what}: You have unstaged changes.`);
-  if (staged) repo.ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : `${what}: Your index contains uncommitted changes.`);
+  if (unstaged) repo.ctx.error(`${what}: You have unstaged changes.`, "WOULD_OVERWRITE");
+  if (staged) repo.ctx.error(unstaged ? "additionally, your index contains uncommitted changes." : `${what}: Your index contains uncommitted changes.`, "WOULD_OVERWRITE");
   return staged || unstaged;
 }
 

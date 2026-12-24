@@ -114,7 +114,7 @@ export class Revisions {
   /** The same for a branch that need not exist yet. */
   configuredUpstream(b: BStr): BStr {
     const { remote: r, merge: [merge] } = remotesOf(this.repo).branch(b);
-    if (merge === undefined || r === null) throw fatal(`no upstream configured for branch '${b}'`, "REF_NOT_FOUND");
+    if (merge === undefined || r === null) throw fatal(`no upstream configured for branch '${b}'`, "NO_UPSTREAM");
     const t = this.tracking(r, merge);
     if (t === null) throw fatal(`upstream branch '${merge}' not stored as a remote-tracking branch`, "REF_NOT_FOUND");
     return t;
@@ -126,7 +126,7 @@ export class Revisions {
     try {
       return this.upstream(b);
     } catch (e) {
-      if (e instanceof GitError && e.code === "REF_NOT_FOUND") return null;
+      if (e instanceof GitError && (e.code === "REF_NOT_FOUND" || e.code === "NO_UPSTREAM")) return null;
       throw e;
     }
   }
@@ -184,7 +184,7 @@ export class Revisions {
     try {
       return this.push(short);
     } catch (e) {
-      if (e instanceof GitError && e.code === "REF_NOT_FOUND") return null;
+      if (e instanceof GitError && (e.code === "REF_NOT_FOUND" || e.code === "NO_UPSTREAM")) return null;
       throw e;
     }
   }

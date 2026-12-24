@@ -183,7 +183,7 @@ If that is not the case, please
 \trm -fr "${repo.shownGitPath(dir)}"
 and run me again.  I am stopping in case you still have something
 valuable there.
-`);
+`, "IN_PROGRESS");
   }
 }
 
@@ -193,7 +193,7 @@ export async function rebase(c: Invocation): Promise<number> {
   const p = declare(c, g);
   const defaults = c.args.length === 1 && c.args[0] === "-h" ? null : configure(repo, g);
   if (defaults) warnAutoComment(repo);
-  if (exists(ctx.fs, repo.gitPath("rebase-apply/applying"))) throw fatal("It looks like 'git am' is in progress. Cannot rebase.");
+  if (exists(ctx.fs, repo.gitPath("rebase-apply/applying"))) throw fatal("It looks like 'git am' is in progress. Cannot rebase.", "IN_PROGRESS");
   const running = (["apply", "merge"] as const).find((b) => exists(ctx.fs, repo.gitPath(`rebase-${b}`)));
   if (running) g.backend = running;
   const args = p.parse(c.args);

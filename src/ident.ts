@@ -80,7 +80,7 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
   const onlyConfig = config.bool("user.useconfigonly", false);
   const unknown = (why: string): Error => {
     ctx.err((role === "author" ? "Author" : "Committer") + HELP);
-    return fatal(why);
+    return fatal(why, "IDENTITY_MISSING");
   };
   let email = opts.email ?? ctx.env[`GIT_${R}_EMAIL`];
   let name: BStr | undefined = opts.name ?? ctx.env[`GIT_${R}_NAME`];
@@ -112,9 +112,9 @@ export function identFor(ctx: Context, config: Config, role: IdentRole, opts: Id
   if (strict && cleanName === "") {
     if (name === "") {
       const why = `empty ident name (for <${email}>) not allowed`;
-      throw chosen ? fatal(why) : unknown(why);
+      throw chosen ? fatal(why, "IDENTITY_MISSING") : unknown(why);
     }
-    throw fatal(`name consists only of disallowed characters: ${name}`);
+    throw fatal(`name consists only of disallowed characters: ${name}`, "IDENTITY_MISSING");
   }
   return { name: cleanName, email: cleanIdentPart(email), date: dateFor(ctx, opts.date ?? ctx.env[`GIT_${R}_DATE`]) };
 }

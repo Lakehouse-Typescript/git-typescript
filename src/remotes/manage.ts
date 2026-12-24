@@ -65,7 +65,7 @@ async function fetchNew(repo: Repository, name: BStr): Promise<boolean> {
 
 function refuseTaken(repo: Repository, name: BStr): void {
   if (name === "" || !remotesOf(repo).get(name)?.local) return;
-  repo.ctx.error(`remote ${name} already exists.`, "INVALID_ARGUMENT");
+  repo.ctx.error(`remote ${name} already exists.`, "ALREADY_EXISTS");
   throw new ExitError(3);
 }
 function checkName(name: BStr): void {

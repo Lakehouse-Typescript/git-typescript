@@ -34,5 +34,6 @@ export function unknownStrategy(ctx: Context, name: BStr): ExitError {
   const own = customStrategies(ctx);
   ctx.err(`Could not find merge strategy '${name}'.\nAvailable strategies are: ${known.join(" ")}.\n`);
   if (own.length) ctx.err(`Available custom strategies are: ${own.join(" ")}.\n`);
+  ctx.because("INVALID_ARGUMENT");
   return new ExitError(1);
 }

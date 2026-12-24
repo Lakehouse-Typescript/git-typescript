@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { GitCommandError } from "../dist/index.js";
+import { GitCommandError, RefsRejectedError } from "../dist/index.js";
 import { gitIn, newRepo, tempDir } from "./helpers.mjs";
 
 /** An installed git tells no codes, only messages. */
@@ -36,7 +36,7 @@ test("a failure says what kind it is", { skip: !own }, async () => {
   await fails(repo.blame("nope"), "NOT_FOUND", "no such path 'nope' in HEAD");
   await fails(repo.removeRemote("nope"), "NOT_FOUND", "No such remote: 'nope'", 2);
   await fails(repo.createBranch("a..b"), "REF_INVALID", "'a..b' is not a valid branch name");
-  await fails(repo.createBranch("main"), "REF_CONFLICT", "a branch named 'main' already exists");
+  await fails(repo.createBranch("main"), "ALREADY_EXISTS", "a branch named 'main' already exists");
   await fails(repo.updateRef("refs/heads/main", first.oid, { expected: "1".repeat(40) }), "REF_CONFLICT", /but expected 1{40}$/);
   await fails(repo.deleteBranch("main"), "IN_USE", /^cannot delete branch 'main' used by worktree at /);
   await fails(repo.setConfig("plain", 1), "INVALID_ARGUMENT", "key does not contain a section: plain");
@@ -114,8 +114,18 @@ test("fetch and push say what moved from where to where", async () => {
   assert.deepEqual(await other.fetch({ prune: true }), [{ from: "refs/heads/side", to: "refs/remotes/origin/side", status: "deleted", oldOid: two.oid, newOid: null }]);
 
   const mine = await other.commit({ message: "mine", allowEmpty: true, amend: true });
-  const [no] = await other.push();
-  assert.deepEqual([no.status, no.newOid, no.reason], ["rejected", mine.oid, "non-fast-forward"]);
+  await assert.rejects(other.push({ refspecs: ["main", "main:extra"] }), (e) => {
+    assert.ok(e instanceof RefsRejectedError);
+    const [no, yes] = ["main", "extra"].map((n) => e.updates.find((u) => u.to === `refs/heads/${n}`));
+    assert.deepEqual([no.status, no.newOid, no.reason], ["rejected", mine.oid, "non-fast-forward"]);
+    assert.equal(yes.status, "new");
+    assert.equal(e.message, "refs/heads/main was rejected: non-fast-forward");
+    return !own || e.code === "PUSH_REJECTED";
+  });
+  await repo.commit({ message: "three", allowEmpty: true });
+  await repo.push({ force: true });
+  await other.run(["update-ref", "refs/remotes/origin/main", mine.oid]);
+  await assert.rejects(other.fetch({ refspecs: ["main:refs/remotes/origin/main"] }), (e) => e instanceof RefsRejectedError && e.updates[0].reason === "non-fast-forward" && (!own || e.code === "REF_CONFLICT"));
   await assert.rejects(other.run(["push"]), (e) => e instanceof GitCommandError && (!own || e.code === "PUSH_REJECTED"));
   await assert.rejects(git.clone("nothing", "x"), (e) => !own || e.code === "NOT_A_REPOSITORY");
 });

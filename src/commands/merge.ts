@@ -184,7 +184,7 @@ async function resume(c: Invocation, mode: "abort" | "quit" | "continue"): Promi
     await mergeAutostash.finish(repo, { keep: true });
     return 0;
   }
-  if (!exists(ctx.fs, repo.gitPath("MERGE_HEAD"))) throw fatal(mode === "abort" ? "There is no merge to abort (MERGE_HEAD missing)." : "There is no merge in progress (MERGE_HEAD missing).");
+  if (!exists(ctx.fs, repo.gitPath("MERGE_HEAD"))) throw fatal(mode === "abort" ? "There is no merge to abort (MERGE_HEAD missing)." : "There is no merge in progress (MERGE_HEAD missing).", "NOT_IN_PROGRESS");
   if (mode === "continue") return (await runGit(ctx, ["commit"], { stdin: "inherit", stdout: "inherit", cwd })).status;
   const stash = mergeAutostash.take(repo);
   const { status } = await runGit(ctx, ["reset", "--merge"], { stdout: "inherit", cwd });

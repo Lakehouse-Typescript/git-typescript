@@ -154,10 +154,10 @@ class Clone {
     const { ctx, o, bare } = this;
     const shown = (o.dir ?? directoryName(this.source, { bare, bundle: this.found?.bundle ?? false })).replace(/([^/])\/+$/, "$1");
     const dir = ctx.abs(shown);
-    if (ClonePlace.taken(ctx, shown)) throw fatal(`destination path '${shown}' already exists and is not an empty directory.`, "INVALID_ARGUMENT");
-    if (o.separateDir !== null && ClonePlace.taken(ctx, o.separateDir)) throw fatal(`repository path '${o.separateDir}' already exists and is not an empty directory.`, "INVALID_ARGUMENT");
+    if (ClonePlace.taken(ctx, shown)) throw fatal(`destination path '${shown}' already exists and is not an empty directory.`, "ALREADY_EXISTS");
+    if (o.separateDir !== null && ClonePlace.taken(ctx, o.separateDir)) throw fatal(`repository path '${o.separateDir}' already exists and is not an empty directory.`, "ALREADY_EXISTS");
     const apart = bare ? null : this.outerTree;
-    if (apart !== null && ctx.fs.stat(ctx.abs(apart))) throw fatal(`working tree '${apart}' already exists.`, "INVALID_ARGUMENT");
+    if (apart !== null && ctx.fs.stat(ctx.abs(apart))) throw fatal(`working tree '${apart}' already exists.`, "ALREADY_EXISTS");
     const tree = bare ? null : apart === null ? dir : ctx.abs(apart);
     this.shownTree = apart ?? shown;
     if (tree !== null) place.make(tree, this.shownTree);
@@ -169,7 +169,7 @@ class Clone {
     let separateDir: BStr | null = null;
     if (o.separateDir !== null) {
       separateDir = realPlace(ctx, ctx.abs(o.separateDir));
-      if (ctx.fs.stat(separateDir)) throw fatal(`${o.separateDir} already exists`, "INVALID_ARGUMENT");
+      if (ctx.fs.stat(separateDir)) throw fatal(`${o.separateDir} already exists`, "ALREADY_EXISTS");
       place.expect(separateDir);
     }
     const workTree = tree === null ? null : ctx.fs.realpath(tree);

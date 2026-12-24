@@ -175,6 +175,7 @@ function complainIgnored(repo: Repository, ix: Index, wt: WorkTree, spec: Pathsp
   }
   if (!list.length) return false;
   ctx.err(`The following paths are ignored by one of your .gitignore files:\n${list.map((p) => p + "\n").join("")}`);
+  ctx.because("PATH_IGNORED");
   advise(ctx, repo.config, "addIgnoredFile", "Use -f if you really want to add them.");
   return true;
 }

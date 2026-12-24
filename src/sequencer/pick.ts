@@ -8,7 +8,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { advise, adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, type GitError } from "../util/errors.js";
+import { fatal, type GitError, type GitErrorCode } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { RESOLVE_FIRST } from "../commit/unfinished.js";
 import { commitDirectly, commitNested } from "./commit.js";
@@ -37,8 +37,8 @@ export function refuseDirty(repo: Repository, verb: BStr): void {
   if (adviceOn(repo.ctx, repo.config, "commitBeforeMerge")) repo.ctx.hint("commit your changes or stash them to proceed.");
 }
 
-export function refuseConflicts(repo: Repository, kind: PickKind): void {
-  repo.ctx.error(`${kind === "revert" ? "Reverting" : "Cherry-picking"} is not possible because you have unmerged files.`, "MERGE_CONFLICT");
+export function refuseConflicts(repo: Repository, kind: PickKind, code: GitErrorCode): void {
+  repo.ctx.error(`${kind === "revert" ? "Reverting" : "Cherry-picking"} is not possible because you have unmerged files.`, code);
   if (adviceOn(repo.ctx, repo.config, "resolveConflict")) repo.ctx.hint(RESOLVE_FIRST);
 }
 
@@ -134,7 +134,7 @@ export class Picker {
       if (o.noCommit) {
         for (const e of site.ix.rows) if (e.stage > 0) repo.ctx.err(`${e.path}: unmerged (${e.oid})\n`);
         repo.ctx.error("your index file is unmerged.");
-      } else refuseConflicts(repo, verb === "revert" ? "revert" : "pick");
+      } else refuseConflicts(repo, verb === "revert" ? "revert" : "pick", "IN_PROGRESS");
       throw failed(verb);
     }
     if (o.noCommit) return site.ix.writeTree();

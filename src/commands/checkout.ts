@@ -331,7 +331,7 @@ function refuseUnfinished(repo: Repository): void {
           : s.revert !== null
             ? ["while reverting", "git revert --quit"]
             : [null, null];
-  if (what !== null) throw fatal(`cannot switch branch ${what}\nConsider "${how}" or "git worktree add".`);
+  if (what !== null) throw fatal(`cannot switch branch ${what}\nConsider "${how}" or "git worktree add".`, "IN_PROGRESS");
   if (s.bisecting) repo.ctx.warning("you are switching branch while bisecting");
 }
 

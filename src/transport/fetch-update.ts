@@ -86,6 +86,7 @@ export class RefUpdates {
   /** Put it all into the table. */
   show(): void {
     for (const { row, dst } of this.rows) {
+      if (row.flag === "!") this.repo.ctx.because("REF_CONFLICT");
       if (dst !== null && this.refused.has(dst) && row.flag !== "=" && row.flag !== "!") this.table.row({ ...row, flag: "!", note: "unable to update local ref" });
       else this.table.row(row);
     }
@@ -96,6 +97,7 @@ export class RefUpdates {
 export function complain(repo: Repository, rejections: readonly Rejection[], remote: BStr): boolean {
   const { ctx } = repo;
   let hinted = false;
+  if (rejections.length) ctx.because("REF_CONFLICT");
   for (const r of rejections) {
     if (hinted || r.reason !== "refname conflict") ctx.error(r.message);
     else ctx.error(`some local refs could not be updated; try running\n 'git remote prune ${remote}' to remove any old, conflicting branches`);
