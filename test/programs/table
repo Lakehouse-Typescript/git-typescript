@@ -1,0 +1,4 @@
+#!/bin/sh
+# Plays crontab: "table -l" prints ~/table, "table FILE" replaces it.
+shift
+if test "$1" = -l; then cat ~/table 2>/dev/null; else cat "$1" > ~/table; fi

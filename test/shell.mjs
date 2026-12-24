@@ -103,6 +103,7 @@ export class Shell {
   /** Runs one line; `more` holds the lines of a here-document. */
   async line(line, more = []) {
     let last = { status: 0, out: "", err: "" };
+    more = [...more];
     this.done = 0;
     let out = "";
     let err = "";
@@ -128,10 +129,10 @@ export class Shell {
       const p = parts[i];
       if (p.op) {
         const name = p.op === "<<" || p.op.includes("&") ? null : parts[++i].word;
-        if (p.op === "<<") stdin = more(p.heredoc);
+        if (p.op === "<<") stdin = until(p.heredoc, parts[i + 1]?.word === undefined ? null : parts[++i].word);
         else if (p.op === "<") {
-          if (!this.fs.stat(this.path(name))) return { status: 1, out: "", err: `${name}: no such file\n` };
-          stdin = text(this.fs.readFile(this.path(name)));
+          if (name !== "/dev/null" && !this.fs.stat(this.path(name))) return { status: 1, out: "", err: `${name}: no such file\n` };
+          stdin = name === "/dev/null" ? "" : text(this.fs.readFile(this.path(name)));
         }
         else to = { op: p.op, name };
       } else if (!argv.length && /^\w+=/.test(p.word)) env[p.word.slice(0, p.word.indexOf("="))] = p.word.slice(p.word.indexOf("=") + 1);
@@ -217,7 +218,7 @@ export class Shell {
           fs.symlink(files[0], this.path(files[1]));
           return ok();
         case "chmod":
-          fs.chmod(this.path(a[1]), a[0] === "+x" ? 0o755 : 0o644);
+          for (const f of a.slice(1)) fs.chmod(this.path(f), a[0] === "+x" ? 0o755 : 0o644);
           return ok();
         case "test":
           return { ...ok(), status: fs.stat(this.path(a[1])) ? 0 : 1 };
@@ -232,5 +233,9 @@ export class Shell {
     }
   }
 }
-const more = (lines) => lines.map((l) => `${l}\n`).join("");
+/** Takes the lines of a here-document: all of them, or those before the line `end`. */
+function until(lines, end) {
+  const at = end === null ? lines.length : lines.indexOf(end);
+  return lines.splice(0, at + 1).slice(0, at).map((l) => `${l}\n`).join("");
+}
 export { bytes, text, utf8 };

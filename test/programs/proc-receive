@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// A proc-receive hook: ".../topic" becomes pull/1, ".../no" is refused, ".../new" makes two refs, ".../fall" is left to git.
+import { readSync } from "node:fs";
+
+function packet() {
+  const size = Buffer.alloc(4);
+  for (let at = 0; at < 4; ) at += readSync(0, size, at, 4 - at, null);
+  const n = parseInt(size.toString(), 16);
+  if (n === 0) return null;
+  const b = Buffer.alloc(n - 4);
+  for (let at = 0; at < b.length; ) at += readSync(0, b, at, b.length - at, null);
+  return b.toString().replace(/\n$/, "");
+}
+const say = (...l) => process.stdout.write(l.map((s) => (s === null ? "0000" : (Buffer.byteLength(s) + 5).toString(16).padStart(4, "0") + s + "\n")).join(""));
+const all = () => {
+  const out = [];
+  for (let p = packet(); p !== null; p = packet()) out.push(p);
+  return out;
+};
+
+const [hello] = all();
+const options = hello.includes("push-options");
+say(`version=1\0${options ? "push-options" : ""}`, null);
+const commands = all().map((l) => l.split(" "));
+if (options) for (const o of all()) process.stderr.write(`option ${o}\n`);
+for (const [from, to, ref] of commands) {
+  process.stderr.write(`${from.slice(0, 7)} ${to.slice(0, 7)} ${ref}\n`);
+  const kind = ref.split("/").at(-1);
+  if (kind === "topic") say(`ok ${ref}`, "option refname refs/pull/1/head", "option forced-update");
+  else if (kind === "no") say(`ng ${ref} not today`);
+  else if (kind === "new") say(`ok ${ref}`, "option refname refs/heads/one", `ok ${ref}`, "option refname refs/heads/two", `option old-oid ${to}`, `option new-oid ${from}`);
+  else say(`ok ${ref}`, "option fall-through");
+}
+say(null);

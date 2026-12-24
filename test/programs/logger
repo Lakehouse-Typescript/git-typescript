@@ -1,0 +1,3 @@
+#!/bin/sh
+# Notes down what it was asked to do.
+echo "$@" >> ~/log

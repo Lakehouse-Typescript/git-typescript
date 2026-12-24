@@ -1,6 +1,8 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { describe, test } from "node:test";
 import { Git, MemoryFileSystem, nodePlatform, portablePlatform } from "../dist/index.js";
 import { gitIn, tempDir } from "./helpers.mjs";
 import { parts, Shell, text, utf8 } from "./shell.mjs";
@@ -64,15 +66,27 @@ export async function play({ steps }, where, check) {
   };
   const shell = new Shell(files, root, git, { ...FIXED, HOME: root, PATH: `${programs}:${process.env.PATH}`, TEST_GIT: real ?? path.join(programs, "../../bin/git-ts.cjs"), ...env });
   const version = (await shell.line("git version")).out.trim().slice(12);
+  const programsOfGit = (await shell.line("git --exec-path")).out.trim();
   clock = 1700000000;
   for (const s of steps) {
     const r = await shell.line(utf8(s.command), s.more.map(utf8));
-    const shown = (t) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(t, "latin1")).replaceAll(root, "/w").replaceAll(version, "VERSION").replace(/\.\d{10}\.git\./g, ".NOW.git.").replace(/(crash_)\d+/g, "$1PID").replace(/\0/g, "\\0").replace(/\r/g, "\\r").replace(/\x1b/g, "\\e");
+    const shown = (t) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(t, "latin1")).replaceAll(root, "/w").replaceAll(version, "VERSION").replaceAll(programsOfGit, "/libexec").replace(/\.\d{10}\.git\./g, ".NOW.git.").replace(/(crash_)\d+/g, "$1PID").replace(/(git-difftool\.)\w+/g, "$1XXXXXX").replace(/(schedule_\w+_)\w+/g, "$1XXXXXX").replace(/\0/g, "\\0").replace(/\r/g, "\\r").replace(/\x1b/g, "\\e");
     const lines = shown(r.out + (r.out && !r.out.endsWith("\n") ? "\\\n" : "") + r.err).replace(/\n$/, "").split("\n");
     while (lines.at(-1) === "") lines.pop();
     if (r.status !== 0) lines.push(`[${r.status}]`);
     check(s, lines, shell.done);
   }
+}
+
+/** One test for every transcript that runs in this place. TRANSCRIPT=name picks one, GIT_BINARY asks that git instead. */
+export function check(where) {
+  const wanted = process.env.TRANSCRIPT;
+  describe(where, { concurrency: 4, skip: where === "memory" && process.env.GIT_BINARY !== undefined }, () => {
+    for (const name of names().filter((n) => !wanted || n === wanted)) {
+      const t = parse(fs.readFileSync(`${folder}${name}.md`, "utf8"));
+      if (t.only.includes(where)) test(name, () => play(t, where, (s, got) => assert.deepEqual(got, s.want, `${name}.md:${s.at} $ ${s.command}`)));
+    }
+  });
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
