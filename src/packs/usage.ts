@@ -58,6 +58,13 @@ export interface PackUsage {
   garbageBytes: number;
 }
 
+const KEPT_APART = ["bisect", "rewritten", "worktree"];
+/** What the git directory of a linked work tree has no use for, as it takes these from the main one. */
+const USELESS = [
+  "branches", "common", "hooks", "info", "info/sparse-checkout", ...KEPT_APART.map((n) => `logs/refs/${n}`), "lost-found", "objects", "refs", ...KEPT_APART.map((n) => `refs/${n}`),
+  "remotes", "worktrees", "rr-cache", "svn", "config", "packed-refs", "shallow",
+];
+
 const KNOWN = ["idx", "rev", "pack", "bitmap", "keep", "promisor", "mtimes"];
 
 /** Our own packs, with complaints about files in any pack directory that do not belong. */
@@ -69,6 +76,9 @@ export function packUsage(repo: Repository): PackUsage {
     u.garbage++;
     u.garbageBytes += ctx.fs.stat(path)?.size ?? 0;
   };
+  if (repo.gitDir !== repo.commonDir) {
+    for (const name of USELESS) if (ctx.fs.stat(`${repo.gitDir}/${name}`)) garbage(`${repo.gitDir}/${name}`, "garbage found");
+  }
   for (const dir of odb.directories().map((d) => `${d}/pack`)) {
     const rest: BStr[] = [];
     let names: { name: BStr }[] = [];

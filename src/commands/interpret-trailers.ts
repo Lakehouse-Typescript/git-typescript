@@ -3,7 +3,7 @@ import { Options } from "../cli/options.js";
 import { editTrailers, parseIfExists, parseIfMissing, parseWhere, type NewTrailer, type TrailerEdit, type TrailerIfExists, type TrailerIfMissing, type TrailerWhere } from "../commit/trailers.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
-import { dirname } from "../util/paths.js";
+import { dirname, isAbs } from "../util/paths.js";
 
 export function interpretTrailers(c: Invocation): number {
   const { ctx } = c;
@@ -43,7 +43,8 @@ export function interpretTrailers(c: Invocation): number {
     return 0;
   }
   for (const f of files) {
-    const path = ctx.abs(f);
+    // Unlike elsewhere, files are named from the top.
+    const path = isAbs(f) ? f : `${c.maybeRepo?.workDir ?? ctx.cwd}/${f}`;
     let text: BStr;
     try {
       text = bin(ctx.fs.readFile(path));
