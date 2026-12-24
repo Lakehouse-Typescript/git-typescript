@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,9 +30,12 @@ class Installed extends Git {
     const env = { ...process.env, ...Object.fromEntries(Object.entries(this.context(o).env)) };
     for (const [k, v] of Object.entries({ ...this.options.env, ...o.env })) if (v === undefined) delete env[k];
     const config = Object.entries(this.options.config ?? {}).flatMap(([k, v]) => ["-c", `${k}=${v}`]);
-    const r = spawnSync(process.env.GIT_BINARY, [...config, ...args], { cwd: o.cwd ?? this.options.cwd, env, input: o.stdin ?? "", maxBuffer: 1 << 30 });
-    const result = { exitCode: r.status, stdoutBytes: new Uint8Array(r.stdout), stdout: r.stdout.toString(), stderr: r.stderr.toString() };
-    if (o.accept !== "any" && !(o.accept ?? [0]).includes(r.status)) throw new GitCommandError(args, result, "FATAL", result.stderr);
+    const child = spawn(process.env.GIT_BINARY, [...config, ...args], { cwd: o.cwd ?? this.options.cwd, env });
+    child.stdin.on("error", () => {}).end(o.stdin ?? "");
+    const all = async (s) => Buffer.concat(await s.toArray());
+    const [out, err, status] = await Promise.all([all(child.stdout), all(child.stderr), new Promise((r) => child.on("close", r))]);
+    const result = { exitCode: status, stdoutBytes: new Uint8Array(out), stdout: out.toString(), stderr: err.toString() };
+    if (o.accept !== "any" && !(o.accept ?? [0]).includes(status)) throw new GitCommandError(args, result, "FATAL", result.stderr);
     return result;
   }
 }
