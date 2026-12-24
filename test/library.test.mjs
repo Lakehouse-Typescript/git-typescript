@@ -39,6 +39,26 @@ test("commits, history and status", async () => {
   assert.equal((await repo.reflog())[0].previous, second.oid);
 });
 
+test("the author that was asked for wins over the surroundings", async () => {
+  const { dir, repo } = await newRepo();
+  await repo.run(["config", "user.name", "From Settings"]);
+  const names = async (r, o) => {
+    await r.run(["commit", "-q", "--allow-empty", "-m", "x"], o);
+    const [c] = await r.log();
+    return [c.author.name, c.committer.email];
+  };
+  const old = { ...process.env };
+  Object.assign(process.env, { GIT_AUTHOR_NAME: "Surroundings", GIT_AUTHOR_EMAIL: "around@example.com", GIT_COMMITTER_EMAIL: "around@example.com" });
+  try {
+    assert.deepEqual(await names(repo), [author.name, author.email]);
+    assert.deepEqual(await names(repo, { env: { GIT_AUTHOR_NAME: "Grace" } }), ["Grace", author.email]);
+    const own = await gitIn(dir, { author: undefined }).open(dir);
+    if (!process.env.GIT_BINARY) assert.deepEqual(await names(own), ["Surroundings", "around@example.com"]);
+  } finally {
+    process.env = old;
+  }
+});
+
 test("diffs as data and as patches", async () => {
   const { repo, write, read } = await newRepo();
   write("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n");

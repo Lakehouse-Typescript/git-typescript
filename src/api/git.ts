@@ -16,7 +16,7 @@ export interface GitOptions {
   env?: Record<string, string | undefined>;
   /** Settings applied to every call, as with `git -c`. */
   config?: Record<string, string | number | boolean>;
-  /** Identity for new commits when nothing else sets one. */
+  /** Identity for new commits. It wins over settings and over variables of the process; `env` can still change it. */
   author?: Person;
   onCredential?: ContextInit["onCredential"];
   onProgress?: ContextInit["onProgress"];
@@ -86,18 +86,16 @@ export class Git {
 
   private environment(extra: RunOptions["env"]): Env {
     const env: Env = { ...this.baseEnv() };
+    const who = this.options.author;
+    if (who) {
+      env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = fromText(who.name);
+      env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = fromText(who.email);
+    }
     for (const from of [this.options.env, extra]) {
       for (const [k, v] of Object.entries(from ?? {})) {
         if (v === undefined) delete env[fromText(k)];
         else env[fromText(k)] = fromText(v);
       }
-    }
-    const who = this.options.author;
-    if (who) {
-      env["GIT_AUTHOR_NAME"] ??= fromText(who.name);
-      env["GIT_AUTHOR_EMAIL"] ??= fromText(who.email);
-      env["GIT_COMMITTER_NAME"] ??= fromText(who.name);
-      env["GIT_COMMITTER_EMAIL"] ??= fromText(who.email);
     }
     // Answers are parsed or shown by the caller, so keep them plain and never wait for a person.
     env["GIT_TERMINAL_PROMPT"] ??= "0";
