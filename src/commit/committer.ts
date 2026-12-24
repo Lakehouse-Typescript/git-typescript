@@ -356,7 +356,7 @@ export class Committer {
   private parents(): { oids: Oid[]; merged: Oid[] } {
     const { repo, r, plan } = this;
     if (plan.head === null) return { oids: [], merged: [] };
-    if (r.amend) return { oids: [...repo.commit(plan.head).parents], merged: [] };
+    if (r.amend) return { oids: [...repo.node(plan.head).parents], merged: [] };
     if (plan.whence !== "merge") return { oids: [plan.head], merged: [] };
     const merged = (readText(repo.ctx.fs, repo.gitPath("MERGE_HEAD")) ?? "").split("\n").filter((l) => l !== "");
     const oids = [plan.head, ...merged.map((l) => {

@@ -215,7 +215,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     if (o.stdin) throw fatal("--stdin can only be used when fetching from one remote", "INVALID_ARGUMENT");
     start();
     status = await fetchMany(repo, many, { ...shared, serverOptions: o.serverOptions ?? [], jobs: jobCount(o.jobs) ?? config.int("fetch.parallel") ?? 1 });
-  }
+  } else start(); // There is no remote to ask.
 
   if (!status && remote && o.recurse !== "no" && o.recurseDefault !== "no") {
     const ok = await trace.regionAsync("fetch", "recurse-submodule", () =>
