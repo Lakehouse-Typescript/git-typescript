@@ -62,9 +62,10 @@ export interface SwitchOptions {
   progress?: boolean;
 }
 
-/** "abbrev subject", as after "HEAD is now at". */
+/** "abbrev subject", or only the id when there is no subject. */
 export function commitLine(repo: Repository, oid: Oid): BStr {
-  return `${revisions(repo).abbrev(oid)} ${formatCommit(repo, oid, { kind: "user", text: "%s" })}`;
+  const subject = formatCommit(repo, oid, { kind: "user", text: "%s" });
+  return revisions(repo).abbrev(oid) + (subject === "" ? "" : ` ${subject}`);
 }
 
 export function detachedAdvice(name: BStr): BStr {
@@ -218,8 +219,8 @@ class Switch {
   /** A commit as HEAD's old or new place; the dots are there for old scripts. */
   private place(oid: Oid): BStr {
     const { repo } = this;
-    const line = commitLine(repo, oid);
-    return repo.ctx.envBool("GIT_PRINT_SHA1_ELLIPSIS", false) ? line.replace(" ", "... ") : line;
+    const [id, ...subject] = commitLine(repo, oid).split(" ");
+    return `${id}${repo.ctx.envBool("GIT_PRINT_SHA1_ELLIPSIS", false) ? "..." : ""} ${subject.join(" ")}`;
   }
 
   private moveHead(): void {

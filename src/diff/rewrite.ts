@@ -38,7 +38,8 @@ function rewritten(p: DiffPair, threshold: number, opts: DiffOptions, cx: DiffCo
   const b = two.mode & S_IFMT;
   if (a === S_IFGITLINK || b === S_IFGITLINK) return null;
   if ((a === S_IFREG) !== (b === S_IFREG)) return MAX_SCORE;
-  if (sideId(one, opts.repo, cx) === sideId(two, opts.repo, cx)) return null;
+  // Without hashing files of the work tree: raw output only has an id for them when something else needed it.
+  if (!one.worktree && !two.worktree && sideId(one, opts.repo, cx) === sideId(two, opts.repo, cx)) return null;
   const x = sideBytes(one, opts.repo, cx);
   const y = sideBytes(two, opts.repo, cx);
   const big = Math.max(x.length, y.length);

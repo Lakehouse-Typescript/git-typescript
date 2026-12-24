@@ -127,7 +127,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
 
   if (!r.interactive && !r.execs.length && !r.autosquash && !r.rewrites && isUpToDate(repo, points)) {
     const name = r.branch ?? own.branch?.replace(/^refs\/heads\//, "");
-    const what = name === undefined ? "HEAD" : `Current branch ${name}`;
+    const what = name === undefined || name === "HEAD" ? "HEAD" : `Current branch ${name}`;
     if (!r.force) {
       if (r.branch !== null && !switchTo(repo, own, r.branch)) return giveUp(1);
       if (!o.quiet) ctx.out(`${what} is up to date.\n`);

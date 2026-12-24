@@ -600,10 +600,12 @@ export class RevisionQuery {
     if (s.ancestryPath || log.wholeHistory) s.simplifyHistory = false;
     if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
     s.prune = !this.paths.empty || this.simplifyByDecoration;
-    if (s.sort !== "none" || s.simplifyMerges || s.ancestryPath) s.limited = true;
+    if (s.simplifyMerges || s.ancestryPath) s.limited = true;
     if (s.leftOnly || s.rightOnly || this.cherryMark || this.cherryPick || this.children) s.limited = true;
-    const narrowed = s.limited;
-    if (this.exclude.length) s.limited = true;
+    const sorted = s.sort !== "none";
+    // With a commit-graph, sorting needs no list of everything.
+    const narrowed = s.limited || (sorted && this.repo.commitGraph === null);
+    if (this.exclude.length || (sorted && !this.walkReflogs)) s.limited = true;
     if (s.maxCount < 0) s.maxCount = -1;
     if (s.skip < 0) s.skip = 0;
     this.refuseConflicts(narrowed);
@@ -630,6 +632,7 @@ export class RevisionQuery {
       const bad = this.exclude[this.beforeReflogs.exclude];
       if (bad) throw fatal(`cannot walk reflogs for ${bad.name}`, "INVALID_ARGUMENT");
       if (narrowed) throw fatal("cannot combine --walk-reflogs with history-limiting options", "INVALID_ARGUMENT");
+      if (log.graph) throw together("--graph", "--walk-reflogs");
     }
     if ((s.ancestry || log.graph) && this.children) throw together("--parents", "--children");
     if (this.objectFilter && !this.objects) throw fatal("object filtering requires --objects", "INVALID_ARGUMENT");

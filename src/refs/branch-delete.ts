@@ -46,7 +46,7 @@ export function deleteBranches(repo: Repository, names: readonly BStr[], o: Dele
     if (!o.remote) {
       const w = worktreeUsing(repo, ref);
       if (w) {
-        const purpose = w.branch !== ref && busyWith(repo, w, ref) === "bisect" ? " for bisect" : "";
+        const purpose = busyWith(repo, w, ref) === "bisect" ? " for bisect" : "";
         refuse(`cannot delete branch '${name}' used by worktree at '${w.path}'${purpose}`);
         continue;
       }

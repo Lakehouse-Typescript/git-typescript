@@ -153,7 +153,7 @@ class Fetch {
     }
     if (stored) {
       const clear = !o.setUpstream || this.upstream(map.targets);
-      if (mode && clear) followHead(repo, remote, theirs, mode, { quiet: o.verbosity < 0, action: repo.ctx.env["GIT_REFLOG_ACTION"] || "fetch" });
+      if (mode && clear) followHead(repo, remote, theirs, mode, { quiet: o.verbosity < 0, action: "fetch" });
     }
     table.flush();
     return ok ? 0 : 1;

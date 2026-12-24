@@ -149,8 +149,11 @@ export function moveHead(repo: Repository, to: Oid, branch: BStr | null, message
   const site = new Site(repo);
   if (!site.move(from === null ? repo.algo.emptyTree : repo.node(from).tree, repo.node(to).tree, "checkout", { ...(branch === null ? {} : { ref: branch }), treeish: to })) return false;
   if (orig !== undefined) repo.refs.rememberHead(orig);
-  if (branch !== null) repo.refs.setSymref("HEAD", branch, { message });
-  else repo.refs.update("HEAD", to, from ?? undefined, { noDeref: true, message });
+  if (branch !== null) {
+    // Also when the branch is there already: its hooks run, and it shows in the log of a HEAD that is on it.
+    repo.refs.update(branch, to, undefined, { message });
+    repo.refs.setSymref("HEAD", branch, { message });
+  } else repo.refs.update("HEAD", to, from ?? undefined, { noDeref: true, message });
   repo.hook("post-checkout", [from ?? repo.algo.nullOid, to, "1"]);
   return true;
 }

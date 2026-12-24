@@ -196,6 +196,9 @@ export function addCruft(plan: PackPlan, o: CruftOptions): Map<Oid, number> {
       add(oid);
     }
   }
+  // Nobody has to store the empty tree, but in a pack it goes along with what names it.
+  const { emptyTree } = repo.algo;
+  if (o.cutoff && !times.has(emptyTree) && !staying(emptyTree) && starts.some((c) => repo.tryNode(c.oid)?.tree === emptyTree)) add(emptyTree);
   nameByTrees(plan, starts);
   return times;
 }
