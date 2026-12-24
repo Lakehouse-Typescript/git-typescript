@@ -4,7 +4,7 @@ import type { FileSystem, Platform } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { concat, fromHex, putU32, putU64, toHex, u32, type BStr } from "../util/bytes.js";
 import { fatal, isErrno } from "../util/errors.js";
-import { mkdirs } from "../util/fsutil.js";
+import { mkdirs, removeFile } from "../util/fsutil.js";
 
 /** The files that lie next to a pack: names and offsets (.idx), pack order (.rev), ages of unreachable objects (.mtimes). */
 
@@ -123,13 +123,15 @@ export function installFile(at: Place, path: BStr, data: Uint8Array, prefix: str
   fs.rename(tmp, path);
 }
 
-/** Open a new file with a name of its own in `dir`, which is created when needed. */
+/** Open a new file with a name of its own in `dir`, which is created when needed. It is gone at the end unless it got another name. */
 export function createTemp(at: Place, dir: BStr, prefix: string, mode: number): { fd: number; path: BStr } {
   const { fs } = at.ctx;
   for (let tries = 0; ; tries++) {
     const path = `${dir}/${prefix}${toHex(at.ctx.platform.randomBytes(4))}`;
     try {
-      return { fd: fs.open(path, "wx+", mode), path };
+      const fd = fs.open(path, "wx+", mode);
+      at.ctx.onExit(() => removeFile(fs, path));
+      return { fd, path };
     } catch (e) {
       if (isErrno(e, "ENOENT") && tries === 0) mkdirs(fs, dir, (d) => at.repo?.adjustShared(d, true));
       else if (!isErrno(e, "EEXIST") || tries > 50) throw fatal(`unable to create '${path}': ${(e as Error).message}`);

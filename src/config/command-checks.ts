@@ -35,7 +35,7 @@ const LOG: Record<string, Check> = {
   },
   "log.date": text,
   "log.follow": (e) => {
-    if (parseBool(e.value) === null) throw badVariable(e, `invalid value for 'log.follow': '${e.value}'`);
+    if (e.value !== "merges" && parseBool(e.value) === null) throw badVariable(e, `invalid value for 'log.follow': '${e.value}'`);
   },
   ...all(flag(), "grep.column grep.extendedregexp grep.fullname grep.linenumber log.abbrevcommit log.mailmap log.showroot log.showsignature"),
 };

@@ -60,6 +60,8 @@ export class Context implements ConfigEnvironment {
   lastError: Error | null = null;
   /** Work to do when the invocation ends, e.g. removing lock files. */
   private readonly atExit: (() => void)[] = [];
+  /** The pager that shows our output. `leave` lets the user finish reading. */
+  readonly pager: { leave: (() => Promise<void>) | null } = { leave: null };
 
   constructor(init: ContextInit) {
     this.platform = init.platform;

@@ -9,6 +9,7 @@ import { dirname, resolve } from "../util/paths.js";
 import { offsetFor } from "./timezone.js";
 import { inflateRaw, InflateSize } from "./zlib/inflate.js";
 import { childProcess, crypto, isatty, net, os, tty, zlib } from "./builtins.js";
+import { die, heed, pause, resume, standBack, undoLater } from "./node-ending.js";
 import { nodeNetwork } from "./node-net.js";
 import { nodeWatcher } from "./node-watch.js";
 import type {
@@ -264,7 +265,7 @@ export function sourceOf(stream: Readable): ByteSource {
   const stir = (): void => {
     const w = wake;
     wake = null;
-    w?.();
+    if (w) resume(w);
   };
   stream.on("readable", stir);
   stream.on("end", () => {
@@ -302,13 +303,13 @@ export function sinkOf(stream: Writable): ByteSink {
     write: (data) =>
       new Promise((resolve, reject) => {
         if (failure) return reject(failure);
-        stream.write(data, (e) => (e ? reject(plain(e)) : resolve()));
+        stream.write(data, (e) => resume(() => (e ? reject(plain(e)) : resolve())));
       }),
     end: () =>
       new Promise((resolve) => {
         if (failure || stream.destroyed) return resolve();
-        stream.end(() => resolve());
-        stream.once("error", () => resolve());
+        stream.end(() => resume(resolve));
+        stream.once("error", () => resume(resolve));
       }),
   };
 }
@@ -346,7 +347,7 @@ export const nodeProcesses: Processes = {
       stdio: ["pipe", opts.stdout === undefined ? "pipe" : stdioFor(opts.stdout, "pipe"), stdioFor(opts.stderr, "inherit"), ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore"))],
     });
     const gone = new Promise<number>((resolve) => {
-      child.once("exit", (code, sig) => resolve(sig ? 128 + signalNumber(sig) : (code ?? -1)));
+      child.once("exit", (code, sig) => resume(() => resolve(sig ? 128 + signalNumber(sig) : (code ?? -1))));
       child.once("error", () => resolve(-1));
     });
     child.on("error", () => {});
@@ -400,6 +401,7 @@ export const nodeProcesses: Processes = {
         ...(opts.extra ?? []).map((e) => stdioFor(e, "ignore")),
       ],
     });
+    if (r.signal === "SIGINT" || r.status === 130) heed();
     // An early exit of the child while we still feed it is its business, not an error.
     const err = r.error && (r.error as NodeJS.ErrnoException).code !== "EPIPE" ? (r.error as NodeJS.ErrnoException).code : undefined;
     return {
@@ -442,7 +444,7 @@ export const nodeProcesses: Processes = {
     if (opts.detached) child.unref();
     const done = new Promise<{ status: number; signal: string | null }>((resolve, reject) => {
       child.once("error", reject);
-      child.once("close", (status, signal) => resolve({ status: signal ? 128 + signalNumber(signal) : (status ?? -1), signal }));
+      child.once("close", (status, signal) => resume(() => resolve({ status: signal ? 128 + signalNumber(signal) : (status ?? -1), signal })));
     });
     done.catch(() => {});
     if (opts.stdin instanceof Uint8Array) {
@@ -564,28 +566,12 @@ export const nodePlatform: Platform = {
   homeOf: (user) => passwd((f) => f[0] === user)?.home ?? null,
   cpus: () => os().availableParallelism(),
   sleep(ms) {
-    if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    if (ms > 0) pause(ms);
   },
   processes: nodeProcesses,
   network: nodeNetwork,
   watcher: nodeWatcher,
-  onDeath(f) {
-    const ending = ["SIGTERM", "SIGHUP"].map((s) => {
-      const die = (): void => {
-        f();
-        process.removeAllListeners(s);
-        process.kill(process.pid, s);
-      };
-      return [s, die] as const;
-    });
-    const all = [...ending, ...["SIGINT", "SIGQUIT"].map((s) => [s, () => {}] as const)];
-    for (const [s, h] of all) process.on(s, h);
-    return async () => {
-      // The end of a child can be heard before a signal that came first.
-      await new Promise((resolve) => setImmediate(resolve));
-      for (const [s, h] of all) process.off(s, h);
-    };
-  },
+  onDeath: standBack,
   account(user, group) {
     const lines = (file: string): string[][] => fs.readFileSync(file, "latin1").split("\n").map((l) => l.split(":"));
     const u = lines("/etc/passwd").find((f) => f[0] === user);
@@ -600,11 +586,16 @@ export const nodePlatform: Platform = {
       },
     };
   },
-  dieOf: (signal) => void process.kill(process.pid, signal),
+  dieOf: die,
   isatty,
   askTerminal(prompt, echo) {
     const fd = fs.openSync("/dev/tty", "r+");
     const stty = (how: string): void => void childProcess().spawnSync("stty", [how], { stdio: [fd, "ignore", "ignore"] });
+    const show = undoLater(() => {
+      if (echo) return;
+      stty("echo");
+      fs.writeSync(fd, "\n");
+    });
     try {
       if (!echo) stty("-echo");
       fs.writeSync(fd, Buffer.from(prompt, "latin1"));
@@ -613,16 +604,14 @@ export const nodePlatform: Platform = {
       while (fs.readSync(fd, one, 0, 1, null) === 1 && one[0] !== 10) line += String.fromCharCode(one[0]!);
       return line;
     } finally {
-      if (!echo) {
-        stty("echo");
-        fs.writeSync(fd, "\n");
-      }
+      show();
       fs.closeSync(fd);
     }
   },
   readKey() {
     const stty = (...how: string[]): string => childProcess().spawnSync("stty", how, { stdio: [0, "pipe", "ignore"], encoding: "latin1" }).stdout.trim();
     const before = stty("-g");
+    const back = undoLater(() => void stty(before));
     const one = Buffer.alloc(1);
     const read = (): string => (fs.readSync(0, one, 0, 1, null) === 1 ? String.fromCharCode(one[0]!) : "");
     try {
@@ -638,7 +627,7 @@ export const nodePlatform: Platform = {
       while (read() !== "");
       return key === "" ? null : key;
     } finally {
-      stty(before);
+      back();
     }
   },
   columns() {

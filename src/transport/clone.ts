@@ -139,8 +139,7 @@ class Clone {
     try {
       this.create(place);
       const { head, unborn } = await this.fill();
-      place.keep();
-      return await this.finish(head, unborn);
+      return await this.finish(place, head, unborn);
     } catch (e) {
       place.discard();
       throw e;
@@ -488,11 +487,9 @@ class Clone {
     }
     if (s.wanted.length) t.commit({ initial: true });
     if (this.single && o.tags && !o.mirror && o.revision === null) {
-      const more = refs.transaction();
       for (const r of theirs) {
-        if (r.name.startsWith("refs/tags/") && !taken.has(r.name) && repo.odb.has(r.oid, true)) more.update(r.name, r.oid, undefined, { message });
+        if (r.name.startsWith("refs/tags/") && !taken.has(r.name) && repo.odb.has(r.oid, true)) refs.update(r.name, r.oid, undefined, { message });
       }
-      if (more.size) more.commit();
     }
     const tracking = this.room + s.theirs;
     if (s.theirs !== null && !this.bare && refs.exists(tracking)) refs.setSymref(`${this.room}HEAD`, tracking, { message });
@@ -509,7 +506,7 @@ class Clone {
 
   // ---- HEAD and files
 
-  private async finish(head: Selection["head"], unborn: BStr | null): Promise<number> {
+  private async finish(place: ClonePlace, head: Selection["head"], unborn: BStr | null): Promise<number> {
     const { o, repo, message } = this;
     const { refs } = repo;
     let commit: Oid | null = null;
@@ -532,6 +529,7 @@ class Clone {
       t.commit();
     }
     if (o.dissociate) await this.dissociate();
+    place.keep();
     return this.checkOut(commit, detached);
   }
 
@@ -539,7 +537,7 @@ class Clone {
     const { repo, ctx } = this;
     const oid = repo.peelTag(ref.oid) ?? ref.oid;
     const type = repo.odb.typeOf(oid);
-    if (type !== "commit") throw new GitError("OBJECT_TYPE_MISMATCH", `could not parse ${ref.name}`, { detail: `object ${oid} is a ${type}, not a commit` });
+    if (type !== "commit") throw new GitError("OBJECT_TYPE_MISMATCH", `could not parse ${ref.name}`, { detail: `object ${ref.oid} is a ${type}, not a commit` });
     if (oid !== ref.oid) ctx.warning(`${ref.name} ${ref.oid} is not a commit!`);
     return oid;
   }

@@ -12,6 +12,7 @@ export const dns = late(() => process.getBuiltinModule("node:dns/promises"));
 export const net = late(() => process.getBuiltinModule("node:net"));
 export const os = late(() => process.getBuiltinModule("node:os"));
 export const tty = late(() => process.getBuiltinModule("node:tty"));
+export const vm = late(() => process.getBuiltinModule("node:vm"));
 export const zlib = late(() => process.getBuiltinModule("node:zlib"));
 
 export function isatty(fd: number): boolean {

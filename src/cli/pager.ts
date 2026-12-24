@@ -96,6 +96,10 @@ function startPager(ctx: Context, cmd: BStr): Running {
   const out = new PipeOutput(pipe);
   ctx.stdout = out;
   if (stderr.isTTY) ctx.stderr = new PipeMessages(pipe);
+  ctx.pager.leave = async () => {
+    pipe.end();
+    await pipe.wait();
+  };
   return {
     async finish() {
       try {
@@ -105,6 +109,7 @@ function startPager(ctx: Context, cmd: BStr): Running {
       }
       pipe.end();
       const r = await pipe.wait();
+      ctx.pager.leave = null;
       t.exit(pipe.pid, r);
       ctx.stdout = stdout;
       ctx.stderr = stderr;

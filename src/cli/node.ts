@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { Context, type Env } from "../context.js";
 import { isatty } from "../platform/builtins.js";
 import { nodePlatform } from "../platform/node.js";
+import { supervise } from "../platform/node-ending.js";
 import { fromText, type BStr } from "../util/bytes.js";
 import { FdOutput, Input } from "../util/io.js";
 import { normalizeAbs } from "../util/paths.js";
@@ -56,6 +57,10 @@ export interface Launch {
   execPath: string;
 }
 
+/** Run a command line that has this process for itself. */
+const supervised = (ctx: Context, argv: BStr[]): Promise<number> =>
+  supervise({ cleanUp: () => ctx.runExitHandlers(), lastPage: () => ctx.pager.leave?.() ?? null }, () => main(ctx, argv));
+
 export async function run(l: Launch): Promise<number> {
   const env = envBytes(process.env);
   install.execPath = normalizeAbs(fromText(l.execPath));
@@ -68,7 +73,7 @@ export async function run(l: Launch): Promise<number> {
     stdout: new FdOutput(pfs, 1, isatty(1)),
     stderr: new FdOutput(pfs, 2, isatty(2), true),
   });
-  return main(ctx, argvBytes(l.argv));
+  return supervised(ctx, argvBytes(l.argv));
 }
 
 /** Same as `run`, for a process that serves many invocations. Used by test tooling. */
@@ -83,5 +88,5 @@ export async function runRequest(r: { argv: BStr[]; env: Env; cwd: BStr | null; 
     stdout: new FdOutput(pfs, 1, isatty(1)),
     stderr: new FdOutput(pfs, 2, isatty(2), true),
   });
-  return main(ctx, r.argv);
+  return supervised(ctx, r.argv);
 }

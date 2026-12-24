@@ -308,7 +308,7 @@ export class RefTransaction {
     if (this.state !== "prepared") throw fatal("transaction is closed");
     this.state = "closed";
     this.session?.commit();
-    this.o.hook?.("committed", () => this.hookLines());
+    if (!opts.initial) this.o.hook?.("committed", () => this.hookLines());
   }
 
   abort(): void {

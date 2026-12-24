@@ -78,6 +78,10 @@ const FIRST = 1;
 const COUNT = 25;
 const MOST_BLOCKS = 2 ** COUNT - 1;
 const FIRST_OF = MOST_BLOCKS;
+/** From so many blocks on there is a sieve, */
+const LARGE = 1 << 14;
+/** which has 2 to the power of this as many bits as the table has slots. */
+const SIEVE = 3;
 /** Longest list of blocks with the same hash that is looked through. */
 const CHAIN = 63;
 
@@ -113,6 +117,8 @@ export class DeltaIndex {
   /** Slots, then for each block its hash and the next one of the list. */
   private readonly table: Int32Array;
   private readonly shift: number;
+  /** A bit for every hash that occurs, SIEVE times as many as slots. Tells most other places apart without a look at a table that no cache holds. */
+  private readonly sieve: Int32Array | null;
   private readonly words: Uint32Array;
 
   constructor(readonly source: Uint8Array) {
@@ -122,13 +128,17 @@ export class DeltaIndex {
     const shift = 32 - bits;
     const slots = 1 << bits;
     const table = new Int32Array(slots + 2 * blocks);
+    const sieve = blocks < LARGE ? null : new Int32Array(1 << (bits + SIEVE - 5));
     this.shift = shift;
     this.table = table;
+    this.sieve = sieve;
     this.words = wordsOf(source);
     let after = 0;
     for (let b = blocks - 1; b >= 0; b--) {
       const h = hashAt(source, FIRST + b * BLOCK);
-      const slot = Math.imul(h, SPREAD) >>> shift;
+      const spread = Math.imul(h, SPREAD);
+      const slot = spread >>> shift;
+      if (sieve !== null) sieve[spread >>> (shift - SIEVE + 5)]! |= 1 << (spread >>> (shift - SIEVE));
       const head = table[slot]!;
       const e = slots + 2 * b;
       const count = head >>> COUNT;
@@ -156,7 +166,9 @@ export class DeltaIndex {
   encode(to: Uint8Array | DeltaTarget, max = Infinity): Uint8Array | null {
     const goal = to instanceof DeltaTarget ? to : new DeltaTarget(to);
     const target = goal.data;
-    const { source: src, table, shift } = this;
+    const { source: src, table, shift, sieve } = this;
+    const bit = shift - SIEVE;
+    const word = bit + 5;
     const entries = (1 << (32 - shift)) - 2;
     const n = target.length;
     const end = src.length;
@@ -170,7 +182,9 @@ export class DeltaIndex {
     while (at + BLOCK <= n) {
       let bestLen = 0;
       let bestOff = 0;
-      for (let b = table[Math.imul(h, SPREAD) >>> shift]! & FIRST_OF; b !== 0; b = table[entries + 2 * b + 1]!) {
+      const spread = Math.imul(h, SPREAD);
+      const known = sieve === null || (sieve[spread >>> word]! >>> (spread >>> bit)) & 1;
+      if (known) for (let b = table[spread >>> shift]! & FIRST_OF; b !== 0; b = table[entries + 2 * b + 1]!) {
         if (table[entries + 2 * b] !== h) continue;
         const off = FIRST + (b - 1) * BLOCK;
         if (bestLen > 0 && src[off + bestLen] !== target[at + bestLen]) continue;

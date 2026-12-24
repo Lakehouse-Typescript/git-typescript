@@ -286,6 +286,13 @@ export class FilesBackend implements RefBackend {
       commit: () => {
         try {
           for (const c of changes) if (c.log && c.value !== null) this.addLog(c);
+          // The first refs of a repository go straight to the packed ones, which again is a transaction of its own.
+          const first = o.initial ? changes.filter((c) => c.value?.oid && c.name.startsWith("refs/")) : [];
+          if (first.length) {
+            const lines = (): BStr => first.map((c) => `${this.o.algo.nullOid} ${c.value!.oid!} ${c.name}\n`).join("");
+            askHook(this.o.hook, "preparing", lines);
+            askHook(this.o.hook, "prepared", lines);
+          }
           packing?.commit();
           if (dropped) this.o.hook?.("committed", dropped);
           for (const c of changes) {
