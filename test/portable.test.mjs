@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { inflateSync, deflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
+import { createGit as browserGit } from "../dist/browser.js";
 import { Git, MemoryFileSystem, portablePlatform } from "../dist/index.js";
 
 const bytes = (s) => new TextEncoder().encode(s);
@@ -42,6 +43,23 @@ test("files in memory behave like files on disk", () => {
   const copy = new MemoryFileSystem();
   copy.load(fs.takeChanges());
   assert.deepEqual(copy.readdir("/e").map((e) => [e.name, e.kind]), [["a", "file"], ["b", "file"], ["l", "symlink"]]);
+});
+
+test("files by their names in text", async () => {
+  const git = await browserGit({ cwd: "/home", author: { name: "Ada", email: "ada@example.com" } });
+  const { files } = git;
+  const repo = await git.init("arbeit", { initialBranch: "main" });
+  files.writeFile("arbeit/größe/m.txt", "ä\n");
+  files.writeFile("/home/arbeit/run", new Uint8Array([35, 33]), { executable: true });
+  await repo.add();
+  await repo.commit("Größe");
+  assert.deepEqual((await repo.listTree("HEAD", { recursive: true })).map((e) => [e.path, e.mode]), [["größe/m.txt", 0o100644], ["run", 0o100755]]);
+  assert.deepEqual(files.list("arbeit").filter((e) => e.name !== ".git"), [{ name: "größe", kind: "dir" }, { name: "run", kind: "file" }]);
+  files.rename("arbeit/run", "arbeit/größe/run");
+  assert.deepEqual([files.readTextFile("arbeit/größe/m.txt"), files.info("arbeit/run"), files.info("arbeit/größe/m.txt").size], ["ä\n", null, 3]);
+  files.remove("arbeit/größe");
+  assert.deepEqual((await repo.status()).entries.map((e) => [e.path, e.unstaged]), [["größe/m.txt", "deleted"], ["run", "deleted"]]);
+  assert.throws(() => files.readFile("ü"), { code: "ENOENT", message: "ENOENT: no such file or directory, open '/home/ü'" });
 });
 
 test("a whole session in memory", async () => {

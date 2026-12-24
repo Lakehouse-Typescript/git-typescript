@@ -25,8 +25,7 @@ const first = await page.evaluate(async () => {
   const { createGit } = await import("/git.js");
   const git = await createGit({ store: "demo", author: { name: "Ada", email: "ada@example.com" } });
   const repo = await git.init("/work", { initialBranch: "main" });
-  const text = new TextEncoder();
-  git.files.writeFile("/work/hello.txt", text.encode("hello\n"));
+  git.files.writeFile("/work/hello.txt", "hello\n");
   await repo.add();
   const c = await repo.commit("from the browser");
   await git.flush();

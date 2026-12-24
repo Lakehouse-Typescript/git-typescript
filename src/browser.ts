@@ -1,3 +1,4 @@
+import { Files } from "./api/files.js";
 import { Git, type GitOptions } from "./api/git.js";
 import { fetchNetwork, type FetchNetworkOptions } from "./platform/fetch-net.js";
 import { IndexedDbStore } from "./platform/idb-store.js";
@@ -9,6 +10,7 @@ import { portablePlatform } from "./platform/portable.js";
 export { GitCommandError } from "./api/command-error.js";
 export { Git, type CloneOptions, type GitOptions, type InitOptions, type RunOptions, type Stoppable } from "./api/git.js";
 export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PullOptions, type PushOptions } from "./api/repo.js";
+export { Files, type FileInfo } from "./api/files.js";
 export type * from "./api/types.js";
 export type { HttpHandler, HttpHandlerOptions } from "./server/http-handler.js";
 export type { Login, LoginRequest, Progress } from "./context.js";
@@ -28,7 +30,7 @@ export interface BrowserGitOptions extends GitOptions {
   network?: FetchNetworkOptions;
 }
 export interface BrowserGit extends Git {
-  readonly files: MemoryFileSystem;
+  readonly files: Files;
   /** Resolves once everything written so far is stored. */
   flush(): Promise<void>;
 }
@@ -36,8 +38,8 @@ export interface BrowserGit extends Git {
 /** A `Git` with its own files, reaching other repositories through `fetch`. */
 export async function createGit(options: BrowserGitOptions = {}): Promise<BrowserGit> {
   const { store: name, fs: given, network, ...rest } = options;
-  const files = given ?? new MemoryFileSystem();
-  const store = name === undefined ? null : await IndexedDbStore.attach(files, name);
-  const git = new Git(portablePlatform({ fs: files, network: fetchNetwork(network) }), { cwd: "/", ...rest }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }));
-  return Object.assign(git, { files, flush: () => store?.flush() ?? Promise.resolve() });
+  const system = given ?? new MemoryFileSystem();
+  const store = name === undefined ? null : await IndexedDbStore.attach(system, name);
+  const git = new Git(portablePlatform({ fs: system, network: fetchNetwork(network) }), { cwd: "/", ...rest }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+  return Object.assign(git, { files: new Files(system, rest.cwd), flush: () => store?.flush() ?? Promise.resolve() });
 }
