@@ -60,7 +60,7 @@ export class PackUnpacker {
   private readonly links: LinkCheck | null;
   /** With checks on, nothing but blobs is stored before all of it has passed. */
   private readonly held = new Map<Oid, Held>();
-  /** What arrives is kept only when all of it is in order. */
+  /** What arrives is kept when every entry has come. */
   private readonly fresh: ReturnType<ObjectDatabase["group"]>;
   private readonly forget: () => void;
   /** The most memory that may be used for one object that is not big. */
@@ -157,6 +157,7 @@ export class PackUnpacker {
         else push(this.byOffset, e.baseOffset, w);
       }
     }
+    this.settle();
     this.options.onProgress?.("Receiving", this.stream.seen, this.stream.count, this.stream.bytes);
   }
 
@@ -215,21 +216,30 @@ export class PackUnpacker {
     return oid;
   }
 
-  finish(): void {
-    this.guard(() => this.stream.end());
+  /** Keep what has come once that is every entry, and check it. A check that fails takes nothing back. */
+  private settle(): void {
+    if (this.stream.seen !== this.stream.count || this.settled) return;
+    this.settled = true;
+    this.fresh.finish();
+    this.fresh[Symbol.dispose]();
     if (this.waiting > 0) throw fatal("unresolved deltas left after unpacking");
     for (const h of this.held.values()) this.release(h.oid);
-    this.fresh.finish();
     if (this.fsck?.finish((oid) => this.store.tryRead(oid, false))) throw fatal("fsck error in pack objects");
+  }
+  private settled = false;
+
+  finish(): void {
+    this.settle();
+    this.guard(() => this.stream.end());
     this.close();
   }
 
-  /** Objects that `finish` did not get to are dropped. */
+  /** Objects are dropped when some of the entries are missing. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.forget();
-    this.fresh[Symbol.dispose]();
+    if (!this.settled) this.fresh[Symbol.dispose]();
     if (this.store !== this.repo.odb) this.store.close();
   }
   private closed = false;

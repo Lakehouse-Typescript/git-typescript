@@ -260,6 +260,8 @@ export interface SmudgeMeta {
   ref?: BStr;
   treeish?: string;
   blob?: string;
+  /** The content is for a file of the work tree. */
+  checkout?: boolean;
 }
 
 /** What conversions need from a repository; files outside of one can be converted too. */
@@ -329,8 +331,8 @@ export class Converter {
   private runFilter(p: Plan, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): Uint8Array | null | "later" {
     const d = this.driver(p);
     if (!d) return null;
-    // Files come out as they are where nothing but the need for a filter is known.
-    if (dir === "smudge" && d.clean === null && d.smudge === null && d.process === null) return null;
+    // A checkout that has nothing else to work out does not see the need for a filter that is not there.
+    if (meta?.checkout && p.text !== "auto" && !p.encoding && d.clean === null && d.smudge === null && d.process === null) return null;
     const { ctx } = this.repo;
     if (d.process === "") return this.settle(null, d.required, dir, path, d.name);
     if (d.process && ctx.canSpawn) {

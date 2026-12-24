@@ -525,7 +525,7 @@ export class WorkTree {
       fs.symlink(target, abs);
       return true;
     }
-    const out = (mode & S_IFMT) === S_IFLNK ? data : this.writeConverter().toWorktree(path, data, meta, late);
+    const out = (mode & S_IFMT) === S_IFLNK ? data : this.writeConverter().toWorktree(path, data, { ...meta, checkout: true }, late);
     if (!out) return false;
     this.createFile(abs, mode, out);
     return true;

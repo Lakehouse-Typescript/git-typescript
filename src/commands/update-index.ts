@@ -252,8 +252,8 @@ class Updater {
   private fresh: { finish(): void } | null = null;
   private say(text: BStr): void {
     if (!this.verbose) return;
-    // Whoever reads this may look at the object right away.
-    this.fresh?.finish();
+    // Whoever named the path may look at the object right away.
+    if (this.last !== "stdin") this.fresh?.finish();
     this.c.ctx.out(text + "\n");
   }
 

@@ -635,13 +635,15 @@ export class ObjectDatabase implements PackHome {
 
   /** Objects written from here on are kept only when `finish` is called, all of them together. Groups may hold others. */
   group(): { finish(): void } & Disposable {
-    this.groups++;
+    // Ctrl-C can end the code without disposing of inner groups, so nobody counts down.
+    const outer = this.groups++;
     return {
       finish: () => {
-        if (this.groups === 1) this.keepAside();
+        if (outer === 0) this.keepAside();
       },
       [Symbol.dispose]: () => {
-        if (--this.groups === 0) this.dropAside();
+        this.groups = outer;
+        if (outer === 0) this.dropAside();
       },
     };
   }
@@ -690,9 +692,12 @@ export class ObjectDatabase implements PackHome {
     const waits = this.groups > 0;
     const tmp = `${waits ? this.dir : dir}/${this.tmpName("tmp_obj_")}`;
     let fd: number;
+    // Ctrl-C can come at any moment, and what is on the list gets removed.
+    if (waits) this.aside.set(oid, tmp);
     try {
       fd = fs.open(tmp, "wx", 0o444);
     } catch (e) {
+      this.aside.delete(oid);
       if (!isErrno(e, "ENOENT")) throw this.writeFailure(e);
       try {
         mkdirs(fs, waits ? this.dir : dir, (d) => this.options.adjust?.(d, true));
@@ -700,6 +705,7 @@ export class ObjectDatabase implements PackHome {
       } catch (e2) {
         throw this.writeFailure(e2);
       }
+      if (waits) this.aside.set(oid, tmp);
     }
     try {
       fs.write(fd, packed);
@@ -709,8 +715,7 @@ export class ObjectDatabase implements PackHome {
       fs.close(fd);
     }
     this.options.adjust?.(tmp, false);
-    if (waits) this.aside.set(oid, tmp);
-    else fs.rename(tmp, path);
+    if (!waits) fs.rename(tmp, path);
     this.all()[0]!.noteLoose(oid);
   }
 
