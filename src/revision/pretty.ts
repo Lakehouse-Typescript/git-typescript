@@ -915,7 +915,8 @@ export class PrettyPrinter {
     if (e.parts !== undefined) out += (e.headers ?? "") + e.parts;
     else out += (e.mime || nonAscii(message) || nonAscii(inBody) ? mimeHeaders(charset) : "") + (e.headers ?? "");
     out += "\n" + inBody;
-    if (subject === "" || !rest.length) out = `${trimEndBytes(out)}\n\n`;
+    const bare = e.parts !== undefined && inBody === "" && !emailSubject(v.message, false).rest.length;
+    if (subject === "" || !rest.length || bare) out = `${trimEndBytes(out)}\n\n`;
     const quote = this.format.kind === "mboxrd";
     const tabs = this.o.expandTabs ?? 0;
     for (const l of rest) out += (quote && /^>*From /.test(l) ? ">" : "") + this.line(l, tabs) + "\n";
