@@ -87,12 +87,11 @@ export function httpHandler(context: () => Context, answer: (call: HttpCall, on:
       granted: o.authorize !== undefined,
     };
     const log = (text: string): void => o.log?.(text);
+    // The push has happened, so what goes wrong now is no longer the business of the client.
     const received = (updates: ReceivedUpdate[]): void => {
-      try {
-        o.onPush?.({ user, repository: repository!, updates });
-      } catch (e) {
-        log(`onPush: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
-      }
+      Promise.resolve({ user, repository: repository!, updates })
+        .then(o.onPush)
+        .catch((e: unknown) => log(`onPush: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`));
     };
     const { status, headers, body } = await answer(call, { signal: request.signal, log, received });
     if (status === 403 && o.user && !o.authorize && user === null && push) {

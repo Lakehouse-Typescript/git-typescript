@@ -4,7 +4,7 @@ import { HttpError, type ByteSource, type FtpOptions, type HttpProxy, type HttpR
 import { Credential, Credentials } from "../transport/credential.js";
 import { bin, fromHeader, fromText, toText, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { unlessStopped } from "../util/until.js";
+import { pause } from "../util/until.js";
 import { CookieJar } from "./cookies.js";
 import { challenges, Login, type Challenge, type Method } from "./login.js";
 import { netrcLogin } from "./netrc.js";
@@ -337,7 +337,7 @@ export class HttpClient {
     if (seconds <= 0) return;
     this.ctx.warning(`${status === 429 ? "rate limited" : `HTTP ${status}`}, waiting ${seconds} seconds before retry`);
     this.ctx.trace.data("http", "http/retry-sleep-seconds", seconds, false);
-    await unlessStopped(this.ctx.platform.stop, new Promise((resolve) => setTimeout(resolve, seconds * 1000)));
+    await pause(seconds * 1000, this.ctx.platform.stop);
   }
 
   /** One request with what follows from it by itself: redirections and the steps of a login. */

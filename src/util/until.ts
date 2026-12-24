@@ -18,3 +18,13 @@ export function unlessStopped<T>(signal: AbortSignal | undefined, work: Promise<
     else signal.addEventListener("abort", stop);
   });
 }
+
+/** Wait so many milliseconds. Nothing keeps the program alive once the signal has fired. */
+export async function pause(time: number, signal?: AbortSignal): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await unlessStopped(signal, new Promise<void>((resolve) => (timer = setTimeout(resolve, time))));
+  } finally {
+    clearTimeout(timer);
+  }
+}

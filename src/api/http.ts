@@ -38,8 +38,8 @@ export interface HttpHandlerOptions {
    * `root`. False asks guests for a login and tells users that access is denied. An answer is sent as it is.
    */
   authorize?: ((access: AccessRequest) => boolean | Response | Promise<boolean | Response>) | undefined;
-  /** Told about every push that has changed something. */
-  onPush?: ((push: ReceivedPush) => void) | undefined;
+  /** Told about every push that has changed something, once that has happened. What it throws goes to `log`. */
+  onPush?: ((push: ReceivedPush) => void | Promise<void>) | undefined;
   /** Gets what a server would write to its log. */
   log?: ((text: string) => void) | undefined;
 }
