@@ -19,7 +19,7 @@ export function stagedPaths(repo: Repository, ix: Index, tree: Oid | null): BStr
 }
 
 export function refuseStaged(repo: Repository, paths: readonly BStr[]): void {
-  repo.ctx.error(`Your local changes to the following files would be overwritten by merge:\n  ${paths.join(" ")}`);
+  repo.ctx.error(`Your local changes to the following files would be overwritten by merge:\n  ${paths.join(" ")}`, "WOULD_OVERWRITE");
 }
 
 /**

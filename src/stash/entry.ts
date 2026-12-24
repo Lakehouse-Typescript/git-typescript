@@ -70,7 +70,7 @@ export function findStash(repo: Repository, words: readonly BStr[]): StashEntry 
   const name = word === undefined ? `${STASH}@{0}` : /^\d+$/.test(word) ? `${STASH}@{${word}}` : word;
   const oid = revisions(repo).find(name)?.oid ?? null;
   if (oid === null) {
-    repo.ctx.error(`${name} is not a valid reference`);
+    repo.ctx.error(`${name} is not a valid reference`, "REVISION_NOT_FOUND");
     throw new ExitError(128);
   }
   const s = openStash(repo, oid, name);

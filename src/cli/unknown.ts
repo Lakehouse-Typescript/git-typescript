@@ -45,6 +45,7 @@ function correctionMode(ctx: Context, config: Config): Mode {
 /** Says that a command does not exist. Returns a status, or the name of the command to run instead. */
 export function unknownCommand(ctx: Context, config: Config, name: BStr): number | BStr {
   const mode = correctionMode(ctx, config);
+  ctx.because("USAGE");
   const lost = `git: '${name}' is not a git command. See 'git --help'.\n`;
   if (mode === "never") {
     ctx.err(lost);

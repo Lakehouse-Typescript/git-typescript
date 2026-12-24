@@ -163,7 +163,7 @@ export function refuseIfUsed(repo: Repository, ref: BStr, o: { ignoreCurrent?: b
   if (o.ignoreCurrent && !o.evenWhenOnIt && all.some((w) => w.current && w.branch === ref)) return;
   const has = (w: LinkedWorktree): boolean => !w.bare && (w.branch === ref || (w.detached && busyWith(repo, w, ref) !== null));
   const w = all.find((x) => !(x.current && o.ignoreCurrent) && has(x));
-  if (w) throw fatal(`'${ref.replace(/^refs\/heads\//, "")}' is already used by worktree at '${w.path}'`);
+  if (w) throw fatal(`'${ref.replace(/^refs\/heads\//, "")}' is already used by worktree at '${w.path}'`, "IN_USE");
 }
 
 /** The work tree a user means by a path or by its unique last components. */

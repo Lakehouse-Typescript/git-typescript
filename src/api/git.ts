@@ -3,8 +3,8 @@ import type { Context, ContextInit, Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
 import type { HttpHandler, HttpHandlerOptions } from "../server/http-handler.js";
 import { bin, fromText, textBytes, toText, type BStr } from "../util/bytes.js";
-import { GitError, type GitErrorCode } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
+import { GitCommandError } from "./command-error.js";
 import { Repo } from "./repo.js";
 import { runTask, taskContext, type Listeners, type Task, type Threads } from "./runner.js";
 import type { CommandResult, Person } from "./types.js";
@@ -34,25 +34,6 @@ export interface RunOptions extends Stoppable {
   stdin?: string | Uint8Array;
   /** Statuses that are answers rather than failures. Default [0]. */
   accept?: readonly number[] | "any";
-}
-
-/** A command ended with a status that means failure. */
-export class GitCommandError extends GitError {
-  override readonly name: string = "GitCommandError";
-  constructor(
-    readonly args: readonly string[],
-    readonly result: CommandResult,
-    code: GitErrorCode,
-    message: string,
-  ) {
-    super(code, message, { exitCode: result.exitCode });
-  }
-}
-
-function explain(stderr: string, args: readonly string[], status: number): string {
-  const lines = stderr.split("\n").filter((l) => /^(fatal|error): /.test(l));
-  if (lines.length) return lines.map((l) => l.replace(/^(fatal|error): /, "")).join("\n");
-  return stderr.trim() || `git ${args[0] ?? ""} exited with status ${status}`;
 }
 
 export interface InitOptions {
@@ -149,12 +130,10 @@ export class Git {
         return toText(bin(stdoutBytes));
       },
       stderr: toText(r.stderr),
+      code: exitCode === 0 ? null : (r.code ?? (exitCode === 129 ? "USAGE" : "FATAL")),
     };
     const ok = o.accept === "any" || (o.accept ?? [0]).includes(exitCode);
-    if (!ok) {
-      const code = r.code ?? (exitCode === 129 ? "USAGE" : "FATAL");
-      throw new GitCommandError(args, result, code, explain(result.stderr, args, exitCode));
-    }
+    if (!ok) throw new GitCommandError(args, result);
     return result;
   }
 

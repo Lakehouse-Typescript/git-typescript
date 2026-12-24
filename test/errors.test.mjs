@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { GitCommandError } from "../dist/index.js";
+import { gitIn, newRepo, tempDir } from "./helpers.mjs";
+
+/** An installed git tells no codes, only messages. */
+const own = !process.env.GIT_BINARY;
+
+async function fails(call, code, message, exitCode) {
+  await assert.rejects(call, (e) => {
+    if (own) assert.equal(e.code, code, `${e.code}: ${e.message}`);
+    if (message instanceof RegExp) assert.match(e.message, message);
+    else assert.equal(e.message, message);
+    if (exitCode !== undefined) assert.equal(e.exitCode, exitCode);
+    return true;
+  });
+}
+
+test("a failure says what kind it is", { skip: !own }, async () => {
+  const { dir, repo, write } = await newRepo();
+  write("f", "1\n");
+  await repo.add();
+  const first = await repo.commit("one");
+  await fails(repo.commit("again"), "NOTHING_TO_COMMIT", "nothing to commit, working tree clean", 1);
+  await fails(repo.commit({ message: "", allowEmpty: true }), "ABORTED", "Aborting commit due to empty commit message.");
+  await fails(repo.switch("nope"), "REVISION_NOT_FOUND", "invalid reference: nope");
+  await fails(repo.log({ revisions: "nope" }), "REVISION_NOT_FOUND", "bad revision 'nope'");
+  await fails(repo.archive("nope"), "REVISION_NOT_FOUND", "not a valid object name: nope");
+  await fails(repo.stashApply(3), "REVISION_NOT_FOUND", "stash@{3} is not a valid reference");
+  await fails(repo.deleteBranch("nope"), "REF_NOT_FOUND", "branch 'nope' not found");
+  await fails(repo.deleteTag("nope"), "REF_NOT_FOUND", "tag 'nope' not found.");
+  await fails(repo.add("nope"), "NOT_FOUND", "pathspec 'nope' did not match any files");
+  await fails(repo.restore("nope"), "NOT_FOUND", /^pathspec 'nope' did not match/);
+  await fails(repo.blame("nope"), "NOT_FOUND", "no such path 'nope' in HEAD");
+  await fails(repo.removeRemote("nope"), "NOT_FOUND", "No such remote: 'nope'", 2);
+  await fails(repo.createBranch("a..b"), "REF_INVALID", "'a..b' is not a valid branch name");
+  await fails(repo.createBranch("main"), "REF_CONFLICT", "a branch named 'main' already exists");
+  await fails(repo.updateRef("refs/heads/main", first.oid, { expected: "1".repeat(40) }), "REF_CONFLICT", /but expected 1{40}$/);
+  await fails(repo.deleteBranch("main"), "IN_USE", /^cannot delete branch 'main' used by worktree at /);
+  await fails(repo.setConfig("plain", 1), "INVALID_ARGUMENT", "key does not contain a section: plain");
+  await fails(repo.apply("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-other\n+new\n"), "PATCH_REJECTED", "patch failed: f:1\nf: patch does not apply");
+  await fails(repo.run(["nope"]), "USAGE", /^git: 'nope' is not a git command/);
+  await fails(repo.run(["status", "--nope"]), "USAGE", "unknown option `nope'", 129);
+  await fails(gitIn(dir).open("nowhere"), "NOT_FOUND", /^no such directory: /);
+
+  fs.writeFileSync(path.join(dir, ".git/index.lock"), "");
+  await fails(repo.add(), "LOCKED", /index\.lock': File exists\.$/);
+  fs.unlinkSync(path.join(dir, ".git/index.lock"));
+
+  fs.mkdirSync(path.join(dir, ".git/hooks"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".git/hooks/pre-commit"), "#!/bin/sh\necho not on my watch >&2\nexit 1\n", { mode: 0o755 });
+  await fails(repo.commit({ message: "hook", allowEmpty: true }), "HOOK_REJECTED", "not on my watch");
+  fs.unlinkSync(path.join(dir, ".git/hooks/pre-commit"));
+});
+
+test("combining work that does not go together", { skip: !own }, async () => {
+  const { repo, write } = await newRepo();
+  write("f", "1\n");
+  await repo.add();
+  await repo.commit("one");
+  await repo.switch("side", { create: true });
+  write("f", "side\n");
+  await repo.commit({ message: "side", all: true });
+  await repo.switch("main");
+  write("f", "mine\n");
+  const inTheWay = (verb, next) => `Your local changes to the following files would be overwritten by ${verb}:\n\tf\nPlease commit your changes or stash them before you ${next}.\nAborting`;
+  await fails(repo.switch("side"), "WOULD_OVERWRITE", inTheWay("checkout", "switch branches"));
+  await fails(repo.merge("side"), "WOULD_OVERWRITE", inTheWay("merge", "merge"));
+  await repo.commit({ message: "mine", all: true });
+  await fails(repo.deleteBranch("side"), "NOT_MERGED", "the branch 'side' is not fully merged");
+  await fails(repo.merge("side", { fastForward: "only" }), "MERGE_FAILED", "Not possible to fast-forward, aborting.");
+  await fails(repo.merge("nope"), "REVISION_NOT_FOUND", "merge: nope - not something we can merge", 1);
+
+  // Conflicts are an answer of `merge`, and a failure of the command.
+  assert.deepEqual((await repo.merge("side")).conflicts, ["f"]);
+  await fails(repo.commit("too early"), "MERGE_CONFLICT", /because you have unmerged files\./);
+  await repo.resume("merge", "abort");
+  await fails(repo.run(["merge", "side"]), "MERGE_CONFLICT", "Automatic merge failed; fix conflicts and then commit the result.");
+  await repo.reset("HEAD", "hard");
+  await fails(repo.run(["rebase", "side"]), "MERGE_CONFLICT", /^could not apply /);
+  const r = await repo.run(["rebase", "--continue"], { accept: "any" });
+  assert.deepEqual([r.exitCode, r.code], [1, "MERGE_CONFLICT"]);
+  await repo.resume("rebase", "abort");
+  assert.equal((await repo.run(["status"])).code, null);
+});
+
+test("fetch and push say what moved from where to where", async () => {
+  const { repo, write } = await newRepo();
+  const dir = tempDir();
+  write("f", "1\n");
+  await repo.add();
+  const one = await repo.commit("one");
+  await repo.createTag("v1", { message: "v1" });
+  const git = gitIn(dir);
+  await git.init("hub.git", { bare: true });
+  await repo.addRemote("origin", path.join(dir, "hub.git"));
+  const [m, t] = await repo.push({ refspecs: ["main", "v1"], setUpstream: true });
+  assert.deepEqual(m, { from: "refs/heads/main", to: "refs/heads/main", status: "new", oldOid: null, newOid: one.oid });
+  assert.deepEqual([t.from, t.to, t.status], ["refs/tags/v1", "refs/tags/v1", "new"]);
+
+  const other = await git.clone("hub.git", "other");
+  const two = await repo.commit({ message: "two", allowEmpty: true });
+  assert.deepEqual(await repo.push(), [{ from: "refs/heads/main", to: "refs/heads/main", status: "updated", oldOid: one.oid, newOid: two.oid }]);
+  await repo.push({ refspecs: ["HEAD:refs/heads/side"] });
+  assert.deepEqual(await other.fetch(), [
+    { from: "refs/heads/main", to: "refs/remotes/origin/main", status: "updated", oldOid: one.oid, newOid: two.oid },
+    { from: "refs/heads/side", to: "refs/remotes/origin/side", status: "new", oldOid: null, newOid: two.oid },
+  ]);
+  const named = await other.fetch({ refspecs: ["main", "side:copy"] });
+  assert.deepEqual(named.map((u) => [u.from, u.to]), [["main", "FETCH_HEAD"], ["side", "refs/heads/copy"]]);
+  assert.deepEqual(await repo.push({ refspecs: ["side"], delete: true }), [{ from: null, to: "refs/heads/side", status: "deleted", oldOid: null, newOid: null }]);
+  assert.deepEqual(await other.fetch({ prune: true }), [{ from: "refs/heads/side", to: "refs/remotes/origin/side", status: "deleted", oldOid: two.oid, newOid: null }]);
+
+  const mine = await other.commit({ message: "mine", allowEmpty: true, amend: true });
+  const [no] = await other.push();
+  assert.deepEqual([no.status, no.newOid, no.reason], ["rejected", mine.oid, "non-fast-forward"]);
+  await assert.rejects(other.run(["push"]), (e) => e instanceof GitCommandError && (!own || e.code === "PUSH_REJECTED"));
+  await assert.rejects(git.clone("nothing", "x"), (e) => !own || e.code === "NOT_A_REPOSITORY");
+});

@@ -260,7 +260,7 @@ function splitArguments(repo: Repository, r: Request, words: BStr[]): Split {
         return { ...none, guessed: { name: arg, ref }, paths: rest };
       }
     }
-    if (onlyRef) throw fatal(`invalid reference: ${arg === "-" ? "@{-1}" : arg}`);
+    if (onlyRef) throw fatal(`invalid reference: ${arg === "-" ? "@{-1}" : arg}`, "REVISION_NOT_FOUND");
     return { ...none, paths: words };
   }
   if (repo.peelTo(at.oid, "tree") === null) throw fatal(`unable to read tree (${at.oid})`);

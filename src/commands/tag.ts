@@ -275,7 +275,7 @@ function deleteTags(repo: Repository, names: readonly BStr[]): boolean {
     const ref = `refs/tags/${name}`;
     const oid = isValidRefName(ref) ? repo.refs.oid(ref) : null;
     if (oid === null) {
-      ctx.error(`tag '${name}' not found.`);
+      ctx.error(`tag '${name}' not found.`, "REF_NOT_FOUND");
       ok = false;
     } else found.push({ name, ref, oid });
   }
@@ -291,7 +291,7 @@ function verifyTags(repo: Repository, names: readonly BStr[], format: RefFormat 
     const ref = `refs/tags/${name}`;
     const oid = isValidRefName(ref) ? repo.refs.oid(ref) : null;
     if (oid === null) {
-      ctx.error(`tag '${name}' not found.`);
+      ctx.error(`tag '${name}' not found.`, "REF_NOT_FOUND");
       ok = false;
     } else if (!checkTag(repo, oid, name, { verbose: format === null, quiet: format !== null })) ok = false;
     else if (format) ctx.out(format.format(new RefItem(repo, name, oid)) + "\n");

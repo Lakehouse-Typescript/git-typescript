@@ -118,6 +118,7 @@ function mergeUnmerged({ repo, ix, wt }: StrategyInput): boolean {
 function hasStaged({ repo, ix }: StrategyInput): boolean {
   const now = repo.head();
   const staged = stagedPaths(repo, ix, now === null ? null : repo.node(now).tree);
+  if (staged.length) repo.ctx.because("WOULD_OVERWRITE");
   if (staged.length) repo.ctx.out(`Error: Your local changes to the following files would be overwritten by merge\n${staged.map((p) => `    ${p}\n`).join("")}`);
   return staged.length > 0;
 }

@@ -298,7 +298,7 @@ function compile(call: Call, pattern: BStr, what: string): RegExp {
 function keyOf(call: Call, key: BStr, status: number): BStr {
   const k = canonicalKey(key);
   if (k !== null) return k;
-  call.c.ctx.error(keyProblem(key));
+  call.c.ctx.error(keyProblem(key), "INVALID_ARGUMENT");
   const last = key.lastIndexOf(".");
   throw new ExitError(last <= 0 || last === key.length - 1 ? status : INVALID_KEY);
 }

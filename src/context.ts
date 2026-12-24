@@ -3,7 +3,7 @@ import type { ConfigEnvironment } from "./config/config.js";
 import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
 import { fromText, type BStr } from "./util/bytes.js";
 import { clockFor, type Clock } from "./util/date.js";
-import { fatal, strerror } from "./util/errors.js";
+import { fatal, GitError, strerror, type GitErrorCode } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
 import { resolve } from "./util/paths.js";
 import { isProgram } from "./util/fsutil.js";
@@ -74,8 +74,8 @@ export class Context implements ConfigEnvironment {
   readonly trace: Trace;
   readonly onCredential: CredentialCallback | null;
   onProgress: ProgressCallback | null;
-  /** What made the last command fail, for callers that want more than its message. */
-  lastError: Error | null = null;
+  /** What went wrong, for callers that want more than messages. Everything derived from this invocation shares it. */
+  private readonly trouble: { error: Error | null; code: GitErrorCode | null } = { error: null, code: null };
   /** Hooks that cannot run, for which one hint is enough. */
   readonly ignoredHooks = new Set<BStr>();
   /** Work to do when the invocation ends, e.g. removing lock files. */
@@ -153,6 +153,26 @@ export class Context implements ConfigEnvironment {
     return p === "" ? p : resolve(p.startsWith("/") ? "/" : this.cwd, p);
   }
 
+  // ---- failures
+
+  /** The error that ended the command. */
+  get lastError(): Error | null {
+    return this.trouble.error;
+  }
+  set lastError(e: Error | null) {
+    this.trouble.error = e;
+  }
+  /** For a failure that is told in words of its own instead of being thrown: what kind it is, should the command end with one. */
+  because(code: GitErrorCode): void {
+    this.trouble.code = code;
+  }
+  /** What kind of failure this was, as exactly as anybody said. */
+  get failure(): GitErrorCode | null {
+    const { error, code } = this.trouble;
+    const thrown = error instanceof GitError ? error.code : null;
+    return thrown === null || thrown === "FATAL" ? (code ?? thrown) : thrown;
+  }
+
   // ---- messages
 
   out(s: BStr): void {
@@ -171,7 +191,9 @@ export class Context implements ConfigEnvironment {
     this.trace.error(msg);
     this.report("warning: ", msg);
   }
-  error(msg: BStr): void {
+  /** `code` says what kind of failure it is, see `because`. */
+  error(msg: BStr, code?: GitErrorCode): void {
+    if (code) this.because(code);
     this.trace.error(msg);
     this.report("error: ", msg);
   }

@@ -165,7 +165,7 @@ class Lister {
     }
     if (this.errorUnmatch) {
       const missing = this.spec.unused(this.used);
-      for (const m of missing) ctx.error(`pathspec '${m.original}' did not match any file(s) known to git`);
+      for (const m of missing) ctx.error(`pathspec '${m.original}' did not match any file(s) known to git`, "NOT_FOUND");
       if (missing.length) {
         ctx.err("Did you forget to 'git add'?\n");
         throw new ExitError(1);

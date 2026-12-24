@@ -25,7 +25,7 @@ export function changeSetting(repo: Repository, key: BStr, value: BStr | null, o
 export function knownRemote(repo: Repository, name: BStr, ending = `No such remote '${name}'`): Remote {
   const r = remotesOf(repo).get(name);
   if (r?.local) return r;
-  repo.ctx.error(ending);
+  repo.ctx.error(ending, "NOT_FOUND");
   throw new ExitError(2);
 }
 

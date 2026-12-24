@@ -144,13 +144,13 @@ export class Merge {
     if (!first) return this.upToDate();
     this.bases = others.length === 1 ? mergeBases(repo, head, first.commit) : octopusBases(repo, [head, ...others.map((s) => s.commit)]);
     if (!this.bases.length) {
-      if (!r.unrelated) throw fatal("refusing to merge unrelated histories");
+      if (!r.unrelated) throw fatal("refusing to merge unrelated histories", "MERGE_FAILED");
     } else if (others.length === 1 && this.bases[0] === head) {
       if (r.fastForward !== "never") return this.fastForward(head, first);
     }
     if (r.fastForward === "only") {
       advise(ctx, repo.config, "diverging", "Diverging branches can't be fast-forwarded, you need to either:\n\n\tgit merge --no-ff\n\nor:\n\n\tgit rebase\n");
-      throw fatal("Not possible to fast-forward, aborting.");
+      throw fatal("Not possible to fast-forward, aborting.", "MERGE_FAILED");
     }
     if (r.autostash) await mergeAutostash.create(repo);
     this.reload();
@@ -434,6 +434,7 @@ export class Merge {
     const file = repo.gitPath("MERGE_MSG");
     writeText(ctx.fs, file, (readText(ctx.fs, file) ?? "") + conflictNote(ix, r.scissors, commentPrefix(repo)));
     runRerere(repo, r.rerereAutoupdate);
+    ctx.because("MERGE_CONFLICT");
     ctx.out("Automatic merge failed; fix conflicts and then commit the result.\n");
     this.remindAutostash();
     return 1;

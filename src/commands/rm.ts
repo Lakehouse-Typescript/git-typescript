@@ -71,7 +71,7 @@ export async function rm(c: Invocation): Promise<number> {
       if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original}' recursively without -r`);
     } else if (unmatched.has(it) && !o.unmatched) {
       if (it.exclude ? anyLeft : left.has(i)) beyond.push(it.original);
-      else throw fatal(`pathspec '${it.original}' did not match any files`);
+      else throw fatal(`pathspec '${it.original}' did not match any files`, "NOT_FOUND");
     }
   });
   reportSparse(repo, beyond);

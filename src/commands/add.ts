@@ -117,7 +117,7 @@ export async function add(c: Invocation): Promise<number> {
       const ignored = o.update || o.force ? [] : ignoredByName(repo, ix, wt, spec);
       const unknown = o.update && !ignoreErrors ? unknownArguments(ix, spec) : [];
       stager.changes(spec);
-      for (const it of unknown) ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
+      for (const it of unknown) ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`, "NOT_FOUND");
       if (unknown.length) return 128;
       if (!o.update && !o.force && complainIgnored(repo, ix, wt, spec, ignored, o.ignoreMissing)) status = 1;
     }
@@ -154,7 +154,7 @@ function checkMatches(ix: Index, spec: Pathspec, outside: (e: IndexEntry) => boo
       }
     }
     if (o.exempt?.(it) || o.missing) continue;
-    throw fatal(`pathspec '${it.original}' did not match any files`);
+    throw fatal(`pathspec '${it.original}' did not match any files`, "NOT_FOUND");
   }
 }
 

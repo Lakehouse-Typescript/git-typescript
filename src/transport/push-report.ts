@@ -24,6 +24,7 @@ function alarm(repo: Repository, slot: "color.push" | "color.transport", detail:
 /** The last word on a push that did not work out. */
 export function reportFailedPush(repo: Repository, url: BStr): void {
   const color = alarm(repo, "color.push", "error");
+  repo.ctx.because("PUSH_REJECTED");
   repo.ctx.err(`${color}error: failed to push some refs to '${anonymizeUrl(url)}'${color === "" ? "" : RESET}\n`);
 }
 

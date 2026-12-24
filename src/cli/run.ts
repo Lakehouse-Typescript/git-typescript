@@ -74,7 +74,7 @@ const PLAIN_STORAGE = new Set("commit-graph count-objects hash-object multi-pack
 /** Run a built-in command inside this process, sharing its surroundings. Failures come back as a status. */
 export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
   const spec = COMMANDS[name];
-  if (!spec) throw new GitError("NOT_FOUND", `'${name}' is not a git command`);
+  if (!spec) throw new GitError("USAGE", `'${name}' is not a git command`);
   const paging = opts.paging ?? new Paging(ctx);
   let status = 0;
   try {

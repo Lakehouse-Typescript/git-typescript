@@ -72,6 +72,9 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
   return at.value;
 }
 
+/** Hooks that can turn down what they are asked about. */
+const JUDGES = /^(pre-|commit-msg$|prepare-commit-msg$|applypatch-msg$|sendemail-validate$|reference-transaction$|post-checkout$)/;
+
 /** Asks for one program after the other to be run. */
 type Work<T> = Generator<{ argv: BStr[] } & RunOptions, T, SpawnResult>;
 
@@ -98,6 +101,7 @@ function* hookWork(host: HookHost, event: BStr, args: readonly BStr[], opts: Hoo
     }
     for (const h of hooks) status |= yield* runOne(host, event, h, args, input, opts);
     if (broken >= 0) complaint();
+    if (status !== 0 && JUDGES.test(event)) ctx.because("HOOK_REJECTED");
     return status;
   } finally {
     ctx.trace.leave("hook", event);

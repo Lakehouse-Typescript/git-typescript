@@ -114,6 +114,11 @@ export class Applier {
 
   /** Returns the exit status. The inputs are read one at a time, each as the one before is done. */
   run(inputs: Iterable<{ name: BStr; text: BStr }>): number {
+    const status = this.all(inputs);
+    if (status !== 0) this.ctx.because(this.ix?.unmerged() ? "MERGE_CONFLICT" : "PATCH_REJECTED");
+    return status;
+  }
+  private all(inputs: Iterable<{ name: BStr; text: BStr }>): number {
     let failed = false;
     try {
       for (const { name, text } of inputs) {

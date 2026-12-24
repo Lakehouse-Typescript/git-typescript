@@ -33,12 +33,12 @@ export function clearPicked(repo: Repository): void {
 
 /** Refuse to go on over changes in the index. */
 export function refuseDirty(repo: Repository, verb: BStr): void {
-  repo.ctx.error(`your local changes would be overwritten by ${verb}.`);
+  repo.ctx.error(`your local changes would be overwritten by ${verb}.`, "WOULD_OVERWRITE");
   if (adviceOn(repo.ctx, repo.config, "commitBeforeMerge")) repo.ctx.hint("commit your changes or stash them to proceed.");
 }
 
 export function refuseConflicts(repo: Repository, kind: PickKind): void {
-  repo.ctx.error(`${kind === "revert" ? "Reverting" : "Cherry-picking"} is not possible because you have unmerged files.`);
+  repo.ctx.error(`${kind === "revert" ? "Reverting" : "Cherry-picking"} is not possible because you have unmerged files.`, "MERGE_CONFLICT");
   if (adviceOn(repo.ctx, repo.config, "resolveConflict")) repo.ctx.hint(RESOLVE_FIRST);
 }
 
@@ -171,6 +171,7 @@ export class Picker {
     const note = kind === "revert" || usesTrees(o.strategy) ? conflictNote(site.ix, o.cleanup === "scissors", commentPrefix(repo)) : "";
     writeMergeMessage(repo, text + note);
     this.complain(kind, c);
+    repo.ctx.because("MERGE_CONFLICT");
     // Scripts that pick commits have their own way to go on.
     const help = repo.ctx.env["GIT_CHERRY_PICK_HELP"];
     if (kind === "revert" || (help === undefined && !o.noCommit)) this.remember(kind, c.oid);

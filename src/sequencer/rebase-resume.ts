@@ -83,6 +83,7 @@ function refuseUnresolved(repo: Repository): void {
   site.refresh();
   const paths = [...new Set(site.ix.rows.filter((e) => e.stage > 0).map((e) => e.path))];
   if (!paths.length && !hasLocalChanges(repo, site.ix, site.wt).unstaged) return;
+  if (paths.length) repo.ctx.because("MERGE_CONFLICT");
   for (const p of paths) repo.ctx.out(`${p}: needs merge\n`);
   repo.ctx.out("You must edit all merge conflicts and then\nmark them as resolved using git add\n");
   throw new ExitError(1);

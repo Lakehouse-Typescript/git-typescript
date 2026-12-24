@@ -65,7 +65,7 @@ function findSubject(repo: Repository, name: BStr, remote: boolean): Subject {
     if (!revs.findRef(base)) throw fatal(`no such ref: ${base}`);
   }
   const oid = revs.find(name)?.oid;
-  if (oid === undefined) throw fatal(`not a valid object name: ${name}`);
+  if (oid === undefined) throw fatal(`not a valid object name: ${name}`, "REVISION_NOT_FOUND");
   const tree = repo.peelTo(oid, "tree");
   if (tree === null) throw fatal(`not a tree object: ${oid}`);
   return { tree, commit: repo.peelTo(oid, "commit"), ref };

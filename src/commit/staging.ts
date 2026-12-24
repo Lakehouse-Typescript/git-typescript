@@ -173,7 +173,7 @@ function tracked(repo: Repository, ix: Index, pathspec: Pathspec): BStr[] {
 
 function reportUnused(repo: Repository, pathspec: Pathspec, used: Set<number>): boolean {
   const left = pathspec.unused(used);
-  for (const it of left) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
+  for (const it of left) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`, "NOT_FOUND");
   return left.length > 0;
 }
 

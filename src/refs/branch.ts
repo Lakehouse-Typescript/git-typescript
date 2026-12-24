@@ -28,7 +28,7 @@ export function newBranchName(repo: Repository, text: BStr, force = false): BStr
   if (repo.refs.oid(`refs/heads/${name}`) === null) return name;
   if (!force) throw fatal(`a branch named '${name}' already exists`, "REF_CONFLICT");
   const w = worktreeUsing(repo, `refs/heads/${name}`);
-  if (w) throw fatal(`cannot force update the branch '${name}' used by worktree at '${w.path}'`, "REF_CONFLICT");
+  if (w) throw fatal(`cannot force update the branch '${name}' used by worktree at '${w.path}'`, "IN_USE");
   return name;
 }
 

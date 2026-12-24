@@ -15,6 +15,8 @@ export type GitErrorCode =
   | "INDEX_CORRUPT"
   | "INDEX_CONFLICT"
   | "LOCKED"
+  | "IN_USE"
+  | "NOT_MERGED"
   | "CONFIG_INVALID"
   | "CONFIG_NOT_FOUND"
   | "MERGE_CONFLICT"

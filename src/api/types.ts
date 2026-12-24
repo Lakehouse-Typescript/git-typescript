@@ -1,3 +1,5 @@
+import type { GitErrorCode } from "../util/errors.js";
+
 /** Shapes returned by the library. Text is ordinary Unicode; ids are lower-case hex. */
 
 export interface Person {
@@ -197,12 +199,16 @@ export interface SequenceOutcome {
   conflicts: string[];
 }
 export interface RefUpdate {
-  /** Name on the other side, then name here. */
-  from: string;
+  /** Where it came from: a ref of the remote for a fetch, one of ours for a push. Null for a push that deletes. */
+  from: string | null;
+  /** The ref that was to change: one of ours for a fetch, one of the remote for a push. */
   to: string;
   status: "new" | "updated" | "forced" | "deleted" | "up-to-date" | "rejected" | "tag";
-  oldOid?: string;
-  newOid?: string;
+  /** Null for a ref that is new, or whose earlier commit is not known here. */
+  oldOid: string | null;
+  /** Null for a ref that went away. For "rejected", what was offered. */
+  newOid: string | null;
+  /** Why it was rejected. */
   reason?: string;
 }
 
@@ -211,5 +217,7 @@ export interface CommandResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** What kind of failure `exitCode` stands for; null for 0. */
+  code: GitErrorCode | null;
   stdoutBytes: Uint8Array;
 }

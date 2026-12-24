@@ -11,7 +11,7 @@ export const RESOLVE_FIRST = "Fix them up in the work tree, and then use 'git ad
 /** "Merging is not possible because you have unmerged files.", with `paths` listed on standard output. */
 export function refuseUnmerged(repo: Repository, doing: string, paths: readonly BStr[] = []): ExitError {
   const { ctx, config } = repo;
-  ctx.error(`${doing} is not possible because you have unmerged files.`);
+  ctx.error(`${doing} is not possible because you have unmerged files.`, "MERGE_CONFLICT");
   if (adviceOn(ctx, config, "resolveConflict")) ctx.hint(RESOLVE_FIRST);
   ctx.err("fatal: Exiting because of an unresolved conflict.\n");
   for (const p of paths) ctx.out(`U\t${p}\n`);
@@ -23,5 +23,5 @@ export function refuseUnfinished(repo: Repository): void {
   const what = exists(repo.ctx.fs, repo.gitPath("MERGE_HEAD")) ? "merge (MERGE_HEAD" : repo.refs.note("CHERRY_PICK_HEAD") ? "cherry-pick (CHERRY_PICK_HEAD" : null;
   if (what === null) return;
   const next = adviceOn(repo.ctx, repo.config, "resolveConflict") ? "\nPlease, commit your changes before you merge." : "";
-  throw fatal(`You have not concluded your ${what} exists).${next}`);
+  throw fatal(`You have not concluded your ${what} exists).${next}`, "MERGE_CONFLICT");
 }

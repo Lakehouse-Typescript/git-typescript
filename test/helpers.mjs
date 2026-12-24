@@ -34,8 +34,8 @@ class Installed extends Git {
     child.stdin.on("error", () => {}).end(o.stdin ?? "");
     const all = async (s) => Buffer.concat(await s.toArray());
     const [out, err, status] = await Promise.all([all(child.stdout), all(child.stderr), new Promise((r) => child.on("close", r))]);
-    const result = { exitCode: status, stdoutBytes: new Uint8Array(out), stdout: out.toString(), stderr: err.toString() };
-    if (o.accept !== "any" && !(o.accept ?? [0]).includes(status)) throw new GitCommandError(args, result, "FATAL", result.stderr);
+    const result = { exitCode: status, stdoutBytes: new Uint8Array(out), stdout: out.toString(), stderr: err.toString(), code: status === 0 ? null : "FATAL" };
+    if (o.accept !== "any" && !(o.accept ?? [0]).includes(status)) throw new GitCommandError(args, result);
     return result;
   }
 }

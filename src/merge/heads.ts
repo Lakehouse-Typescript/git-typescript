@@ -106,6 +106,7 @@ export function notMergeable(repo: Repository, command: BStr, name: BStr): ExitE
   const short = new RefShortener(refs);
   const alike = refs.list("refs/remotes/").filter((r) => baseOf(r.name) === name).map((r) => `\t${short.shorten(r.name)}\n`);
   const guess = alike.length ? `\nDid you mean ${alike.length > 1 ? "one of these" : "this"}?\n${alike.join("")}` : "";
+  ctx.because("REVISION_NOT_FOUND");
   ctx.err(`${command}: ${name} - not something we can merge\n${guess}`);
   return new ExitError(1);
 }

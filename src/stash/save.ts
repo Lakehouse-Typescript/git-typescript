@@ -82,7 +82,7 @@ export class Saver {
     for (const e of repo.readIndex().rowsFor(spec)) spec.selects(e, used);
     const lost = spec.unused(used);
     if (!lost.length) return;
-    for (const it of lost) repo.ctx.error(`pathspec '${Pathspec.fromTop(it)}' did not match any file(s) known to git`);
+    for (const it of lost) repo.ctx.error(`pathspec '${Pathspec.fromTop(it)}' did not match any file(s) known to git`, "NOT_FOUND");
     throw refuse(repo, "Did you forget to 'git add'?", this.status);
   }
 
@@ -102,6 +102,7 @@ export class Saver {
     const commit = (tree: Oid, parents: readonly Oid[], message: BStr): Oid => createCommit(repo, { tree, parents, message, sign: false, ...identity(repo) });
 
     if (ix.unmerged()) {
+      ctx.because("MERGE_CONFLICT");
       ctx.err(ix.rows.filter((e) => e.stage !== 0).map((e) => `${e.path}: unmerged (${e.oid})\n`).join(""));
       throw this.refuse("Cannot save the current index state");
     }
@@ -334,7 +335,7 @@ export class Saver {
     for (const e of ix.rowsFor(spec)) spec.selects(e, used);
     for (const p of files) spec.matches(p, false, used);
     const lost = spec.unused(used).find((it) => !it.exclude && !wt.lstat(it.match));
-    if (lost) throw fatal(`pathspec '${Pathspec.fromTop(lost)}' did not match any files`);
+    if (lost) throw fatal(`pathspec '${Pathspec.fromTop(lost)}' did not match any files`, "NOT_FOUND");
     this.withFiles(ix, wt, files);
   }
 

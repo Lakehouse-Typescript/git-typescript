@@ -6,7 +6,8 @@ import { portablePlatform } from "./platform/portable.js";
 
 /** git in TypeScript for browsers, workers and other runtimes that offer only web APIs. */
 
-export { Git, GitCommandError, type CloneOptions, type GitOptions, type InitOptions, type RunOptions, type Stoppable } from "./api/git.js";
+export { GitCommandError } from "./api/command-error.js";
+export { Git, type CloneOptions, type GitOptions, type InitOptions, type RunOptions, type Stoppable } from "./api/git.js";
 export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PullOptions, type PushOptions } from "./api/repo.js";
 export type * from "./api/types.js";
 export type { HttpHandler, HttpHandlerOptions } from "./server/http-handler.js";

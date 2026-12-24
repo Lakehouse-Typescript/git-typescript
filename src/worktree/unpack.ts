@@ -835,6 +835,7 @@ const ORDER: FailureKind[] = ["unseen", "overwrite", "modified", "directory", "c
 
 /** The messages git prints for refused operations. `command` null: one plain line for the first problem, as read-tree does. */
 export function reportFailures(repo: Repository, failures: readonly UnpackFailure[], command: string | null, superPrefix: BStr = ""): void {
+  repo.ctx.because("WOULD_OVERWRITE");
   const { ctx } = repo;
   if (failures.length === 0) return;
   if (command === null) {

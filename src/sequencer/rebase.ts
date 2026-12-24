@@ -193,7 +193,7 @@ export class Rebase {
     const c = namedCommit(repo, oid);
     const head = repo.head();
     if (site.ix.unmerged()) {
-      ctx.error("Rebasing is not possible because you have unmerged files.");
+      ctx.error("Rebasing is not possible because you have unmerged files.", "MERGE_CONFLICT");
       return { stop: 1, again: true };
     }
     const headTree = head === null ? repo.algo.emptyTree : repo.node(head).tree;
@@ -385,6 +385,7 @@ export class Rebase {
   // ---- stopping
 
   private conflict(t: TodoItem, c: NamedCommit, text: BStr, melds: boolean): StepResult {
+    this.repo.ctx.because("MERGE_CONFLICT");
     const { repo, site, o, state } = this;
     const { config } = repo;
     const note = !melds && usesTrees(o.strategy) ? conflictNote(site.ix, config.get("commit.cleanup") === "scissors", commentPrefix(repo)) : "";

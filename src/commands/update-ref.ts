@@ -62,7 +62,7 @@ export function updateRef(c: Invocation): number {
   const failed = (e: unknown): number => {
     if (!isStepError(e, "HOOK_REJECTED")) throw e;
     if (!remove && value !== undefined && !isNullOid(to)) throw fatal(`update_ref failed for ref '${name}': ${e.message}`, e.code);
-    ctx.error(e.message);
+    ctx.error(e.message, e.code);
     return 1;
   };
   try {

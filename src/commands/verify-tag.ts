@@ -53,7 +53,7 @@ export function verifyTag(c: Invocation): number {
   for (const name of names) {
     const oid = revisions(repo).find(name)?.oid ?? null;
     if (oid === null) {
-      ctx.error(`tag '${name}' not found.`);
+      ctx.error(`tag '${name}' not found.`, "REF_NOT_FOUND");
       failed = true;
     } else if (!checkTag(repo, oid, name, o)) failed = true;
     else if (shape) ctx.out(shape.format(new RefItem(repo, name, oid)) + "\n");
@@ -74,7 +74,7 @@ export function verifyCommit(c: Invocation): number {
   for (const name of names) {
     const oid = revisions(repo).find(name)?.oid ?? null;
     if (oid === null) {
-      ctx.error(`commit '${name}' not found.`);
+      ctx.error(`commit '${name}' not found.`, "REVISION_NOT_FOUND");
       failed = true;
       continue;
     }

@@ -38,6 +38,7 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
     const wt = new WorkTree(repo, () => ix);
     const { unmerged } = wt.refresh(ix);
     if (unmerged.length) {
+      ctx.because("MERGE_CONFLICT");
       ctx.out(unmerged.map((p) => `${p}: needs merge\n`).join(""));
       ctx.error("could not write index");
       return { outcome: "refused", showStatus: false };
@@ -59,7 +60,10 @@ export function applyStash(repo: Repository, s: StashEntry, o: ApplyRequest = {}
       ix.workTreeUpdated = true;
       ix.writeTo(lock);
     }
-    if (outcome === "conflicts") runRerere(repo, null, ix);
+    if (outcome === "conflicts") {
+      ctx.because("MERGE_CONFLICT");
+      runRerere(repo, null, ix);
+    }
     if (outcome !== "applied" && o.index) ctx.err("Index was not unstashed.\n");
     if (s.untracked !== null && !restoreUntracked(repo, s.untracked, wt)) {
       ctx.error("could not restore untracked files from stash");

@@ -70,7 +70,7 @@ export class TreeFiles {
       }
     };
     visit(this.subject.tree, "");
-    if (!found) throw fatal(`pathspec '${arg}' did not match any files`);
+    if (!found) throw fatal(`pathspec '${arg}' did not match any files`, "NOT_FOUND");
   }
 
   each(emit: (e: ArchiveEntry) => void): void {

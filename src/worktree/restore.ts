@@ -111,7 +111,7 @@ class Restorer {
     }
     if (o.merge) this.reopen(unmerged, used);
     const missing = this.spec.unused(used);
-    for (const it of missing) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
+    for (const it of missing) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`, "NOT_FOUND");
     if (missing.length) return false;
     for (const path of unmerged) this.planUnmerged(path);
     if (this.failed) return false;

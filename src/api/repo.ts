@@ -1,9 +1,11 @@
 import { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
+import { parseRefspecs, sourcesOf } from "../transport/refspec.js";
 import { fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { compareTreeEntries, encodeTree } from "../objects/tree.js";
+import { GitCommandError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
 import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus } from "./parse.js";
 import type {
@@ -469,12 +471,7 @@ export class Repo {
     }
     const conflicts = await this.conflicted();
     if (conflicts.length) return { status: "conflicts", head, conflicts };
-    throw await this.failure(args, r);
-  }
-  private async failure(args: string[], r: CommandResult): Promise<Error> {
-    const { GitCommandError } = await import("./git.js");
-    const text = `${r.stderr}${r.stdout}`.trim();
-    return new GitCommandError(args, r, "FATAL", text.replace(/^(fatal|error): /, "") || `git ${args[0]} exited with status ${r.exitCode}`);
+    throw new GitCommandError(args, r);
   }
   private async sequence(args: string[], o: Stoppable = {}): Promise<SequenceOutcome> {
     const r = await this.run(args, { ...stop(o), accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" } });
@@ -482,7 +479,7 @@ export class Repo {
     if (r.exitCode === 0) return { status: "done", head, conflicts: [] };
     const conflicts = await this.conflicted();
     if (conflicts.length) return { status: "conflicts", head, conflicts };
-    throw await this.failure(args, r);
+    throw new GitCommandError(args, r);
   }
   rebase(upstream: string, o: { onto?: string; branch?: string; autosquash?: boolean; rebaseMerges?: boolean; updateRefs?: boolean; exec?: string } = {}): Promise<SequenceOutcome> {
     const args = ["rebase", "--quiet"];
@@ -559,13 +556,27 @@ export class Repo {
     else if (o.refspecs?.length) args.push(o.remote ?? "origin", ...o.refspecs);
     else if (o.remote) args.push(o.remote);
     const r = await this.run(args, { accept: [0, 1], ...stop(o) });
+    const from = await this.fetchSources(o);
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).map((l): RefUpdate => {
       const [oldOid, newOid, to] = l.slice(2).split(" ") as [string, string, string];
-      return { from: "", to, status: flags[l[0]!] ?? "updated", oldOid, newOid };
+      return { from: from(to), to, status: flags[l[0]!] ?? "updated", oldOid: isNull(oldOid) ? null : oldOid, newOid: isNull(newOid) ? null : newOid };
     });
-    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw await this.failure(args, r);
+    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw new GitCommandError(args, r);
     return out;
+  }
+  /** Says which ref of the remote one of ours was fetched from. */
+  private async fetchSources(o: FetchOptions): Promise<(to: string) => string | null> {
+    const asked = parseRefspecs((o.refspecs ?? []).map(fromText), "fetch");
+    // Those without a place of their own are reported as FETCH_HEAD, one after the other.
+    const loose = asked.filter((s) => s.dst === null && !s.negative).map((s) => s.src);
+    const configured = (await this.remotes()).filter((r) => o.all || !o.remote || r.name === o.remote).flatMap((r) => parseRefspecs(r.fetch.map(fromText), "fetch"));
+    const full = asked.map((s) => ({ ...s, dst: s.dst === null || s.dst.startsWith("refs/") ? s.dst : `refs/heads/${s.dst}` }));
+    return (to) => {
+      const name = fromText(to);
+      const src = name === "FETCH_HEAD" ? (loose.shift() ?? "HEAD") : (sourcesOf([...full, ...configured], name)[0] ?? (name.startsWith("refs/tags/") ? name : null));
+      return src === null ? null : toText(src);
+    };
   }
   async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
@@ -585,13 +596,19 @@ export class Repo {
     if (o.remote || o.refspecs?.length) args.push(o.remote ?? "origin", ...(o.refspecs ?? []));
     const r = await this.run(args, { accept: [0, 1], ...stop(o) });
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", "*": "new", "!": "rejected", "=": "up-to-date" };
-    const out = rows(r.stdout).flatMap((l): RefUpdate[] => {
-      const m = /^([ +*=!-])\t([^:\t]*):([^\t]*)\t(.*)$/.exec(l);
-      if (!m) return [];
-      const reason = /\((.*)\)$/.exec(m[4]!)?.[1];
-      return [{ from: m[2]!, to: m[3]!, status: flags[m[1]!]!, ...(reason !== undefined ? { reason } : {}) }];
+    const out = this.with((repo) => {
+      const find = (name: string | undefined): string | null => (name ? (revisions(repo).find(fromText(name), { quiet: true })?.oid ?? null) : null);
+      return rows(r.stdout).flatMap((l): RefUpdate[] => {
+        const m = /^([ +*=!-])\t([^:\t]*):([^\t]*)\t(.*)$/.exec(l);
+        if (!m) return [];
+        const [, flag, from, to, summary] = m as unknown as [string, string, string, string, string];
+        const reason = flag === "!" ? /\((.*)\)$/.exec(summary)?.[1] : undefined;
+        const newOid = find(from);
+        const oldOid = flag === "=" ? newOid : find(/^([0-9a-f]+)\.\./.exec(summary)?.[1]);
+        return [{ from: from || null, to, status: flags[flag]!, oldOid, newOid, ...(reason !== undefined ? { reason } : {}) }];
+      });
     });
-    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw await this.failure(args, r);
+    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw new GitCommandError(args, r);
     return out;
   }
 

@@ -41,7 +41,7 @@ export class Pattern {
     const rules = { extended: o.syntax === "extended", fixed: o.syntax === "fixed", perl: o.syntax === "perl", ignoreCase: o.ignoreCase, utf8: o.utf8 };
     if (o.syntax !== "perl" && text.includes("\0")) throw fatal("given pattern contains NULL byte (via -f <file>). This is only supported with -P under PCRE v2");
     const why = regexProblem(text, rules);
-    if (why !== null) throw fatal(`${origin}'${text}': ${why}`);
+    if (why !== null) throw fatal(`${origin}'${text}': ${why}`, "INVALID_ARGUMENT");
     this.source = regexSource(text, rules);
     this.insideSource = regexSource(text, rules, true);
     this.start = new RegExp(this.source, "g");

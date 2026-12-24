@@ -24,7 +24,7 @@ export function gitlinks(repo: Repository, args: readonly BStr[]): Gitlink[] {
   }
   const missing = spec.unused(used);
   if (missing.length) {
-    for (const it of missing) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`);
+    for (const it of missing) repo.ctx.error(`pathspec '${it.original}' did not match any file(s) known to git`, "NOT_FOUND");
     throw new ExitError(1);
   }
   return out;

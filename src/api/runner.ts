@@ -3,7 +3,7 @@ import { Context, type ContextInit, type Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
 import type { HttpCall, HttpReply } from "../server/http-handler.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError, type GitErrorCode } from "../util/errors.js";
+import type { GitErrorCode } from "../util/errors.js";
 import { Input, MemoryOutput } from "../util/io.js";
 import { stoppable } from "./stoppable.js";
 
@@ -61,6 +61,6 @@ export async function runTask(platform: Platform, t: Task, on: Listeners): Promi
     exitCode,
     stdout: (ctx.stdout as MemoryOutput).bytes(),
     stderr: (ctx.stderr as MemoryOutput).text(),
-    code: ctx.lastError instanceof GitError ? ctx.lastError.code : null,
+    code: exitCode === 0 ? null : ctx.failure,
   };
 }

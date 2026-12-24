@@ -58,5 +58,6 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
   forget();
   t.exit(ctx.platform.pid(), status);
   if (child.lastError) ctx.lastError = child.lastError;
+  if (status !== 0 && child.failure) ctx.because(child.failure);
   return { status, stdout: o.stdout === "ignore" ? "" : bin(out.bytes()), stderr: o.stderr === "ignore" ? "" : bin(err.bytes()) };
 }

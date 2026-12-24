@@ -199,6 +199,7 @@ export class Committer {
     message = cleanupMessage(message, plan.cleanup, draft.comment);
     if (!r.allowEmptyMessage) {
       if (this.isEmpty(message)) {
+        ctx.because("ABORTED");
         ctx.err("Aborting commit due to empty commit message.\n");
         return 1;
       }
@@ -207,6 +208,7 @@ export class Committer {
         return 1;
       }
       if (plan.rewords && message.startsWith("amend! ") && this.isEmpty(message.replace(/^(?:[^\n]*\S[^\n]*(?:\n|$))+/, ""))) {
+        ctx.because("ABORTED");
         ctx.err("Aborting commit due to empty commit message body.\n");
         return 1;
       }
@@ -276,6 +278,7 @@ export class Committer {
     repo.adjustShared(repo.gitPath("COMMIT_EDITMSG"), false);
     const mayBeEmpty = r.allowEmpty || plan.whence === "merge" || (r.amend && plan.head !== null && repo.node(plan.head).parents.length > 1);
     if (!committable && !mayBeEmpty) {
+      ctx.because("NOTHING_TO_COMMIT");
       if (r.amend) ctx.err(EMPTY_AMEND);
       else if (plan.whence !== "commit") ctx.err(`${EMPTY_PICK}Otherwise, please use 'git ${plan.whence === "rebase" ? "rebase" : "cherry-pick"} --skip'\n`);
       this.printStatus(staging, { verbose: 0, ...(s.commentPrefix ? { prefix: draft.comment } : {}) });

@@ -7,7 +7,7 @@ import { remotesOf } from "../transport/remote.js";
 import { branchesInUse, busyWith, worktreeUsing } from "../worktree/linked.js";
 import { advise } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { GitError, type GitErrorCode } from "../util/errors.js";
 import type { RawRef } from "./backend.js";
 import { commitBehind } from "./item.js";
 import { refMatcher } from "./filter.js";
@@ -36,8 +36,8 @@ export function deleteBranches(repo: Repository, names: readonly BStr[], o: Dele
   const prefix = o.remote ? "refs/remotes/" : "refs/heads/";
   const doomed: Doomed[] = [];
   let ok = true;
-  const refuse = (msg: BStr): void => {
-    ctx.error(msg);
+  const refuse = (msg: BStr, code?: GitErrorCode): void => {
+    ctx.error(msg, code);
     ok = false;
   };
   for (const text of names) {
@@ -47,14 +47,14 @@ export function deleteBranches(repo: Repository, names: readonly BStr[], o: Dele
       const w = worktreeUsing(repo, ref);
       if (w) {
         const purpose = busyWith(repo, w, ref) === "bisect" ? " for bisect" : "";
-        refuse(`cannot delete branch '${name}' used by worktree at '${w.path}'${purpose}`);
+        refuse(`cannot delete branch '${name}' used by worktree at '${w.path}'${purpose}`, "IN_USE");
         continue;
       }
     }
     const raw = text === "" ? null : look(repo, ref);
     if (raw === null) {
-      if (o.remote) refuse(`remote-tracking branch '${name}' not found`);
-      else refuse(look(repo, `refs/remotes/${name}`) ? `branch '${name}' not found.\nDid you forget --remote?` : `branch '${name}' not found`);
+      if (o.remote) refuse(`remote-tracking branch '${name}' not found`, "REF_NOT_FOUND");
+      else refuse(look(repo, `refs/remotes/${name}`) ? `branch '${name}' not found.\nDid you forget --remote?` : `branch '${name}' not found`, "REF_NOT_FOUND");
       continue;
     }
     if (!o.remote && !o.force && raw.oid !== undefined && isValidRefName(ref)) {
@@ -64,7 +64,7 @@ export function deleteBranches(repo: Repository, names: readonly BStr[], o: Dele
         continue;
       }
       if (!isMerged(repo, name, commit)) {
-        refuse(`the branch '${name}' is not fully merged`);
+        refuse(`the branch '${name}' is not fully merged`, "NOT_MERGED");
         advise(ctx, repo.config, "forceDeleteBranch", `If you are sure you want to delete it, run 'git branch -D ${name}'`);
         continue;
       }
