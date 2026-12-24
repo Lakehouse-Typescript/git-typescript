@@ -416,7 +416,7 @@ function baseCommit(q: Request): Oid {
   return oid;
 }
 
-/** The ref whose first-parent history meets that of `base` closest to `base`. */
+/** The ref whose first-parent history meets that of `base` closest to `base`: a ref to `base` itself, else the first one. */
 function closestBase(repo: Repository, base: Oid, items: readonly RefItem[]): RefItem | null {
   const depth = new Map<Oid, number>();
   for (let at: Oid | undefined = base, i = 0; at; at = repo.tryNode(at)?.parents[0]) depth.set(at, i++);
@@ -424,11 +424,13 @@ function closestBase(repo: Repository, base: Oid, items: readonly RefItem[]): Re
   let least = Infinity;
   const seen = new Set<Oid>();
   for (const x of items) {
-    let at: Oid | undefined = x.findCommit() ?? undefined;
+    const tip = x.findCommit() ?? undefined;
+    let at = tip;
     // A chain walked before cannot lead to anything better.
     while (at && !seen.has(at)) {
       const d = depth.get(at);
       if (d !== undefined) {
+        if (tip === base) return x;
         if (d < least) {
           least = d;
           best = x;

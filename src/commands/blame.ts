@@ -206,9 +206,10 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
     if (text === null) throw fatal(`reading graft file '${grafts}' failed: No such file or directory`);
     repo.addGrafts(text);
   }
-  if (reverse && !query.exclude.length && query.include.length === 1) query.rangeFromOnly();
+  const only = reverse && !query.exclude.length && query.include.length === 1 ? query.include[0]! : null;
+  if (only) query.rangeFromOnly();
   const left = new Set(query.exclude.map((it) => it.oid));
-  const tip = soleCommit(repo, query.items.filter((it) => left.has(it.oid) === reverse), reverse);
+  const tip = soleCommit(repo, only ? [only] : query.items.filter((it) => left.has(it.oid) === reverse), reverse);
   if (reverse && contents !== null) throw fatal("--contents and --reverse do not blend well.");
   if (reverse && !tip) throw fatal("No commit to dig up from?");
   const ignored = ignoredCommits(repo, o.ignoreFiles, ignore);

@@ -147,3 +147,11 @@ A path in a commit is written in one way only.
     01e79c32a8c99c557f0757da7cb6d65b3414466d
     3194fec683c364de2ba54dbcf3b70363110696a6
     d/b
+
+Lines for the index may name the kind of the object, as `ls-tree` prints it.
+
+    $ git ls-tree -r main | git update-index --index-info; git ls-files -s | sed 's/^/x/' | git update-index --index-info
+    fatal: malformed index info x100644 8a1218a1024a212bb3db30becd860315f9f3ac52 0	a
+    [128]
+    $ git ls-files -s a | sed 's/^100644 /100755 odd words /' | git update-index --index-info; git ls-files -s a; git reset -q
+    100755 8a1218a1024a212bb3db30becd860315f9f3ac52 0	a

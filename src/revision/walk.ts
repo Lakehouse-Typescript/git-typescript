@@ -240,15 +240,15 @@ export class HistoryWalk {
       for (const p of this.hiddenParents(e)) {
         this.hide(p);
         let known = this.entries.get(p);
-        if (known?.has(SEEN)) continue;
         if (!known) {
           const node = this.repo.tryNode(p);
           // The history behind excluded commits may be missing.
           if (!node) continue;
           this.entries.set(p, (known = this.make(node)));
         }
+        // One that waits already, found from another side, may have been read before it was hidden.
         this.hiddenParents(known).forEach((x) => this.hide(x));
-        this.enqueue(known);
+        if (!known.has(SEEN)) this.enqueue(known);
       }
       return;
     }
@@ -309,7 +309,11 @@ export class HistoryWalk {
       if (t.left) e.flags |= LEFT;
       e.source ??= t.name;
       if (t.bottom) e.flags |= BOTTOM;
-      if (t.hidden) this.hide(t.oid);
+      if (t.hidden) {
+        this.hide(t.oid);
+        // It may have been hidden as a parent before anyone read it.
+        this.hiddenParents(e).forEach((x) => this.hide(x));
+      }
       if (e.has(SEEN)) continue;
       this.starts.push(e);
       this.enqueue(e);

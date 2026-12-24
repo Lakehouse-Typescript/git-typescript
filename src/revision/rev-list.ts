@@ -597,7 +597,7 @@ export class RevisionQuery {
       s.simplifyMerges = s.ancestry = true;
       s.simplifyHistory = false;
     }
-    if (s.ancestryPath || log.wholeHistory) s.simplifyHistory = false;
+    if (s.ancestryPath || log.wholeHistory || diff?.pickaxe.objects.length) s.simplifyHistory = false;
     if (s.sort === "none" && (log.graph || s.simplifyMerges)) s.sort = "topo";
     s.prune = !this.paths.empty || this.simplifyByDecoration;
     if (s.simplifyMerges || s.ancestryPath) s.limited = true;
@@ -660,7 +660,7 @@ export class RevisionQuery {
   rangeFromOnly(): void {
     const [it] = this.items;
     this.items.length = this.include.length = this.exclude.length = 0;
-    this.add({ ...it!, exclude: true });
+    this.add({ ...it!, exclude: true, turned: true });
     this.addFallback("HEAD");
     this.settings.limited = true;
   }
@@ -709,7 +709,7 @@ export class RevisionQuery {
     for (const it of this.items) {
       const oid = targets.commit(it);
       if (oid === null) continue;
-      out.push({ oid, hidden: it.exclude, left: it.side === "left", bottom: it.exclude, name: it.name });
+      out.push({ oid, hidden: it.exclude, left: it.side === "left", bottom: it.exclude && !it.turned, name: it.name });
     }
     return out;
   }

@@ -372,14 +372,15 @@ class Updater {
 
   private indexInfo(): void {
     const { ctx, repo } = this.c;
-    const hex = repo.algo.hexsz;
+    // Something between the mode and the id, such as the type that ls-tree prints, does not matter.
+    const form = new RegExp(`^([0-7]+) (?:[^]* )?([0-9a-fA-F]{${repo.algo.hexsz}})(?: ([0-3]))?$`);
     const lines = bin(ctx.stdin.readAll()).split(this.nul ? "\0" : "\n");
     if (lines[lines.length - 1] === "") lines.pop();
     for (const line of lines) {
       const bad = (): Error => fatal(`malformed index info ${line}`);
       const tab = line.indexOf("\t");
-      const m = tab < 0 ? null : /^([0-7]+) (?:[^]* )?([0-9a-fA-F]+)(?: ([0-3]))?$/.exec(line.slice(0, tab));
-      if (!m || m[2]!.length !== hex) throw bad();
+      const m = tab < 0 ? null : form.exec(line.slice(0, tab));
+      if (!m) throw bad();
       const mode = parseInt(m[1]!, 8);
       const oid = m[2]!.toLowerCase();
       const stage = Number(m[3] ?? 0);

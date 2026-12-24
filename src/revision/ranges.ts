@@ -14,6 +14,8 @@ export interface RevisionItem {
   side?: "left" | "right";
   /** Added by the notation, like the merge bases of `a...b`, not named by the person. */
   implied?: boolean;
+  /** Named without a `^`, but the start of a range all the same; as a parent it counts no more than other excluded commits. */
+  turned?: boolean;
   /** The commit itself in `a^!` and `a^-n`. */
   self?: boolean;
   /** Full name of a ref that came with --branches and the like, where `name` is a short one. */

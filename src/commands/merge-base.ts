@@ -70,11 +70,11 @@ function commit(repo: Repository, name: BStr): Oid {
 }
 
 function fork(repo: Repository, name: BStr, from: BStr): Oid | null {
+  const oid = revisions(repo).find(from, { want: "committish" })?.oid;
+  if (oid === undefined) throw fatal(`Not a valid object name: '${from}'`, "REVISION_NOT_FOUND");
   const ref = revisions(repo).findRef(name);
   if (!ref) throw fatal(`No such ref: '${name}'`, "REF_NOT_FOUND");
   if (ref.count > 1) throw fatal(`Ambiguous refname: '${name}'`, "REF_NOT_FOUND");
-  const oid = revisions(repo).find(from, { want: "committish" })?.oid;
-  if (oid === undefined) throw fatal(`Not a valid object name: '${from}'`, "REVISION_NOT_FOUND");
   const c = repo.peelTo(oid, "commit");
   if (c === null) return null;
   if (repo.odb.typeOf(ref.oid) !== "commit") repo.ctx.error(`Object ${ref.oid} not a commit`);
