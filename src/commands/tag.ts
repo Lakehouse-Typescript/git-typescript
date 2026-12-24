@@ -69,14 +69,10 @@ export async function tag(c: Invocation): Promise<number | void> {
 
   const p = new Options(ctx, USAGE);
   p.mode("l,list", "list tag names", () => (mode = "l"));
-  p.opt("n", "n", "print <n> lines of each tag message", (v) => {
-    if (v === null) lines = 1;
-    else {
-      const m = /^([+-]?\d+)([kmg]?)$/i.exec(v);
-      if (!m) throw p.fail("switch `n' expects an integer value with an optional k/m/g suffix");
-      lines = Number(m[1]) * 1024 ** " kmg".indexOf(m[2]!.toLowerCase() || " ");
-      if (lines === -1) lines = null;
-    }
+  p.opt("n", "n", "print <n> lines of each tag message", (v, _off, how) => {
+    lines = v === null ? 1 : p.number(v, how);
+    if (lines === -1) lines = null;
+    else if (lines < 0) throw fatal(`positive value expected contents:lines=${lines}`, "INVALID_ARGUMENT");
   }, { noNeg: true });
   p.mode("d,delete", "delete tags", () => (mode = "d"));
   p.mode("v,verify", "verify tags", () => (mode = "v"));

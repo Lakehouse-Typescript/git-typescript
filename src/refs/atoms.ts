@@ -13,7 +13,7 @@ import { sanitizeSubject } from "../revision/pretty.js";
 import { listWorktrees } from "../worktree/linked.js";
 import { toText, trimBytes, type BStr } from "../util/bytes.js";
 import { parseColor } from "../util/color.js";
-import { DATE_NORMAL, formatDate, parseDateMode, parseTz, type GitDate } from "../util/date.js";
+import { badDateFormat, DATE_NORMAL, formatDate, parseDateMode, parseTz, type GitDate } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { commitBehind, type ObjectView, type RefItem } from "./item.js";
 import { RefShortener } from "./shorten.js";
@@ -275,9 +275,8 @@ const emailAtom = (get: Person) => (q: Request): Made => {
 const dateAtom = (get: Person) => (q: Request): Made => {
   const { clock, stdout } = q.scope.ctx;
   if (q.empty) throw fatal("unknown date format ");
-  if (q.arg !== null && /^format(-local)?$/.test(q.arg)) throw fatal(`date format missing colon separator: ${q.arg}`);
   const mode = q.arg === null ? DATE_NORMAL : parseDateMode(q.arg, stdout.isTTY);
-  if (!mode) throw fatal(`unknown date format ${q.arg}`);
+  if (!mode) throw badDateFormat(q.arg!);
   const date = (x: RefItem): GitDate | null => {
     const o = q.view(x);
     const line = o ? get(o) : null;

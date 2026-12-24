@@ -51,7 +51,8 @@ test("push, clone and fetch over HTTP", async () => {
   assert.deepEqual(bars.get("their Counting objects"), { title: "Counting objects", done: 3, total: 3, finished: true, remote: true });
   assert.equal(bars.get("Updating files").done, 1);
   await git.run(["commit", "-qam", "second", "--allow-empty"], { cwd: one.workTree });
-  await git.run(["push", "-q", `${base}/open.git`, "main"], { cwd: one.workTree });
+  // An address is enough where no remote is set up.
+  await git.run(["push", "-q", `${base}/open.git`], { cwd: one.workTree });
   await git.run(["pull", "-q"], { cwd: two.workTree });
   const { stdout } = await git.run(["log", "--format=%s"], { cwd: two.workTree });
   assert.equal(stdout, "second\nfirst\n");

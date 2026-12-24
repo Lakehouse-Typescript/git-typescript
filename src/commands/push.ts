@@ -88,7 +88,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
     else if (remote.pushRaw.length) specs.push(...remote.pushRaw);
     else if (mirror) specs.push("+refs/*:refs/*");
     else {
-      const d = defaultPushSpecs(repo, remote);
+      const d = defaultPushSpecs(repo, remote, given !== undefined && !remote.configured && isAddress(repo, given));
       specs.push(...d.specs);
       setUpstream ||= d.setUpstream;
     }
@@ -121,6 +121,11 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
     })) && ok;
   }
   return ok ? 0 : 1;
+}
+
+/** Whether an argument leads to another place for certain: it has a path, and it is no directory or file here. */
+function isAddress({ ctx }: Repository, given: BStr): boolean {
+  return /^[^/]*\/[^]/.test(given) && !ctx.fs.stat(ctx.abs(given));
 }
 
 /** "origin/main" in place of a repository is a slip. */

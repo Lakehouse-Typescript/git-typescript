@@ -20,7 +20,7 @@ import { RevisionQuery } from "../revision/rev-list.js";
 import type { Entry as Walked } from "../revision/walk.js";
 import { splitLines, unbin, type BStr } from "../util/bytes.js";
 import { parseColor } from "../util/color.js";
-import { approxidate, parseDateMode, type DateMode } from "../util/date.js";
+import { approxidate, badDateFormat, parseDateMode, type DateMode } from "../util/date.js";
 import { ExitError, fatal } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
 import { Progress } from "../util/progress.js";
@@ -68,7 +68,7 @@ function fromConfig(repo: Repository): Settings {
 
 function dateMode(v: BStr): DateMode {
   const m = parseDateMode(v);
-  if (!m) throw fatal(`unknown date format ${v}`);
+  if (!m) throw badDateFormat(v);
   return m;
 }
 

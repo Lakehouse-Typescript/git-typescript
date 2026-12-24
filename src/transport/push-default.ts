@@ -34,8 +34,8 @@ export interface DefaultSpecs {
   setUpstream: boolean;
 }
 
-/** Refspecs for a push without any. */
-export function defaultPushSpecs(repo: Repository, remote: Remote): DefaultSpecs {
+/** Refspecs for a push without any. An `address` is never the remote the branch follows by default. */
+export function defaultPushSpecs(repo: Repository, remote: Remote, address: boolean): DefaultSpecs {
   const how = pushDefault(repo);
   if (how === "matching") return { specs: [":"], setUpstream: false };
   if (how === "nothing") throw fatal(`You didn't specify any refspecs to push, and push.default is "nothing".`);
@@ -45,7 +45,7 @@ export function defaultPushSpecs(repo: Repository, remote: Remote): DefaultSpecs
     throw fatal(`You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push ${remote.name} HEAD:<name-of-remote-branch>\n`, "NO_UPSTREAM");
   }
   const { name } = branch;
-  const elsewhere = remote.name !== all.defaultName(branch, remote.name).name;
+  const elsewhere = remote.name !== all.defaultName(branch, address ? undefined : remote.name).name;
   const same: DefaultSpecs = { specs: [`refs/heads/${name}`], setUpstream: false };
   const auto = repo.config.bool("push.autosetupremote", false) && !elsewhere;
   if (how === "current" || ((how === "simple" || how === "unset") && elsewhere)) {

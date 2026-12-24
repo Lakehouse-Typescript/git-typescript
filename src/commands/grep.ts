@@ -115,8 +115,8 @@ class Grep {
         show.before = n < 0 ? Infinity : n;
         show.after = Math.max(n, 0);
       })
-      .int("B,before-context", "n", "show <n> context lines before matches", (v) => (show.before = v), { noNeg: true, unsigned: true })
-      .int("A,after-context", "n", "show <n> context lines after matches", (v) => (show.after = v), { noNeg: true, unsigned: true })
+      .int("B,before-context", "n", "show <n> context lines before matches", (v) => (show.before = v), { noNeg: true, unsigned: true, max: 2 ** 32 - 1 })
+      .int("A,after-context", "n", "show <n> context lines after matches", (v) => (show.after = v), { noNeg: true, unsigned: true, max: 2 ** 32 - 1 })
       .int("threads", "n", "use <n> worker threads", (v) => (this.threads = v))
       .num("shortcut for -C NUM", (n) => (show.before = show.after = n))
       .bool("p,show-function", "show a line with the function name before matches", (v) => (show.funcName = v))

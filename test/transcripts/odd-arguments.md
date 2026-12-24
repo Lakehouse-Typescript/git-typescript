@@ -155,3 +155,54 @@ Lines for the index may name the kind of the object, as `ls-tree` prints it.
     [128]
     $ git ls-files -s a | sed 's/^100644 /100755 odd words /' | git update-index --index-info; git ls-files -s a; git reset -q
     100755 8a1218a1024a212bb3db30becd860315f9f3ac52 0	a
+
+Numbers too large to be meant, and formats that miss a part.
+
+    $ git log -99999999999; git log --skip=2147483648; git log --min-parents=-99999999999; git tag -n-3; git tag -n99999999999; git grep -A 99999999999 a
+    fatal: '99999999999': not an integer
+    fatal: '2147483648': not an integer
+    fatal: '-99999999999': not an integer
+    fatal: positive value expected contents:lines=-3
+    error: value 99999999999 for switch `n' not in range [-2147483648,2147483647]
+    error: value 99999999999 for switch `A' not in range [0,4294967295]
+    [129]
+    $ git log -1 --date=format; git log -1 --date=format-localx; git blame --date=format a; git for-each-ref --format='%(authordate:format)'
+    fatal: date format missing colon separator: format
+    fatal: date format missing colon separator: format-localx
+    fatal: date format missing colon separator: format
+    fatal: date format missing colon separator: format
+    [128]
+
+A push without a remote: a place that is certainly elsewhere gets the current branch.
+
+    $ git push nowhere/x; git push nowhere; git push d/e/; git push nowhere/ ; git -c push.default=upstream push nowhere/x
+    fatal: 'nowhere/x' does not appear to be a git repository
+    fatal: Could not read from remote repository.
+
+    Please make sure you have the correct access rights
+    and the repository exists.
+    fatal: The current branch main has no upstream branch.
+    To push the current branch and set the remote as upstream, use
+
+        git push --set-upstream nowhere main
+
+    To have this happen automatically for branches without a tracking
+    upstream, see 'push.autoSetupRemote' in 'git help config'.
+
+    fatal: 'd/e/' does not appear to be a git repository
+    fatal: Could not read from remote repository.
+
+    Please make sure you have the correct access rights
+    and the repository exists.
+    fatal: The current branch main has no upstream branch.
+    To push the current branch and set the remote as upstream, use
+
+        git push --set-upstream nowhere/ main
+
+    To have this happen automatically for branches without a tracking
+    upstream, see 'push.autoSetupRemote' in 'git help config'.
+
+    fatal: You are pushing to remote 'nowhere/x', which is not the upstream of
+    your current branch 'main', without telling me what to push
+    to update which remote branch.
+    [128]

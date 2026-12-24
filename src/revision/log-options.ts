@@ -2,7 +2,7 @@ import { badVariable, missingValue } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { NotesSelection } from "../notes.js";
 import type { BStr } from "../util/bytes.js";
-import { parseDateMode, type DateMode } from "../util/date.js";
+import { badDateFormat, parseDateMode, type DateMode } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { asksForNotes, parsePretty, type PrettyFormat } from "./pretty.js";
 
@@ -20,8 +20,9 @@ export function optionValue(args: readonly BStr[], i: number, name: string): { v
 }
 
 export function wholeNumber(v: BStr, what = "an integer"): number {
-  if (!/^\s*[-+]?\d+$/.test(v)) throw fatal(`'${v}': not ${what}`, "INVALID_ARGUMENT");
-  return Number(v);
+  const n = /^\s*[-+]?\d+$/.test(v) ? Number(v) : NaN;
+  if (Number.isNaN(n) || (what === "an integer" && (n | 0) !== n)) throw fatal(`'${v}': not ${what}`, "INVALID_ARGUMENT");
+  return n;
 }
 
 /** Options that decide how commits look, shared by everything that prints them. */
@@ -204,7 +205,7 @@ function nonNegative(v: BStr): number {
 
 export function parseDate(repo: Repository, v: BStr): DateMode {
   const m = parseDateMode(v, repo.ctx.stdout.isTTY);
-  if (!m) throw fatal(`unknown date format ${v}`, "INVALID_ARGUMENT");
+  if (!m) throw badDateFormat(v);
   return m;
 }
 

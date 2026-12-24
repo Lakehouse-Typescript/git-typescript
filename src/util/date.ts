@@ -1,5 +1,6 @@
 import type { Platform } from "../platform/types.js";
 import type { BStr } from "./bytes.js";
+import { fatal, type GitError } from "./errors.js";
 
 /** A moment with the zone it was written in: seconds since 1970 and minutes east of UTC. */
 export interface GitDate {
@@ -399,6 +400,11 @@ const MODE_NAMES: Record<string, DateModeType> = {
   relative: "relative", iso8601: "iso", iso: "iso", "iso8601-strict": "iso-strict", "iso-strict": "iso-strict", rfc2822: "rfc", rfc: "rfc",
   short: "short", default: "normal", human: "human", raw: "raw", unix: "unix",
 };
+
+/** What to say when `parseDateMode` knows no such format. */
+export function badDateFormat(v: BStr): GitError {
+  return fatal(`${/^(auto:)?format/.test(v) ? "date format missing colon separator:" : "unknown date format"} ${v}`, "INVALID_ARGUMENT");
+}
 
 /** Parse a --date argument. `isTTY` decides "auto:". Null when unknown. */
 export function parseDateMode(s: BStr, isTTY = false): DateMode | null {
