@@ -17,8 +17,9 @@ export class LooseFiles {
   constructor(
     readonly host: ConverterHost,
     repo: Repository | null,
+    attributes = new Attributes(repo ?? { ctx: host.ctx, config: host.config }),
   ) {
-    this.converter = new Converter(host, new Attributes(repo ?? { ctx: host.ctx, config: host.config }));
+    this.converter = new Converter(host, attributes);
   }
 
   /** What the index has for the name does not count. */

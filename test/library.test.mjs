@@ -221,6 +221,40 @@ test("objects, files of a revision, blame, grep and config", async () => {
   assert.deepEqual(await repo.fsck(), []);
 });
 
+test("paths count from the directory of the caller", async () => {
+  const { dir, repo, write, read } = await newRepo();
+  write(".github/workflows/ci.yml", "one\n");
+  write("lib/a.txt", "a\n");
+  write("lib/b.up", "b\n");
+  write("notes.txt", "note\n");
+  await repo.add();
+  await repo.commit("one");
+  const at = (cwd, args, o) => repo.git.run(args, { cwd: path.join(dir, cwd), ...o }).then((r) => r.stdout);
+
+  // Directories may start with a dot.
+  assert.equal(await at(".github", ["show", "HEAD:./workflows/ci.yml"]), "one\n");
+  assert.equal(await at(".github/workflows", ["show", "HEAD:../../lib/a.txt"]), "a\n");
+  assert.equal((await at(".github", ["rev-parse", "HEAD:"])).trim(), (await at(".", ["rev-parse", "HEAD^{tree}"])).trim());
+
+  // Programs for files outside of any commit start where the names do.
+  write("lib/.gitattributes", "*.up diff=up\n");
+  await repo.setConfig("diff.up.textconv", "tr a-z A-Z <");
+  assert.match(await at("lib", ["diff", "--no-index", "a.txt", "b.up"], { accept: [1] }), /^\+B$/m);
+
+  // Lines are followed without files, too.
+  await at(".", ["clone", "-q", "--bare", ".", "bare.git"]);
+  assert.match(await at("bare.git", ["log", "--format=%s", "-L1,1:lib/a.txt"]), /^one\n/);
+
+  // A work tree named relative to the caller stays the same one for all steps of a command.
+  write("lib/a.txt", "A\n");
+  await at("lib", ["commit", "-q", "-m", "two", "a.txt"]);
+  const env = { GIT_DIR: "../.git", GIT_WORK_TREE: ".." };
+  await at("lib", ["rebase", "-q", "--apply", "--force-rebase", "HEAD~1"], { env });
+  await at("lib", ["revert", "--no-edit", "HEAD"], { env });
+  assert.equal(read("lib/a.txt"), "a\n");
+  assert.equal(fs.existsSync(path.join(path.dirname(dir), "lib")), false);
+});
+
 test("packing keeps every version of a file", async () => {
   const { dir, repo, write } = await newRepo();
   const texts = [];

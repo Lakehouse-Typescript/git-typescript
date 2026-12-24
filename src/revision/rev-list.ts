@@ -651,7 +651,7 @@ export class RevisionQuery {
     this.addFallback("HEAD");
   }
 
-  /** --merge: both sides of an operation in progress, and the paths in conflict. */
+  /** --merge: both sides of an operation in progress, and the paths in conflict or, without any, all of them. */
   private addMergeHeads(): void {
     const { repo } = this;
     const other = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"].find((n) => repo.refs.oid(n) !== null);
@@ -667,8 +667,6 @@ export class RevisionQuery {
       seen.add(e.path);
       this.pathArgs.push(`:(top,literal)${e.path}`);
     }
-    // Nothing in conflict selects nothing.
-    if (!seen.size) this.pathArgs.push(":(top,literal)\x01");
     this.settings.limited = true;
   }
 

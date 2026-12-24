@@ -1,3 +1,4 @@
+import { shownName } from "../cli/filename.js";
 import { createBundle } from "../bundle/create.js";
 import { Bundle, type BundleHeader } from "../bundle/header.js";
 import { findLack, reportLack, unpackBundle } from "../bundle/unpack.js";
@@ -81,7 +82,7 @@ async function verify(c: Invocation, args: BStr[]): Promise<number> {
   if (lack && lack !== "history") return 1;
   if (!quiet) describe(ctx, b.header);
   if (lack) return 1;
-  ctx.err(`${file === "-" ? "<stdin>" : file} is okay\n`);
+  ctx.err(`${file === "-" ? "<stdin>" : shownName(repo, file)} is okay\n`);
   return 0;
 }
 

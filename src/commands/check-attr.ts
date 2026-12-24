@@ -48,7 +48,7 @@ export function checkAttr(c: Invocation): number {
     return 255;
   }
 
-  const attributes = new Attributes(repo, cached ? "index" : "checkin", lazyIndex(repo), source === null ? null : sourceTree(repo, source));
+  const attributes = new Attributes(repo, cached ? "index" : "checkin", lazyIndex(repo, true), source === null ? null : sourceTree(repo, source));
   const quoteHigh = repo.config.bool("core.quotepath", true);
   const show = (path: BStr): void => {
     const full = repo.workTree === null ? normalize(path) : repo.tryRepoPath(path);

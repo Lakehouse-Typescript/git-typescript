@@ -255,8 +255,13 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging):
       ctx.trace.command("_run_shell_alias_");
       const env = childEnv(ctx);
       if (repo && top !== null) env["GIT_PREFIX"] = repo.prefix;
-      if (repo?.layout.explicit) env["GIT_DIR"] = repo.gitDir;
-      const r = ctx.run([cmd, ...args], { shell: true, env, cwd: top !== null && repo?.layout.prefix !== null ? top : ctx.cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
+      const cwd = top !== null && repo?.layout.prefix !== null ? top : ctx.cwd;
+      if (repo && cwd !== ctx.cwd && (repo.layout.explicit || env["GIT_WORK_TREE"])) {
+        // Relative names no longer fit.
+        env["GIT_DIR"] = repo.gitDir;
+        if (env["GIT_WORK_TREE"]) env["GIT_WORK_TREE"] = cwd;
+      }
+      const r = ctx.run([cmd, ...args], { shell: true, env, cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
       if (r.error) throw fatal(`while expanding alias '${name}': '${cmd}': ${strerror({ code: r.error })}`);
       return r.status;
     }

@@ -2,9 +2,11 @@ import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
+import { shownName } from "../cli/filename.js";
 import { bin, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { wildmatch } from "../util/wildmatch.js";
+import type { Attributes } from "../worktree/attributes.js";
 import type { WorkTree } from "../worktree/worktree.js";
 import type { DiffOptions } from "./options.js";
 import { pickaxe } from "./pickaxe.js";
@@ -18,6 +20,8 @@ export interface DiffContext {
   /** These two are needed only for comparisons outside a repository. */
   ctx?: Context;
   config?: Config;
+  /** Set when paths are names that start in the directory of the user. */
+  named?: Attributes;
 }
 
 /** Break rewrites, find renames and copies, then pick, filter and order pairs, as the options say. */
@@ -35,7 +39,8 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   return pairs;
 }
 
-function below(pairs: DiffPair[], dir: BStr): DiffPair[] {
+/** For --relative: what lies below a directory. */
+export function below(pairs: DiffPair[], dir: BStr): DiffPair[] {
   return dir === "" ? pairs : pairs.filter((p) => p.one.path.startsWith(dir) || p.two.path.startsWith(dir));
 }
 
@@ -88,7 +93,7 @@ function orderPatterns(file: BStr, repo: Repository | null, cx: DiffContext): BS
   try {
     text = bin(ctx.fs.readFile(ctx.abs(file)));
   } catch (e) {
-    throw fatal(`failed to read orderfile '${file}': ${strerror(e)}`);
+    throw fatal(`failed to read orderfile '${shownName(repo, file)}': ${strerror(e)}`);
   }
   const out = text.split("\n").filter((l) => l !== "" && l[0] !== "#");
   if (repo) orderCache.set(repo, (orderCache.get(repo) ?? new Map<BStr, BStr[]>()).set(file, out));

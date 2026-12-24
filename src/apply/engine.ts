@@ -75,7 +75,7 @@ export class Applier {
     readonly opts: ApplyOptions,
     readonly config: Config,
   ) {
-    this.wt = repo && repo.workTree !== null ? new WorkTree(repo) : null;
+    this.wt = repo && repo.workTree !== null && (this.usesIndex || repo.filesRoot === repo.workTree) ? new WorkTree(repo) : null;
     this.files = new PatchFiles(ctx, this.wt);
     this.attributes = new Attributes(repo ?? { ctx, config });
     this.paths = repo ? new PathRules(repo.config) : null;

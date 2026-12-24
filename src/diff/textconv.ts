@@ -38,7 +38,7 @@ function runTextconv(s: DiffSide, command: BStr, repo: Repository | null, cx: Di
   const ctx = repo?.ctx ?? cx.ctx;
   if (!ctx) throw fatal("unable to read files to diff");
   return withTempFiles(ctx, repo, cx, (tmp) => {
-    const r = ctx.run([command, tmp(s)], { shell: true, cwd: repo?.workTree ?? ctx.cwd });
+    const r = ctx.run([command, tmp(s)], { shell: true, cwd: (cx.named ? null : repo?.workTree) ?? ctx.cwd });
     if (r.status !== 0 || r.error) throw fatal("unable to read files to diff");
     return bin(r.stdout);
   });

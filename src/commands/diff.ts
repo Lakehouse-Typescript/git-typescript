@@ -21,6 +21,7 @@ import { bytesEqual, type BStr } from "../util/bytes.js";
 import { autoColor } from "../util/color.js";
 import { ExitError, fatal, strerror } from "../util/errors.js";
 import { usesUtf8 } from "../util/regex.js";
+import { Attributes } from "../worktree/attributes.js";
 import { hostWithoutRepository, LooseFiles } from "../worktree/loose-files.js";
 import { Pathspec } from "../worktree/pathspec.js";
 import { baseWithHead, betweenTrees, combiner } from "./diff-plumbing.js";
@@ -77,7 +78,8 @@ function compareFiles(c: Invocation, guessed: boolean): number {
   d.nameSides("1", "2");
   d.finish();
   if (!d.exitCode) c.page();
-  const cx: ShowContext = { ctx, config, out: diffOutput(ctx, d) };
+  const named = Attributes.asNamed(repo ?? { ctx, config });
+  const cx: ShowContext = { ctx, config, named, out: diffOutput(ctx, d) };
   if (d.color === "auto") d.color = autoColor(ctx, config, cx.out) ? "always" : "never";
   d.exitCode = true;
   const limit = (directories: boolean): Pathspec | null => {
@@ -89,7 +91,7 @@ function compareFiles(c: Invocation, guessed: boolean): number {
     return Pathspec.parse({ ctx, prefix: "", workTree: null }, limits, { reject: ["top", "attr"], anyTree: true });
   };
   let loose: LooseFiles | undefined;
-  const files = (): LooseFiles => (loose ??= new LooseFiles(repo ?? hostWithoutRepository(ctx, config), repo));
+  const files = (): LooseFiles => (loose ??= new LooseFiles(repo ?? hostWithoutRepository(ctx, config), repo, named));
   const compare = (o: DiffOptions): void => runDiff(new FileComparison(ctx, o, files).compare(first, second, limit), o, cx);
   compare(d);
   const status = diffStatus(d);

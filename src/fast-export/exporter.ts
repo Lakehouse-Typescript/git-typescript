@@ -1,6 +1,6 @@
 import { signatureFormat, splitSignature } from "../commit/signature.js";
 import { listTree, diffTrees, side } from "../diff/compare.js";
-import { diffcore } from "../diff/diffcore.js";
+import { below, diffcore } from "../diff/diffcore.js";
 import type { DiffOptions } from "../diff/options.js";
 import type { DiffPair } from "../diff/types.js";
 import type { ObjectType, Oid } from "../objects/hash.js";
@@ -270,7 +270,8 @@ export class Exporter {
     const first = parents[0];
     const relative = first !== undefined && !settings.fullTree && (marks.find(first) !== null || settings.excludedParents);
     // Blobs are written for all files looked at, even if they only serve as possible sources of copies.
-    const files = relative ? diffTrees(repo, repo.node(first).tree, tree, diff) : this.filesOf(tree);
+    const all = relative ? diffTrees(repo, repo.node(first).tree, tree, diff) : this.filesOf(tree);
+    const files = diff.relative === null ? all : below(all, diff.relative);
     for (const p of files) if (p.two.mode !== MODE_GITLINK) this.blob(p.two.oid);
     const pairs = relative ? diffcore(files, diff) : files;
 

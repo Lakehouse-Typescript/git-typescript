@@ -1,3 +1,4 @@
+import { shownName } from "../cli/filename.js";
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { isObjectType, SHA1, type ObjectType, type Oid } from "../objects/hash.js";
@@ -69,7 +70,7 @@ export function hashObject(c: Invocation): void {
     } else add(read(abs, shown), as);
   };
   if (stdins) add(ctx.stdin.readAll(), path === null ? null : placed(ctx.abs(path)));
-  for (const f of files) addFile(ctx.abs(f), f, placed(ctx.abs(path ?? f)));
+  for (const f of files) addFile(ctx.abs(f), shownName(repo, f), placed(ctx.abs(path ?? f)));
   if (!fromList) return;
   for (const line of ctx.stdin.records()) {
     const f = pathInLine(withoutCr(line));

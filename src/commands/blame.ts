@@ -214,6 +214,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   let draft: Draft | null = null;
   if (!tip || contents !== null) {
     if (contents === null) repo.requireWorkTree();
+    repo.usesIndex = true;
     draft = draftOf(repo, path, contents, tip?.oid ?? null, diff);
   }
   const start = draft?.node ?? repo.node(tip!.oid);

@@ -423,7 +423,7 @@ export class Revisions {
     if (top === null || this.repo.layout.prefix === null) throw fatal("relative path syntax can't be used outside working tree", "INVALID_ARGUMENT");
     const abs = normalizeAbs(join(top, this.repo.prefix + path));
     if (abs !== top && !abs.startsWith(top === "/" ? "/" : top + "/")) throw fatal(`'${path}' is outside repository at '${top}'`, "INVALID_ARGUMENT");
-    return relative(top, abs).replace(/^\.\/?/, "") + (path.endsWith("/") && abs !== top ? "/" : "");
+    return abs === top ? "" : relative(top, abs) + (path.endsWith("/") ? "/" : "");
   }
 
   /** Any object name; throws the usual complaint when it names nothing. */
@@ -504,9 +504,9 @@ export class Revisions {
       };
       const at = has(path);
       if (at !== null) return missing(`path '${path}' is in the index, but not at stage ${stage}\nhint: Did you mean ':${at}:${path}'?`);
-      const full = prefix + typed;
+      const full = prefix + path;
       const at2 = prefix === "" ? null : has(full);
-      if (at2 !== null) return missing(`path '${full}' is in the index, but not '${typed}'\nhint: Did you mean ':${at2}:${full}' aka ':${at2}:./${typed}'?`);
+      if (at2 !== null) return missing(`path '${full}' is in the index, but not '${path}'\nhint: Did you mean ':${at2}:${full}' aka ':${at2}:./${path}'?`);
       if (onDisk(path)) return missing(`path '${path}' exists on disk, but not in the index`);
       return missing(`path '${path}' does not exist (neither on disk nor in the index)`);
     }
@@ -519,8 +519,8 @@ export class Revisions {
     if (tree === null) return missing(`invalid object name '${name}'.`);
     const path = this.relativePath(typed) ?? typed;
     if (onDisk(path)) return missing(`path '${path}' exists on disk, but not in '${name}'`);
-    const full = prefix + typed;
-    if (prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${typed}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${typed}'?`);
+    const full = prefix + path;
+    if (prefix !== "" && repo.treeEntry(tree, full)) return missing(`path '${full}' exists, but not '${path}'\nhint: Did you mean '${name}:${full}' aka '${name}:./${path}'?`);
     return missing(`path '${path}' does not exist in '${name}'`);
   }
 

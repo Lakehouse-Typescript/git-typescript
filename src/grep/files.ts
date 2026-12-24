@@ -37,9 +37,13 @@ interface Place {
   repo: Repository;
   /** Path from the top of the outermost one, with a slash at its end, or "". */
   above: BStr;
+  /** Attributes are for the files of commits, not for those of any tree. */
+  plain?: boolean;
 }
 
 export class Files {
+  /** For files whose attributes do not count. */
+  private everywhere: DriverSet | null = null;
   constructor(
     private readonly repo: Repository,
     private readonly o: FileOptions,
@@ -109,7 +113,7 @@ export class Files {
     }
     const tree = repo.peelTo(oid, "tree");
     if (tree === null) throw fatal(`unable to grep from object of type ${type ?? "unknown"}`);
-    return this.wholeTree({ repo, above: "" }, tree, oid, name);
+    return this.wholeTree({ repo, above: "", plain: repo.peelTo(oid, "commit") === null }, tree, oid, name);
   }
 
   private wholeTree(at: Place, tree: Oid, whole: Oid, name: BStr): boolean {
@@ -168,17 +172,17 @@ export class Files {
     return this.show(repo, { path, mode: MODE_FILE, oid: "", dirty: 0, worktree: true }, data, this.o.name(above + path, null), above + path);
   }
 
-  private blob({ repo, above }: Place, path: BStr, mode: number, oid: Oid, tree: BStr | null, name = this.o.name(above + path, tree)): boolean {
+  private blob({ repo, above, plain }: Place, path: BStr, mode: number, oid: Oid, tree: BStr | null, name = this.o.name(above + path, tree)): boolean {
     const data = repo.odb.tryRead(oid)?.data;
     if (!data) {
       repo.ctx.error(`'${name}': unable to read ${oid}`);
       return true;
     }
-    return this.show(repo, { path, mode, oid, dirty: 0 }, data, name, above + path);
+    return this.show(repo, { path, mode, oid, dirty: 0 }, data, name, above + path, plain);
   }
 
-  private show(repo: Repository, side: DiffSide, data: Uint8Array, name: BStr, path: BStr): boolean {
-    const drivers = DriverSet.of(repo);
+  private show(repo: Repository, side: DiffSide, data: Uint8Array, name: BStr, path: BStr, plain = false): boolean {
+    const drivers = plain ? (this.everywhere ??= new DriverSet(null, repo.config, Infinity)) : DriverSet.of(repo);
     let driver: DiffDriver | null = null;
     const own = (): DiffDriver => (driver ??= drivers.forPath(side.path));
     const convert = this.o.textconv ? drivers.converter(side) : null;

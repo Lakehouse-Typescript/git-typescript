@@ -357,7 +357,7 @@ export class WorkTree {
     return this.converter().toGit(path, raw, {
       check: opts.check,
       indexHasCrlf: () => {
-        const e = opts.entry === undefined ? (this.indexSource ??= lazyIndex(this.repo))()?.peek(path) : opts.entry;
+        const e = opts.entry === undefined ? (this.indexSource ??= lazyIndex(this.repo, true))()?.peek(path) : opts.entry;
         if (!e || (e.mode & S_IFMT) !== S_IFREG) return false;
         const o = this.repo.odb.tryRead(e.oid);
         return o !== null && isCrlfText(o.data);

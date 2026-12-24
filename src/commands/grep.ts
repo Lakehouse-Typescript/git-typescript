@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { pagerCommand } from "../cli/pager.js";
+import type { Env } from "../context.js";
 import { missingValue, type Config } from "../config/config.js";
 import { grepColors, type GrepColors } from "../grep/colors.js";
 import { Expression, type Token } from "../grep/expression.js";
@@ -176,7 +177,7 @@ class Grep {
     const inTree = !this.noIndex && !this.untracked;
     const around = this.noIndex ? c.maybeRepo : c.repo;
     // Without a work tree there still is the directory of the user.
-    const repo = !around || (!inTree && around.layout.prefix === null) ? Repository.absent(ctx) : around;
+    const repo = !around ? Repository.absent(ctx) : !inTree && around.layout.prefix === null ? Repository.absent(ctx.derive({ env: withoutPlace(ctx.env) })) : around;
     if (!given.length) {
       if (args[0] === "--" && args.length > 1) args.shift();
       const text = args.shift();
@@ -190,11 +191,11 @@ class Grep {
     if (this.noIndex && this.cached) throw fatal("options '--no-index' and '--cached' cannot be used together");
     if (inTree && this.standard !== null) throw fatal("--[no-]exclude-standard cannot be used for tracked contents");
     if (this.cached && objects.length) throw fatal("both --cached and trees are given");
-    if (inTree && !this.cached && !objects.length && repo.layout.prefix === null) throw fatal("this operation must be run in a work tree");
+    if (inTree && !this.cached && !objects.length) repo.enterWorkTree();
     if (show.most === 0) return 1;
 
     const attributes = new Attributes(repo, "checkin", lazyIndex(repo));
-    const spec = Pathspec.parse(repo, paths, { preferCwd: true, anyTree: this.noIndex }, () => attributes).limitedTo(this.maxDepth);
+    const spec = Pathspec.parse(repo, paths, { preferCwd: true, anyTree: this.noIndex && !around }, () => attributes).limitedTo(this.maxDepth);
     const chosen = this.pager === "" ? pagerCommand(ctx, this.config, null) : this.pager;
     // What only prints is done here, with all the lines.
     const pager = this.pager === "" && chosen === "cat" ? null : chosen;
@@ -268,6 +269,14 @@ class Grep {
     const r = await ctx.runForUser([`${pager} ${cmd}`], { shell: true });
     return r.status;
   }
+}
+
+/** The environment without the names of a repository. */
+function withoutPlace(env: Env): Env {
+  const out = { ...env };
+  delete out["GIT_DIR"];
+  delete out["GIT_WORK_TREE"];
+  return out;
 }
 
 /** There is only one thread, but numbers that make no sense are refused as ever. */

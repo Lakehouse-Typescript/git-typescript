@@ -172,6 +172,7 @@ export function baseWithHead(c: Invocation, one: { oid: Oid }, two?: { oid: Oid 
 
 export function diffTree(c: Invocation): number {
   const { ctx, repo } = c;
+  repo.usesIndex = true;
   const d = new DiffOptions(repo);
   let stdin = false;
   let mergeBase = false;

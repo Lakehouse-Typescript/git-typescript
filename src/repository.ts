@@ -127,6 +127,11 @@ export class Repository {
   get workDir(): BStr {
     return this.workTree !== null && this.layout.prefix !== null ? this.workTree : this.ctx.cwd;
   }
+  private entered = false;
+  /** Where a command looks for files: outside of the work tree, one that does not need it looks around the user. */
+  get filesRoot(): BStr | null {
+    return this.workTree === null || this.entered ? this.workTree : this.workDir;
+  }
   /** A file in complaints about it, where those of a bare repository start with "./". */
   showFile(abs: BStr): BStr {
     const index = this.ctx.env["GIT_INDEX_FILE"];
@@ -142,6 +147,7 @@ export class Repository {
   enterWorkTree(): BStr {
     const top = this.requireWorkTree();
     if (!isDirectory(this.ctx.fs, top)) throw noWorkTree();
+    this.entered = true;
     return top;
   }
   requireWorkTree(): BStr {
@@ -753,8 +759,11 @@ export class Repository {
   }
   /** The user knows that a sparse index had to be unfolded. */
   sparseHintGiven = false;
+  /** Whether the command uses the index. Only then it may stand in for missing .gitattributes files. */
+  usesIndex = false;
   readIndex(path = this.indexPath): Index {
     const ix = Index.read(this, path);
+    this.usesIndex = true;
     followMonitor(this, ix);
     if (wantsFolding(this)) {
       if (!ix.sparse && ix.existed) ix.cacheChanged = true;

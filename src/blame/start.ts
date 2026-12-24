@@ -1,3 +1,4 @@
+import { fileFromTop } from "../cli/filename.js";
 import { DriverSet } from "../diff/driver.js";
 import type { DiffOptions } from "../diff/options.js";
 import { convertedText } from "../diff/textconv.js";
@@ -87,7 +88,7 @@ export function draftOf(repo: Repository, path: BStr, contents: BStr | null, ont
 function external(repo: Repository, name: BStr): { text: BStr; mode: number; source: BStr } {
   const { ctx } = repo;
   if (name === "-") return { text: bin(ctx.stdin.readAll()), mode: 0, source: "standard input" };
-  const path = ctx.abs(name);
+  const path = fileFromTop(repo, name);
   const st = ctx.fs.stat(path);
   if (!st) throw fatal(`Cannot stat '${name}': ${NO_ENTRY}`);
   return { text: readText(ctx.fs, path) ?? "", mode: st.mode, source: name };

@@ -1,3 +1,4 @@
+import { shownName } from "../cli/filename.js";
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { Config } from "../config/config.js";
@@ -62,8 +63,8 @@ export function mergeFile(c: Invocation): number {
       data = blobToMerge(c.repo, found.oid);
     } else {
       const st = ctx.fs.stat(ctx.abs(name));
-      if (!st) return error(`Could not stat ${name}: No such file or directory`);
-      if (isDir(st.mode)) return error(`Could not open ${name}: Is a directory`);
+      if (!st) return error(`Could not stat ${shownName(c.maybeRepo, name)}: No such file or directory`);
+      if (isDir(st.mode)) return error(`Could not open ${shownName(c.maybeRepo, name)}: Is a directory`);
       data = ctx.fs.readFile(ctx.abs(name));
     }
     if (isBinary(data)) return error(`Cannot merge binary files: ${name}`);

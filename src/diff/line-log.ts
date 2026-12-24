@@ -5,6 +5,7 @@ import type { CommitNode, Repository } from "../repository.js";
 import { bin, splitLines, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { usesUtf8 } from "../util/regex.js";
+import { normalize } from "../worktree/pathspec.js";
 import { pathArgument } from "../worktree/arguments.js";
 import { diffTrees, side } from "./compare.js";
 import { diffcore, type DiffContext } from "./diffcore.js";
@@ -60,7 +61,7 @@ export class LineLog {
       const bad = (): Error => fatal(`-L argument not 'start,end:file' or ':funcname:file': ${arg}`);
       const parts = splitLineArgument(arg);
       if (!parts) throw bad();
-      const path = pathArgument(repo, parts.path);
+      const path = repo.workTree === null ? (normalize(parts.path) ?? parts.path) : pathArgument(repo, parts.path);
       let f = wanted.get(path);
       if (!f) {
         const e = repo.treeEntry(tree, path);

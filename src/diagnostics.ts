@@ -1,3 +1,4 @@
+import { shownName } from "./cli/filename.js";
 import { ZipWriter } from "./archive/zip.js";
 import type { Context } from "./context.js";
 import type { DirEntry } from "./platform/types.js";
@@ -84,7 +85,7 @@ export function writeDiagnostics(ctx: Context, repo: Repository | null, path: BS
   } finally {
     fs.close(fd);
   }
-  ctx.err(`\nDiagnostics complete.\nAll of the gathered info is captured in '${path}'\n`);
+  ctx.err(`\nDiagnostics complete.\nAll of the gathered info is captured in '${shownName(repo, path)}'\n`);
 }
 
 function addState(repo: Repository, add: (name: BStr, body: Uint8Array, mode: number) => void): void {

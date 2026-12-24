@@ -11,7 +11,7 @@ import { revisions } from "../revision/parse.js";
 import { checkedOutCommit } from "../submodule/repo.js";
 import { fatal, isErrno, strerror } from "../util/errors.js";
 import { readText } from "../util/fsutil.js";
-import { resolve } from "../util/paths.js";
+import { isAbs, resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
 import { hasGlob, wildmatch } from "../util/wildmatch.js";
 
@@ -158,6 +158,8 @@ export class Attributes {
   private readonly names = new Set<BStr>();
   /** What --attr-source said. */
   private readonly named: BStr | undefined;
+  /** Directory of the .gitattributes files, null when there is none to look at. */
+  private root: BStr | null;
 
   constructor(
     place: Repository | NoRepository,
@@ -169,6 +171,7 @@ export class Attributes {
     const { ctx, config } = place;
     this.ctx = ctx;
     this.repo = "odb" in place ? place : null;
+    this.root = this.repo?.filesRoot ?? null;
     this.icase = config.bool("core.ignorecase", false);
     const load = (p: BStr | null, shown = p): Rule[] => {
       if (!p) return [];
@@ -182,6 +185,13 @@ export class Attributes {
     this.info = this.repo ? load(this.repo.gitPath("info/attributes"), this.repo.shownGitPath("info/attributes")) : [];
     this.named = ctx.env["GIT_ATTR_SOURCE"];
     this.tree = treeish ?? undefined;
+  }
+
+  /** For files by the names that the user gave them, which start where the user is. */
+  static asNamed(place: Repository | NoRepository): Attributes {
+    const a = new Attributes(place);
+    a.root = place.ctx.cwd;
+    return a;
   }
 
   /** Complain at once when the chosen tree is of no use, not only when a path needs it. */
@@ -226,9 +236,9 @@ export class Attributes {
     const o = repo.odb.tryRead(e.oid);
     return o ? bin(o.data) : null;
   }
-  private fromFile({ ctx, workTree }: Repository, dir: BStr): BStr | null {
-    if (workTree === null) return null;
-    const p = `${workTree}/${dir}.gitattributes`;
+  private fromFile({ ctx }: Repository, dir: BStr): BStr | null {
+    if (this.root === null) return null;
+    const p = isAbs(dir) ? `${dir}.gitattributes` : `${this.root}/${dir}.gitattributes`;
     const st = lookAt(ctx, p, `${dir}.gitattributes`);
     if (!st) return null;
     if ((st.mode & 0o170000) === 0o120000) {
@@ -246,7 +256,7 @@ export class Attributes {
     if (!r) {
       let t: BStr | null;
       if (source !== null) t = this.fromTree(repo, source, dir);
-      else if (repo.workTree === null || this.direction === "index") t = this.fromIndex(repo, dir);
+      else if (this.root === null || this.direction === "index") t = this.fromIndex(repo, dir);
       else if (this.direction === "checkout") t = this.fromIndex(repo, dir) ?? this.fromFile(repo, dir);
       else t = this.fromFile(repo, dir) ?? this.fromIndex(repo, dir);
       r = t === null ? [] : parseAttributes(t, `${dir}.gitattributes`, dir === "", repo.ctx);
@@ -360,9 +370,11 @@ export class Attributes {
   }
 }
 
-export function lazyIndex(repo: Repository): () => Index | null {
+/** The index if the command uses it, or in any case with `always`. */
+export function lazyIndex(repo: Repository, always = false): () => Index | null {
   let ix: Index | null | undefined;
   return () => {
+    if (!always && !repo.usesIndex) return null;
     if (ix === undefined) {
       try {
         ix = repo.readIndex();

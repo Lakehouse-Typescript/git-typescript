@@ -86,7 +86,7 @@ export class DriverSet {
 
   static of(repo: Repository | null, cx: DiffContext = {}): DriverSet {
     if (!repo) return outside(cx);
-    const attributes = cx.wt?.converter().attributes ?? null;
+    const attributes = cx.named ?? cx.wt?.converter().attributes ?? null;
     const key = attributes ?? repo;
     let s = DriverSet.cache.get(key);
     if (!s) {

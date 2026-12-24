@@ -65,7 +65,9 @@ export class PathPrinter {
   }
 
   get insideGitDir(): boolean {
-    return isInside(this.repo.gitDir, this.repo.ctx.cwd);
+    const { gitDir, workTree, layout, ctx } = this.repo;
+    // Whoever is among the files stands at their top.
+    return isInside(gitDir, workTree !== null && layout.prefix !== null ? workTree : ctx.cwd);
   }
   get insideWorkTree(): boolean {
     const { workTree, ctx } = this.repo;

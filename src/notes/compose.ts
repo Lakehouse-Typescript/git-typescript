@@ -1,3 +1,4 @@
+import { fileFromTop } from "../cli/filename.js";
 import { runGit } from "../cli/nested.js";
 import { launchEditor } from "../commit/editor.js";
 import { commentLines, commentPrefix, stripSpace } from "../commit/message.js";
@@ -32,7 +33,7 @@ function read(repo: Repository, part: NotePart): BStr {
   if (part.from === "text") return part.value;
   if (part.from === "file") {
     try {
-      return bin(part.value === "-" ? ctx.stdin.readAll() : ctx.fs.readFile(ctx.abs(part.value)));
+      return bin(part.value === "-" ? ctx.stdin.readAll() : ctx.fs.readFile(fileFromTop(repo, part.value)));
     } catch (e) {
       throw fatal(`could not open or read '${part.value}': ${strerror(e)}`);
     }

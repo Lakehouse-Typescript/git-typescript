@@ -1,3 +1,4 @@
+import { fileFromTop } from "../cli/filename.js";
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { createCommit } from "../commit/create.js";
@@ -33,7 +34,7 @@ export function commitTree(c: Invocation): number {
   p.str("F", "file", "read commit log message from file", (v) => {
     let data: BStr;
     try {
-      data = bin(v === "-" ? ctx.stdin.readAll() : ctx.fs.readFile(ctx.abs(v!)));
+      data = bin(v === "-" ? ctx.stdin.readAll() : ctx.fs.readFile(fileFromTop(c.repo, v!)));
     } catch (e) {
       throw fatal(`could not open '${v}' for reading: ${strerror(e)}`);
     }
