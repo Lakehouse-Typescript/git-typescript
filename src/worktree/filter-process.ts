@@ -100,7 +100,7 @@ const pools = new WeakMap<Context, Map<BStr, FilterPool>>();
 
 /** The filter programs running for one directory; they are started once and end with our command. */
 export class FilterPool {
-  private readonly running = new Map<BStr, FilterProcess | null>();
+  private readonly running = new Map<BStr, FilterProcess>();
   private constructor(
     private readonly ctx: Context,
     private readonly cwd: BStr,
@@ -115,16 +115,18 @@ export class FilterPool {
     return p;
   }
 
-  /** The program for a command, started when needed; null when that fails. */
+  /** The program for a command, started when needed; null when that fails, which the next file tries again. */
   get(cmd: BStr): FilterProcess | null {
     const { ctx, cwd } = this;
-    let f = this.running.get(cmd);
-    if (f !== undefined) return f;
-    f = null;
+    const known = this.running.get(cmd);
+    if (known) return known;
+    let f: FilterProcess | null = null;
     try {
       ctx.stdout.flush();
       f = new FilterProcess(ctx.platform.processes!.openPipe([cmd], { shell: true, env: ctx.env, cwd, ...(ctx.stderr.fd !== null ? { stderr: { fd: ctx.stderr.fd } } : {}) }), cmd);
       f.handshake();
+      this.running.set(cmd, f);
+      return f;
     } catch (e) {
       if (e instanceof GitError) throw e;
       if (e instanceof FilterProblem) for (const l of e.lines) ctx.error(l);
@@ -133,10 +135,8 @@ export class FilterPool {
         ctx.error(`cannot fork to run subprocess '${cmd}'`);
       } else ctx.error(`initialization for subprocess '${cmd}' failed`);
       f?.pipe.kill();
-      f = null;
+      return null;
     }
-    this.running.set(cmd, f);
-    return f;
   }
 
   /** Stop a program that does not keep to the rules; the next file starts it again. */
@@ -148,9 +148,9 @@ export class FilterPool {
 
   private close(): void {
     for (const f of this.running.values()) {
-      f?.pipe.end();
+      f.pipe.end();
       // Filters may have something to finish; we are not done before they are.
-      while (f?.pipe.read(4096).length);
+      while (f.pipe.read(4096).length);
     }
     this.running.clear();
   }

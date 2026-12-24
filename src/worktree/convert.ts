@@ -329,7 +329,10 @@ export class Converter {
   private runFilter(p: Plan, dir: "clean" | "smudge", path: BStr, data: Uint8Array, meta?: SmudgeMeta, late?: LateFiles): Uint8Array | null | "later" {
     const d = this.driver(p);
     if (!d) return null;
+    // Files come out as they are where nothing but the need for a filter is known.
+    if (dir === "smudge" && d.clean === null && d.smudge === null && d.process === null) return null;
     const { ctx } = this.repo;
+    if (d.process === "") return this.settle(null, d.required, dir, path, d.name);
     if (d.process && ctx.canSpawn) {
       const r = this.viaProcess(d.process, dir, path, data, meta, late);
       if (r === "later") return r;
@@ -337,10 +340,7 @@ export class Converter {
       if (!d[dir]) return this.settle(null, d.required, dir, path, d.name);
     }
     const cmd = d[dir];
-    if (cmd === null || cmd === "") {
-      return cmd === null ? this.settle(null, d.required, dir, path, d.name) : null;
-    }
-    if (!ctx.canSpawn) return this.settle(null, d.required, dir, path, d.name);
+    if (!cmd || !ctx.canSpawn) return this.settle(null, d.required, dir, path, d.name);
     const line = cmd.replace(/%([f%])/g, (_, c: string) => (c === "f" ? shQuote(path) : "%"));
     const r = ctx.run([line], { shell: true, stdin: data, cwd: this.repo.workTree ?? this.repo.gitDir });
     ctx.tellDeath(line, r);
