@@ -3,7 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import { promisedObjects } from "../objects/promised.js";
 import type { Repository } from "../repository.js";
 import { unbin, type BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 
 /** Lazy fetches that start lazy fetches go this deep. */
 const MAX_DEPTH = 5;
@@ -71,6 +71,11 @@ function depthOf(repo: Repository): number {
 
 function ask(repo: Repository, remote: BStr, oids: readonly Oid[]): boolean {
   const { ctx } = repo;
+  if (!ctx.platform.processes) {
+    const what = oids.length === 1 ? `object ${oids[0]} is` : `${oids.length} objects are`;
+    const advice = `This platform gets objects with a fetch of their own:\n  git fetch ${remote} <object>...\nor all of them at once:\n  git fetch --refetch --no-filter ${remote}`;
+    throw new GitError("UNSUPPORTED", `${what} still at the remote '${remote}'`, { advice });
+  }
   const argv = ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", remote, "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"];
   if (repo.config.bool("promisor.quiet")) argv.push("--quiet");
   const more = { [DEPTH]: String(depthOf(repo) + 1) };
