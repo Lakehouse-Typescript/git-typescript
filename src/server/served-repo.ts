@@ -22,6 +22,7 @@ export function openFound(ctx: Context, dir: BStr, found: Found | null, anyOwner
   const env = { ...ctx.env, GIT_DIR: "." };
   const inner = ctx.derive({ cwd: found.gitDir, env });
   const layout = openLayout(inner, found.gitDir, null);
+  layout.shownGitDir = ".";
   const repo = new Repository(inner, layout);
   layout.bare = repo.config.bool("core.bare") ?? !/(^|\/)\.git$/.test(found.gitDir);
   return repo;
