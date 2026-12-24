@@ -245,3 +245,17 @@
     error: pathspec 'nope' did not match any file(s) known to git
     Did you forget to 'git add'?
     [1]
+
+## All or nothing
+
+    $ git init -q half; cd half; echo fresh > a; git init -q inner; git add a inner; git cat-file -e $(git hash-object a); git status -s; git add --ignore-errors a inner; git cat-file -p $(git hash-object a); echo later > b; git update-index --add b nothing; git cat-file -e $(git hash-object b); cd ..
+    ?? a
+    ?? inner/
+    fresh
+    error: 'inner/' does not have a commit checked out
+    error: unable to index file 'inner/'
+    fatal: adding files failed
+    error: 'inner/' does not have a commit checked out
+    error: unable to index file 'inner/'
+    error: nothing: does not exist and --remove not passed
+    fatal: Unable to process path nothing
