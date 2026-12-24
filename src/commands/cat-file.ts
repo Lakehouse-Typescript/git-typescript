@@ -105,6 +105,7 @@ export function catFile(c: Invocation): number | Promise<number> {
   const { kind, format } = batch as Batch;
   const printer = new BatchPrinter(repo, { format, end: nulOut ? "\0" : "\n", convert, followLinks, filter: (filter as FilterSpec | undefined) ?? null, useMailmap });
   if (all) {
+    if (repo.partial) c.ctx.warning("This repository uses promisor remotes. Some objects may not be loaded.");
     const oids = unordered ? repo.odb.allByLocation() : [...repo.odb.allObjects()].sort();
     for (const oid of oids) printer.listed(oid, kind === "contents");
     return 0;

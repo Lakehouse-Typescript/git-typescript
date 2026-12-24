@@ -4,7 +4,7 @@ import type { Index } from "../index/index.js";
 import { isDir } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, GitError } from "../util/errors.js";
 import { mkdirs, readText, removeTree } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
 import { dirname, normalizeAbs } from "../util/paths.js";
@@ -101,6 +101,7 @@ export function applyPatterns(repo: Repository, patterns: SparsePatterns, text: 
         followSparse(repo, ix, wt, patterns, ctx.stderr.isTTY);
         clearOutside(repo, ix, wt, patterns);
         ix.patterns = patterns;
+        storeTrees(ix, patterns);
         ix.writeTo(lock);
       }
     } finally {
@@ -110,6 +111,16 @@ export function applyPatterns(repo: Repository, patterns: SparsePatterns, text: 
     file?.commit();
   } finally {
     file?.rollback();
+  }
+}
+
+/** With whole directories left out, the index names them by their trees: have those stored. */
+function storeTrees(ix: Index, patterns: SparsePatterns): void {
+  if (!patterns.cone || patterns.full || !patterns.patterns.length || ix.unmerged()) return;
+  try {
+    ix.writeTree({ missingOk: true });
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
   }
 }
 
