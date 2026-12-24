@@ -8,7 +8,9 @@ import { files, programs, world } from "./docs.mjs";
 import { tempDir } from "./helpers.mjs";
 
 const top = path.join(import.meta.dirname, "..");
-const work = path.join(top, ".cache", "docs");
+// Inside the project, so that the examples find the package by its name.
+const work = path.join(top, ".cache", `docs-${process.pid}`);
+process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
 const all = programs();
 
 test("links in the documentation lead somewhere", () => {
@@ -25,7 +27,6 @@ test("links in the documentation lead somewhere", () => {
 });
 
 test("the examples in the documentation fit the types", () => {
-  fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
   for (const p of all) fs.writeFileSync(path.join(work, `${p.name}.mts`), p.source);
   const compilerOptions = { noEmit: true, strict: true, target: "es2023", module: "nodenext", lib: ["es2023", "dom", "dom.iterable"], types: ["node"], skipLibCheck: true };
@@ -35,9 +36,9 @@ test("the examples in the documentation fit the types", () => {
 });
 
 test("the examples in the documentation do what they say", { concurrency: 4, skip: !!process.env.GIT_BINARY }, async (t) => {
-  const remote = await world();
-  const rules = { [`url.file://${remote}/octocat/.insteadOf`]: "https://github.com/octocat/", [`url.file://${remote}/team/.insteadOf`]: "https://example.com/team/", "protocol.file.allow": "always", "init.defaultBranch": "main" };
-  const config = Object.entries(rules).flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]]);
+  const original = await world();
+  const settings = (remote) => ({ [`url.file://${remote}/octocat/.insteadOf`]: "https://github.com/octocat/", [`url.file://${remote}/team/.insteadOf`]: "https://example.com/team/", "protocol.file.allow": "always", "init.defaultBranch": "main" });
+  const variables = (remote) => Object.entries(settings(remote)).flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]]);
   await Promise.all(
     all.filter((p) => !p.browser).map((p) =>
       t.test(p.name, async () => {
@@ -46,6 +47,10 @@ test("the examples in the documentation do what they say", { concurrency: 4, ski
         fs.mkdirSync(work, { recursive: true });
         fs.writeFileSync(file, code);
         const cwd = tempDir();
+        // Some examples push, which the others are not to see.
+        const remote = tempDir();
+        fs.cpSync(original, remote, { recursive: true });
+        const config = variables(remote);
         const env = { ...process.env, HOME: cwd, TZ: "UTC", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com", TOKEN: "secret", GIT_CONFIG_COUNT: String(config.length / 2), ...Object.fromEntries(config) };
         const child = spawn(process.execPath, ["--import", path.join(import.meta.dirname, "programs/docs-setup.mjs"), file], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
         const text = async (s) => Buffer.concat(await s.toArray()).toString();
