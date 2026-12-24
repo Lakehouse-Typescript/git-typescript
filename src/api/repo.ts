@@ -167,6 +167,7 @@ export class Repo {
 
   // ---- work tree and index
 
+  /** What changed: staged, not staged, untracked, in conflict; and how the branch compares with its upstream. */
   async status(o: { untracked?: "no" | "normal" | "all"; ignored?: boolean; paths?: readonly string[] } = {}): Promise<Status> {
     const args = ["status", "--porcelain=v2", "-z", "--branch", "--show-stash", "--ahead-behind", `--untracked-files=${o.untracked ?? "normal"}`];
     if (o.ignored) args.push("--ignored");
@@ -181,9 +182,11 @@ export class Repo {
     else if (what === undefined) args.push("--all");
     await this.run([...args, ...paths(list(what))]);
   }
+  /** Remove files from the index and from disk; with `cached` from the index only. */
   async remove(what: string | readonly string[], o: { cached?: boolean; force?: boolean; recursive?: boolean } = {}): Promise<void> {
     await this.run(["rm", "--quiet", ...(o.cached ? ["--cached"] : []), ...(o.force ? ["--force"] : []), ...(o.recursive ? ["-r"] : []), ...paths(list(what))]);
   }
+  /** Rename or move tracked files. */
   async move(from: string | readonly string[], to: string, o: { force?: boolean } = {}): Promise<void> {
     await this.run(["mv", ...(o.force ? ["--force"] : []), "--", ...list(from), to]);
   }
@@ -195,6 +198,7 @@ export class Repo {
     if (o.source) args.push(`--source=${o.source}`);
     await this.run([...args, ...paths(list(what))]);
   }
+  /** Point the branch at another commit. "soft" keeps index and files, "mixed" keeps the files, "hard" keeps neither. */
   async reset(to = "HEAD", mode: "soft" | "mixed" | "hard" | "merge" | "keep" = "mixed"): Promise<void> {
     await this.run(["reset", "--quiet", `--${mode}`, to, "--"]);
   }
@@ -210,6 +214,7 @@ export class Repo {
 
   // ---- history
 
+  /** Commit what is staged, or with `all` every change in tracked files. Rejects with NOTHING_TO_COMMIT when there is nothing. */
   async commit(o: CommitOptions | string): Promise<Commit> {
     const c = typeof o === "string" ? { message: o } : o;
     const args = ["commit", "--quiet"];
@@ -262,6 +267,7 @@ export class Repo {
       skip += page.length;
     }
   }
+  /** One commit. */
   async show(revision = "HEAD"): Promise<Commit> {
     const [c] = await this.log({ revisions: `${revision}^{commit}`, maxCount: 1 });
     if (!c) throw new GitError("REVISION_NOT_FOUND", `no such commit: ${revision}`);
@@ -291,6 +297,7 @@ export class Repo {
   async patch(o: DiffRequest = {}): Promise<string> {
     return this.text(...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o));
   }
+  /** Apply a patch to the files; with `index` to the index as well, with `cached` only there. */
   async apply(patch: string | Uint8Array, o: { index?: boolean; cached?: boolean; reverse?: boolean; threeWay?: boolean; check?: boolean } = {}): Promise<void> {
     const args = ["apply"];
     if (o.index) args.push("--index");
@@ -300,6 +307,7 @@ export class Repo {
     if (o.check) args.push("--check");
     await this.run([...args, "-"], { stdin: patch });
   }
+  /** Who last changed each line. */
   async blame(path: string, o: { revision?: string; from?: number; to?: number; ignoreWhitespace?: boolean; detectMoves?: boolean } = {}): Promise<BlameLine[]> {
     const args = ["blame", "--line-porcelain"];
     if (o.ignoreWhitespace) args.push("-w");
@@ -332,6 +340,7 @@ export class Repo {
     }
     return out;
   }
+  /** Search tracked files, or those of a revision. Empty when nothing matches. */
   async grep(pattern: string, o: { revision?: string; paths?: readonly string[]; ignoreCase?: boolean; fixed?: boolean; extended?: boolean; word?: boolean } = {}): Promise<GrepMatch[]> {
     const args = ["grep", "-z", "--line-number", "--column", "--no-color", "-I", "--full-name"];
     if (o.ignoreCase) args.push("--ignore-case");
@@ -344,9 +353,11 @@ export class Repo {
       return { path: o.revision !== undefined ? name!.slice(o.revision.length + 1) : name!, line: Number(line), column: Number(column), text: text.join("\0"), ...rev };
     });
   }
+  /** The best common ancestor; null for unrelated histories. */
   async mergeBase(a: string, b: string): Promise<string | null> {
     return (await this.run(["merge-base", a, b], { accept: [0, 1] })).stdout.trim() || null;
   }
+  /** Whether everything in `ancestor` is also in `descendant`. */
   async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
     return (await this.run(["merge-base", "--is-ancestor", ancestor, descendant], { accept: [0, 1] })).exitCode === 0;
   }
@@ -355,6 +366,7 @@ export class Repo {
     const args = ["describe", ...(o.tags ? ["--tags"] : []), ...(o.always ? ["--always"] : [])];
     return (await this.text(...args, ...(o.dirty ? ["--dirty"] : [revision]))).trim();
   }
+  /** Where a ref was before, latest first. */
   async reflog(ref = "HEAD"): Promise<ReflogItem[]> {
     return this.with((r) => {
       const name = ref === "HEAD" ? "HEAD" : (revisions(r).findLog(fromText(ref))?.ref ?? fromText(ref));
@@ -379,12 +391,14 @@ export class Repo {
     else if (o.create) args.push("--create");
     await this.run([...args, branch, ...list(o.startPoint)]);
   }
+  /** Null while HEAD is detached. */
   async currentBranch(): Promise<string | null> {
     return this.with((r) => {
       const h = r.headRef();
       return h?.startsWith("refs/heads/") ? toText(h.slice(11)) : null;
     });
   }
+  /** Local branches; with `remote` those of remotes, with `all` both. */
   async branches(o: { remote?: boolean; all?: boolean } = {}): Promise<Branch[]> {
     const where = o.all ? ["refs/heads", "refs/remotes"] : [o.remote ? "refs/remotes" : "refs/heads"];
     const fmt = ["%(refname)", "%(objectname)", "%(HEAD)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(symref)"].join("%00");
@@ -395,12 +409,15 @@ export class Repo {
       return [{ name: ref.replace(/^refs\/(heads|remotes)\//, ""), ref, oid, current: head === "*", remote: ref.startsWith("refs/remotes/"), upstream: upstream || null, ahead: n("ahead"), behind: n("behind"), upstreamGone: track === "gone" }];
     });
   }
+  /** Create a branch at HEAD or `startPoint`, and stay on the current one. */
   async createBranch(name: string, o: { startPoint?: string; force?: boolean; track?: boolean } = {}): Promise<void> {
     await this.run(["branch", ...(o.force ? ["--force"] : []), ...(o.track === undefined ? [] : [o.track ? "--track" : "--no-track"]), "--", name, ...list(o.startPoint)]);
   }
+  /** Rejects with NOT_MERGED when commits would be lost, unless forced. */
   async deleteBranch(name: string | readonly string[], o: { force?: boolean; remote?: boolean } = {}): Promise<void> {
     await this.run(["branch", "--quiet", o.force ? "-D" : "-d", ...(o.remote ? ["--remotes"] : []), "--", ...list(name)]);
   }
+  /** Rename a branch with its reflog and settings. */
   async renameBranch(from: string, to: string, o: { force?: boolean } = {}): Promise<void> {
     await this.run(["branch", o.force ? "-M" : "-m", "--", from, to]);
   }
@@ -408,6 +425,7 @@ export class Repo {
   async setUpstream(branch: string, upstream: string | null): Promise<void> {
     await this.run(upstream === null ? ["branch", "--quiet", "--unset-upstream", branch] : ["branch", "--quiet", `--set-upstream-to=${upstream}`, branch]);
   }
+  /** All tags, or those that match a pattern such as "v1.*". */
   async tags(o: { pattern?: string } = {}): Promise<Tag[]> {
     const fmt = ["%(refname)", "%(objectname)", "%(objecttype)", "%(*objectname)", "%(taggername)", "%(taggeremail:trim)", "%(taggerdate:raw)", "%(contents)"].join("%00") + "%00%01";
     const text = await this.text("for-each-ref", `--format=${fmt}`, o.pattern ? `refs/tags/${o.pattern}` : "refs/tags");
@@ -421,6 +439,7 @@ export class Repo {
         return { name: ref.slice(10), target: full ? peeled : oid, object: full ? oid : null, tagger: full && date ? parseSignature(name, email, date) : null, message: full ? msg.join("\0").replace(/\n$/, "") : null };
       });
   }
+  /** Tag HEAD or `target`. A message or a signature makes it an annotated tag. */
   async createTag(name: string, o: { target?: string; message?: string; sign?: boolean | string; force?: boolean } = {}): Promise<void> {
     const args = ["tag"];
     if (o.force) args.push("--force");
@@ -428,6 +447,7 @@ export class Repo {
     if (o.message !== undefined) args.push("--annotate", "--file=-");
     await this.run([...args, "--", name, ...list(o.target)], { stdin: o.message ?? "" });
   }
+  /** Delete tags here; `push({ refspecs: ["v1"], delete: true })` does it on the remote. */
   async deleteTag(name: string | readonly string[]): Promise<void> {
     await this.run(["tag", "--delete", "--", ...list(name)]);
   }
@@ -435,10 +455,12 @@ export class Repo {
   async refs(prefix = "refs/"): Promise<Ref[]> {
     return this.with((r) => r.refs.list(fromText(prefix)).flatMap((x) => (x.oid === null ? [] : [{ name: toText(x.name), oid: x.oid, symbolicTarget: x.symref === undefined ? null : toText(x.symref) }])));
   }
+  /** Set a ref. With `expected` only if it has that value now; null stands for "must be new". */
   async updateRef(name: string, oid: string, o: { expected?: string | null; message?: string } = {}): Promise<void> {
     const old = o.expected === undefined ? [] : [o.expected ?? ""];
     await this.run(["update-ref", ...(o.message ? ["-m", o.message] : []), name, oid, ...old]);
   }
+  /** Delete a ref, with `expected` only if it has that value. */
   async deleteRef(name: string, expected?: string): Promise<void> {
     await this.run(["update-ref", "-d", name, ...list(expected)]);
   }
@@ -452,6 +474,7 @@ export class Repo {
   private async conflicted(): Promise<string[]> {
     return (await this.text("diff", "--name-only", "--diff-filter=U", "-z", "--no-relative")).split("\0").filter(Boolean);
   }
+  /** Merge other branches into the current one. Conflicts are left in the files and listed. */
   async merge(revision: string | readonly string[], o: MergeOptions = {}): Promise<MergeOutcome> {
     const args = ["merge", "--no-edit", "--no-stat"];
     if (o.message !== undefined) args.push("-m", o.message);
@@ -481,6 +504,7 @@ export class Repo {
     if (conflicts.length) return { status: "conflicts", head, conflicts };
     throw new GitCommandError(args, r);
   }
+  /** Move the commits of the current branch, or `branch`, on top of another one. */
   rebase(upstream: string, o: { onto?: string; branch?: string; autosquash?: boolean; rebaseMerges?: boolean; updateRefs?: boolean; exec?: string } = {}): Promise<SequenceOutcome> {
     const args = ["rebase", "--quiet"];
     if (o.onto) args.push(`--onto=${o.onto}`);
@@ -490,9 +514,11 @@ export class Repo {
     if (o.exec) args.push(`--exec=${o.exec}`);
     return this.sequence([...args, upstream, ...list(o.branch)]);
   }
+  /** Apply the changes of other commits here. */
   cherryPick(revision: string | readonly string[], o: { recordOrigin?: boolean; mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
     return this.sequence(["cherry-pick", ...(o.recordOrigin ? ["-x"] : []), ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
   }
+  /** Commit the opposite of earlier commits. */
   revert(revision: string | readonly string[], o: { mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
     return this.sequence(["revert", "--no-edit", ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
   }
@@ -501,6 +527,7 @@ export class Repo {
     return this.sequence([what, `--${action}`]);
   }
 
+  /** Put changes aside, to be brought back with `stashApply`. */
   async stash(o: { message?: string; includeUntracked?: boolean; keepIndex?: boolean; staged?: boolean; paths?: readonly string[] } = {}): Promise<void> {
     const args = ["stash", "push", "--quiet"];
     if (o.message !== undefined) args.push("--message", o.message);
@@ -509,6 +536,7 @@ export class Repo {
     if (o.staged) args.push("--staged");
     await this.run([...args, ...paths(o.paths)]);
   }
+  /** What was put aside, latest first. */
   async stashes(): Promise<StashEntry[]> {
     if ((await this.resolve("refs/stash")) === null) return [];
     return rows(await this.text("stash", "list", "--format=%H%x00%ct%x00%gs")).map((l, index) => {
@@ -516,15 +544,18 @@ export class Repo {
       return { index, oid, message, date: new Date(Number(time) * 1000) };
     });
   }
+  /** Bring changes back; `drop` forgets them once that worked. */
   async stashApply(index = 0, o: { drop?: boolean; restoreIndex?: boolean } = {}): Promise<SequenceOutcome> {
     return this.sequence(["stash", o.drop ? "pop" : "apply", "--quiet", ...(o.restoreIndex ? ["--index"] : []), `stash@{${index}}`]);
   }
+  /** Forget changes that were put aside. */
   async stashDrop(index = 0): Promise<void> {
     await this.run(["stash", "drop", "--quiet", `stash@{${index}}`]);
   }
 
   // ---- other repositories
 
+  /** Every remote with its URLs and refspecs. */
   async remotes(): Promise<Remote[]> {
     const names = rows(await this.text("remote"));
     return Promise.all(
@@ -536,15 +567,19 @@ export class Repo {
       })),
     );
   }
+  /** Name another repository. `fetch` gets its branches. */
   async addRemote(name: string, url: string): Promise<void> {
     await this.run(["remote", "add", "--", name, url]);
   }
+  /** Remove a remote with its remote-tracking branches. */
   async removeRemote(name: string): Promise<void> {
     await this.run(["remote", "remove", name]);
   }
+  /** Change where a remote is, with `push` only for pushing. */
   async setRemoteUrl(name: string, url: string, o: { push?: boolean } = {}): Promise<void> {
     await this.run(["remote", "set-url", ...(o.push ? ["--push"] : []), "--", name, url]);
   }
+  /** Get commits and update remote-tracking branches. Returns the refs that changed. */
   async fetch(o: FetchOptions = {}): Promise<RefUpdate[]> {
     const args = ["fetch", "--porcelain", "--no-progress"];
     if (o.prune) args.push("--prune");
@@ -578,6 +613,7 @@ export class Repo {
       return src === null ? null : toText(src);
     };
   }
+  /** Fetch, then merge or rebase onto the upstream. */
   async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
     if (o.remote || o.branch) args.push(o.remote ?? "origin", ...list(o.branch));
@@ -621,18 +657,22 @@ export class Repo {
       return v === null ? null : toText(v);
     });
   }
+  /** Every value of a setting that can have several. */
   async getConfigAll(key: string): Promise<string[]> {
     return this.with((r) => r.config.all(fromText(key)).map((e) => toText(e.value ?? "")));
   }
+  /** Change a setting of this repository, or with `global` of the user. */
   async setConfig(key: string, value: string | number | boolean, o: { global?: boolean } = {}): Promise<void> {
     await this.run(["config", "set", ...(o.global ? ["--global"] : []), "--", key, String(value)]);
   }
+  /** Remove a setting. */
   async unsetConfig(key: string, o: { global?: boolean } = {}): Promise<void> {
     await this.run(["config", "unset", "--all", ...(o.global ? ["--global"] : []), "--", key], { accept: [0, 5] });
   }
 
   // ---- objects
 
+  /** Type and content of any object, by id or by any other name. */
   async readObject(revision: string): Promise<GitObject> {
     return this.with((r) => {
       const oid = revisions(r).get(fromText(revision));
@@ -646,6 +686,7 @@ export class Repo {
     if (o.type !== "blob") throw new GitError("OBJECT_TYPE_MISMATCH", `${path} is not a file in ${revision}`);
     return o.data;
   }
+  /** A file's content in a revision, read as UTF-8. */
   async readTextFile(revision: string, path: string): Promise<string> {
     return new TextDecoder().decode(await this.readFile(revision, path));
   }
@@ -667,6 +708,7 @@ export class Repo {
       return out;
     });
   }
+  /** Store content and return its id. */
   async writeBlob(data: string | Uint8Array): Promise<string> {
     return this.with((r) => r.odb.write("blob", typeof data === "string" ? textBytes(data) : data));
   }
@@ -678,6 +720,7 @@ export class Repo {
 
   // ---- the rest
 
+  /** The main work tree and those that were added. */
   async worktrees(): Promise<Worktree[]> {
     const out: Worktree[] = [];
     for (const block of (await this.text("worktree", "list", "--porcelain", "-z")).split("\0\0")) {
@@ -697,6 +740,7 @@ export class Repo {
     }
     return out;
   }
+  /** Check out another branch in a directory of its own. */
   async addWorktree(path: string, o: { branch?: string; create?: boolean; startPoint?: string; detach?: boolean } = {}): Promise<Repo> {
     const args = ["worktree", "add", "--quiet", ...(o.detach ? ["--detach"] : []), ...(o.create && o.branch ? ["-b", o.branch] : []), path];
     if (o.startPoint) args.push(o.startPoint);
@@ -704,9 +748,11 @@ export class Repo {
     await this.run(args);
     return Repo.open(this.git, toText(resolve(fromText(this.directory), fromText(path))));
   }
+  /** Remove an added work tree; `force` takes changes in it along. */
   async removeWorktree(path: string, o: { force?: boolean } = {}): Promise<void> {
     await this.run(["worktree", "remove", ...(o.force ? ["--force"] : []), path]);
   }
+  /** Submodules with the commit that is recorded for each, and whether it is checked out. */
   async submodules(): Promise<Submodule[]> {
     const lines = rows(await this.text("submodule", "status"));
     const file = `${this.workTree ?? "."}/.gitmodules`;
@@ -727,6 +773,7 @@ export class Repo {
       }),
     );
   }
+  /** Check out the recorded commits; `init` sets up new submodules first. */
   async updateSubmodules(o: { init?: boolean; recursive?: boolean; paths?: readonly string[] } = {}): Promise<void> {
     await this.run(["submodule", "--quiet", "update", ...(o.init ? ["--init"] : []), ...(o.recursive ? ["--recursive"] : []), ...paths(o.paths)]);
   }
