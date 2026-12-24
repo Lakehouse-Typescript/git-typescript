@@ -83,8 +83,10 @@ export async function daemon({ ctx, args }: Invocation): Promise<number> {
   const settings: Record<string, (v: BStr) => void> = {
     listen: (v) => hosts.push(v.toLowerCase()),
     port: (v) => {
-      if (!/^\s*[-+]?\d+$/.test(v) || Number(v) === 0) throw usage(ctx);
-      port = Number(v);
+      const [, sign, hex, octal, decimal] = /^\s*([-+]?)(?:0x([\da-f]+)|(0[0-7]*)|([1-9]\d*))$/i.exec(v) ?? [];
+      const n = hex ? parseInt(hex, 16) : octal ? parseInt(octal, 8) : Number(decimal ?? NaN);
+      if (Number.isNaN(n)) throw usage(ctx);
+      port = sign === "-" ? -n : n % 65536;
     },
     "access-hook": (v) => (o.accessHook = v),
     timeout: (v) => (o.timeout = seconds("timeout", v)),

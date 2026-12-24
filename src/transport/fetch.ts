@@ -186,7 +186,8 @@ class Fetch {
     const { trace } = repo.ctx;
     const history = how.after ? {} : o.history;
     // There is no way to ask for a change of depth alone.
-    if (!targets.length && (isDeepening(o.history) || o.pack.refetch)) return false;
+    if (!targets.length && isDeepening(o.history)) return false;
+    if (!targets.length && o.pack.refetch) return this.store(targets);
     if (isDeepening(o.history) || o.pack.refetch || !(await this.here(targets))) {
       const stale = targets.filter((x) => x.dst === null || repo.refs.oid(x.dst) !== x.oid);
       const asked = stale.length ? stale : targets;

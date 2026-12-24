@@ -51,7 +51,11 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
     ...(o.onProgress || ctx.onProgress ? { onProgress: o.onProgress ?? ctx.onProgress! } : {}),
   });
   child.trace.ancestry = () => ["git", ...ctx.trace.ancestry()];
+  child.pager = ctx.pager;
+  // It may have locks and the like when we are ended.
+  const forget = ctx.onExit(() => child.runExitHandlers());
   const status = await main(child, ["git", ...args]);
+  forget();
   t.exit(ctx.platform.pid(), status);
   if (child.lastError) ctx.lastError = child.lastError;
   return { status, stdout: o.stdout === "ignore" ? "" : bin(out.bytes()), stderr: o.stderr === "ignore" ? "" : bin(err.bytes()) };

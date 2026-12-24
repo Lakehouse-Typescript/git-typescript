@@ -27,7 +27,11 @@ function listen(on: boolean): void {
   for (const s of SIGNALS) on ? process.on(s, heard[s]!) : process.off(s, heard[s]!);
 }
 
+/** End the way a signal ends a program that does not care for it. */
 export function die(signal: string): void {
+  const t = tidy;
+  tidy = null;
+  t?.cleanUp();
   process.removeAllListeners(signal);
   process.kill(process.pid, signal);
   pause(1000);
