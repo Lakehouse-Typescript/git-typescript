@@ -80,7 +80,7 @@ export class PushTable {
     const name = r.name ?? u.name;
     const old = r.old ?? u.old;
     const now = r.new ?? u.new;
-    if (isNullOid(now)) this.row("-", "[deleted]", u, r, null, false);
+    if (isNullOid(u.new)) this.row("-", "[deleted]", u, r, null, false);
     else if (isNullOid(old)) {
       const what = name.startsWith("refs/tags/") ? "[new tag]" : name.startsWith("refs/heads/") ? "[new branch]" : "[new reference]";
       this.row("*", what, u, r, null, false);
