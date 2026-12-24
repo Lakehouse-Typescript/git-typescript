@@ -26,8 +26,8 @@ const [last] = await repo.log({ maxCount: 1 });
 last?.subject; // "Say hello"
 ```
 
-- **All of git.** More than 150 commands follow git 2.98, from `clone` to `rebase --interactive`, with its options, output
-  and configuration. They pass 99.9 % of the cases of git's own test suite that apply.
+- **The commands you know.** More than 150 commands follow git 2.98, from `clone` to `rebase --interactive`, with its
+  options, output and configuration. They pass 99.9 % of the cases of git's own test suite that apply.
 - **Typed.** Status, history, diffs, merges and remotes are plain objects, and every failure has a code.
 - **In your process.** The library does the work itself, on machines with and without git, and can use worker threads.
 - **Everywhere.** The same repositories on disk, in memory and in IndexedDB; SHA-1 and SHA-256; `files` and `reftable`.

@@ -5,8 +5,8 @@ npm install git-typescript
 ```
 
 The library has two classes. A `Git` holds settings, and opens, creates and clones repositories. A `Repo` is one
-repository, with a method for each everyday task and `run` for all of git. Everything returns promises and plain typed
-objects.
+repository, with a method for each everyday task and `run` for every other command. Everything returns promises and plain
+typed objects.
 
 - [Open a repository](#open-a-repository)
 - [Files and commits](#files-and-commits)
