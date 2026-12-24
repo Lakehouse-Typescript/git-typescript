@@ -649,7 +649,7 @@ export class RevisionQuery {
     const it = expandRevision(repo, name, { quiet: true, single: true });
     if (!it) {
       const branch = repo.headRef();
-      if (branch?.startsWith("refs/heads/") && isValidRefName(branch) && repo.refs.oid(branch) === null) throw fatal(`your current branch '${branch.slice(11)}' does not have any commits yet`, "REVISION_NOT_FOUND");
+      if (branch && isValidRefName(branch) && repo.refs.oid(branch) === null) throw fatal(`your current branch '${branch.replace(/^refs\/heads\//, "")}' does not have any commits yet`, "REVISION_NOT_FOUND");
       throw fatal("your current branch appears to be broken", "REVISION_NOT_FOUND");
     }
     it.forEach((x) => this.add(x));
