@@ -123,7 +123,7 @@ function copySettings(repo: Repository, record: BStr): void {
 }
 
 /** Make a work tree. Returns the status of the post-checkout hook. */
-export function addWorktree(repo: Repository, w: NewWorktree): number {
+export async function addWorktree(repo: Repository, w: NewWorktree): Promise<number> {
   const { ctx } = repo;
   const { fs } = ctx;
   const path = ctx.abs(w.path);
@@ -141,7 +141,7 @@ export function addWorktree(repo: Repository, w: NewWorktree): number {
     // Without this, somebody pruning meanwhile would take the record away.
     writeText(fs, `${record}/locked`, "initializing\n");
     const made = connect(repo, record, path, w);
-    const status = w.checkout === false ? 0 : fill(made, w);
+    const status = w.checkout === false ? 0 : await fill(made, w);
     if (w.lock === undefined || w.lock === null) fs.unlink(`${record}/locked`);
     else writeText(fs, `${record}/locked`, w.lock === "" ? "" : `${w.lock}\n`);
     return status;
@@ -177,7 +177,7 @@ function connect(repo: Repository, record: BStr, path: BStr, w: NewWorktree): Re
   return made;
 }
 
-function fill(repo: Repository, w: NewWorktree): number {
+async function fill(repo: Repository, w: NewWorktree): Promise<number> {
   const { ctx } = repo;
   const { commit } = w;
   const lock = repo.lockIndex();
@@ -191,5 +191,5 @@ function fill(repo: Repository, w: NewWorktree): number {
   if (commit === null) return 0;
   if (!w.quiet) ctx.out(`HEAD is now at ${commitLine(repo, commit)}\n`);
   moveHead(repo, commit, "HEAD");
-  return repo.hook("post-checkout", [repo.algo.nullOid, commit, "1"], { env: { GIT_DIR: undefined } }) ?? 0;
+  return (await repo.hook("post-checkout", [repo.algo.nullOid, commit, "1"], { env: { GIT_DIR: undefined } })) ?? 0;
 }

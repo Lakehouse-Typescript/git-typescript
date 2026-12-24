@@ -1,5 +1,6 @@
 import { DeltaIndex, DeltaTarget } from "../objects/delta.js";
 import type { ObjectDatabase } from "../objects/odb.js";
+import type { Steps } from "../util/steps.js";
 import type { PackItem } from "./plan.js";
 
 export interface SearchOptions {
@@ -37,7 +38,7 @@ export function readItem(odb: ObjectDatabase, it: PackItem): Uint8Array {
  * Sort by type, name and falling size, then compare each object with the few
  * before it. Bases are mostly the bigger, newer version of the same file.
  */
-export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], bases: readonly PackItem[], o: SearchOptions): void {
+export function* searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], bases: readonly PackItem[], o: SearchOptions): Steps {
   // Sorting is stable: of equally long versions the newest comes first.
   const list = [...bases, ...wanted];
   const { rank } = o;
@@ -69,6 +70,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
   for (const target of list) {
     if (win.length > 0 && win[0]!.item.type !== target.type) while (win.length) evict();
     const self: Candidate = { item: target, data: null, index: null };
+    yield;
     if (!target.outside) {
       o.onProgress?.(++done, wanted.length);
       let best: Candidate | null = null;
@@ -89,6 +91,7 @@ export function searchDeltas(odb: ObjectDatabase, wanted: readonly PackItem[], b
           used += c.index.bytes;
         }
         const d = c.index.encode((goal ??= new DeltaTarget(load(self))), limit);
+        yield;
         if (!d) continue;
         best = c;
         cost = d.length * weight(src.depth + 1 + target.height);

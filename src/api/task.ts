@@ -1,5 +1,5 @@
 import type { Env } from "../context.js";
-import type { HttpCall, HttpReply } from "../server/http-handler.js";
+import type { HttpCall, HttpReply, Listening } from "../server/http-handler.js";
 import type { BStr } from "../util/bytes.js";
 import type { GitErrorCode } from "../util/errors.js";
 import type { CredentialCallback, ProgressCallback } from "./callbacks.js";
@@ -27,6 +27,6 @@ export interface Listeners {
 /** Runs commands and answers requests away from the thread that asks. */
 export interface Threads {
   run(task: Task, on: Listeners): Promise<Outcome>;
-  serve(call: HttpCall, log: (text: string) => void): Promise<HttpReply>;
+  serve(call: HttpCall, on: Listening): Promise<HttpReply>;
   close(): Promise<void>;
 }

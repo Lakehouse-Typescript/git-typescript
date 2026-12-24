@@ -186,8 +186,8 @@ export function childEnv(ctx: Context): Record<string, BStr> {
   return { ...ctx.env, PATH: path.split(":")[0] === x ? path : `${x}:${path}` };
 }
 
-function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[]): number {
-  const r = ctx.run([path, ...args], { env: childEnv(ctx), stdin: "inherit", stdout: "inherit", stderr: "inherit", argv0: `git-${name}`, traceAs: { cls: "dashed" } });
+async function runExternal(ctx: Context, path: BStr, name: BStr, args: BStr[]): Promise<number> {
+  const r = await ctx.runOpen([path, ...args], { env: childEnv(ctx), stdin: "inherit", stdout: "inherit", stderr: "inherit", argv0: `git-${name}`, traceAs: { cls: "dashed" } });
   if (r.error) throw fatal(`cannot exec 'git-${name}': ${strerror({ code: r.error })}`);
   return r.status;
 }
@@ -261,7 +261,7 @@ async function dispatch(ctx: Context, name: BStr, args: BStr[], paging: Paging):
         env["GIT_DIR"] = repo.gitDir;
         if (env["GIT_WORK_TREE"]) env["GIT_WORK_TREE"] = cwd;
       }
-      const r = ctx.run([cmd, ...args], { shell: true, env, cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
+      const r = await ctx.runOpen([cmd, ...args], { shell: true, env, cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit", traceAs: { cls: "shell_alias" } });
       if (r.error) throw fatal(`while expanding alias '${name}': '${cmd}': ${strerror({ code: r.error })}`);
       return r.status;
     }
@@ -332,6 +332,7 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
   }
   await paging.end();
   ctx.runExitHandlers();
+  ctx.release();
   ctx.trace.end(status);
   try {
     ctx.stderr.flush();

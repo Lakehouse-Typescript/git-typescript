@@ -1,4 +1,5 @@
 import { parseBool, type Config } from "../config/config.js";
+import { runHook } from "../hooks.js";
 import type { Repository } from "../repository.js";
 import { encodeTree, MODE_TREE, modeStr, modeType, type TreeEntry } from "../objects/tree.js";
 import type { Oid } from "../objects/hash.js";
@@ -661,7 +662,15 @@ export class Index {
     const root = (this.cacheTree ??= new CacheTree());
     const before = root.count;
     if (repo.partial && !opts.missingOk) repo.prefetch(this.unsettled(0, "", root));
-    repo.odb.transaction(() => this.buildTree(0, "", root, opts));
+    {
+      using made = repo.odb.group();
+      try {
+        this.buildTree(0, "", root, opts);
+      } finally {
+        // Trees that could be made stay, as in git.
+        made.finish();
+      }
+    }
     if (before !== root.count) this.cacheChanged = true;
     const top = root.oid!;
     if (!opts.prefix) return top;
@@ -696,6 +705,7 @@ export class Index {
     const list: TreeEntry[] = [];
     let i = from;
     const live = new Set<BStr>();
+    let missing: IndexEntry | null = null;
     while (i < rows.length) {
       const e = rows[i]!;
       if (!e.path.startsWith(prefix)) break;
@@ -718,11 +728,11 @@ export class Index {
       i++;
       if (e.intentToAdd) continue;
       const none = e.oid === repo.algo.nullOid && !(opts.missingOk && opts.dryRun);
-      if (none || (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid))) {
-        throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(e.mode)} ${e.oid} for '${e.path}'`);
-      }
+      if (none || (!opts.missingOk && (e.mode & S_IFMT) !== S_IFGITLINK && !repo.odb.has(e.oid))) missing ??= e;
       list.push({ mode: e.mode, name: e.path.slice(prefix.length), oid: e.oid });
     }
+    // Told after the directories in here have their trees.
+    if (missing) throw new GitError("OBJECT_NOT_FOUND", `invalid object ${modeStr(missing.mode)} ${missing.oid} for '${missing.path}'`);
     for (const k of [...node.children.keys()]) if (!live.has(k)) node.children.delete(k);
     const data = encodeTree(list);
     node.oid = opts.dryRun ? repo.odb.hash("tree", data) : repo.odb.write("tree", data);
@@ -856,7 +866,7 @@ export class Index {
     this.announce();
   }
   private announce(): void {
-    this.repo.hook("post-index-change", [this.workTreeUpdated ? "1" : "0", this.skipWorktreeUpdated ? "1" : "0"]);
+    runHook(this.repo, "post-index-change", [this.workTreeUpdated ? "1" : "0", this.skipWorktreeUpdated ? "1" : "0"]);
     this.workTreeUpdated = false;
     this.skipWorktreeUpdated = false;
   }

@@ -368,6 +368,8 @@ export interface Platform {
   sleep(ms: number): void;
   readonly processes?: Processes;
   readonly network?: Network;
+  /** Fires when nobody wants the work any more. */
+  readonly stop?: AbortSignal;
   /**
    * Call `f` instead of dying from a signal that asks us to end, and leave the
    * keys that stop a program to the one we wait for. Returns how to undo it.

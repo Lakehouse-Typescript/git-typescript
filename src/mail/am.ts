@@ -128,7 +128,7 @@ export class Am {
     if (!(await this.agreed())) return;
     const empty = !session.read("patch");
     if (empty && !this.emptyWanted()) return;
-    if (o.hooks && !commitHook(repo, "applypatch-msg", [session.shown("final-commit")])) throw new ExitError(1);
+    if (o.hooks && !(await commitHook(repo, "applypatch-msg", [session.shown("final-commit")]))) throw new ExitError(1);
     const { message } = session;
     if (empty) this.say(`Creating an empty commit: ${firstLine(message)}`);
     else {
@@ -141,7 +141,7 @@ export class Am {
       }
       if (outcome === "applied before") return this.say("No changes -- Patch already applied.");
     }
-    this.commit();
+    await this.commit();
   }
 
   private refuseStaged(): void {
@@ -163,7 +163,7 @@ export class Am {
     const rewritten = session.read("rewritten");
     if (rewritten) {
       const pairs = rewritten.trimEnd().split("\n").map((l) => l.split(" ") as [Oid, Oid]);
-      postRewrite(repo, "rebase", pairs);
+      await postRewrite(repo, "rebase", pairs);
     }
     if (session.rebasing) return 0;
     session.destroy();
@@ -298,10 +298,10 @@ export class Am {
 
   // ---- recording
 
-  private commit(): void {
+  private async commit(): Promise<void> {
     const { repo, session, o } = this;
     const { ctx } = repo;
-    if (o.hooks && !commitHook(repo, "pre-applypatch")) throw new ExitError(1);
+    if (o.hooks && !(await commitHook(repo, "pre-applypatch"))) throw new ExitError(1);
     const tree = repo.readIndex().writeTree();
     const { message } = session;
     const by = session.author;
@@ -313,7 +313,7 @@ export class Am {
     const oid = createCommit(repo, { tree, parents: parent === null ? [] : [parent], message, author, committer, sign: o.sign });
     advanceHead(repo, oid, parent, `${reflogAction(repo, "am")}: ${firstLine(message)}`);
     if (session.rebasing && original !== null) this.noteRewritten(original, oid);
-    commitHook(repo, "post-applypatch");
+    await commitHook(repo, "post-applypatch");
   }
 
   private noteRewritten(from: Oid, to: Oid): void {
@@ -351,7 +351,7 @@ export class Am {
     }
     if (await this.agreed()) {
       runRerere(repo, o.rerere);
-      this.commit();
+      await this.commit();
     }
     this.advance();
     this.restore();

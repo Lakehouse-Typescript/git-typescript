@@ -71,8 +71,8 @@ export async function forSubmodule(repo: Repository, link: Gitlink, names: Names
     // since programs on some systems take a variable of that name for PATH.
     const line = `path='${path.replace(/['!]/g, "'\\$&'")}'; ${command[0]}`;
     const vars = { name: s.name, sm_path: path, displaypath: shown, sha1: link.oid, toplevel: repo.requireWorkTree() };
-    status = ctx.run([line], { shell: true, cwd, env: { ...env, ...vars }, stdin: "inherit", stdout: "inherit" }).status;
-  } else if (command.length) status = ctx.run(command, { shell: true, cwd, env, stdin: "inherit", stdout: "inherit" }).status;
+    status = (await ctx.runOpen([line], { shell: true, cwd, env: { ...env, ...vars }, stdin: "inherit", stdout: "inherit" })).status;
+  } else if (command.length) status = (await ctx.runOpen(command, { shell: true, cwd, env, stdin: "inherit", stdout: "inherit" })).status;
   if (status !== 0) throw fatal(`run_command returned non-zero status for ${shown}\n.`);
   if (!o.recursive) return;
   const args = ["submodule--helper", "foreach", "--recursive", ...(o.quiet ? ["--quiet"] : []), names.nested(path), "--", ...command];

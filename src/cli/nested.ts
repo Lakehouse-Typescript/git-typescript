@@ -56,6 +56,7 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
   const forget = ctx.onExit(() => child.runExitHandlers());
   const status = await main(child, ["git", ...args]);
   forget();
+  ctx.leaving.push(...child.leaving);
   t.exit(ctx.platform.pid(), status);
   if (child.lastError) ctx.lastError = child.lastError;
   if (status !== 0 && child.failure) ctx.because(child.failure);

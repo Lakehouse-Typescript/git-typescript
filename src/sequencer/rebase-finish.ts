@@ -27,7 +27,7 @@ export async function finishRebase(r: Rebase): Promise<number> {
   if (o.verbose && before !== null) printStat(repo, before, now, { plain: true, brief: true });
   r.flushRewritten();
   const pairs = (state.read("rewritten-list") ?? "").split("\n").filter((l) => l !== "");
-  postRewrite(repo, "rebase", pairs.map((l) => l.split(" ") as [Oid, Oid]));
+  await postRewrite(repo, "rebase", pairs.map((l) => l.split(" ") as [Oid, Oid]));
   await restoreAutostash(repo, state);
   if (!o.quiet) ctx.err(`${ctx.stderr.isTTY ? "\r\x1b[K" : ""}Successfully rebased and updated ${branch}.\n`);
   const ok = moveBranches(r);

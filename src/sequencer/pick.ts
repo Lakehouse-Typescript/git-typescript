@@ -111,7 +111,7 @@ export class Picker {
       clearPicked(repo);
       return null;
     }
-    const made = commitDirectly(repo, {
+    const made = await commitDirectly(repo, {
       tree: now, parents: head === null ? [] : [head], message: text, ...(kind === "pick" ? { author: authorOf(repo, oid) } : {}), old: head, cleanup: tidying(o), action: this.action, picked: kind === "pick" ? oid : null,
       ...(o.sign === null ? {} : { sign: o.sign }),
     });

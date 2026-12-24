@@ -1,6 +1,6 @@
 import { follow, shortBranch } from "../refs/tracking.js";
 import { isNullOid, type Oid } from "../objects/hash.js";
-import { runHook, type HookOptions } from "../hooks.js";
+import { awaitHook, type HookOptions } from "../hooks.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { checkPush, type Lease } from "./push-check.js";
@@ -57,7 +57,7 @@ export async function push(repo: Repository, remote: Remote, url: BStr, specs: r
   });
   const { ok, updates, unheard } = await ctx.trace.regionAsync("push", "transport_push", () => using(t, () => attempt(repo, t, remote, url, specs, o)));
   if (ok || unheard) return ok;
-  reportFailedPush(repo, url);
+  reportFailedPush(repo, url, updates);
   pushAdvice(repo, updates);
   return false;
 }
@@ -74,7 +74,7 @@ async function attempt(repo: Repository, t: Transport, remote: Remote, url: BStr
   const updates = matchPush(repo, theirs, specs, sources, { prune: !!o.prune, mirror: !!o.mirror, followTags: !!o.followTags, force: !!o.force });
   if (!updates) return { ok: false, updates: [] };
   checkPush(repo, updates, { leases: o.leases ?? [], ifIncludes: !!o.forceIfIncludes, tracking: remote.fetchSpecs, canDelete: t.canDelete });
-  if (!o.noVerify && !prePush(repo, remote, url, updates)) return { ok: false, updates: [] };
+  if (!o.noVerify && !(await prePush(repo, remote, url, updates))) return { ok: false, updates: [] };
   if (o.submodules) await trace.regionAsync("transport_push", "push_submodules", () => o.submodules!(updates));
   if (o.submodulesOnly) {
     if (o.porcelain) ctx.out("Done\n");
@@ -126,7 +126,7 @@ async function negotiateFirst(repo: Repository, remote: Remote, url: BStr, pushe
 }
 
 /** Tell the pre-push hook what is about to happen; false when it objects. */
-function prePush(repo: Repository, remote: Remote, url: BStr, updates: readonly PushUpdate[]): boolean {
+async function prePush(repo: Repository, remote: Remote, url: BStr, updates: readonly PushUpdate[]): Promise<boolean> {
   if (!repo.hasHook("pre-push")) return true;
   const settled = new Set(["non-fast-forward", "stale", "updated-since", "up-to-date"]);
   const lines = updates.filter((u) => !settled.has(u.status)).map((u) => `${u.from ?? "(delete)"} ${u.new} ${u.name} ${u.old}\n`);
@@ -134,7 +134,7 @@ function prePush(repo: Repository, remote: Remote, url: BStr, updates: readonly 
   const { stdout } = repo.ctx;
   stdout.flush();
   const out: HookOptions = stdout.fd !== null ? { stdout: { fd: stdout.fd } } : { onOutput: (b) => stdout.write(b) };
-  return !runHook(repo, "pre-push", [remote.name, url], { ...out, stdin: lines.join("") });
+  return !(await awaitHook(repo, "pre-push", [remote.name, url], { ...out, stdin: lines.join("") }));
 }
 
 /** Our idea of where the server's refs are moves along. */

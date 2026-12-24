@@ -34,7 +34,7 @@ export async function maintain(repo: Repository, settings: GcSettings, tasks: re
   let due = tasks;
   if (o.auto && !o.background) {
     due = tasks.filter((t) => t.needed(u));
-    if (due.length && !mayRunUnasked(repo)) due = [];
+    if (due.length && !(await mayRunUnasked(repo))) due = [];
   }
   let ok = o.background || (await phase(u, due, "foreground"));
   if (o.detach) {

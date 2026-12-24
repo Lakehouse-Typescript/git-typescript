@@ -1,5 +1,4 @@
 import { parseBool } from "../config/config.js";
-import { runHook } from "../hooks.js";
 import { isNullOid, type Oid } from "../objects/hash.js";
 import { isValidRefName } from "../refs/names.js";
 import type { Repository } from "../repository.js";
@@ -138,7 +137,7 @@ export class PushRules {
     const path = configured === null ? tree.path : resolve(repo.gitDir, configured);
     const place = { GIT_DIR: tree.gitDir, GIT_WORK_TREE: path };
     const env = { ...place, GIT_INDEX_FILE: undefined };
-    const hooked = runHook(repo, "push-to-checkout", [oid], { env: place });
+    const hooked = await repo.hook("push-to-checkout", [oid], { env: place });
     if (hooked !== null) return hooked === 0 ? null : "push-to-checkout hook declined";
     const git = async (args: readonly BStr[]): Promise<boolean> => (await runGit(ctx, args, { cwd: path, env })).status === 0;
     if (!(await git(["update-index", "-q", "--ignore-submodules", "--refresh"]))) return "Up-to-date check failed";

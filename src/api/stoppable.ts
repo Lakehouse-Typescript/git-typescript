@@ -1,4 +1,5 @@
-import type { Duplex, Platform } from "../platform/types.js";
+import type { ByteSource, Duplex, Listener, Platform } from "../platform/types.js";
+import { unlessStopped } from "../util/until.js";
 
 /**
  * The platform for one piece of work that can be called off. Connections and programs end when the signal fires
@@ -7,24 +8,32 @@ import type { Duplex, Platform } from "../platform/types.js";
 export function stoppable(platform: Platform, signal: AbortSignal): Platform {
   const { network, processes } = platform;
   const go = (): void => signal.throwIfAborted();
-  const tied = <T extends Duplex>(d: T): T => {
-    const close = (): void => {
-      signal.removeEventListener("abort", close);
-      d.close();
-    };
-    if (signal.aborted) close();
-    else signal.addEventListener("abort", close);
-    return { ...d, close };
+  /** Call `end` when the signal fires. Returns how to forget about that. */
+  const tie = (end: () => void): (() => void) => {
+    if (signal.aborted) end();
+    else signal.addEventListener("abort", end, { once: true });
+    return () => signal.removeEventListener("abort", end);
+  };
+  const tied = <T extends Duplex | Listener>(d: T): T => {
+    const loose = tie(() => d.close());
+    return { ...d, close: () => (loose(), d.close()) };
+  };
+  const join = async <T extends Duplex | Listener>(open: () => Promise<T>): Promise<T> => {
+    go();
+    return tied(await unlessStopped(signal, open(), (late) => late.close()));
   };
   return {
     ...platform,
+    stop: signal,
     ...(network
       ? {
           network: {
             ...network,
-            http: (r) => (go(), network.http({ ...r, signal: r.signal ? AbortSignal.any([r.signal, signal]) : signal })),
-            ...(network.tcp ? { tcp: async (...a) => (go(), tied(await network.tcp!(...a))) } : {}),
-            ...(network.unix ? { unix: async (path) => (go(), tied(await network.unix!(path))) } : {}),
+            http: (r) => (go(), unlessStopped(signal, network.http({ ...r, signal: r.signal ? AbortSignal.any([r.signal, signal]) : signal }))),
+            ...(network.tcp ? { tcp: (...a) => join(() => network.tcp!(...a)) } : {}),
+            ...(network.unix ? { unix: (path) => join(() => network.unix!(path)) } : {}),
+            ...(network.resolve ? { resolve: (host) => unlessStopped(signal, network.resolve!(host)) } : {}),
+            ...(network.listen ? { listen: (where, hear) => join(() => network.listen!(where, (c) => hear(tied(c)))) } : {}),
           },
         }
       : {}),
@@ -37,10 +46,16 @@ export function stoppable(platform: Platform, signal: AbortSignal): Platform {
             spawn(...a) {
               go();
               const child = processes.spawn(...a);
-              const stop = (): void => child.kill();
-              signal.addEventListener("abort", stop, { once: true });
-              const ended = (): void => signal.removeEventListener("abort", stop);
-              child.wait().then(ended, ended);
+              // One that was sent into the background is on its own.
+              if (a[1].detached) return child;
+              const loose = tie(() => {
+                child.kill();
+                // Programs that it started may keep the other ends open.
+                const pipes: (ByteSource | null)[] = [child.stdout, child.stderr, ...child.extra];
+                for (const p of pipes) p?.close();
+                void child.stdin?.end().catch(() => {});
+              });
+              child.wait().then(loose, loose);
               return child;
             },
           },

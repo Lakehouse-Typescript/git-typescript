@@ -144,7 +144,7 @@ export class Site {
 }
 
 /** Check a commit out, on a branch or detached. False when files are in the way, which was printed. ORIG_HEAD is set to `orig`. */
-export function moveHead(repo: Repository, to: Oid, branch: BStr | null, message: BStr, orig?: Oid): boolean {
+export async function moveHead(repo: Repository, to: Oid, branch: BStr | null, message: BStr, orig?: Oid): Promise<boolean> {
   const from = repo.head();
   const site = new Site(repo);
   if (!site.move(from === null ? repo.algo.emptyTree : repo.node(from).tree, repo.node(to).tree, "checkout", { ...(branch === null ? {} : { ref: branch }), treeish: to })) return false;
@@ -154,6 +154,6 @@ export function moveHead(repo: Repository, to: Oid, branch: BStr | null, message
     repo.refs.update(branch, to, undefined, { message });
     repo.refs.setSymref("HEAD", branch, { message });
   } else repo.refs.update("HEAD", to, from ?? undefined, { noDeref: true, message });
-  repo.hook("post-checkout", [from ?? repo.algo.nullOid, to, "1"]);
+  await repo.hook("post-checkout", [from ?? repo.algo.nullOid, to, "1"]);
   return true;
 }

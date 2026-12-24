@@ -5,6 +5,7 @@ import { bin, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { LockFile } from "../util/lock.js";
+import { unlessStopped } from "../util/until.js";
 import { ChangeLog } from "./change-log.js";
 import { daemonListens } from "./client.js";
 import { socketPath } from "./place.js";
@@ -56,7 +57,7 @@ export class MonitorServer {
       if (moved && (name === socketName || name === dirName)) this.check();
     });
     ctx.trace.log("FSMONITOR", `Watching: worktree '${this.repo.requireWorkTree()}'`);
-    const failure = await done;
+    const failure = await unlessStopped(ctx.platform.stop, done);
     this.tree.stop();
     if (this.isOurs(this.socket)) removeFile(ctx.fs, this.socket);
     this.listener.close();

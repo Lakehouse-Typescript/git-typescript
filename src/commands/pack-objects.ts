@@ -32,6 +32,7 @@ import { approxidate, clockFor } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { Attributes } from "../worktree/attributes.js";
 import { Progress } from "../util/progress.js";
+import type { Steps } from "../util/steps.js";
 import { topoSort } from "../revision/graph.js";
 
 const USAGE = [
@@ -372,7 +373,7 @@ class PackCommand {
     let mtimes: Map<Oid, number> | null = null;
     if (s.stdinPacks) this.fromPacks();
     else if (s.cruft) mtimes = this.cruft();
-    else if (s.revs) this.fromRevisions();
+    else if (s.revs) await ctx.inSteps(this.fromRevisions());
     else this.fromList();
     if (s.includeTag) this.addTags();
     this.counting?.stop();
@@ -380,8 +381,8 @@ class PackCommand {
     if (s.nonEmpty && plan.items.length === 0 && !this.verbatim) return 0;
     if (plan.items.length > 0) {
       ctx.trace.enter("pack-objects", "prepare-pack");
-      plan.examine();
-      plan.compress();
+      await ctx.inSteps(plan.examine());
+      await ctx.inSteps(plan.compress());
       ctx.trace.leave("pack-objects", "prepare-pack");
     }
     this.bar?.stop();
@@ -415,7 +416,7 @@ class PackCommand {
     }
   }
 
-  private fromRevisions(): void {
+  private *fromRevisions(): Steps {
     const { repo, s, plan } = this;
     const { ctx } = repo;
     const include: Start[] = [];
@@ -476,7 +477,10 @@ class PackCommand {
         sparse: s.sparse,
         checkBlobs: s.missing !== "error" || s.bestEffortPromisor,
       });
-      for (const x of list) take(x.oid, x.type, x.path);
+      for (const x of list) {
+        take(x.oid, x.type, x.path);
+        yield;
+      }
     }
     if (this.islands && commits.length) {
       this.islands.spread(topoSort(commits.map((o) => repo.node(o))).map((n) => n.oid));
@@ -719,6 +723,7 @@ class PackCommand {
       for (const done of this.verbatim?.write(out, { ofsDelta: s.ofsDelta }) ?? []) {
         bar?.update(done, out.size + repo.algo.rawsz);
         if (stdout.settle) await stdout.settle();
+        await ctx.breathe();
       }
       for (const it of this.sent.values()) if (!it.outside) it.at = this.verbatim!.offsetOf(it.oid);
       for (const it of order) {
@@ -726,6 +731,7 @@ class PackCommand {
           w.put(out, i);
           bar?.update(copied + w.written, out.size + repo.algo.rawsz);
           if (stdout.settle) await stdout.settle();
+          await ctx.breathe();
         }
       }
       w.written += copied;

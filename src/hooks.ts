@@ -2,7 +2,7 @@ import { eventDisabled, hookJobs, listHooks, type Hook, type HookHost } from "./
 import type { Repository } from "./repository.js";
 import type { RunOptions } from "./context.js";
 import type { ChildProcess, SpawnResult, StdioSpec } from "./platform/types.js";
-import { toHex, unbin, type BStr } from "./util/bytes.js";
+import { bin, toHex, unbin, type BStr } from "./util/bytes.js";
 import { fatal, strerror } from "./util/errors.js";
 import { removeTree } from "./util/fsutil.js";
 import { resolve } from "./util/paths.js";
@@ -130,22 +130,33 @@ function program(host: HookHost, h: Hook, { cwd, env }: Place): BStr {
 function* runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): Work<number> {
   const { ctx } = host;
   const place = surroundings(host, opts);
+  const argv = [program(host, h, place), ...args];
+  // Without a file for both, a shell joins what goes to standard output and to standard error, in the right order.
+  const joined = !opts.onOutput && opts.stdout === undefined && ctx.stderr.fd === null;
   const r = yield {
-    argv: [program(host, h, place), ...args],
+    argv: joined ? joinedOutput(h, argv) : argv,
     ...place,
-    shell: h.name !== null,
+    shell: h.name !== null && !joined,
     stdin: input ?? "ignore",
-    stdout: opts.onOutput ? "pipe" : (opts.stdout ?? (ctx.stderr.fd !== null ? { fd: ctx.stderr.fd } : "pipe")),
+    stdout: joined ? "ignore" : opts.onOutput ? "pipe" : (opts.stdout ?? { fd: ctx.stderr.fd! }),
+    ...(joined ? { stderr: "pipe" } : {}),
     traceAs: { cls: "hook", hook: event },
   };
-  if (r.error !== undefined) {
-    complain(host, h, strerror({ code: r.error }));
+  const why = joined && (r.status === 126 || r.status === 127) ? /^[^\n]*: exec: [^\n]*: (?:[^:\n]*(not found|No such file)|[^:\n]*denied)[^\n]*\n$/i.exec(bin(r.stderr)) : null;
+  const error = r.error ?? (why ? (why[1] ? "ENOENT" : "EACCES") : undefined);
+  if (error !== undefined) {
+    complain(host, h, strerror({ code: error }));
     return 1;
   }
-  if (opts.onOutput) opts.onOutput(r.stdout);
-  else if (r.stdout.length) ctx.stderr.write(r.stdout);
+  if (joined) ctx.stderr.write(r.stderr);
+  opts.onOutput?.(r.stdout);
   ctx.tellDeath(shownCommand(host, h), r);
   return r.status;
+}
+
+/** A command line that runs a hook with its standard output joined to its standard error. */
+function joinedOutput(h: Hook, argv: BStr[]): BStr[] {
+  return ["sh", "-c", h.name === null ? 'exec "$0" "$@" 1>&2' : `{ ${h.command} "$@"\n} 1>&2`, ...argv];
 }
 
 function shownCommand({ repo }: HookHost, h: Hook): BStr {
@@ -236,7 +247,7 @@ export function startHook(repo: Repository, h: Hook, event: BStr, args: readonly
   const trace = ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null });
   const place = { cwd: opts.cwd ?? repo.workTree ?? repo.gitDir, env: hookEnv(repo, opts.env) };
   const argv = [program({ ctx, config: repo.config, repo }, h, place), ...args];
-  const live = ctx.platform.processes!.spawn(stdout === "stderr" ? ["sh", "-c", h.name === null ? 'exec "$0" "$@" 1>&2' : `{ ${h.command} "$@"\n} 1>&2`, ...argv] : argv, {
+  const live = ctx.platform.processes!.spawn(stdout === "stderr" ? joinedOutput(h, argv) : argv, {
     ...place,
     shell: stdout === "pipe" && h.name !== null,
     stdin,

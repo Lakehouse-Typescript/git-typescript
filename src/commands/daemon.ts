@@ -5,6 +5,7 @@ import { inputSource, TimedOut } from "../server/wire.js";
 import { unbin, type BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError, strerror } from "../util/errors.js";
 import { isDirectory } from "../util/fsutil.js";
+import { unlessStopped } from "../util/until.js";
 
 const USAGE = `usage: git daemon [--verbose] [--syslog] [--export-all]
            [--timeout=<n>] [--init-timeout=<n>] [--max-connections=<n>]
@@ -140,7 +141,7 @@ export async function daemon({ ctx, args }: Invocation): Promise<number> {
     await listen(ctx, { hosts, port: port || DEFAULT_PORT, maxClients }, o);
     account?.become();
     o.log("Ready to rumble", "detail");
-    return await new Promise<number>(() => {});
+    return await unlessStopped(ctx.platform.stop, new Promise<number>(() => {}));
   } catch (e) {
     if (destination !== "syslog" || !(e instanceof GitError)) throw e;
     record(ctx, destination, `fatal: ${e.message}`);

@@ -5,7 +5,7 @@ import path from "node:path";
 import { createGit, Git, GitCommandError, nodePlatform } from "../dist/index.js";
 
 // Answers must not depend on who runs the tests.
-for (const k of Object.keys(process.env)) if (k.startsWith("GIT_") && k !== "GIT_BINARY" && k !== "GIT_EXEC_PATH") delete process.env[k];
+for (const k of Object.keys(process.env)) if ((k.startsWith("GIT_") && k !== "GIT_BINARY" && k !== "GIT_EXEC_PATH") || /^(EDITOR|VISUAL|PAGER)$/.test(k)) delete process.env[k];
 
 const made = [];
 process.on("exit", () => made.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));

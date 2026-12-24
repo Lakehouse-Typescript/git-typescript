@@ -87,6 +87,11 @@ export class Git {
       env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = fromText(who.name);
       env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = fromText(who.email);
     }
+    // Nobody sits here to type into an editor, whichever one the user has set up for a terminal.
+    const mine = { ...this.options.env, ...extra };
+    const named = Object.keys(this.options.config ?? {}).map((k) => k.toLowerCase());
+    if (["GIT_EDITOR", "VISUAL", "EDITOR"].every((k) => !(k in mine)) && !named.includes("core.editor")) env["GIT_EDITOR"] = ":";
+    if (!("GIT_SEQUENCE_EDITOR" in mine) && !named.includes("sequence.editor")) env["GIT_SEQUENCE_EDITOR"] = ":";
     for (const from of [this.options.env, extra]) {
       for (const [k, v] of Object.entries(from ?? {})) {
         if (v === undefined) delete env[fromText(k)];
@@ -194,20 +199,19 @@ export class Git {
     const load = async (): Promise<HttpHandler> => {
       const { answerCall, httpHandler } = await import("../server/http-handler.js");
       const log = (text: string): void => o.log?.(text);
-      const surroundings = (env: Env): Context => {
+      const surroundings = (): Context => {
         const ctx = this.context();
-        Object.assign(ctx.env, env);
         for (const [k, v] of Object.entries(this.options.config ?? {})) addConfigParameter(ctx, fromText(k), fromText(String(v)));
         return ctx;
       };
-      return httpHandler(surroundings, (call) => (this.threads ? this.threads.serve(call, log) : answerCall(this.platform, call, { log })), o);
+      return httpHandler(surroundings, (call, signal) => (this.threads ? this.threads.serve(call, { log, signal }) : answerCall(this.platform, call, { log, signal })), o);
     };
     return async (request) => (await (handler ??= load()))(request);
   }
   async version(): Promise<string> {
     return (await this.run(["version"])).stdout.trim();
   }
-  /** End the threads that `threads` asked for. They also end with the program, and start again when needed. */
+  /** Call off what the threads of `threads` are doing, and end them. They also end with the program, and start again when needed. */
   async close(): Promise<void> {
     await this.threads?.close();
   }

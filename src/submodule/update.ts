@@ -233,7 +233,7 @@ class OneUpdate {
     let done: BStr;
     if (how.type === "command") {
       const cmd = `${how.command} ${oid}`;
-      status = ctx.run([cmd], { shell: true, cwd: `${this.repo.requireWorkTree()}/${this.path}`, env: submoduleEnv(ctx.env), stdout: "inherit", stdin: "inherit" }).status;
+      status = (await ctx.runOpen([cmd], { shell: true, cwd: `${this.repo.requireWorkTree()}/${this.path}`, env: submoduleEnv(ctx.env), stdout: "inherit", stdin: "inherit" })).status;
       failure = `Execution of '${cmd}' failed in submodule path '${shown}'`;
       done = `'${cmd}'`;
     } else {

@@ -1,5 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
+import { finish } from "../util/steps.js";
 import { listObjects } from "../revision/objects.js";
 import { writePackFiles } from "./output.js";
 import { PackPlan } from "./plan.js";
@@ -25,8 +26,8 @@ export function adoptReferenced(repo: Repository, referenced: Iterable<Oid>): Oi
     const want = (oid: Oid): boolean => !promised(oid) && odb.has(oid, true);
     for (const o of listObjects(repo, { include, want, checkBlobs: true, missing: () => true })) plan.add(o.oid, o.type, o.path);
     if (plan.items.length === 0) return null;
-    plan.examine();
-    plan.compress();
+    finish(plan.examine());
+    finish(plan.compress());
     const [name] = writePackFiles(repo, new PackWriter(repo), writingOrder(plan.items), {
       base: repo.objectDir + "/pack/pack",
       reverse: repo.config.bool("pack.writereverseindex", true),

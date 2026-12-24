@@ -161,7 +161,7 @@ async function sshLink(ctx: Context, host: BStr, port: BStr | null, remote: BStr
   if (variant === "auto") {
     const probe = sshCall("ssh", program, host, port, o);
     const argv = [probe.argv[0]!, "-G", ...probe.argv.slice(1)];
-    const r = ctx.run(argv, { shell, env: changed(ctx, probe.env), stdin: "ignore", stdout: "ignore", stderr: "ignore", traceAs: { env: probe.env } });
+    const r = await ctx.runOpen(argv, { shell, env: changed(ctx, probe.env), stdin: "ignore", stdout: "ignore", stderr: "ignore", traceAs: { env: probe.env } });
     if (r.error) ctx.cannotRun(program, r.error);
     variant = r.status === 0 ? "ssh" : "simple";
   }

@@ -55,7 +55,7 @@ export class Files {
     });
   }
   rename(from: string, to: string): void {
-    this.at(from, (fs, a) => this.at(to, (_, b) => fs.rename(a, b)));
+    this.at(from, (fs, a) => fs.rename(a, resolve(fromText(this.cwd), fromText(to))));
   }
   /** Remove a file, or a directory with everything in it. */
   remove(path: string): void {

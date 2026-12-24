@@ -25,7 +25,7 @@ import { ExitError, fatal, GitError, isErrno, strerror } from "./util/errors.js"
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { hookExists } from "./hook-list.js";
-import { runHook, type HookOptions } from "./hooks.js";
+import { awaitHook, runHook, type HookOptions } from "./hooks.js";
 import { Index, wantsFolding } from "./index/index.js";
 import { noticePresentFiles } from "./index/present.js";
 import { LockFile } from "./util/lock.js";
@@ -329,6 +329,7 @@ export class Repository {
       if (alt) db.extraAlternates = [...alternateEntries(alt, ":")];
       if (!ctx.env["GIT_NO_REPLACE_OBJECTS"] && this.config.bool("core.usereplacerefs", true)) db.replacements = () => this.replaceMap();
       this.db = db;
+      ctx.hold(db);
     }
     return this.db;
   }
@@ -559,7 +560,10 @@ export class Repository {
   private graph: CommitGraph | null | undefined = undefined;
   /** The stored links between commits, unless they are switched off or not to be trusted. */
   get commitGraph(): CommitGraph | null {
-    if (this.graph === undefined) this.graph = this.config.bool("core.commitgraph", true) && graphUsable(this) ? openCommitGraph(this) : null;
+    if (this.graph === undefined) {
+      this.graph = this.config.bool("core.commitgraph", true) && graphUsable(this) ? openCommitGraph(this) : null;
+      if (this.graph) this.ctx.hold(this.graph);
+    }
     return this.graph;
   }
   /** Look for the commit-graph again when it is needed next. */
@@ -822,8 +826,9 @@ export class Repository {
   hasHook(name: string): boolean {
     return this.ctx.canSpawn && hookExists({ ctx: this.ctx, config: this.config, repo: this }, name);
   }
-  hook(name: string, args: BStr[] = [], opts: HookOptions = {}): number | null {
-    return runHook(this, name, args, opts);
+  /** Run the hooks for an event while other things go on. */
+  hook(name: string, args: BStr[] = [], opts: HookOptions = {}): Promise<number | null> {
+    return awaitHook(this, name, args, opts);
   }
 
   close(): void {

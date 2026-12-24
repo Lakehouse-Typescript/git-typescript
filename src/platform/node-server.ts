@@ -11,15 +11,21 @@ export function nodeListener(handle: (request: Request) => Promise<Response>): (
     const method = req.method ?? "GET";
     const secure = "encrypted" in req.socket;
     const body = method === "GET" || method === "HEAD" ? {} : { body: Readable.toWeb(req) as ReadableStream<Uint8Array>, duplex: "half" };
-    const r = await handle(new Request(new URL(req.url ?? "/", `${secure ? "https" : "http"}://${req.headers.host ?? "localhost"}`), { method, headers, ...body } as RequestInit));
+    // A client that hangs up needs no answer any more.
+    const gone = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    const r = await handle(new Request(new URL(req.url ?? "/", `${secure ? "https" : "http"}://${req.headers.host ?? "localhost"}`), { method, headers, signal: gone.signal, ...body } as RequestInit));
     res.writeHead(r.status, [...r.headers].flat());
     if (r.body) await pipeline(Readable.fromWeb(r.body as NodeStream), res);
     else res.end();
   };
   return (req, res) => {
     answer(req, res).catch(() => {
-      if (!res.headersSent) res.writeHead(500);
-      res.end();
+      // Cut the answer off where it began already, so that nobody takes it for complete.
+      if (res.headersSent) res.destroy();
+      else res.writeHead(500).end();
     });
   };
 }

@@ -248,7 +248,7 @@ export class Rebase {
       return this.stopWith(t, c, 0, false);
     }
     if (melds) return this.meld(t, head!, now, unchanged && (base === tree || o.keepRedundant));
-    const made = this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(authorOf(repo, oid)), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
+    const made = await this.commit({ tree: now, parents: root ? [] : [head], message: text, author: this.author(authorOf(repo, oid)), old: head, cleanup: this.cleanup, action: this.reflog(t.kind), picked: t.kind === "revert" ? null : oid });
     if (made === null) return this.uncommitted(t, c, text);
     return this.afterPick(t, c, false);
   }
@@ -278,11 +278,11 @@ export class Rebase {
     return { ...this.repo.ident("committer"), ...(date ? { date } : {}) };
   }
 
-  commit(c: DirectCommit & { author: Ident | BStr }): Oid | null {
+  async commit(c: DirectCommit & { author: Ident | BStr }): Promise<Oid | null> {
     const committer = this.committer(c.author);
     const { sign } = this.o;
     try {
-      const oid = commitDirectly(this.repo, { ...c, ...(committer ? { committer } : {}), ...(sign === null ? {} : { sign }) });
+      const oid = await commitDirectly(this.repo, { ...c, ...(committer ? { committer } : {}), ...(sign === null ? {} : { sign }) });
       if (oid !== null) removeFile(this.repo.ctx.fs, this.repo.gitPath("MERGE_MSG"));
       return oid;
     } catch (e) {
@@ -346,9 +346,9 @@ export class Rebase {
     const emptied = !allowEmpty && tree === (parents[0] === undefined ? repo.algo.emptyTree : repo.node(parents[0]).tree);
     if (!emptied && (more || single !== null)) {
       const message = more ? chain.text : single!;
-      const made = this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
+      const made = await this.commit({ tree, parents, message, author: this.author(author), old: head, cleanup: this.cleanup, action: this.reflog(t.kind) });
       if (made === null) return { stop: 1 };
-      postRewrite(repo, "amend", [[head, made]]);
+      await postRewrite(repo, "amend", [[head, made]]);
     } else {
       writeMergeMessage(repo, chain.text);
       this.state.write("message", chain.text);
@@ -455,7 +455,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
 
   // ---- the other commands
 
-  private exec(t: TodoItem): StepResult {
+  private async exec(t: TodoItem): Promise<StepResult> {
     const { repo, site, o, state } = this;
     const { ctx } = repo;
     if (!o.quiet) ctx.err(`Executing: ${t.arg}\n`);
@@ -464,7 +464,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
       env["GIT_DIR"] = repo.gitDir;
       if (repo.workTree !== null) env["GIT_WORK_TREE"] = repo.workTree;
     }
-    const { status, error, signal } = ctx.run([t.arg], { shell: true, cwd: repo.workTree ?? ctx.cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const { status, error, signal } = await ctx.runOpen([t.arg], { shell: true, cwd: repo.workTree ?? ctx.cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     if (error !== undefined) ctx.cannotRun(t.arg, error);
     // Signals that come from the keyboard or a closed pipe need no explanation.
     else if (signal !== null && ![130, 131, 141].includes(status)) ctx.error(`${t.arg} died of signal ${status - 128}`);

@@ -92,11 +92,11 @@ test("an idle thread lets the program end, and closing ends work in progress", a
     import { createGit } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
     const git = createGit({ cwd: ${JSON.stringify(path.join(dir, "one"))}, threads: 2 });
     console.log((await git.run(["log", "--format=%s"])).stdout);
-    const long = git.run(["cat-file", "--batch"]).then(() => "done", (e) => "stopped");
+    const long = git.run(["-c", "alias.wait=!sleep 60", "wait"]).then(() => "done", (e) => e.code);
     await git.close();
     console.log(await long);
     await git.run(["version"]);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8", timeout: 20000 });
-  assert.deepEqual([r.status, r.stdout, r.stderr], [0, "first\n\nstopped\n", ""]);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, "first\n\nABORTED\n", ""]);
   assert.throws(() => createGit({ threads: 0 }), RangeError);
 });

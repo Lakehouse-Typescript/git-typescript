@@ -1,15 +1,17 @@
 import type { CredentialCallback, ProgressCallback } from "./api/callbacks.js";
 import { execPath } from "./cli/install.js";
 import type { ConfigEnvironment } from "./config/config.js";
-import type { FileSystem, Platform, SpawnOptions, SpawnResult } from "./platform/types.js";
-import { fromText, type BStr } from "./util/bytes.js";
+import type { ByteSource, FileSystem, Platform, SpawnOptions, SpawnResult, StdioSpec } from "./platform/types.js";
+import { concat, fromText, type BStr } from "./util/bytes.js";
 import { clockFor, type Clock } from "./util/date.js";
 import { fatal, GitError, strerror, type GitErrorCode } from "./util/errors.js";
 import { Input, MemoryOutput, type Output } from "./util/io.js";
 import { resolve } from "./util/paths.js";
 import { isProgram } from "./util/fsutil.js";
 import { shellArgv, shQuotePretty } from "./util/quote.js";
+import { finish, type Steps } from "./util/steps.js";
 import { Trace, type ChildTrace } from "./util/trace.js";
+import { unlessStopped } from "./util/until.js";
 
 export type Env = Record<string, BStr>;
 
@@ -36,6 +38,9 @@ export type EnvChange = Record<string, BStr | undefined>;
 /** How to run a program, and how to name it in traces; null keeps it out of them. */
 export type RunOptions = SpawnOptions & { traceAs?: { cls?: string; hook?: string; env?: EnvChange } | null };
 
+/** Milliseconds that long work may take at a time while others in the program wait. */
+const SLICE = 25;
+
 export class Context implements ConfigEnvironment {
   readonly platform: Platform;
   readonly fs: FileSystem;
@@ -58,6 +63,8 @@ export class Context implements ConfigEnvironment {
   private readonly atExit: (() => unknown)[] = [];
   /** Clean-up that takes its time, such as hanging up. */
   readonly leaving: Promise<unknown>[] = [];
+  /** What keeps files open from one use to the next. */
+  private readonly held = new Set<{ close(): void }>();
   /** The pager that shows our output. `leave` lets the user finish reading. */
   pager: { leave: (() => Promise<void>) | null } = { leave: null };
 
@@ -76,7 +83,8 @@ export class Context implements ConfigEnvironment {
       offset: (t) => clockFor(this.platform, this.env).offset(t),
     };
     this.trace = new Trace(this);
-    this.onCredential = init.onCredential ?? null;
+    const ask = init.onCredential;
+    this.onCredential = ask ? async (about) => unlessStopped(init.platform.stop, Promise.resolve(ask(about))) : null;
     this.onProgress = init.onProgress ?? null;
   }
 
@@ -204,7 +212,7 @@ export class Context implements ConfigEnvironment {
       cwd: this.place ?? undefined,
       env: this.env,
       ...opts,
-      stdin: opts.stdin === "inherit" && this.stdin.fd !== null ? { fd: this.stdin.fd } : (opts.stdin ?? "ignore"),
+      stdin: this.inputFor(opts.stdin),
       stdout: out === "inherit" ? (this.stdout.fd !== null ? { fd: this.stdout.fd } : "pipe") : out,
       stderr: err === "inherit" ? (this.stderr.fd !== null ? { fd: this.stderr.fd } : "pipe") : err,
     });
@@ -214,9 +222,18 @@ export class Context implements ConfigEnvironment {
     return r;
   }
 
-  /** Like `run`, but a signal that ends us meanwhile is heard, and our locks go away. */
+  private inputFor(how: RunOptions["stdin"] = "ignore"): Exclude<RunOptions["stdin"], undefined> {
+    if (how !== "inherit") return how;
+    return this.stdin.fd !== null ? { fd: this.stdin.fd } : this.stdin.readAll();
+  }
+
+  /**
+   * Like `run`, but a signal that ends us meanwhile is heard, and our locks go away. A program that we are only a
+   * part of goes on with other things, and can call us off.
+   */
   async runOpen(argv: readonly BStr[], opts: RunOptions = {}): Promise<SpawnResult> {
     const { fd } = this.stderr;
+    if (this.platform.processes && fd === null) return this.runAside(argv, opts);
     if (!this.platform.processes || fd === null || (opts.stdout ?? "pipe") === "pipe" || opts.stdout === "inherit") return this.run(argv, opts);
     this.stdout.flush();
     this.stderr.flush();
@@ -234,9 +251,38 @@ export class Context implements ConfigEnvironment {
     }
   }
 
+  private async runAside(argv: readonly BStr[], opts: RunOptions): Promise<SpawnResult> {
+    const { platform } = this;
+    const t = opts.traceAs === null ? null : this.traceChild(argv, { shell: opts.shell, name: opts.argv0, ...opts.traceAs });
+    const collect = (how: StdioSpec, ours: Output): { spec: StdioSpec; parts: Uint8Array[]; take: (b: Uint8Array) => void } => {
+      const parts: Uint8Array[] = [];
+      const direct = how === "inherit";
+      return { spec: !direct ? how : ours.fd !== null ? { fd: ours.fd } : "pipe", parts, take: (b) => void (direct ? ours.write(b) : parts.push(b)) };
+    };
+    const out = collect(opts.stdout ?? "pipe", this.stdout);
+    const err = collect(opts.stderr ?? "inherit", this.stderr);
+    const read = async (from: ByteSource | null, take: (b: Uint8Array) => void): Promise<void> => {
+      for (let b = await from?.read(); b; b = await from?.read()) take(b);
+    };
+    try {
+      const child = platform.processes!.spawn(argv, { cwd: this.place ?? undefined, env: this.env, ...opts, stdin: this.inputFor(opts.stdin), stdout: out.spec, stderr: err.spec });
+      const [r] = await Promise.all([child.wait(), read(child.stdout, out.take), read(child.stderr, err.take)]);
+      t?.exit(child.pid, r.status);
+      platform.stop?.throwIfAborted();
+      return { ...r, stdout: concat(out.parts), stderr: concat(err.parts), pid: child.pid };
+    } catch (e) {
+      platform.stop?.throwIfAborted();
+      t?.exit(0, -1);
+      const { code } = e as { code?: string };
+      if (code === undefined) throw e;
+      return { status: -1, signal: null, stdout: concat(out.parts), stderr: concat(err.parts), pid: 0, error: code };
+    }
+  }
+
   /** Run a program that the user works with, an editor for example. When we are ended meanwhile, our locks go away. */
   async runForUser(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string } } = {}): Promise<{ status: number; signal: string | null; error?: string }> {
     const { platform } = this;
+    if (this.stderr.fd === null) return this.runOpen(argv, { stdin: "inherit", stdout: "inherit", ...opts });
     if (!platform.onDeath || this.stdin.fd === null || this.stdout.fd === null || this.stderr.fd === null) {
       return this.run(argv, { stdin: "inherit", stdout: "inherit", stderr: "inherit", ...opts });
     }
@@ -303,6 +349,39 @@ export class Context implements ConfigEnvironment {
     return this.platform.processes !== undefined;
   }
 
+  // ---- long work
+
+  private breathed = 0;
+  /**
+   * To be called between the steps of long work, as in `await ctx.breathe()`. Now and then it lets the rest of the
+   * program have its turn. Throws when the work is not wanted any more. `now` does not wait for the next turn.
+   */
+  breathe(now = false): Promise<void> | undefined {
+    const { stop } = this.platform;
+    if (!stop) return undefined;
+    const time = this.platform.now();
+    if (!now && time - this.breathed < SLICE) return undefined;
+    const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+    // What is waiting to be heard comes between two timers.
+    return turn().then(turn).then(() => {
+      this.breathed = this.platform.now();
+      stop.throwIfAborted();
+    });
+  }
+  async inSteps<T>(work: Steps<T>): Promise<T> {
+    if (!this.platform.stop) return finish(work);
+    try {
+      for (;;) {
+        const r = work.next();
+        if (r.done) return r.value;
+        const pause = this.breathe();
+        if (pause) await pause;
+      }
+    } finally {
+      work.return(undefined as T);
+    }
+  }
+
   // ---- clean-up
 
   /** A promise that `f` returns goes to `leaving`; nobody has to wait for it. */
@@ -322,6 +401,15 @@ export class Context implements ConfigEnvironment {
         // clean-up must never hide the real outcome
       }
     }
+  }
+
+  /** Have something closed when the invocation is over. */
+  hold(x: { close(): void }): void {
+    this.held.add(x);
+  }
+  release(): void {
+    for (const x of this.held) x.close();
+    this.held.clear();
   }
 
   envBool(name: string, fallback: boolean): boolean {

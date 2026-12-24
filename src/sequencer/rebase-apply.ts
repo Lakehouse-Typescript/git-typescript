@@ -21,7 +21,7 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
   const action = reflogAction(repo, "rebase");
   const branch = p.branch ?? "detached HEAD";
   if (!o.quiet) ctx.out("First, rewinding head to replay your work on top of it...\n");
-  if (!moveHead(repo, p.onto, null, `${action} (start): checkout ${p.ontoName}`, p.head)) {
+  if (!(await moveHead(repo, p.onto, null, `${action} (start): checkout ${p.ontoName}`, p.head))) {
     ctx.error("Could not detach HEAD");
     return giveUp(1);
   }
@@ -41,8 +41,8 @@ export async function applyPatches(repo: Repository, state: RebaseState, p: Reba
     return finishPatches(repo, state, o.quiet);
   }
   const from = p.restrict ?? p.upstream ?? p.onto;
-  const back = (): Promise<number> => {
-    moveHead(repo, p.head, p.branch, `${action} (abort): returning to ${branch}`);
+  const back = async (): Promise<number> => {
+    await moveHead(repo, p.head, p.branch, `${action} (abort): returning to ${branch}`);
     return giveUp(1);
   };
   ctx.stdout.flush();

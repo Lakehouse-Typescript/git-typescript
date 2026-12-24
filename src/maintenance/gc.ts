@@ -1,6 +1,5 @@
 import { runGit } from "../cli/nested.js";
 import { GRAPH_DEFAULTS, writeCommitGraph } from "../commit-graph/write.js";
-import { runHook } from "../hooks.js";
 import type { Pack } from "../objects/pack.js";
 import { unlinkPack } from "../packs/midx-maintain.js";
 import type { Repository } from "../repository.js";
@@ -54,7 +53,7 @@ export function repackAll(settings: GcSettings, o: Repacking): BStr[] {
 }
 
 /** Whether the user's own check has nothing against it. */
-export const mayRunUnasked = (repo: Repository): boolean => !runHook(repo, "pre-auto-gc", []);
+export const mayRunUnasked = async (repo: Repository): Promise<boolean> => !(await repo.hook("pre-auto-gc"));
 
 /** One run of `git gc`. */
 export class GarbageCollection {
@@ -70,7 +69,7 @@ export class GarbageCollection {
     if (o.background) return logged(repo, () => this.collect());
     if (o.auto) {
       if (!excess(repo)) return;
-      if (!o.skipForeground && !mayRunUnasked(repo)) return;
+      if (!o.skipForeground && !(await mayRunUnasked(repo))) return;
       if (!o.quiet) {
         ctx.err(`Auto packing the repository ${o.detach ? "in background " : ""}for optimum performance.\n`);
         ctx.err('See "git help gc" for manual housekeeping.\n');

@@ -5,6 +5,7 @@ import { Credential } from "../transport/credential.js";
 import { covers } from "../transport/credential-store.js";
 import { bin, unbin, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { unlessStopped } from "../util/until.js";
 
 interface Kept {
   c: Credential;
@@ -94,7 +95,7 @@ export async function serveCredentials(ctx: Context, socket: BStr, ready: () => 
   listener = await network.listen({ path: socket }, (c) => void serve(c));
   ready();
   plan();
-  await done;
+  await unlessStopped(ctx.platform.stop, done);
   clearTimeout(timer);
   listener.close();
 }

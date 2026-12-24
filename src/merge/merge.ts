@@ -1,4 +1,4 @@
-import { awaitCommitHook, createCommit, mergeTagHeaders, reflogAction } from "../commit/create.js";
+import { commitHook, createCommit, mergeTagHeaders, reflogAction } from "../commit/create.js";
 import { EditorError, launchEditor } from "../commit/editor.js";
 import { printStat } from "./stat.js";
 import { autoMaintenance } from "../commit/maintenance.js";
@@ -369,7 +369,7 @@ export class Merge {
     };
     const noEditor = !r.edit;
     const tree = this.reload().ix.writeTree();
-    if (r.verify && repo.hasHook("pre-merge-commit") && !(await awaitCommitHook(repo, "pre-merge-commit", [], { noEditor }))) return stop();
+    if (r.verify && repo.hasHook("pre-merge-commit") && !(await commitHook(repo, "pre-merge-commit", [], { noEditor }))) return stop();
     if (r.signOff) {
       const text = this.text();
       const end = text.replace(/\n+$/, "").length;
@@ -384,7 +384,7 @@ export class Merge {
     }
     writeMergeMessage(repo, draft);
     const file = repo.shownGitPath("MERGE_MSG");
-    if (!(await awaitCommitHook(repo, "prepare-commit-msg", [file, "merge"], { noEditor }))) return stop();
+    if (!(await commitHook(repo, "prepare-commit-msg", [file, "merge"], { noEditor }))) return stop();
     if (r.edit) {
       try {
         await launchEditor(repo, repo.gitPath("MERGE_MSG"));
@@ -393,7 +393,7 @@ export class Merge {
         return stop(e.message);
       }
     }
-    if (r.verify && !(await awaitCommitHook(repo, "commit-msg", [file], { noEditor }))) return stop();
+    if (r.verify && !(await commitHook(repo, "commit-msg", [file], { noEditor }))) return stop();
     const message = cleanupMessage(readText(ctx.fs, repo.gitPath("MERGE_MSG")) ?? "", r.cleanup, prefix);
     if (message === "") return stop("Empty commit message.");
     return createCommit(repo, { tree, parents, message, extra: mergeTagHeaders(repo, this.others.map((s) => s.named)), sign: r.sign });
@@ -412,7 +412,7 @@ export class Merge {
       await autoMaintenance(repo, r.verbosity < 0);
     }
     if (now !== null && r.stat !== null && r.verbosity >= 0) printStat(repo, head, now, { compact: r.stat === "compact" });
-    repo.hook("post-merge", [r.squash ? "1" : "0"]);
+    await repo.hook("post-merge", [r.squash ? "1" : "0"]);
     if (now !== null) await mergeAutostash.finish(repo);
   }
 

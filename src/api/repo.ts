@@ -143,9 +143,8 @@ export class Repo {
     const ctx = git.context({ cwd: directory });
     if (!ctx.fs.stat(ctx.cwd)) throw new GitError("NOT_FOUND", `no such directory: ${directory}`);
     const r = Repository.discover(ctx);
-    const repo = new Repo(git, directory, toText(r.gitDir), r.workTree === null ? null : toText(r.workTree), r.algo.name);
-    r.close();
-    return repo;
+    ctx.release();
+    return new Repo(git, directory, toText(r.gitDir), r.workTree === null ? null : toText(r.workTree), r.algo.name);
   }
 
   /** Run any git command here. */
@@ -157,11 +156,11 @@ export class Repo {
   }
   /** Fresh view of the repository for direct object access. */
   private with<T>(f: (r: Repository) => T): T {
-    const r = Repository.discover(this.git.context({ cwd: this.directory }));
+    const ctx = this.git.context({ cwd: this.directory });
     try {
-      return f(r);
+      return f(Repository.discover(ctx));
     } finally {
-      r.close();
+      ctx.release();
     }
   }
 
@@ -606,7 +605,7 @@ export class Repo {
     // Those without a place of their own are reported as FETCH_HEAD, one after the other.
     const loose = asked.filter((s) => s.dst === null && !s.negative).map((s) => s.src);
     const configured = (await this.remotes()).filter((r) => o.all || !o.remote || r.name === o.remote).flatMap((r) => parseRefspecs(r.fetch.map(fromText), "fetch"));
-    const full = asked.map((s) => ({ ...s, dst: s.dst === null || s.dst.startsWith("refs/") ? s.dst : `refs/heads/${s.dst}` }));
+    const full = asked.map((s) => ({ ...s, dst: s.dst === null || s.dst.startsWith("refs/") ? s.dst : `refs/${/^(heads|tags|remotes)\//.test(s.dst) ? "" : "heads/"}${s.dst}` }));
     return (to) => {
       const name = fromText(to);
       const src = name === "FETCH_HEAD" ? (loose.shift() ?? "HEAD") : (sourcesOf([...full, ...configured], name)[0] ?? (name.startsWith("refs/tags/") ? name : null));

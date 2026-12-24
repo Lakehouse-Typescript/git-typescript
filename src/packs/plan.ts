@@ -4,6 +4,7 @@ import { OBJ_OFS_DELTA, OBJ_REF_DELTA, packTypeName, TYPE_CODES, type Pack } fro
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
+import type { Steps } from "../util/steps.js";
 import { nameHash } from "./name-hash.js";
 import { searchDeltas } from "./delta-search.js";
 
@@ -136,12 +137,16 @@ export class PackPlan {
   }
 
   /** Find out sizes and which stored deltas can be used again. */
-  examine(): void {
+  *examine(): Steps {
     const { reuseDelta = true, reuseObject = true } = this.o;
     const packed: PackItem[] = [];
     this.fetchLacking();
-    for (const it of this.items) this.locate(it, packed);
-    for (const it of this.outside) this.locate(it, packed);
+    for (const some of [this.items, this.outside]) {
+      for (const it of some) {
+        this.locate(it, packed);
+        yield;
+      }
+    }
     // In pack order the entry headers are read front to back.
     packed.sort((a, b) => (a.pack === b.pack ? a.offset - b.offset : a.pack!.name < b.pack!.name ? -1 : 1));
     const at = new Map<Pack, Map<number, PackItem>>();
@@ -156,6 +161,7 @@ export class PackPlan {
     for (const it of packed) {
       const pack = it.pack!;
       this.o.onExamine?.(++done, total);
+      yield;
       try {
         const e = pack.entry(it.offset);
         if (e.code !== OBJ_OFS_DELTA && e.code !== OBJ_REF_DELTA) {
@@ -270,21 +276,21 @@ export class PackPlan {
   }
 
   /** Look for new deltas among the objects that have none yet. */
-  compress(): void {
+  *compress(): Steps {
     const { window = DEFAULT_WINDOW, depth = DEFAULT_DEPTH } = this.o;
     if (window < 1 || depth < 1) return;
-    if (this.o.byPath) this.compressPaths(window, depth);
+    if (this.o.byPath) yield* this.compressPaths(window, depth);
     const list = this.items.filter((i) => !i.base && this.fit(i));
     this.searched = list.length;
     if (list.length === 0) return;
-    searchDeltas(this.repo.odb, list, this.outside.filter((i) => this.fit(i)), { ...this.o, window, depth });
+    yield* searchDeltas(this.repo.odb, list, this.outside.filter((i) => this.fit(i)), { ...this.o, window, depth });
   }
 
   private fit(i: PackItem): boolean {
     return !i.noDelta && i.type !== 0 && i.size >= MIN_DELTA_TARGET && i.size < (this.o.bigFile ?? 512 << 20);
   }
 
-  private compressPaths(window: number, depth: number): void {
+  private *compressPaths(window: number, depth: number): Steps {
     const groups = new Map<number, { items: PackItem[]; outside: PackItem[] }>();
     const of = (i: PackItem): { items: PackItem[]; outside: PackItem[] } => {
       const key = i.group * 8 + i.type;
@@ -299,7 +305,7 @@ export class PackPlan {
     for (const g of groups.values()) {
       const list = g.items.filter((i) => !i.base && this.fit(i));
       const bases = g.outside.filter((i) => this.fit(i));
-      if (list.length > 0 && list.length + bases.length > 1) searchDeltas(this.repo.odb, list, bases, { ...this.o, window, depth, onProgress: undefined });
+      if (list.length > 0 && list.length + bases.length > 1) yield* searchDeltas(this.repo.odb, list, bases, { ...this.o, window, depth, onProgress: undefined });
       this.o.onPathProgress?.((done += g.items.length + g.outside.length), total);
     }
   }

@@ -191,7 +191,7 @@ class Switch {
     }
     const { nullOid } = repo.algo;
     if (old === null && to.commit === null) return 0;
-    const hook = repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]);
+    const hook = await repo.hook("post-checkout", [old ?? nullOid, to.commit ?? nullOid, "1"]);
     return hook || (moved === "failed" && o.force) ? 1 : 0;
   }
 

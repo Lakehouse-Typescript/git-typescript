@@ -37,15 +37,18 @@ export function parse(source) {
 
 const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "", GIT_TEST_MAINT_AUTO_DETACH: "0" };
 
+// The library never starts an editor on its own. Here the commands find the one they would find in a terminal.
+const EDITORS = { GIT_EDITOR: undefined, GIT_SEQUENCE_EDITOR: undefined };
+
 function place(where) {
   if (where === "memory") {
     const files = new MemoryFileSystem();
     files.mkdir("/w");
-    return { root: "/w", files, env: {}, make: (env) => new Git(portablePlatform({ fs: files }), { cwd: "/w", env }) };
+    return { root: "/w", files, env: {}, make: (env) => new Git(portablePlatform({ fs: files }), { cwd: "/w", env: { ...EDITORS, ...env } }) };
   }
   const root = tempDir();
   const env = where === "reftable" ? { GIT_DEFAULT_REF_FORMAT: "reftable" } : {};
-  return { root, files: nodePlatform.fs, env, make: (env) => gitIn(root, { author: undefined, config: {}, env }) };
+  return { root, files: nodePlatform.fs, env, make: (env) => gitIn(root, { author: undefined, config: {}, env: { ...EDITORS, ...env } }) };
 }
 
 /** Runs the steps; `check(step, got)` gets the lines that each one printed. */

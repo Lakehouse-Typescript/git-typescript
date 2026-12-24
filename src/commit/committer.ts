@@ -20,7 +20,7 @@ import { collectStatus, type commitReason, type StatusResult } from "../worktree
 import { chooseAuthor } from "./author.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { runRerere } from "../merge/rerere.js";
-import { advanceHead, awaitCommitHook, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
+import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
 import { draftHelp, draftMessage, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
 import { autoMaintenance } from "./maintenance.js";
@@ -164,7 +164,7 @@ export class Committer {
     ctx.env["GIT_AUTHOR_NAME"] = author.name;
     ctx.env["GIT_AUTHOR_EMAIL"] = author.email;
     ctx.env["GIT_AUTHOR_DATE"] = `@${author.date.time} ${formatTz(author.date.tz)}`;
-    const hook = (name: string, args: BStr[] = []): Promise<boolean> => awaitCommitHook(repo, name, args, { indexFile: staging.file, noEditor: !plan.editor });
+    const hook = (name: string, args: BStr[] = []): Promise<boolean> => commitHook(repo, name, args, { indexFile: staging.file, noEditor: !plan.editor });
     // What the hook does to the index counts for the commit, but not for deciding whether to make one.
     const hooked = r.verify && repo.hasHook("pre-commit");
     if (hooked && !(await hook("pre-commit"))) return 1;
@@ -378,7 +378,7 @@ export class Committer {
     const { repo, r, plan } = this;
     runRerere(repo, null, staging.ix);
     await autoMaintenance(repo, r.quiet);
-    commitHook(repo, "post-commit", [], { noEditor: !plan.editor });
-    if (r.amend && r.postRewrite && old !== null) postRewrite(repo, "amend", [[old, oid]]);
+    await commitHook(repo, "post-commit", [], { noEditor: !plan.editor });
+    if (r.amend && r.postRewrite && old !== null) await postRewrite(repo, "amend", [[old, oid]]);
   }
 }

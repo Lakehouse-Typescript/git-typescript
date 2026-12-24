@@ -107,7 +107,7 @@ export async function mergeStep(r: Rebase, t: TodoItem): Promise<StepResult> {
     site.forget();
     return unmerged(r, t);
   }
-  const made = r.commit({
+  const made = await r.commit({
     tree: site.ix.writeTree(), parents: [head, other], message, author: r.author(author), old: head,
     cleanup: r.cleanup, action: r.reflog("merge"), hooks: false,
   });

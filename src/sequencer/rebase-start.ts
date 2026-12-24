@@ -129,7 +129,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
     const name = r.branch ?? own.branch?.replace(/^refs\/heads\//, "");
     const what = name === undefined || name === "HEAD" ? "HEAD" : `Current branch ${name}`;
     if (!r.force) {
-      if (r.branch !== null && !switchTo(repo, own, r.branch)) return giveUp(1);
+      if (r.branch !== null && !(await switchTo(repo, own, r.branch))) return giveUp(1);
       if (!o.quiet) ctx.out(`${what} is up to date.\n`);
       ctx.stdout.flush();
       forgetStops(repo);
@@ -140,7 +140,7 @@ export async function startRebase(repo: Repository, r: RebaseRequest): Promise<n
   }
 
   if (r.verify && repo.hasHook("pre-rebase")) {
-    const status = repo.hook("pre-rebase", [r.upstream ?? upstreamName ?? "--root", ...(r.branch === null ? [] : [r.branch])]);
+    const status = await repo.hook("pre-rebase", [r.upstream ?? upstreamName ?? "--root", ...(r.branch === null ? [] : [r.branch])]);
     if (status !== null && status !== 0) {
       ctx.error("The pre-rebase hook refused to rebase.");
       return giveUp(1);
@@ -217,8 +217,8 @@ function showUpstreamChanges(repo: Repository, p: RebasePoints, verbose: boolean
 }
 
 /** Go to the branch that was named, when nothing else is to do. */
-function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }, name: BStr): boolean {
-  const ok = moveHead(repo, to.head, to.branch, `${reflogAction(repo, "rebase")}: checkout ${name}`);
+async function switchTo(repo: Repository, to: { head: Oid; branch: BStr | null }, name: BStr): Promise<boolean> {
+  const ok = await moveHead(repo, to.head, to.branch, `${reflogAction(repo, "rebase")}: checkout ${name}`);
   if (!ok) repo.ctx.error(`could not switch to ${name}`);
   return ok;
 }
@@ -255,7 +255,7 @@ async function runList(repo: Repository, state: RebaseState, p: RebasePoints, r:
   const skip = ok && !r.force ? countDone(repo, list, p.onto) : { from: p.onto, count: 0 };
   if (skip.count) state.write("done", list.splice(0, skip.count).map((t) => `${formatItem(repo, t)}\n`).join(""));
   if (ok) state.write(TODO, formatTodo(repo, list));
-  if (!moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`, p.head)) {
+  if (!(await moveHead(repo, skip.from, null, `${reflogAction(repo, "rebase")} (start): checkout ${p.ontoName}`, p.head))) {
     await giveUp(1);
     ctx.error("could not detach HEAD");
     return 1;

@@ -565,7 +565,7 @@ class Clone {
     }
     if (detached && adviceOn(ctx, repo.config, "detachedHead")) ctx.err(detachedAdvice(commit));
     this.writeFiles(commit);
-    const status = repo.hook("post-checkout", [repo.algo.nullOid, commit, "1"], { env: { GIT_DIR: repo.gitDir } }) ?? 0;
+    const status = (await repo.hook("post-checkout", [repo.algo.nullOid, commit, "1"], { env: { GIT_DIR: repo.gitDir } })) ?? 0;
     forget();
     if (status === 0 && o.submodules) return this.submodules();
     return status;

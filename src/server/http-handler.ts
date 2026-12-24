@@ -1,13 +1,15 @@
 import type { HttpHandler, HttpHandlerOptions } from "../api/http.js";
 import { Context, type Env } from "../context.js";
-import type { Platform } from "../platform/types.js";
+import { stoppable } from "../api/stoppable.js";
+import type { ByteSource, Platform } from "../platform/types.js";
 import { LOCAL_ENV } from "../submodule/repo.js";
 import { Pipe } from "../transport/pipe.js";
 import { urlDecode } from "../transport/url.js";
 import { fromHeader, fromText, toText, type BStr } from "../util/bytes.js";
-import { MemoryOutput } from "../util/io.js";
+import { MemoryOutput, PipeClosed } from "../util/io.js";
 import { resolve } from "../util/paths.js";
 import { fromStream, toStream } from "../util/streams.js";
+import { unlessStopped } from "../util/until.js";
 import { answerHttp } from "./http-backend.js";
 
 /** A request that was let in, with its surroundings, in a form that another thread can take. */
@@ -29,11 +31,14 @@ export interface HttpReply {
   body: ReadableStream<Uint8Array<ArrayBuffer>> | null;
 }
 
+/** What a web server says about a request. */
+const ABOUT_REQUEST = ["REMOTE_USER", "REMOTE_ADDR", "GIT_HTTP_EXPORT_ALL", "GIT_PROTOCOL", "HTTP_GIT_PROTOCOL"];
+
 /**
  * Serves repositories to git clients over HTTP. `context` makes the surroundings for one request, and `answer`
  * does the work once it is clear who asks for what.
  */
-export function httpHandler(context: (env: Env) => Context, answer: (call: HttpCall) => Promise<HttpReply>, o: HttpHandlerOptions): HttpHandler {
+export function httpHandler(context: () => Context, answer: (call: HttpCall, signal: AbortSignal) => Promise<HttpReply>, o: HttpHandlerOptions): HttpHandler {
   const prefix = (o.prefix ?? "").replace(/\/+$/, "");
   return async (request) => {
     const url = new URL(request.url);
@@ -50,9 +55,10 @@ export function httpHandler(context: (env: Env) => Context, answer: (call: HttpC
     if (o.exportAll) env["GIT_HTTP_EXPORT_ALL"] = "";
     const protocol = header("git-protocol");
     if (protocol !== null) env["GIT_PROTOCOL"] = protocol;
-    const ctx = context(env);
-    // Only the address says which repository is meant.
-    for (const k of LOCAL_ENV) if (!k.startsWith("GIT_CONFIG")) delete ctx.env[k];
+    const ctx = context();
+    // Only the address says which repository is meant, and only the request who asks.
+    for (const k of [...LOCAL_ENV.filter((n) => !n.startsWith("GIT_CONFIG")), ...ABOUT_REQUEST]) delete ctx.env[k];
+    Object.assign(ctx.env, env);
     const { status, headers, body } = await answer({
       env: ctx.env,
       cwd: ctx.cwd,
@@ -63,7 +69,7 @@ export function httpHandler(context: (env: Env) => Context, answer: (call: HttpC
       encoding: header("content-encoding") ?? "",
       length: header("content-length"),
       body: request.body,
-    });
+    }, request.signal);
     if (status === 403 && o.user && user === null && /\/git-receive-pack$|[?&]service=git-receive-pack(?:&|$)/.test(url.pathname + url.search)) {
       await body?.cancel();
       return new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Basic realm="git"' } });
@@ -72,34 +78,53 @@ export function httpHandler(context: (env: Env) => Context, answer: (call: HttpC
   };
 }
 
-/** Answers one request. `log` gets what a server would write to its log, and `over` says that all is sent. */
-export function answerCall(platform: Platform, call: HttpCall, on: { log(text: string): void; over?(): void }): Promise<HttpReply> {
-  const ctx = new Context({ platform, env: call.env, cwd: call.cwd, stdout: new MemoryOutput(), stderr: new MemoryOutput() });
-  const out = new Pipe();
+export interface Listening {
+  /** Gets what a server would write to its log. */
+  log(text: string): void;
+  /** All is sent. */
+  over?(): void;
+  /** Fires when the client has gone. */
+  signal: AbortSignal;
+}
+
+/** Answers one request. */
+export function answerCall(platform: Platform, call: HttpCall, on: Listening): Promise<HttpReply> {
+  // Somebody who does not read on is not waiting for the rest either.
+  const unread = new AbortController();
+  const signal = AbortSignal.any([on.signal, unread.signal]);
+  const ctx = new Context({ platform: stoppable(platform, signal), env: call.env, cwd: call.cwd, stdout: new MemoryOutput(), stderr: new MemoryOutput() });
+  const out = new Pipe([], () => unread.abort(new PipeClosed()));
   const headers: [string, string][] = [];
   let status = 200;
+  let started = false;
   let turn = Promise.resolve();
+  const incoming = fromStream(call.body);
+  const body: ByteSource = { ...incoming, read: () => unlessStopped(signal, incoming.read()) };
   return new Promise((done, fail) => {
-    const reply = answerHttp(
-      ctx,
-      { ...call, protocol: "HTTP/1.1", body: fromStream(call.body) },
-      {
-        status: (code) => (status = code),
-        header: (name, value) => headers.push([name, value]),
-        start: () => done({ status, headers, body: call.method === "HEAD" || status === 204 ? null : toStream(out) }),
-        write: (data) => void (turn = out.write(data)),
-        flush: () => turn,
-      },
-    );
-    reply
-      .catch(fail)
-      .finally(() => out.end())
-      .finally(() => {
-        const said = (ctx.stderr as MemoryOutput).text();
-        if (said !== "") on.log(toText(said));
-        on.over?.();
-      })
-      .catch(() => {});
+    const start = (): void => {
+      const silent = call.method === "HEAD" || status === 204;
+      if (silent) out.close();
+      started = true;
+      done({ status, headers, body: silent ? null : toStream(out) });
+    };
+    const write = (data: Uint8Array): void => {
+      if (out.closed) throw new PipeClosed();
+      turn = out.write(data);
+    };
+    const end = (e?: unknown): void => {
+      if (e !== undefined && !signal.aborted) {
+        ctx.report("fatal: ", e instanceof Error ? e.message : String(e));
+        if (started) out.fail(new Error("the answer could not be completed"));
+        else fail(e);
+      }
+      void out.end();
+      ctx.runExitHandlers();
+      ctx.release();
+      const said = (ctx.stderr as MemoryOutput).text();
+      if (said !== "" && !signal.aborted) on.log(toText(said));
+      on.over?.();
+    };
+    answerHttp(ctx, { ...call, protocol: "HTTP/1.1", body }, { status: (code) => (status = code), header: (name, value) => headers.push([name, value]), start, write, flush: () => unlessStopped(signal, turn) }).then(() => end(), end);
   });
 }
 

@@ -22,7 +22,7 @@ export interface DirectCommit extends NewCommit {
 }
 
 /** Make a commit nobody wants to edit and move HEAD to it. Null when a hook refused. */
-export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
+export async function commitDirectly(repo: Repository, c: DirectCommit): Promise<Oid | null> {
   const { ctx } = repo;
   let { message } = c;
   const watched = ["prepare-commit-msg", "post-commit", "reference-transaction"].some((h) => repo.hasHook(h));
@@ -30,7 +30,7 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   if (c.hooks !== false && repo.hasHook("prepare-commit-msg")) {
     const file = repo.gitPath("COMMIT_EDITMSG");
     writeText(ctx.fs, file, message);
-    if (!commitHook(repo, "prepare-commit-msg", [repo.shownGitPath("COMMIT_EDITMSG"), "message"], { noEditor: true })) {
+    if (!(await commitHook(repo, "prepare-commit-msg", [repo.shownGitPath("COMMIT_EDITMSG"), "message"], { noEditor: true }))) {
       ctx.error("'prepare-commit-msg' hook failed");
       return null;
     }
@@ -39,7 +39,7 @@ export function commitDirectly(repo: Repository, c: DirectCommit): Oid | null {
   message = cleanupMessage(message, c.cleanup, commentPrefix(repo));
   const oid = createCommit(repo, { ...c, message });
   advanceHead(repo, oid, c.old, `${c.action}: ${firstLine(message)}`);
-  if (c.hooks !== false) commitHook(repo, "post-commit", [], { noEditor: true });
+  if (c.hooks !== false) await commitHook(repo, "post-commit", [], { noEditor: true });
   repo.refs.setNote("CHERRY_PICK_HEAD", null);
   return oid;
 }

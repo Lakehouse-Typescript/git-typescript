@@ -27,9 +27,9 @@ const REMOVE = "git worktree remove [-f] <worktree>";
 const REPAIR = "git worktree repair [<path>...]";
 const UNLOCK = "git worktree unlock <worktree>";
 
-type Sub = (c: Invocation, args: BStr[]) => number;
+type Sub = (c: Invocation, args: BStr[]) => number | Promise<number>;
 
-export function worktree(c: Invocation): number {
+export function worktree(c: Invocation): number | Promise<number> {
   let run: Sub | null = null;
   const p = new Options(c.ctx, [ADD, LIST, LOCK, MOVE, PRUNE, REMOVE, REPAIR, UNLOCK]);
   for (const [name, f] of Object.entries({ add, prune, list, lock, unlock, move, remove, repair })) p.sub(name, () => (run = f));
@@ -109,7 +109,7 @@ class Adder {
     this.branch = o.branch ?? o.reset;
   }
 
-  run(): number {
+  async run(): Promise<number> {
     const { o, repo, c } = this;
     const { ctx } = c;
     trackSetting(repo, undefined);
@@ -242,7 +242,7 @@ using the --orphan flag:
   }
 
   /** `branch` is new when there is no commit. */
-  private make(commit: Oid | null, branch: BStr | null): number {
+  private make(commit: Oid | null, branch: BStr | null): Promise<number> {
     const { o, repo, c } = this;
     return addWorktree(repo, {
       path: this.path,

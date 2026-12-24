@@ -313,7 +313,7 @@ async function restoreFrom(repo: Repository, r: Request, at: Named | null, paths
   const outcome = restorePaths(repo, paths, o);
   if (outcome === "refused") return 1;
   const head = repo.head() ?? repo.algo.nullOid;
-  const hook = repo.hook("post-checkout", [head, head, "0"]) ?? 0;
+  const hook = (await repo.hook("post-checkout", [head, head, "0"])) ?? 0;
   return outcome === "failed" ? 255 : outcome === "incomplete" ? 1 : hook;
 }
 
