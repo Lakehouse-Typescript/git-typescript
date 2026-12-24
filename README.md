@@ -18,12 +18,12 @@ await writeFile("hello/README", "Hello World!\nHow are you?\n");
 await repo.add();
 await repo.commit("Say hello");
 
-const [file] = await repo.diff({ from: "main", to: "greeting" });
+const [file] = await repo.diff({ from: "master", to: "greeting" });
 file?.kind; // "modified"
-file?.hunks[0]?.lines[1]; // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
+file?.hunks[0]?.lines.at(-1); // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
 
-await repo.push({ remote: "origin", refspecs: ["greeting"], setUpstream: true });
-(await repo.status()).ahead; // 0
+const [last] = await repo.log({ maxCount: 1 });
+last?.subject; // "Say hello"
 ```
 
 - **All of git.** More than 150 commands follow git 2.98, from `clone` to `rebase --interactive`, with its options, output
@@ -38,13 +38,13 @@ await repo.push({ remote: "origin", refspecs: ["greeting"], setUpstream: true })
 | --- | --- |
 | Files | `status` `add` `remove` `move` `restore` `reset` `clean` `listFiles` |
 | History | `commit` `log` `walk` `show` `diff` `patch` `apply` `blame` `grep` `describe` `mergeBase` `isAncestor` `reflog` |
-| Branches, tags, refs | `switch` `branches` `createBranch` `deleteBranch` `renameBranch` `setUpstream` `tags` `createTag` `refs` `updateRef` `resolve` |
-| Combining work | `merge` `rebase` `cherryPick` `revert` `resume` `stash` `stashes` `stashApply` |
-| Remotes | `fetch` `pull` `push` `remotes` `addRemote` |
+| Branches, tags, refs | `switch` `currentBranch` `branches` `createBranch` `deleteBranch` `renameBranch` `setUpstream` `tags` `createTag` `deleteTag` `refs` `updateRef` `deleteRef` `resolve` |
+| Combining work | `merge` `rebase` `cherryPick` `revert` `resume` `conflict` `stash` `stashes` `stashApply` `stashDrop` |
+| Remotes | `fetch` `pull` `push` `remotes` `addRemote` `removeRemote` |
 | Objects | `readObject` `readFile` `listTree` `writeBlob` `writeTree` |
-| The rest | `worktrees` `submodules` `archive` `gc` `fsck` `getConfig` `setConfig` |
+| The rest | `worktrees` `addWorktree` `submodules` `updateSubmodules` `archive` `gc` `fsck` `getConfig` `setConfig` |
 
-Every other git command is available through `run`, in the same process:
+Every other git command is available through `run`, in the same process, and `stream` hands on output while it is written:
 
 ```ts
 const { stdout } = await repo.run(["shortlog", "-sn", "HEAD"]);
@@ -87,8 +87,9 @@ The entry uses web standard APIs only, so it suits workers and edge runtimes too
 ## Command line
 
 ```sh
-npx git-ts clone https://github.com/octocat/Hello-World.git
-npx git-ts log --oneline --graph
+npx -p git-typescript git-ts clone https://github.com/octocat/Hello-World.git
+npm install --global git-typescript
+git-ts log --oneline --graph
 ```
 
 `git-ts` takes the same commands, options and configuration as git and shares repositories with it, so you can switch
@@ -106,7 +107,9 @@ const users = new Map([[`Basic ${btoa("ada:enchantress")}`, "ada"]]);
 const handler = createGit().httpHandler({
   root: "/srv/git",
   exportAll: true,
-  user: (request) => users.get(request.headers.get("authorization") ?? "") ?? null, // guests may fetch, named users may push
+  user: (request) => users.get(request.headers.get("authorization") ?? "") ?? null,
+  authorize: ({ user, action }) => action === "fetch" || user === "ada",
+  onPush: ({ user, repository, updates }) => console.log(user, repository, updates.map((u) => u.ref)),
 });
 createServer(nodeListener(handler)).listen(8080);
 ```

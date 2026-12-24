@@ -57,14 +57,16 @@ export function programs() {
 export async function world() {
   const dir = tempDir();
   const git = gitIn(dir, { author: { name: "Ada", email: "ada@example.com" } });
-  for (const name of ["octocat/Hello-World", "team/app"]) {
-    const repo = await git.init(name, { initialBranch: "main" });
-    writeFile(repo.workTree, "README", "Hello World!\n");
-    writeFile(repo.workTree, "src/index.ts", 'console.log("hello");\n');
+  const make = async (name, initialBranch, message, files) => {
+    const repo = await git.init(name, { initialBranch });
+    for (const [file, text] of Object.entries(files)) writeFile(repo.workTree, file, text);
     await repo.add();
-    await repo.commit("Initial commit");
-    await repo.createTag("v1.0", { message: "First release" });
-    await git.clone(name, `${name}.git`, { bare: true });
-  }
+    await repo.commit(message);
+    return repo;
+  };
+  await make("octocat/Hello-World", "master", "first commit", { README: "Hello World!\n" });
+  const app = await make("team/app", "main", "Initial commit", { README: "Hello World!\n", "src/index.ts": 'console.log("hello");\n' });
+  await app.createTag("v1.0", { message: "First release" });
+  for (const name of ["octocat/Hello-World", "team/app"]) await git.clone(name, `${name}.git`, { bare: true });
   return dir;
 }

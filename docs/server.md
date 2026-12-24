@@ -27,7 +27,9 @@ git clone http://localhost:8080/git/app.git
 | `root` | The directory with the repositories. |
 | `prefix` | The part of the URL before the path of a repository, such as `/git`. |
 | `exportAll` | Serve every repository below `root`. By default a repository is served once it has a file `git-daemon-export-ok`. |
-| `user` | Says who sends a request; see below. |
+| `user` | Says who sends a request; see [Users](#users). |
+| `authorize` | Decides who may fetch and push where; see [Access](#access). |
+| `onPush` | Is told about every push; see [Pushes](#pushes). |
 | `log` | Gets what a server writes to its log. |
 
 Clients speak protocol version 0, 1 or 2. Shallow and partial clones, `git archive --remote` and the settings below
@@ -74,6 +76,42 @@ const handler = git.httpHandler({
 const refs = "http://localhost/app.git/info/refs?service=git-upload-pack";
 (await handler(new Request(refs))).status; // 401
 (await handler(new Request(refs, { headers: { authorization: `Basic ${btoa("ada:enchantress")}` } }))).status; // 200
+```
+
+## Access
+
+`authorize` decides for each repository and is asked for every request. `repository` is the path below `root`:
+
+```ts
+import { createGit } from "git-typescript";
+
+const teams = new Map([["team/app.git", ["ada", "grace"]]]);
+
+const handler = createGit().httpHandler({
+  root: "repositories",
+  user: (request) => (request.headers.get("authorization") === `Basic ${btoa("ada:enchantress")}` ? "ada" : null),
+  authorize: ({ user, repository, action }) => action === "fetch" || (user !== null && !!teams.get(repository)?.includes(user)),
+});
+```
+
+`false` asks a guest for a login and answers a user with status 403. A `Response` is sent as it is. With `authorize`,
+every repository below `root` can be asked for.
+
+## Pushes
+
+`onPush` runs after a push has changed something, so builds and notices need no hook:
+
+```ts
+import { createGit } from "git-typescript";
+
+const handler = createGit().httpHandler({
+  root: "repositories",
+  exportAll: true,
+  user: () => "ada",
+  onPush({ user, repository, updates }) {
+    for (const { ref, oldOid, newOid } of updates) console.log(`${user}: ${repository} ${ref} ${oldOid} -> ${newOid}`);
+  },
+});
 ```
 
 `receive.denyNonFastForwards`, `receive.denyDeletes` and the hooks `pre-receive`, `update` and `post-receive` decide

@@ -25,6 +25,9 @@ await git.flush();
 `Repo` is the class that the [library guide](library.md) describes. The methods that start programs, such as hooks and
 `ssh`, belong to Node.js.
 
+Commands are loaded when they are first used. With a bundler that splits code, a page starts with about 660 KB of
+minified script, 250 KB compressed. In one piece it is 2.6 MB, 930 KB compressed.
+
 ## Files
 
 `git.files` reads and writes the files:

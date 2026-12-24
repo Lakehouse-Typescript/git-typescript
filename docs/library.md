@@ -10,6 +10,7 @@ objects.
 
 - [Open a repository](#open-a-repository)
 - [Files and commits](#files-and-commits)
+- [Paths](#paths)
 - [History](#history)
 - [Differences](#differences)
 - [Branches and tags](#branches-and-tags)
@@ -17,6 +18,7 @@ objects.
 - [Remotes](#remotes)
 - [Logins](#logins)
 - [Progress, and calling work off](#progress-and-calling-work-off)
+- [Calls side by side](#calls-side-by-side)
 - [Threads](#threads)
 - [Failures](#failures)
 - [Objects and refs](#objects-and-refs)
@@ -24,20 +26,21 @@ objects.
 
 ## Open a repository
 
-`open`, `init` and `clone` work with the directory, settings and environment of the process:
+`open`, `init` and `clone` work with the directory and environment of the process, and take settings along with their own
+options:
 
 ```ts
 import { clone, init, open } from "git-typescript";
 
 const mine = await init("notes", { initialBranch: "main" });
-const theirs = await clone("https://github.com/octocat/Hello-World.git", "hello", { depth: 1 });
-const again = await open("hello/src"); // any directory in it will do
+const theirs = await clone("https://example.com/team/app.git", "app", { depth: 1 });
+const again = await open("app/src"); // any directory in it will do
 
 again.workTree === theirs.workTree; // true
 mine.objectFormat; // "sha1"
 ```
 
-`createGit` makes a `Git` with settings of its own:
+`createGit` keeps the settings for several repositories in a `Git`:
 
 ```ts
 import { createGit } from "git-typescript";
@@ -84,6 +87,8 @@ await repo.commit({
 });
 ```
 
+`commit` takes the message, and `amend` keeps the last one unless there is another. Hooks run as they do in git.
+
 A `status` entry has both sides of a file: `staged` is the change between `HEAD` and the index, and `unstaged` the one
 between the index and the file.
 
@@ -98,12 +103,37 @@ await repo.reset("HEAD~1", "hard");
 (await repo.listFiles()).join(" "); // "a.txt b.txt"
 ```
 
+## Paths
+
+Paths start from the directory that the repository was opened in, or are absolute. A path stands for the file or
+directory of that name, whatever characters are in it. An object with `pathspec` is a pattern as on the command line:
+
+```ts
+import { mkdir, writeFile } from "node:fs/promises";
+import { init } from "git-typescript";
+
+const repo = await init("site", { initialBranch: "main" });
+await mkdir("site/pages");
+await writeFile("site/pages/[id].tsx", "");
+await writeFile("site/pages/index.tsx", "");
+await writeFile("site/notes.md", "");
+
+await repo.add("pages/[id].tsx");
+await repo.listFiles(); // ["pages/[id].tsx"]
+
+await repo.add([{ pathspec: "*.tsx" }, { pathspec: ":(exclude)vendor" }]);
+await repo.listFiles(); // ["pages/[id].tsx", "pages/index.tsx"]
+```
+
+Names of branches, remotes and revisions may come from users: the typed methods take a value for nothing but a value, and
+answer one that starts with a dash with `INVALID_ARGUMENT`.
+
 ## History
 
 ```ts
 import { clone } from "git-typescript";
 
-const repo = await clone("https://github.com/octocat/Hello-World.git", "hello");
+const repo = await clone("https://example.com/team/app.git", "app");
 
 const commits = await repo.log({ maxCount: 20, paths: ["src"], since: "2 years ago" });
 for (const c of commits) console.log(c.oid.slice(0, 7), c.author.date.toISOString(), c.subject);
@@ -112,7 +142,8 @@ const [release] = await repo.log({ revisions: "v1.0", maxCount: 1 });
 release?.subject; // "Initial commit"
 ```
 
-`walk` gives the same commits one at a time and reads them as you go, which suits long histories:
+`walk` hands out the same commits while git still reads history, and stops it as soon as you leave the loop. That suits
+long histories:
 
 ```ts
 for await (const c of repo.walk({ revisions: ["main", "^origin/main"] })) {
@@ -125,7 +156,8 @@ lines[0]?.summary; // "Initial commit"
 const hits = await repo.grep("console", { paths: ["src"] });
 hits.map((h) => `${h.path}:${h.line}`); // ["src/index.ts:1"]
 
-await repo.describe("HEAD"); // "v1.0"
+await repo.describe(); // "v1.0"
+await repo.describe("HEAD", { match: "v*", abbrev: 0 }); // "v1.0", or null without such a tag
 await repo.mergeBase("HEAD", "origin/main"); // the id of a commit, or null
 ```
 
@@ -150,7 +182,7 @@ await writeFile("hello/README", "Hello World!\nHow are you?\n");
 const [file] = await repo.diff();
 file?.kind; // "modified"
 file?.added; // 1
-file?.hunks[0]?.lines[1]; // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
+file?.hunks[0]?.lines.at(-1); // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
 
 const patch = await repo.patch();
 await repo.restore("README");
@@ -158,12 +190,14 @@ await repo.apply(patch, { index: true });
 (await repo.status()).entries[0]?.staged; // "modified"
 ```
 
+Modes are numbers as in the index, such as `0o100644` for a file and `0o100755` for a program.
+
 ## Branches and tags
 
 ```ts
 import { clone } from "git-typescript";
 
-const repo = await clone("https://github.com/octocat/Hello-World.git", "hello");
+const repo = await clone("https://example.com/team/app.git", "app");
 
 await repo.switch("topic", { create: true });
 await repo.commit({ message: "Try something", allowEmpty: true });
@@ -204,6 +238,9 @@ const merged = await repo.merge("french");
 merged.status; // "conflicts"
 merged.conflicts; // ["greeting"]
 
+const sides = await repo.conflict("greeting"); // base, ours and theirs, each with its id, mode and bytes
+new TextDecoder().decode(sides?.theirs?.data); // "Bonjour\n"
+
 await writeFile("project/greeting", "Hi, bonjour\n");
 await repo.add("greeting");
 const done = await repo.resume("merge"); // or resume("merge", "abort") to go back
@@ -219,10 +256,12 @@ const picked = await repo.cherryPick("french", { recordOrigin: true });
 if (picked.status === "conflicts") await repo.resume("cherry-pick", "abort");
 
 await writeFile("project/greeting", "Later\n");
-await repo.stash({ message: "for later" });
-(await repo.stashes())[0]?.message; // "On main: for later"
+const entry = await repo.stash({ message: "for later" }); // null when there is nothing to put aside
+entry?.message; // "On main: for later"
 await repo.stashApply(0, { drop: true });
 ```
+
+One thing at a time: something new that starts while a merge or rebase waits for you rejects with `IN_PROGRESS`.
 
 ## Remotes
 
@@ -244,7 +283,21 @@ await repo.addRemote("fork", "https://github.com/octocat/Hello-World.git");
 (await repo.remotes()).map((r) => r.name); // ["fork", "origin"]
 ```
 
-A ref that the other side turns down comes back with `status: "rejected"` and a `reason`, such as `"fetch first"`.
+When a ref is turned down, both reject with a `RefsRejectedError`. Its `updates` say what became of every ref, with a
+`reason` for those that are `"rejected"`, and its message includes what the server had to say.
+
+```ts
+import { clone, RefsRejectedError } from "git-typescript";
+
+const repo = await clone("https://example.com/team/app.git", "app");
+await repo.commit({ message: "Start over", amend: true });
+try {
+  await repo.push();
+} catch (e) {
+  if (!(e instanceof RefsRejectedError)) throw e;
+  e.updates[0]?.reason; // such as "fetch first"
+}
+```
 
 URLs can be `https://`, `http://`, `ssh://`, `user@host:path`, `git://`, `file://` or a path. SSH uses the `ssh` program
 and its configuration.
@@ -256,7 +309,7 @@ needed:
 import { clone } from "git-typescript";
 
 const repo = await clone("https://github.com/octocat/Hello-World.git", "hello", { filter: "blob:none", singleBranch: true });
-await repo.readTextFile("v1.0", "README"); // "Hello World!\n"
+await repo.readTextFile("HEAD", "README"); // "Hello World!\n"
 ```
 
 ## Logins
@@ -284,17 +337,39 @@ const git = createGit({
   onProgress: ({ title, done, total, remote }) => {
     console.log(`${remote ? "remote: " : ""}${title}: ${total ? `${done}/${total}` : done}`);
   },
+  onRemoteMessage: (line) => console.log("remote:", line), // what the server and its hooks say
 });
 const repo = await git.clone("https://github.com/octocat/Hello-World.git", "hello", { signal: AbortSignal.timeout(60_000) });
 ```
 
-`clone`, `fetch`, `pull`, `push` and `run` take a `signal`. It ends the work wherever that waits for a network or a
-program. Half-finished files are removed, and the promise rejects with the reason of the signal.
+Calls that may take long have a `signal`: `clone`, `fetch`, `pull`, `push`, `commit`, `merge`, `rebase`, `cherryPick`,
+`revert`, `resume`, `gc`, `run` and `stream`. It ends the work wherever that stands, also inside of a hook. Half-finished
+files are removed, and the promise rejects with the reason of the signal.
+
+## Calls side by side
+
+The methods of a `Repo` can be called at the same time. Those that change the repository follow each other in the order
+of the calls, those that exchange something with a remote do so among themselves, and reading goes on all the while:
+
+```ts
+import { clone } from "git-typescript";
+
+const repo = await clone("https://example.com/team/app.git", "app");
+await Promise.all([
+  repo.fetch(),
+  repo.commit({ message: "One", allowEmpty: true }),
+  repo.commit({ message: "Two", allowEmpty: true }),
+  repo.status(),
+]);
+(await repo.log({ maxCount: 2 })).map((c) => c.subject); // ["Two", "One"]
+```
+
+`run` and `stream` start at once. Other processes are kept out by git's own lock files, as always.
 
 ## Threads
 
-Git's work with files happens in one go, which is fastest. With `threads` it happens in worker threads, and the thread
-that asks stays free for other work, such as answering requests:
+Long work makes room for other work of your program every few milliseconds. With `threads` it happens in worker threads,
+and uses the other processors too:
 
 ```ts
 import { createGit } from "git-typescript";
@@ -331,11 +406,16 @@ try {
 | `NOT_FOUND` | No such file, remote, work tree or repository on a server. |
 | `REVISION_NOT_FOUND`, `REVISION_AMBIGUOUS` | A name for a commit leads nowhere, or to several. |
 | `REF_NOT_FOUND`, `REF_INVALID` | There is no such branch or tag, or it cannot be called that. |
-| `REF_CONFLICT` | The ref exists already, or has another value than expected. |
+| `REF_CONFLICT` | The ref has another value than expected, or was changed by somebody else. |
+| `ALREADY_EXISTS` | There is a branch, tag, remote or directory of that name. |
 | `NOTHING_TO_COMMIT` | Everything is committed. |
+| `IDENTITY_MISSING` | A commit needs a name and an address: the `author` option, or `user.name` and `user.email`. |
+| `PATH_IGNORED` | The file is ignored; `force` adds it all the same. |
 | `WOULD_OVERWRITE` | Changes that are not committed are in the way. |
 | `MERGE_CONFLICT` | Files with conflicts have to be resolved first. |
 | `MERGE_FAILED` | The histories do not go together this way, for example without a fast-forward. |
+| `IN_PROGRESS` | A merge, rebase, cherry-pick or revert has to be finished or given up first. |
+| `NOT_IN_PROGRESS` | There is nothing to continue or to give up. |
 | `PATCH_REJECTED` | A patch does not fit the files. |
 | `NOT_MERGED` | The branch has commits that are nowhere else. |
 | `IN_USE` | The branch is checked out in a work tree. |
@@ -343,6 +423,7 @@ try {
 | `LOCKED` | Another process is changing the same file. |
 | `AUTH_REQUIRED` | The server wants a login, or another one. |
 | `PUSH_REJECTED` | The server refused a ref. |
+| `NO_UPSTREAM`, `NO_REMOTE` | The branch has nothing to pull from or push to; `setUpstream` and `addRemote` help. |
 | `REMOTE_ERROR`, `PROTOCOL_ERROR` | The server cannot be reached, or its answer breaks the protocol. |
 | `OBJECT_NOT_FOUND`, `OBJECT_CORRUPT`, `OBJECT_TYPE_MISMATCH` | An object is missing, damaged or of another type. |
 | `INDEX_CORRUPT`, `INDEX_CONFLICT` | The index is damaged, or has conflicts. |
@@ -357,7 +438,7 @@ try {
 ```ts
 import { clone } from "git-typescript";
 
-const repo = await clone("https://github.com/octocat/Hello-World.git", "hello");
+const repo = await clone("https://example.com/team/app.git", "app");
 
 const readme = await repo.readFile("HEAD", "README"); // bytes; readTextFile for text
 const tree = await repo.listTree("HEAD", { recursive: true, sizes: true });
@@ -394,6 +475,13 @@ check.exitCode; // 1
 
 const { stdoutBytes } = await repo.run(["hash-object", "-w", "--stdin"], { stdin: new Uint8Array([0, 1, 2]) });
 stdoutBytes.length; // 41
+```
+
+`stream` hands on output while it is written, for archives, big files and long lists:
+
+```ts
+const archive = new Response(repo.stream(["archive", "--format=tar", "HEAD"])); // an answer of a web server
+(await archive.arrayBuffer()).byteLength; // 10240
 ```
 
 `accept` lists statuses that are answers rather than failures, and `"any"` accepts all of them. A result has `code` as
