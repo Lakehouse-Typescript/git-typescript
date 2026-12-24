@@ -113,8 +113,8 @@ class GraphWriter {
   run(): boolean {
     const { o, old } = this;
     if (!this.collect()) return false;
-    // What lower layers have follows from the links.
-    if (this.split && this.seeds.length) this.homeOf(GRAPH_CHAIN);
+    // Made before the links are followed, which may fail.
+    if (this.split && this.seeds.some((oid) => !old || old.find(oid) < 0)) this.homeOf(GRAPH_CHAIN);
     if (o.append && old) for (let i = 0; i < old.top.count; i++) this.seeds.push(old.top.oidAt(i));
     this.close();
     if (!this.oids.length && o.split !== "replace") return true;
