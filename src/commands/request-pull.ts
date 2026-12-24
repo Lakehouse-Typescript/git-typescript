@@ -7,7 +7,7 @@ import { mergeBasesMany } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import { formatCommit } from "../revision/pretty.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { ExitError } from "../util/errors.js";
+import { ExitError, GitError } from "../util/errors.js";
 
 const RULE = "-".repeat(64) + "\n";
 
@@ -33,7 +33,7 @@ export async function requestPull(c: Invocation): Promise<number> {
   }
   const colon = end.lastIndexOf(":");
   const there = end.slice(colon + 1);
-  const from = revisions(repo).find(start + "^0")?.oid;
+  const from = known(c, start + "^0");
   if (from === undefined) return refuse(c, `Not a valid revision: ${start}`);
   const offer = findOffer(c, (colon < 0 ? end : end.slice(0, colon)) || "HEAD");
   if (!offer) return 1;
@@ -61,6 +61,17 @@ export async function requestPull(c: Invocation): Promise<number> {
   return found === "same" ? 0 : 1;
 }
 
+/** What a name stands for. Where even asking fails, the reason is told first. */
+function known({ ctx, repo }: Invocation, name: BStr, o: { quiet?: boolean } = {}): BStr | undefined {
+  try {
+    return revisions(repo).find(name, o)?.oid;
+  } catch (e) {
+    if (!(e instanceof GitError)) throw e;
+    if (!o.quiet) ctx.err(`fatal: ${e.message}\n`);
+    return undefined;
+  }
+}
+
 function refuse(c: Invocation, message: BStr): number {
   c.ctx.err(`fatal: ${message}\n`);
   return 1;
@@ -73,7 +84,7 @@ function findOffer(c: Invocation, name: BStr): Offer | null {
   if (symref === null && !isValidRefName(name, { onelevel: true })) c.ctx.err(`fatal: No such ref: ${name}\n`);
   const all = symref !== null ? [symref] : [...repo.refs.list("refs/heads/"), ...repo.refs.list("refs/tags/")].map((r) => r.name).filter((r) => isTail(r, name));
   const ref = all[0] ?? null;
-  const oid = ref === null ? revisions(repo).find(name, { quiet: true })?.oid ?? null : repo.refs.oid(ref);
+  const oid = ref === null ? known(c, name, { quiet: true }) ?? null : repo.refs.oid(ref);
   const commit = oid && revisions(repo).commitOf(oid);
   if (all.length > 1 || (oid !== null && commit === null)) {
     refuse(c, `Ambiguous revision: ${name}`);

@@ -79,7 +79,7 @@ export function resetEntries(repo: Repository, ix: Index, tree: Oid | null, o: {
     last.add(e.path);
     if (!o.noteMissing) drop.push(e.path);
     else {
-      const n = makeEntry(e.path, MODE_FILE, repo.algo.emptyBlob);
+      const n = makeEntry(e.path, MODE_FILE, repo.odb.write("blob", new Uint8Array(0)));
       n.intentToAdd = true;
       n.skipWorktree = e.skipWorktree;
       fresh.push(n);
