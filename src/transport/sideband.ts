@@ -18,7 +18,9 @@ export class RemoteText {
   private line = "";
   private told = 0;
   private readonly colors = new Map<BStr, BStr>();
-  private readonly suffix: BStr;
+  /** Clears the line that a progress bar may have left, before the text or behind it. */
+  private readonly before: BStr;
+  private readonly behind: BStr;
   constructor(
     private readonly ctx: Context,
     config: Config,
@@ -27,7 +29,9 @@ export class RemoteText {
     private readonly progress = true,
   ) {
     const term = ctx.env["TERM"];
-    this.suffix = ctx.stderr.isTTY && term !== undefined && term !== "dumb" ? "\x1b[K" : "        ";
+    const smart = ctx.stderr.isTTY && term !== undefined && term !== "dumb";
+    this.before = smart ? "\x1b[Kremote: " : "remote: ";
+    this.behind = smart ? "" : "        ";
     if (wantsColor(ctx, config)) {
       for (const [word, standard] of Object.entries(KEYWORDS)) {
         const e = config.entry(`color.remote.${word}`);
@@ -45,7 +49,7 @@ export class RemoteText {
     let out = "";
     for (let m = /[\n\r]/.exec(text); m; m = /[\n\r]/.exec(text)) {
       const line = text.slice(0, m.index);
-      if (!(ctx.onProgress && this.tell(line)) || this.progress) out += `remote: ${this.dress(line)}${line === "" ? "" : this.suffix}${m[0]}`;
+      if (!(ctx.onProgress && this.tell(line)) || this.progress) out += `${this.before}${this.dress(line)}${line === "" ? "" : this.behind}${m[0]}`;
       text = text.slice(m.index + 1);
     }
     this.line = text;
@@ -68,14 +72,14 @@ export class RemoteText {
   /** Show what came without a line end. */
   finish(): void {
     if (this.line === "") return;
-    this.ctx.err(`remote: ${this.dress(this.line)}\n`);
+    this.ctx.err(`${this.before}${this.dress(this.line)}\n`);
     this.line = "";
   }
 
   /** What the other side says before it hangs up. */
   last(data: Uint8Array): void {
     this.finish();
-    this.ctx.err(`remote: ${this.dress(bin(data))}\n`);
+    this.ctx.err(`${this.before}${this.dress(bin(data))}\n`);
   }
 
   private dress(line: BStr): BStr {

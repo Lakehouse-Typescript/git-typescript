@@ -22,6 +22,8 @@ export class Progress {
   private ended = false;
   private updated = false;
   private told = 0;
+  /** Up to this many bytes the line leaves the speed out: it would not mean anything. */
+  tooFast = 0;
 
   constructor(
     readonly ctx: Context,
@@ -91,6 +93,7 @@ export class Progress {
     this.rate = this.speed(s[0]!.bytes, s[0]!.at, now);
   }
   private speed(from: number, since: number, now: number): string {
+    if (this.bytes! <= this.tooFast) return "";
     const rate = Math.floor(((this.bytes! - from) * 1000) / Math.max(1, now - since));
     return `, ${humanBytes(this.bytes!)} | ${humanBytes(rate, true)}`;
   }

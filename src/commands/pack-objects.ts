@@ -325,7 +325,10 @@ class PackCommand {
       given: (oid) => this.given?.(oid) ?? null,
       noDelta: (path) => attributes.get(path, "delta") === false,
       onExamine: (done, total) => this.step("Counting objects", done, total),
-      onProgress: (done, total) => this.step("Compressing objects", done, total),
+      onProgress: (done, total) => {
+        // A single object has nothing to be compared with.
+        if (total > 1) this.step("Compressing objects", done, total);
+      },
       onPathProgress: (done, total) => this.step("Compressing objects by path", done, total),
     });
   }
@@ -714,14 +717,14 @@ class PackCommand {
       const out = new PackOutput(repo, (b) => stdout.write(b));
       out.header(total);
       for (const done of this.verbatim?.write(out, { ofsDelta: s.ofsDelta }) ?? []) {
-        bar?.update(done, out.size);
+        bar?.update(done, out.size + repo.algo.rawsz);
         if (stdout.settle) await stdout.settle();
       }
       for (const it of this.sent.values()) if (!it.outside) it.at = this.verbatim!.offsetOf(it.oid);
       for (const it of order) {
         for (const i of w.family(it)) {
           w.put(out, i);
-          bar?.update(copied + w.written, out.size);
+          bar?.update(copied + w.written, out.size + repo.algo.rawsz);
           if (stdout.settle) await stdout.settle();
         }
       }

@@ -15,7 +15,7 @@ import { createNegotiator, negotiationAlgorithm, type Negotiator } from "./negot
 import type { Greeting, RemoteRef } from "./remote-refs.js";
 import { extendedShallow, type ShallowChange } from "./shallow.js";
 import type { Masked, RemoteText } from "./sideband.js";
-import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings, type PackDisplay } from "./take-pack.js";
+import { asChild, readFsckSettings, readPackHead, takePack, type FsckSettings, type PackDisplay, UNPACKING } from "./take-pack.js";
 
 /** What both generations of the protocol need for fetching. */
 
@@ -264,7 +264,7 @@ export class FetchSession {
     const view = ends ? repo.withEnv({ GIT_SHALLOW_FILE: ends.path }) : this.view;
     let got;
     try {
-      got = await asChild(ctx, argv, () => takePack(view, start.head, source, options, titles));
+      got = await asChild(ctx, argv, () => takePack(view, start.head, source, options, { ...titles, toEnd: true }));
     } finally {
       if (ends) view.close();
       ends?.remove();
@@ -343,7 +343,7 @@ export class FetchSession {
       options.links = !o.promisor && !scattered;
       argv.push(!options.links ? `--fsck-objects${fsck.text}` : `--strict${fsck.text}`);
     }
-    const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars && ctx.stderr.isTTY ? "Unpacking objects" : null, resolving: null };
+    const titles = index ? { receiving: bars ? "Receiving objects" : null, resolving: bars ? "Resolving deltas" : null } : { receiving: bars && ctx.stderr.isTTY ? UNPACKING : null, resolving: null };
     return { argv, options, titles };
   }
 }

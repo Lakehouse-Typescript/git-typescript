@@ -30,7 +30,13 @@ export interface PackDisplay {
   /** Titles of the progress bars; null hides one from the user. */
   receiving: string | null;
   resolving: string | null;
+  /** Nothing else comes behind the pack: read on to the end, so that the last words of the server stand before our own. */
+  toEnd?: boolean;
 }
+
+export const UNPACKING = "Unpacking objects";
+/** A pack of this size or less is here too fast for its speed to mean anything. */
+const AT_ONCE = 65536;
 
 /** Store a pack that arrives in pieces; `head` was read before. */
 export async function takePack(repo: Repository, head: Uint8Array, source: ByteSource, options: ReceivePackOptions, show: PackDisplay): Promise<ReceivedPack> {
@@ -45,9 +51,10 @@ export async function takePack(repo: Repository, head: Uint8Array, source: ByteS
         stage = now;
         bar?.stop();
         bar = Progress.open(ctx, title !== null, title ?? standard, total);
+        if (bar && title !== UNPACKING) bar.tooFast = AT_ONCE;
       }
       if (done > 0 || now !== "Receiving") bar?.update(done, bytes > 0 ? bytes : undefined);
-      if (now === "Receiving" && done === total) bar?.stop();
+      if (now === "Receiving" && done === total && !show.toEnd) bar?.stop();
     },
   });
   try {
@@ -59,6 +66,7 @@ export async function takePack(repo: Repository, head: Uint8Array, source: ByteS
       if (b === null) break;
       receiver.push(b);
     }
+    if (show.toEnd) while (receiver.done && (await source.read()) !== null);
     const out = receiver.finish();
     const extra = receiver.completed;
     (bar as Progress | null)?.stop(extra ? `completed with ${extra} local object${extra === 1 ? "" : "s"}` : undefined);

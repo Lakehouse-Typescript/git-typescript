@@ -150,22 +150,17 @@ export class PackIndexer {
       onBytes: (b) => this.store(b),
       onLarge: (code, size) => (code === OBJ_BLOB && size > big ? this.hashLarge(size) : null),
     });
-    if (options.header) {
-      this.pushed = HEADER_SIZE;
-      this.guard(() => this.stream.header(options.header!));
-    }
+    if (options.header) this.guard(() => this.stream.header(options.header!));
   }
 
   // ---- receiving
 
   push(chunk: Uint8Array): void {
-    this.pushed += chunk.length;
     // Nothing worth measuring when all of it comes at once.
-    if (this.stream.count > 0) this.arrived = this.pushed;
+    if (this.stream.count > 0) this.inPieces = true;
     this.guard(() => this.stream.push(chunk));
   }
-  private pushed = 0;
-  private arrived = 0;
+  private inPieces = false;
 
   private guard<T>(f: () => T): T {
     try {
@@ -261,7 +256,7 @@ export class PackIndexer {
         this.links?.parse(type, rec.oid, new Uint8Array(0));
       }
     }
-    this.options.onProgress?.("Receiving", this.stream.seen, this.stream.count, this.arrived);
+    this.options.onProgress?.("Receiving", this.stream.seen, this.stream.count, this.inPieces ? this.stream.bytes + this.algo.rawsz : 0);
   }
 
   private keep(rec: Entry, data: Uint8Array): void {
