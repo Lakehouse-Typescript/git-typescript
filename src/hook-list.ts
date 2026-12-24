@@ -159,7 +159,8 @@ export function hookScript(host: HookHost, event: BStr): BStr | null {
   const st = ctx.fs.stat(path);
   if (!st || (st.mode & 0o170000) === 0o040000) return null;
   if (!ctx.fs.access(path, 1)) {
-    if (config.bool("advice.ignoredhook", true)) {
+    if (!ctx.ignoredHooks.has(event) && config.bool("advice.ignoredhook", true)) {
+      ctx.ignoredHooks.add(event);
       ctx.hint(`The '${repo && path.startsWith(repo.gitDir) ? repo.show(path) : path}' hook was ignored because it's not set as executable.\nYou can disable this warning with \`git config set advice.ignoredHook false\`.`);
     }
     return null;
