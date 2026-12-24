@@ -113,6 +113,8 @@ export class Credential {
           break;
         }
         case "url":
+          // It starts afresh.
+          Object.assign(this, new Credential());
           if (!this.fromUrl(ctx, value)) throw fatal(`credential url cannot be parsed: ${value}`, "INVALID_ARGUMENT");
           break;
       }
