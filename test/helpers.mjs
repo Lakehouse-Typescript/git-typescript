@@ -39,7 +39,7 @@ class Installed extends Git {
 
 export function gitIn(cwd, extra = {}) {
   const s = { ...settings(cwd), ...extra };
-  return process.env.GIT_BINARY ? new Installed(nodePlatform, s, () => ({ PATH: process.env.PATH })) : createGit(s);
+  return process.env.GIT_BINARY ? new Installed(nodePlatform, s, () => ({ PATH: process.env.PATH })) : createGit(process.env.THREADS ? { ...s, threads: Number(process.env.THREADS) } : s);
 }
 
 export async function newRepo(options = {}) {

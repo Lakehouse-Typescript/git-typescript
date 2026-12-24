@@ -4,7 +4,7 @@ import { fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { compareTreeEntries, encodeTree } from "../objects/tree.js";
-import type { Git, RunOptions } from "./git.js";
+import type { Git, RunOptions, Stoppable } from "./git.js";
 import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus } from "./parse.js";
 import type {
   BlameLine,
@@ -91,7 +91,7 @@ export interface MergeOptions {
   strategyOptions?: readonly string[];
   allowUnrelatedHistories?: boolean;
 }
-export interface FetchOptions {
+export interface FetchOptions extends Stoppable {
   remote?: string;
   refspecs?: readonly string[];
   prune?: boolean;
@@ -101,7 +101,13 @@ export interface FetchOptions {
   all?: boolean;
   force?: boolean;
 }
-export interface PushOptions {
+export interface PullOptions extends Stoppable {
+  remote?: string;
+  branch?: string;
+  rebase?: boolean;
+  fastForwardOnly?: boolean;
+}
+export interface PushOptions extends Stoppable {
   remote?: string;
   refspecs?: readonly string[];
   /** "lease" refuses when the remote moved since the last fetch. */
@@ -117,6 +123,7 @@ export interface PushOptions {
 const list = (v: string | readonly string[] | undefined): string[] => (v === undefined ? [] : typeof v === "string" ? [v] : [...v]);
 const when = (d: Date | string): string => (typeof d === "string" ? d : `@${Math.floor(d.getTime() / 1000)}`);
 const paths = (p: readonly string[] | undefined): string[] => (p?.length ? ["--", ...p] : []);
+const stop = ({ signal }: Stoppable): Stoppable => (signal ? { signal } : {});
 const rows = (s: string): string[] => s.split("\n").filter((l) => l !== "");
 
 /** One repository. Paths are relative to the directory it was opened in. */
@@ -469,8 +476,8 @@ export class Repo {
     const text = `${r.stderr}${r.stdout}`.trim();
     return new GitCommandError(args, r, "FATAL", text.replace(/^(fatal|error): /, "") || `git ${args[0]} exited with status ${r.exitCode}`);
   }
-  private async sequence(args: string[]): Promise<SequenceOutcome> {
-    const r = await this.run(args, { accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" } });
+  private async sequence(args: string[], o: Stoppable = {}): Promise<SequenceOutcome> {
+    const r = await this.run(args, { ...stop(o), accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" } });
     const head = await this.resolve("HEAD");
     if (r.exitCode === 0) return { status: "done", head, conflicts: [] };
     const conflicts = await this.conflicted();
@@ -551,7 +558,7 @@ export class Repo {
     if (o.all) args.push("--all");
     else if (o.refspecs?.length) args.push(o.remote ?? "origin", ...o.refspecs);
     else if (o.remote) args.push(o.remote);
-    const r = await this.run(args, { accept: [0, 1] });
+    const r = await this.run(args, { accept: [0, 1], ...stop(o) });
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).map((l): RefUpdate => {
       const [oldOid, newOid, to] = l.slice(2).split(" ") as [string, string, string];
@@ -560,10 +567,10 @@ export class Repo {
     if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw await this.failure(args, r);
     return out;
   }
-  async pull(o: { remote?: string; branch?: string; rebase?: boolean; fastForwardOnly?: boolean } = {}): Promise<SequenceOutcome> {
+  async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
     if (o.remote || o.branch) args.push(o.remote ?? "origin", ...list(o.branch));
-    return this.sequence(args);
+    return this.sequence(args, o);
   }
   /** Send refs. Refused updates come back with status "rejected" and a reason. */
   async push(o: PushOptions = {}): Promise<RefUpdate[]> {
@@ -576,7 +583,7 @@ export class Repo {
     if (o.dryRun) args.push("--dry-run");
     for (const p of o.pushOptions ?? []) args.push(`--push-option=${p}`);
     if (o.remote || o.refspecs?.length) args.push(o.remote ?? "origin", ...(o.refspecs ?? []));
-    const r = await this.run(args, { accept: [0, 1] });
+    const r = await this.run(args, { accept: [0, 1], ...stop(o) });
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).flatMap((l): RefUpdate[] => {
       const m = /^([ +*=!-])\t([^:\t]*):([^\t]*)\t(.*)$/.exec(l);
