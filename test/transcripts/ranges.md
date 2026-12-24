@@ -79,3 +79,10 @@ The ref a branch was started from.
     ^cf92a52 1) 3
     fatal: --reverse and --first-parent together require specified latest commit
     [128]
+    $ git tag stuff HEAD:b; git for-each-ref --format='%(refname:short) %(is-base:HEAD)'; git tag -d stuff
+    main (HEAD)
+    side 
+    top 
+    old 
+    stuff 
+    Deleted tag 'stuff' (was b8626c4)

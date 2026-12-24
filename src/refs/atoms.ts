@@ -422,14 +422,16 @@ function closestBase(repo: Repository, base: Oid, items: readonly RefItem[]): Re
   let best: RefItem | null = null;
   let least = Infinity;
   const seen = new Set<Oid>();
-  for (const x of items) {
-    const tip = x.findCommit() ?? undefined;
-    let at = tip;
+  // All are read first, because those that are broken are to be told.
+  const tips = items.map((x) => x.findCommit() ?? undefined);
+  const exact = tips.indexOf(base);
+  if (exact >= 0) return items[exact]!;
+  for (const [i, x] of items.entries()) {
+    let at = tips[i];
     // A chain walked before cannot lead to anything better.
     while (at && !seen.has(at)) {
       const d = depth.get(at);
       if (d !== undefined) {
-        if (tip === base) return x;
         if (d < least) {
           least = d;
           best = x;
