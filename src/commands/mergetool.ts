@@ -64,7 +64,7 @@ function pathsToMerge(repo: Repository, r: Request): BStr[] {
   }
   const order = r.orderFile ?? repo.config.path("diff.orderfile", repo.ctx);
   const list = all.filter(wanted);
-  return order === null ? list : byOrderFile(repo, order, list);
+  return order === null ? list : byOrderFile(repo, order, list, (p) => p);
 }
 
 export async function mergetool(c: Invocation): Promise<number> {

@@ -4,7 +4,7 @@ import { isDir } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { transportAllowed } from "../transport/allow.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { GitError, isStepError } from "../util/errors.js";
 import { mkdirs } from "../util/fsutil.js";
 import { Bundle, isBundle } from "./header.js";
 import { type BundleList, parseToken, readBundleList } from "./list.js";
@@ -135,7 +135,7 @@ export class BundleFetch {
       try {
         repo.refs.update(name, r.oid, undefined, { message: "fetched bundle" });
       } catch (e) {
-        if (!(e instanceof GitError)) throw e;
+        if (!isStepError(e)) throw e;
         repo.ctx.error(`update_ref failed for ref '${name}': ${e.message}`);
       }
     }

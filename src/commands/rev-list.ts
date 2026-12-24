@@ -135,7 +135,6 @@ class RevList {
     this.lookAhead(c.args);
     let strange = false;
     this.diff = new DiffOptions(repo);
-    this.diff.loadBasicConfig(repo.config);
     this.query = new RevisionQuery(repo, {
       objects: true,
       diff: this.diff,
@@ -146,7 +145,7 @@ class RevList {
       },
       ...(this.missing !== null && this.missing !== "error" ? { lost: (oid) => this.lose(oid, null, "") } : {}),
     });
-    this.names = new Decorations(repo, { include: [], exclude: [], softExclude: [] }, false);
+    this.names = new Decorations(repo, () => ({ include: [], exclude: [], softExclude: [] }), false);
     this.query.parse(c.args);
     if (strange) throw this.usage();
     this.check();

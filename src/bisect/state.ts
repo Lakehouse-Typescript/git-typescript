@@ -4,7 +4,7 @@ import type { Repository } from "../repository.js";
 import { bisectTerms, type BisectTerms } from "../revision/bisect-terms.js";
 import { formatCommit } from "../revision/pretty.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { isStepError } from "../util/errors.js";
 import { appendText, exists, readText, removeFile, writeText } from "../util/fsutil.js";
 
 const REFS = "refs/bisect/";
@@ -147,7 +147,7 @@ export class BisectState {
     try {
       this.repo.refs.update(ref, oid);
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       this.repo.ctx.error(`update_ref failed for ref '${ref}': ${e.message}`);
       return false;
     }

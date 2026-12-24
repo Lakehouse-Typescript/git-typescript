@@ -141,7 +141,7 @@ export function pruneLoose(repo: Repository, live: () => ReadonlySet<Oid>, o: Pr
       const path = `${dir}/${name}`;
       if (name.length === repo.algo.hexsz - 2 && /^[0-9a-f]+$/.test(name)) {
         const oid = two + name;
-        if (live().has(oid) || !old(path)) continue;
+        if (!old(path) || live().has(oid)) continue;
         if (o.dryRun || o.verbose) ctx.out(`${oid} ${odb.tryInfo(oid)?.type ?? "unknown"}\n`);
         if (!o.dryRun) fs.unlink(path);
       } else if (name.startsWith("tmp_obj_")) temporary(path);

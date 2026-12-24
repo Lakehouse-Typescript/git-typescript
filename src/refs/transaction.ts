@@ -1,7 +1,7 @@
 import type { Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, GitError, isStepError } from "../util/errors.js";
 import { askHook, RefRejected, StorageError, type RawRef, type RefChange, type RefSession, type RejectReason } from "./backend.js";
 import { isPseudoRef, isSafeRefName, isValidRefName } from "./names.js";
 import { NameRoom } from "./room.js";
@@ -174,9 +174,9 @@ export class RefTransaction {
           try {
             return session.lock(name, needed);
           } catch (e) {
-            if (e instanceof StorageError) throw e;
+            if (e instanceof StorageError || !isStepError(e)) throw e;
             if (e instanceof RefRejected) throw new RefRejected(e.reason, prefix + e.message);
-            throw e instanceof GitError ? new GitError(e.code, prefix + e.message, { cause: e.cause }) : e;
+            throw new GitError(e.code, prefix + e.message, { cause: e.cause });
           }
         };
         const raw = take(s.name, !!s.old);

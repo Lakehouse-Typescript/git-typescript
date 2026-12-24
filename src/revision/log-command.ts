@@ -156,6 +156,7 @@ export class LogCommand {
     const { log } = this.query;
     log.showSignature = config.bool("log.showsignature", false);
     log.encodeEmailHeaders = config.bool("format.encodeemailheaders", true);
+    config.int("format.filenamemaxlength");
     const format = config.entry("format.pretty");
     if (!format) return;
     if (format.value === null) throw missingValue(format);
@@ -264,8 +265,8 @@ export class LogCommand {
     return !e ? "auto" : e.value === null ? "short" : (decorateStyle(e.value) ?? "auto");
   }
   private decorations(): Decorations {
-    const filter = decorationFilter(this.repo, { include: this.include, exclude: this.exclude, all: this.allRefs });
-    return new Decorations(this.repo, filter, (this.decorate ?? this.configuredStyle()) === "full");
+    const filter = { include: this.include, exclude: this.exclude, all: this.allRefs };
+    return new Decorations(this.repo, () => decorationFilter(this.repo, filter), (this.decorate ?? this.configuredStyle()) === "full");
   }
 
   printer(): LogPrinter {

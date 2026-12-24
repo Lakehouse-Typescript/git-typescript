@@ -24,7 +24,7 @@ import { Outsiders } from "../packs/outsiders.js";
 import { PackItem, PackPlan } from "../packs/plan.js";
 import { indexRoots, reflogRoots, refRoots } from "../packs/roots.js";
 import { promisedObjects } from "../objects/promised.js";
-import { objectTimes, packTimes, recentObjects } from "../packs/stray.js";
+import { anyOld, objectTimes, packTimes, recentObjects } from "../packs/stray.js";
 import { VerbatimCopy } from "../packs/verbatim.js";
 import { PackOutput, PackWriter, writingOrder } from "../packs/write.js";
 import type { BStr } from "../util/bytes.js";
@@ -101,7 +101,7 @@ function readConfig(repo: Repository): Settings {
   const level = config.int("pack.compression") ?? config.int("core.compression") ?? -1;
   if (level < -1 || level > 9) throw fatal(`bad pack compression level ${level}`);
   const version = config.int("pack.indexversion", 2);
-  if (version > 2 || version < 1) throw fatal(`bad pack.indexVersion=${version}`);
+  if (version > 2 || version < 0) throw fatal(`bad pack.indexVersion=${version >>> 0}`);
   return {
     progress: repo.ctx.stderr.isTTY ? 1 : 0,
     allProgressImplied: false,
@@ -677,7 +677,8 @@ class PackCommand {
   private turnLoose(): void {
     const { repo, plan, s } = this;
     const { odb } = repo;
-    const keep = s.unpackCutoff > 0 ? recentObjects(repo, objectTimes(repo), s.unpackCutoff) : null;
+    const times = s.unpackCutoff > 0 ? objectTimes(repo) : null;
+    const keep = times && anyOld(times, s.unpackCutoff) ? recentObjects(repo, times, s.unpackCutoff) : null;
     const elsewhere = (oid: Oid): boolean => !odb.looseCopies(oid).next().done || [...odb.packedCopies(oid)].some(({ pack }) => !pack.local || this.chooser.keeps(pack));
     let loosened = 0;
     for (const p of this.replacedPacks()) {

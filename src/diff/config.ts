@@ -85,15 +85,25 @@ export function checkSummaryConfig(c: Config): void {
 
 /** `porcelain`: for the commands people use, which honour more settings. */
 export function checkDiffConfig(c: Config, porcelain: boolean): void {
+  checkEach(c, porcelain ? { ...BASIC, ...PORCELAIN } : BASIC);
+  diffColors(c, true);
+}
+
+/** For commands that match lines but do not show a diff. */
+export function checkMatchConfig(c: Config): void {
+  const names = ["diff.algorithm", "diff.indentheuristic"] as const;
+  checkEach(c, Object.fromEntries(names.map((n) => [n, BASIC[n] ?? PORCELAIN[n]!])));
+}
+
+function checkEach(c: Config, checks: Record<string, Check>): void {
   for (const e of c.entries) {
     const { key } = e;
     if (!key.startsWith("diff.") && !key.startsWith("co")) continue;
-    let check: Check | undefined = BASIC[key] ?? (porcelain ? PORCELAIN[key] : undefined);
+    let check = checks[key];
     if (!check && key.startsWith("diff.")) {
       const dot = key.lastIndexOf(".");
       if (dot > 5) check = DRIVER[key.slice(dot + 1)];
     }
     check?.(e, c);
   }
-  diffColors(c, true);
 }

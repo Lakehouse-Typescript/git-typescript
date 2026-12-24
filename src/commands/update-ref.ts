@@ -5,7 +5,7 @@ import type { UpdateOptions } from "../refs/transaction.js";
 import { UpdateStream } from "../refs/update-commands.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, isStepError } from "../util/errors.js";
 
 const USAGE = [
   "git update-ref [<options>] -d <refname> [<old-oid>]",
@@ -60,7 +60,7 @@ export function updateRef(c: Invocation): number {
   // An empty old value asks for a ref that is not there yet.
   const from = old === undefined ? undefined : old === "" ? (remove ? undefined : zero) : lookup(old, "old SHA1");
   const failed = (e: unknown): number => {
-    if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
+    if (!isStepError(e, "HOOK_REJECTED")) throw e;
     if (!remove && value !== undefined && !isNullOid(to)) throw fatal(`update_ref failed for ref '${name}': ${e.message}`, e.code);
     ctx.error(e.message);
     return 1;

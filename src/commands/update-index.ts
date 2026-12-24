@@ -335,7 +335,7 @@ class Updater {
     try {
       e = wt.entryFor(ix, path, st, { write: !this.infoOnly });
     } catch (err) {
-      if (!(err instanceof GitError) || err.code === "FATAL") throw err;
+      if (!(err instanceof GitError) || err.code === "FATAL" || err.code === "CONFIG_INVALID") throw err;
       return failed(err.message);
     }
     if (this.c.repo.config.bool("core.ignorestat", false)) e.assumeValid = true;

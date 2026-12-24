@@ -2,6 +2,7 @@ import { Invocation } from "../cli/command.js";
 import { runGit } from "../cli/nested.js";
 import { isCompletionRequest, isUsageRequest, Options } from "../cli/options.js";
 import { diffTrees, listTree } from "../diff/compare.js";
+import { checkDiffConfig } from "../diff/config.js";
 import { DiffOptions } from "../diff/options.js";
 import { diffStatus } from "../diff/output.js";
 import { prepareDiff, runDiff } from "../diff/run.js";
@@ -13,7 +14,7 @@ import { dropStash, findStash, openStash, refuse, requireListed, STASH, storeSta
 import { exportStashes, importStashes } from "../stash/exchange.js";
 import { Saver, type SaveRequest } from "../stash/save.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, isStepError } from "../util/errors.js";
 import { PathspecFile } from "../worktree/arguments.js";
 import { PatchOptions } from "../worktree/patch-select.js";
 import { Pathspec } from "../worktree/pathspec.js";
@@ -46,6 +47,7 @@ export function stash(c: Invocation): number | Promise<number> {
   const p = new Options(c.ctx, ALL);
   for (const name of Object.keys(SUBCOMMANDS)) p.sub(name, () => {}, "", { hidden: name === "save" });
   if (isUsageRequest(c.args.slice(0, 1)) || isCompletionRequest(c.args)) p.parse(c.args);
+  checkDiffConfig(c.repo.config, false);
   if (first === undefined || first.startsWith("-")) return push(c, c.args, true);
   const run = Object.hasOwn(SUBCOMMANDS, first) ? SUBCOMMANDS[first]! : null;
   if (!run) throw unknownWord(first);
@@ -232,10 +234,10 @@ function show(c: Invocation, args: BStr[]): number {
   const wanted = files ?? (config.bool("stash.showincludeuntracked", false) ? "both" : "tracked");
   const words = rest.filter((a) => !a.startsWith("-"));
   const options = rest.filter((a) => a.startsWith("-"));
-  const s = findStash(repo, words);
-
   const d = new DiffOptions(repo);
   d.loadUiConfig(config);
+  const s = findStash(repo, words);
+
   d.recursive = true;
   d.abbrev = -1;
   if (options.length) {
@@ -297,7 +299,7 @@ function exportTo(c: Invocation, args: BStr[]): number {
   try {
     repo.refs.update(ref, oid);
   } catch (e) {
-    if (e instanceof GitError) throw fatal(`update_ref failed for ref '${ref}': ${e.message}`, e.code);
+    if (isStepError(e)) throw fatal(`update_ref failed for ref '${ref}': ${e.message}`, e.code);
     throw e;
   }
   return 0;

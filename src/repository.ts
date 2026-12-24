@@ -1,5 +1,6 @@
 import { graphUsable, openCommitGraph, type CommitGraph } from "./commit-graph/graph.js";
 import { Config, parseBool, type IncludeContext } from "./config/config.js";
+import { checkStorageSettings } from "./config/check.js";
 import { ConfigFile } from "./config/edit.js";
 import { fetchOnDemand, fetchPromised, promisorRemotes } from "./transport/lazy-fetch.js";
 import type { Context } from "./context.js";
@@ -10,7 +11,7 @@ import type { HashAlgo, ObjectType, Oid } from "./objects/hash.js";
 import { alternateEntries } from "./objects/alternates.js";
 import { ObjectDatabase, type OdbOptions } from "./objects/odb.js";
 import { BaseCache } from "./objects/pack.js";
-import { parseTree, type TreeEntry } from "./objects/tree.js";
+import { parseTree, TOO_DEEP, type TreeEntry } from "./objects/tree.js";
 import { BigFiles } from "./packs/big-files.js";
 import { S_IFDIR, S_IFMT } from "./platform/types.js";
 import { FilesBackend, type FilesBackendOptions } from "./refs/files.js";
@@ -20,7 +21,7 @@ import { RefStore } from "./refs/store.js";
 import { absentLayout, globalSources, loadSources, setup, type Layout, type SetupOptions } from "./setup.js";
 import { adviceOn } from "./util/advice.js";
 import { toHex, trimEndBytes, type BStr } from "./util/bytes.js";
-import { fatal, GitError, isErrno, strerror } from "./util/errors.js";
+import { ExitError, fatal, GitError, isErrno, strerror } from "./util/errors.js";
 import { isDirectory, readText } from "./util/fsutil.js";
 import { basename, isAbs, isInside, join, normalizeAbs, relative, resolve } from "./util/paths.js";
 import { hookExists } from "./hook-list.js";
@@ -311,6 +312,7 @@ export class Repository {
   get odb(): ObjectDatabase {
     if (!this.db) {
       const { ctx } = this;
+      this.checkStorage();
       const level = this.config.int("core.loosecompression") ?? this.config.int("core.compression") ?? 1;
       const db = new ObjectDatabase(ctx.platform, this.objectDir, this.algo, {
         looseLevel: level,
@@ -329,6 +331,16 @@ export class Repository {
       this.db = db;
     }
     return this.db;
+  }
+  private storageChecked = false;
+  /** Complain about impossible settings for objects and the index. The first use of either does this too. */
+  checkStorage(): void {
+    if (this.storageChecked) return;
+    this.storageChecked = true;
+    checkStorageSettings(this.ctx, this.config);
+  }
+  skipStorageCheck(): void {
+    this.storageChecked = true;
   }
   get bigFiles(): BigFiles {
     return (this.big ??= new BigFiles(this));
@@ -487,6 +499,11 @@ export class Repository {
       algo: this.algo,
       show: (p: BStr) => this.show(p),
       shouldLog: (n: BStr) => this.shouldLog(n),
+      checkSettings: () => {
+        this.shouldLog("HEAD");
+        this.config.bool("core.prefersymlinkrefs");
+        if (format === "files") this.config.int("core.filesreflocktimeout");
+      },
       lockTimeout: () => this.config.int("core.filesreflocktimeout", 100),
       packedLockTimeout: () => this.config.int("core.packedrefstimeout", 1000),
       hook: this.refHook,
@@ -675,6 +692,11 @@ export class Repository {
     for (let i = dir.indexOf("/"); i >= 0; i = dir.indexOf("/", i + 1)) depth++;
     return depth > max;
   }
+  refuseDepth(dir: BStr): void {
+    if (!this.tooDeep(dir)) return;
+    this.ctx.error(TOO_DEEP);
+    throw new ExitError(128);
+  }
   private maxDepth: number | undefined;
   tree(oid: Oid): TreeEntry[] {
     if (oid === this.algo.emptyTree) return [];
@@ -762,6 +784,8 @@ export class Repository {
   /** Whether the command uses the index. Only then it may stand in for missing .gitattributes files. */
   usesIndex = false;
   readIndex(path = this.indexPath): Index {
+    this.checkStorage();
+    this.config.boolOrInt("index.threads");
     const ix = Index.read(this, path);
     this.usesIndex = true;
     followMonitor(this, ix);
@@ -778,6 +802,7 @@ export class Repository {
   }
   /** Take the index lock before reading, for commands that will write. */
   lockIndex(timeoutMs = 0): LockFile {
+    void this.sharedMode;
     return LockFile.take(this.ctx, this.indexPath, { timeoutMs });
   }
 

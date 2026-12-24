@@ -2,6 +2,8 @@ import type { Invocation } from "../cli/command.js";
 import { defaultTemplateDir } from "../cli/install.js";
 import { Options } from "../cli/options.js";
 import { parseObjectStorage, parseRefStorage, type StorageUri, type RefFormat } from "../format.js";
+import { checkSettings, checkStorageSettings } from "../config/check.js";
+import { protectedConfig } from "../setup.js";
 import { initRepository } from "../init.js";
 import { hashAlgo, type HashAlgo } from "../objects/hash.js";
 import { isDir } from "../platform/types.js";
@@ -42,6 +44,11 @@ export function init(c: Invocation): number {
   p.str("ref-format", "format", "alias of --ref-storage-format", (v) => (refFormat = v), { hidden: true });
   p.str("object-storage-format", "format", "specify the object storage format to use", (v) => (objectStorage = v));
   const args = p.parse(c.args);
+  const outer = protectedConfig(ctx);
+  checkSettings(ctx, outer);
+  checkStorageSettings(ctx, outer);
+  outer.get("core.logallrefupdates");
+  outer.int("core.configlocktimeout");
 
   if (separate !== null && bare) throw fatal("options '--separate-git-dir' and '--bare' cannot be used together", "USAGE");
   const abs = (v: BStr): BStr => ctx.abs(v);

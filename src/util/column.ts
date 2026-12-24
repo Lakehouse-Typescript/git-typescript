@@ -28,12 +28,11 @@ function applyStyle(w: Wish, text: BStr): BStr | null {
     if (word === "always" || word === "never" || word === "auto") {
       w.when = word;
       when = true;
-    } else {
-      if (word === "column" || word === "row" || word === "plain") w.mode = word;
-      else if (word === "dense" || word === "nodense") w.dense = word === "dense";
-      else return text.slice(m.index);
+    } else if (word === "column" || word === "row" || word === "plain") {
+      w.mode = word;
       layout = true;
-    }
+    } else if (word === "dense" || word === "nodense") w.dense = word === "dense";
+    else return text.slice(m.index);
   }
   if (layout && !when) w.when = "always";
   return null;
@@ -49,6 +48,8 @@ function applyConfig(ctx: Context, w: Wish, e: ConfigEntry): void {
   }
   throw badVariable(e);
 }
+
+export const checkColumnSetting = (ctx: Context, e: ConfigEntry): void => applyConfig(ctx, { when: "never", mode: "column", dense: false }, e);
 
 /**
  * How to lay out a list, from column.ui, column.<command> and the command line.

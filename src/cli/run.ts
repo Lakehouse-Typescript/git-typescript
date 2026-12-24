@@ -66,6 +66,11 @@ function traceSetup({ ctx, workTree, prefix, layout, shownCommonDir }: Repositor
   for (const [name, value] of Object.entries(facts)) ctx.trace.log("SETUP", `setup: ${name}: ${value ?? "(null)"}`);
 }
 
+/** Commands that read the index or objects whatever they are asked. */
+const READS_STORAGE = new Set("am apply check-attr fetch fmt-merge-msg pack-refs read-tree rebase refs sparse-checkout stash switch".split(" "));
+/** Commands that never look at settings for objects and the index. */
+const PLAIN_STORAGE = new Set("commit-graph count-objects hash-object multi-pack-index replace".split(" "));
+
 /** Run a built-in command inside this process, sharing its surroundings. Failures come back as a status. */
 export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts: RunOptions = {}): Promise<number> {
   const spec = COMMANDS[name];
@@ -78,7 +83,11 @@ export async function runBuiltin(ctx: Context, name: string, args: BStr[], opts:
     let repo: Repository | null = opts.repo ?? null;
     if (!repo && spec.setup !== "none") repo = Repository.discover(ctx, { gently: help || completion || spec.setup === "maybe", enter: true });
     // Where settings are repaired, they may be wrong.
-    if (repo && !opts.repo && !help && !completion && name !== "config") checkSettings(ctx, repo.config);
+    if (repo && !opts.repo && !help && !completion && name !== "config") {
+      checkSettings(ctx, repo.config, name);
+      if (READS_STORAGE.has(name)) repo.checkStorage();
+      else if (PLAIN_STORAGE.has(name)) repo.skipStorageCheck();
+    }
     ctx.signLocks = () => repo?.config.bool("core.lockfilepid", false) ?? false;
     ctx.hintColor = () => adviceColor(ctx, repo?.config ?? protectedConfig(ctx));
     if (repo && ctx.env["GIT_PREFIX"] === undefined) ctx.env["GIT_PREFIX"] = repo.prefix;

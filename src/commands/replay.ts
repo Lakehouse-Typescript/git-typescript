@@ -113,7 +113,7 @@ export function replay(c: Invocation): number {
     throw new ExitError(128);
   }
 
-  const names = new Decorations(repo, { include: [], exclude: [], softExclude: [] }, true);
+  const names = new Decorations(repo, () => ({ include: [], exclude: [], softExclude: [] }), true);
   const headRef = repo.headRef();
   const updates: Update[] = [];
   const run = new Replay(repo, start, { revert: given.revert, linear });

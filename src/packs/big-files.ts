@@ -47,16 +47,15 @@ function* pieces(from: Source): Generator<{ data: Uint8Array; last: boolean }> {
 
 /** Puts files beyond core.bigFileThreshold straight into packs, a piece at a time. */
 export class BigFiles {
-  private readonly threshold: number;
+  private threshold: number | null = null;
   private pack: PackFile | null = null;
   private readonly made = new Set<Oid>();
   private depth = 0;
 
-  constructor(private readonly repo: Repository) {
-    this.threshold = repo.config.int("core.bigfilethreshold", 512 << 20);
-  }
+  constructor(private readonly repo: Repository) {}
 
   isBig(size: number): boolean {
+    this.threshold ??= this.repo.config.int("core.bigfilethreshold", 512 << 20);
     return size > this.threshold;
   }
 

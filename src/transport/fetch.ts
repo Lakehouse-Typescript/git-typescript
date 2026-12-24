@@ -6,7 +6,7 @@ import type { RefTransaction } from "../refs/transaction.js";
 import type { Repository } from "../repository.js";
 import { adviceOn } from "../util/advice.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, isStepError } from "../util/errors.js";
 import { removeFile } from "../util/fsutil.js";
 import { checkConnected } from "./connected.js";
 import { FetchHead } from "./fetch-head.js";
@@ -172,7 +172,7 @@ class Fetch {
       transaction.commit();
     } catch (e) {
       table.flush();
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       repo.ctx.error(e.message);
       return e instanceof RefRejected && e.reason === "refname conflict" ? 254 : 253;
     }

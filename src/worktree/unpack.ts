@@ -1,6 +1,6 @@
 import { CacheTree, copyStat, isFolded, makeEntry, unfold, type Index, type IndexEntry } from "../index/index.js";
 import type { Oid } from "../objects/hash.js";
-import { canonMode, MODE_TREE, TOO_DEEP, type TreeEntry } from "../objects/tree.js";
+import { canonMode, MODE_TREE, type TreeEntry } from "../objects/tree.js";
 import { isDir, S_IFGITLINK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { adviceOn } from "../util/advice.js";
@@ -213,10 +213,7 @@ class Unpacker {
    */
   private walk(dir: BStr, trees: (Oid | null | typeof DIRECTORY)[], lo: number, hi: number, known: CacheTree | null, node: CacheTree): boolean {
     const { rows: entries, repo } = this;
-    if (repo.tooDeep(dir)) {
-      repo.ctx.error(TOO_DEEP);
-      throw new ExitError(128);
-    }
+    repo.refuseDepth(dir);
     const from = this.out.length;
     const n = trees.length;
     const last = trees[n - 1]!;

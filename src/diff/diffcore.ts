@@ -31,7 +31,7 @@ export function diffcore(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext =
   if (opts.detectRename !== "none") pairs = detectRenames(pairs, opts, cx);
   if (opts.breakScore !== null) pairs = mergeBroken(pairs);
   if (opts.picks) pairs = pickaxe(pairs, opts, cx);
-  if (opts.orderFile !== null) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
+  if (opts.orderFile !== null && pairs.length) pairs = ordered(pairs, opts.orderFile, opts.repo, cx);
   pairs = settle(pairs, opts.asGiven);
   if (opts.rotateTo !== null || opts.skipTo !== null) pairs = rotated(pairs, opts);
   if (opts.filter) pairs = filtered(pairs, opts.filter);
@@ -121,8 +121,8 @@ function sortedBy<T>(list: T[], patterns: readonly BStr[], pathOf: (x: T) => BSt
 }
 const ordered = (pairs: DiffPair[], file: BStr, repo: Repository | null, cx: DiffContext): DiffPair[] => sortedBy(pairs, orderPatterns(file, repo, cx), (p) => p.two.path);
 
-/** Sort paths the way an order file asks for. */
-export const byOrderFile = (repo: Repository, file: BStr, paths: BStr[]): BStr[] => sortedBy(paths, orderPatterns(file, repo, {}), (p) => p);
+/** Sort the way an order file asks for. */
+export const byOrderFile = <T>(repo: Repository, file: BStr, list: T[], path: (x: T) => BStr): T[] => (list.length ? sortedBy(list, orderPatterns(file, repo, {}), path) : list);
 
 function rotated(pairs: DiffPair[], opts: DiffOptions): DiffPair[] {
   if (pairs.length === 0) return pairs;

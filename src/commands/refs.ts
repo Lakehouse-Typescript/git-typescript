@@ -7,7 +7,7 @@ import type { UpdateOptions } from "../refs/transaction.js";
 import { verifyRefs, type VerifyOptions } from "../refs/verify.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, fatal, GitError } from "../util/errors.js";
+import { ExitError, fatal, GitError, isStepError } from "../util/errors.js";
 import { list, LIST_SYNOPSIS } from "./for-each-ref.js";
 import { optimize, PACK_SYNOPSIS } from "./pack-refs.js";
 import { refExists } from "./show-ref.js";
@@ -125,7 +125,7 @@ class Change {
       run();
       return 0;
     } catch (e) {
-      if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
+      if (!isStepError(e, "HOOK_REJECTED")) throw e;
       this.c.ctx.error((name === null ? "" : `update_ref failed for ref '${name}': `) + e.message);
       return 1;
     }

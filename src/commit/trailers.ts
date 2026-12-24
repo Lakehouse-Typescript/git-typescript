@@ -47,9 +47,10 @@ export class TrailerConfig {
     const load = (r: Rules, base: BStr): void => {
       const one = <T>(name: string, parse: (v: BStr) => T | null, set: (v: T) => void): void => {
         for (const e of config.all(`${base}.${name}`)) {
-          const v = e.value === null ? null : parse(e.value);
+          if (e.value === null) continue;
+          const v = parse(e.value);
           if (v !== null) set(v);
-          else bad(`${base}.${name}`, e.value ?? "");
+          else bad(`${base}.${name}`, e.value);
         }
       };
       one("where", parseWhere, (v) => (r.where = v));
@@ -434,6 +435,7 @@ function computed(n: Item, old: Item | null, repo: Repository | null, ctx: Conte
   const arg = n.value !== "" ? n.value : (old?.value ?? "");
   const argv = alias.cmd !== null ? [alias.cmd, arg] : [alias.command!.replace("$ARG", () => arg)];
   const r = ctx.run(argv, { shell: true, cwd: repo?.workTree ?? ctx.cwd });
+  if (r.error !== undefined) ctx.cannotRun(argv[0]!, r.error);
   if (r.status !== 0 || r.error) {
     ctx.error(`running trailer command '${argv[0]}' failed`);
     return "";

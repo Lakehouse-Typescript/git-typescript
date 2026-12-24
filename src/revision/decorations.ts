@@ -101,7 +101,8 @@ export class Decorations {
 
   constructor(
     readonly repo: Repository,
-    readonly filter: DecorationFilter,
+    /** Asked for when the first name is shown. */
+    private readonly filter: () => DecorationFilter,
     readonly full: boolean,
   ) {}
 
@@ -109,7 +110,7 @@ export class Decorations {
     if (this.map) return this.map;
     const map = (this.map = new Map<Oid, Decoration[]>());
     const { repo } = this;
-    const wanted = refFilter(this.filter);
+    const wanted = refFilter(this.filter());
     const add = (oid: Oid, d: Decoration): void => {
       const l = map.get(oid);
       if (l) l.unshift(d);
@@ -195,6 +196,6 @@ const cache = new WeakMap<Repository, Decorations>();
 /** Short decorations with the configured filters, as %d shows them by default. */
 export function defaultDecorations(repo: Repository): Decorations {
   let d = cache.get(repo);
-  if (!d) cache.set(repo, (d = new Decorations(repo, decorationFilter(repo), false)));
+  if (!d) cache.set(repo, (d = new Decorations(repo, () => decorationFilter(repo), false)));
   return d;
 }

@@ -2,7 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { isUsageRequest, Options } from "../cli/options.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { cleanupMode } from "../commit/message.js";
-import { checkSummaryConfig } from "../diff/config.js";
+import { checkDiffConfig } from "../diff/config.js";
 import { PickOptions } from "../sequencer/options.js";
 import { configuredCleanup } from "../sequencer/message.js";
 import type { PickKind } from "../sequencer/pick.js";
@@ -92,7 +92,7 @@ async function run(c: Invocation, kind: PickKind): Promise<number> {
     return new Sequence(repo, kind, o).resume(x.mode);
   }
   if (args.length === 0) throw p.usageError();
-  checkSummaryConfig(config);
+  checkDiffConfig(config, false);
   if (o.fastForward) refuse(verb, "--ff", [[o.signOff, "--signoff"], [o.noCommit, "--no-commit"], [o.recordOrigin, "-x"], [o.edit === true, "--edit"]]);
   if (kind === "revert" && o.edit === null && !o.noCommit && ctx.stdin.isTTY) o.edit = true;
   return new Sequence(repo, kind, o).start(args, () => p.usageError());

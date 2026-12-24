@@ -139,8 +139,8 @@ class Pull {
       const branch = remotesOf(repo).currentBranch()?.name;
       const key = [branch === undefined ? null : `branch.${branch}.rebase`, "pull.rebase"].find((k) => k !== null && config.has(k));
       if (key) {
-        const v = config.get(key);
-        const mode = readRebase(v, (text) => repo.ctx.error(`${key}: ${text}`));
+        const v = config.entry(key)!.value;
+        const mode = readRebase(v, (text) => repo.ctx.error(`${v}: ${text}`));
         if (mode === null) throw fatal(`invalid value for '${key}': '${v}'`, "CONFIG_INVALID");
         this.rebase = mode;
       } else this.undecided = this.ff === null;

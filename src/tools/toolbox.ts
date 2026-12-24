@@ -75,7 +75,7 @@ export class Toolbox {
 
   private prefersGui(): boolean {
     const key = `${this.mode}tool.guidefault`;
-    if (/^auto$/i.test(this.config.get(key) ?? "")) return !!this.ctx.env["DISPLAY"];
+    if (/^auto$/i.test(this.config.entry(key)?.value ?? "")) return !!this.ctx.env["DISPLAY"];
     return this.config.bool(key, false);
   }
   private configured(gui: boolean): BStr | null {

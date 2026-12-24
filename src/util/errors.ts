@@ -108,3 +108,6 @@ export function strerror(e: unknown): string {
   if (typeof c === "string") return STRERROR[c] ?? c;
   return e instanceof Error ? e.message : String(e);
 }
+
+/** Whether only the step at hand failed, so that the command may go on. Wrong settings always end it. */
+export const isStepError = (e: unknown, ...final: string[]): e is GitError => e instanceof GitError && e.code !== "CONFIG_INVALID" && !final.includes(e.code);

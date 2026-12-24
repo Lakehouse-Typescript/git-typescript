@@ -10,8 +10,9 @@ import { monitorObstacle } from "../fsmonitor/place.js";
 /** core.fsmonitor: the program to ask, true for our own daemon, null for nothing. */
 export function monitorSetting(repo: Repository): BStr | true | null {
   const { config, ctx } = repo;
-  if (!config.has("core.fsmonitor")) return null;
-  const on = parseBool(config.get("core.fsmonitor") ?? "true");
+  const set = config.entry("core.fsmonitor");
+  if (!set) return null;
+  const on = parseBool(set.value);
   if (on !== null) return on || null;
   return config.path("core.fsmonitor", ctx) || null;
 }

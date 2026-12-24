@@ -1,28 +1,13 @@
 import type { Context } from "../context.js";
-import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
-import { badVariable, type Config, type ConfigEntry, entryColor, entryInt, entrySize, missingValue, parseBool } from "./config.js";
+import { color, flag, number, oneOf, size, text, value, type Check } from "./checks.js";
+import { LENIENT, OF_COMMANDS } from "./command-checks.js";
+import { badVariable, type Config, entryInt, entrySize, parseBool } from "./config.js";
 import { settingNames } from "./names.js";
 
-type Check = (e: ConfigEntry, ctx: Context) => void;
-
-const value = (e: ConfigEntry): BStr => {
-  if (e.value === null) throw missingValue(e);
-  return e.value;
-};
-/** A yes or no, or one of some words. */
-const flag = (...words: BStr[]): Check => (e) => {
-  if (parseBool(e.value) === null && !words.includes(e.value!.toLowerCase())) throw fatal(`bad boolean config value '${e.value}' for '${e.key}'`, "CONFIG_INVALID");
-};
-const oneOf = (complaint: (e: ConfigEntry) => string, ...words: BStr[]): Check => (e) => {
-  if (!words.includes(value(e))) throw badVariable(e, complaint(e));
-};
-const text: Check = (e) => void value(e);
 const filled: Check = (e) => {
   if (value(e) === "") throw badVariable(e, `${e.key} must have at least one character`);
 };
-const number: Check = (e) => void entryInt(e, (n) => Math.abs(n) < 2 ** 31);
-const size: Check = (e) => void entrySize(e);
 const pathLimit: Check = (e) => {
   if (entrySize(e) >= 2 ** 31) throw badVariable(e, `value for '${e.key}' exceeds maximum of ${2 ** 31 - 1}`);
 };
@@ -45,17 +30,24 @@ const synced: Check = (e, ctx) => {
   }
 };
 
-/** Settings that matter to every command. */
+/** Settings that matter to nearly every command. */
 const CHECKS: Record<string, Check> = {
+  "attr.tree": text,
+  "author.email": text,
+  "author.name": text,
   "branch.autosetupmerge": flag("always", "inherit", "simple"),
   "branch.autosetuprebase": oneOf(() => "malformed value for branch.autosetuprebase", "never", "local", "remote", "always"),
   "color.advice": flag("always", "never", "auto"),
-  "color.advice.hint": (e) => void entryColor(e),
+  "color.advice.hint": color,
   "color.pager": flag(),
+  "committer.email": text,
+  "committer.name": text,
   "core.abbrev": abbrev,
+  "core.askpass": text,
   "core.attributesfile": text,
   "core.autocrlf": flag("input"),
   "core.bare": flag(),
+  "core.checkroundtripencoding": text,
   "core.checkstat": (e) => {
     if (!/^(default|minimal)$/i.test(value(e))) throw badVariable(e, `invalid value for 'core.checkstat': '${e.value}'`);
   },
@@ -65,7 +57,6 @@ const CHECKS: Record<string, Check> = {
   "core.createobject": (e) => {
     if (!["rename", "link"].includes(value(e))) throw fatal(`invalid mode for object creation: ${e.value}`, "CONFIG_INVALID");
   },
-  "core.deltabasecachelimit": size,
   "core.disambiguate": oneOf((e) => `unknown hint type for 'core.disambiguate': ${e.value}`, "none", "commit", "committish", "tree", "treeish", "blob"),
   "core.editor": text,
   "core.excludesfile": text,
@@ -82,9 +73,6 @@ const CHECKS: Record<string, Check> = {
   "core.ignorestat": flag(),
   "core.lockfilepid": flag(),
   "core.loosecompression": level,
-  "core.maxtreedepth": number,
-  "core.packedgitlimit": size,
-  "core.packedgitwindowsize": size,
   "core.precomposeunicode": flag(),
   "core.protecthfs": flag(),
   "core.protectntfs": flag(),
@@ -95,20 +83,70 @@ const CHECKS: Record<string, Check> = {
   "core.symlinks": flag(),
   "core.trustctime": flag(),
   "core.usenanosec": flag(),
-  "core.usereplacerefs": flag(),
+  "core.whitespace": text,
+  "i18n.commitencoding": text,
+  "i18n.logoutputencoding": text,
   "index.maxpathlen": pathLimit,
+  "pack.compression": level,
+  "pack.packsizelimit": size,
   "push.default": (e, ctx) => {
     if (["nothing", "matching", "simple", "upstream", "tracking", "current"].includes(value(e))) return;
     ctx.error(`malformed value for push.default: ${e.value}`);
     throw badVariable(e, "must be one of nothing, matching, simple, upstream or current");
   },
+  "sparse.expectfilesoutsideofpatterns": flag(),
   "user.email": text,
   "user.name": text,
   "user.useconfigonly": flag(),
 };
 
+const NEGOTIATION = ["skipping", "noop", "consecutive", "default"];
+/** Settings about how objects and the index are kept. They matter once a command reads from there. */
+const STORAGE: Record<string, Check> = {
+  "commitgraph.changedpathsversion": number,
+  "commitgraph.generationversion": number,
+  "commitgraph.readchangedpaths": flag(),
+  "core.commitgraph": flag(),
+  "core.deltabasecachelimit": size,
+  "core.maxtreedepth": number,
+  "core.multipackindex": flag(),
+  "core.packedgitlimit": size,
+  "core.packedgitwindowsize": size,
+  "core.untrackedcache": text,
+  "core.usereplacerefs": flag(),
+  "feature.experimental": flag(),
+  "feature.manyfiles": flag(),
+  "fetch.negotiationalgorithm": (e) => {
+    if (!NEGOTIATION.includes(value(e).toLowerCase())) throw fatal(`unknown fetch negotiation algorithm '${e.value}'`, "CONFIG_INVALID");
+  },
+  "fetch.writecommitgraph": flag(),
+  "gc.writecommitgraph": flag(),
+  "index.skiphash": flag(),
+  "index.sparse": flag(),
+  "index.version": number,
+  "pack.readreverseindex": flag(),
+  "pack.usebitmapboundarytraversal": flag(),
+  "pack.usepathwalk": flag(),
+  "pack.usesparse": flag(),
+};
+
+/** The names in the table have a star for a part that the user chooses. */
+function checkEach(ctx: Context, config: Config, checks: Record<string, Check>): void {
+  for (const e of config.entries) {
+    const name = e.key.replace(/^([^.]+)\.[^]*\.([^.]+)$/, "$1.*.$2");
+    const check = Object.hasOwn(checks, e.key) ? checks[e.key] : Object.hasOwn(checks, name) ? checks[name] : undefined;
+    check?.(e, ctx);
+  }
+}
+
+export function checkStorageSettings(ctx: Context, config: Config): void {
+  checkEach(ctx, config, STORAGE);
+}
+
 /** Complain about settings with impossible values before anything depends on them. */
-export function checkSettings(ctx: Context, config: Config): void {
+export function checkSettings(ctx: Context, config: Config, command = ""): void {
+  if (LENIENT.has(command)) return;
+  for (const [commands, checks] of OF_COMMANDS) if (commands.split(" ").includes(command)) checkEach(ctx, config, checks);
   for (const e of config.entries) {
     if (Object.hasOwn(CHECKS, e.key)) CHECKS[e.key]!(e, ctx);
     else if (e.key.startsWith("advice.") && parseBool(e.value) === null && settingNames().some((n) => n.toLowerCase() === e.key)) flag()(e, ctx);

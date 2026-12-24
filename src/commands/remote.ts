@@ -51,7 +51,7 @@ function listRemotes(repo: Repository, verbose: boolean): number {
     else if (!r.urls.length && !r.pushUrls.length) ctx.out(`${r.name}\t\n`);
     else {
       const filter = config.get(`remote.${r.name}.partialclonefilter`);
-      ctx.out(`${r.name}\t${r.urls[0] ?? ""} (fetch)${filter ? ` [${filter}]` : ""}\n`);
+      ctx.out(`${r.name}\t${r.urls[0] ?? ""} (fetch)${filter === null ? "" : ` [${filter}]`}\n`);
       for (const u of r.pushTargets) ctx.out(`${r.name}\t${u} (push)\n`);
     }
   }

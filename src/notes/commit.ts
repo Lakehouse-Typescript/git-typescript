@@ -2,7 +2,7 @@ import { createCommit, firstLine } from "../commit/create.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
+import { fatal, isStepError } from "../util/errors.js";
 import type { NotesTree } from "./tree.js";
 
 /** Move a notes ref on, provided that nobody else has in the meantime. */
@@ -10,7 +10,7 @@ export function moveNotesRef(repo: Repository, ref: BStr, to: Oid, from: Oid | n
   try {
     repo.refs.update(ref, to, from ?? repo.algo.nullOid, { message: `notes: ${firstLine(message)}` });
   } catch (e) {
-    if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
+    if (!isStepError(e, "HOOK_REJECTED")) throw e;
     throw fatal(`update_ref failed for ref '${ref}': ${e.message}`, e.code);
   }
 }

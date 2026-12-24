@@ -1,7 +1,9 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
+import { checkSettings } from "../config/check.js";
 import { parseObjectStorage, parseRefStorage } from "../format.js";
 import { combineFilters, parseFilter } from "../revision/filter.js";
+import { protectedConfig } from "../setup.js";
 import { cloneRepository, type CloneOptions } from "../transport/clone.js";
 import { isDeepening } from "../transport/fetch-common.js";
 import type { BStr } from "../util/bytes.js";
@@ -85,5 +87,6 @@ export async function clone(c: Invocation): Promise<number> {
   if (o.bundleUri !== null && isDeepening(o.history)) throw fatal("options '--bundle-uri' and '--depth/--shallow-since/--shallow-exclude' cannot be used together", "USAGE");
   o.dir = args[1] ?? null;
   o.progress = progress ?? (ctx.stderr.isTTY && o.verbosity >= 0);
+  checkSettings(ctx, protectedConfig(ctx));
   return cloneRepository(ctx, args[0]!, o);
 }

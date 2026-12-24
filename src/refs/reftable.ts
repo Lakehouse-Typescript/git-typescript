@@ -126,6 +126,7 @@ class ReftableBackend implements RefBackend {
   // ---- writing
 
   begin(): RefSession {
+    this.o.checkSettings();
     const stacks = new Map<Stack, { edit: Edit; data?: Uint8Array | null }>();
     const values = new Map<BStr, RawRef | null>();
     const take = (name: BStr): { edit: Edit; name: BStr } => {

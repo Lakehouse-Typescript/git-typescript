@@ -333,7 +333,7 @@ export class Revisions {
     const e = this.repo.config.entry("core.abbrev");
     const hexsz = this.repo.algo.hexsz;
     if (e && e.value?.toLowerCase() !== "auto") {
-      if (/^(false|no|off)$/i.test(e.value ?? "")) return hexsz;
+      if (/^(false|no|off|)$/i.test(e.value ?? "-")) return hexsz;
       const n = this.repo.config.int("core.abbrev", DEFAULT_ABBREV);
       if (n < MIN_ABBREV) throw badVariable(e, `abbrev length out of range: ${n}`);
       return Math.min(n, hexsz);

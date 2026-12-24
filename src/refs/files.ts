@@ -19,6 +19,8 @@ export interface FilesBackendOptions {
   /** Paths for messages, relative the way git shows them. */
   show: (path: BStr) => BStr;
   shouldLog: (name: BStr) => boolean;
+  /** Complain about settings with impossible values before anything changes. */
+  checkSettings: () => void;
   lockTimeout: () => number;
   packedLockTimeout: () => number;
   /** Refs to objects that are gone stay as they are; says so. */
@@ -225,6 +227,7 @@ export class FilesBackend implements RefBackend {
   // ---- writing
 
   begin(o: SessionOptions): RefSession {
+    if (!o.logOnly) this.o.checkSettings();
     const locks = new Map<BStr, Held>();
     let packing: PackedEdit | null = null;
     let changes: readonly RefChange[] = [];
@@ -431,6 +434,7 @@ export class FilesBackend implements RefBackend {
   }
 
   pack(o: PackRefsOptions): void {
+    this.o.checkSettings();
     const packing = this.packed.edit();
     const { hook } = this.o;
     const zero = this.o.algo.nullOid;

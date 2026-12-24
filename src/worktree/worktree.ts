@@ -212,7 +212,7 @@ export class WorkTree {
     const want = e.mode & S_IFMT;
     const have = st.mode & S_IFMT;
     if (want === S_IFGITLINK) return have !== S_IFDIR;
-    if (want === S_IFLNK && !this.symlinks) return have !== S_IFREG;
+    if (want === S_IFLNK && !this.symlinks) return have !== S_IFREG && have !== S_IFLNK;
     return want !== have;
   }
   modeChanged(e: IndexEntry, st: Stat): boolean {
@@ -535,7 +535,10 @@ export class WorkTree {
   private pourFile(abs: BStr, e: IndexEntry): boolean {
     const { ctx, odb, bigFiles } = this.repo;
     const at = odb.findPacked(e.oid);
-    if (!at || !bigFiles.isBig(at.pack.entry(at.offset).size) || (e.mode & S_IFMT) !== S_IFREG || !this.writeConverter().isIdentity(e.path)) return false;
+    if (!at) return false;
+    const { size } = at.pack.entry(at.offset);
+    // Small files go through memory whatever the settings say.
+    if (size < 1 << 20 || !bigFiles.isBig(size) || (e.mode & S_IFMT) !== S_IFREG || !this.writeConverter().isIdentity(e.path)) return false;
     const fd = ctx.fs.open(abs, "wx", permissions(e.mode));
     try {
       pourObject(odb, e.oid, (data) => ctx.fs.write(fd, data));

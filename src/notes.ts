@@ -65,8 +65,7 @@ export class NotesSelection {
     if (this.standard ?? !this.refs.length) {
       names.add(defaultNotesRef(repo));
       const env = ctx.env["GIT_NOTES_DISPLAY_REF"];
-      const more = env !== undefined ? env.split(":") : config.list("notes.displayref");
-      add(more.filter((r) => r !== ""));
+      add(env === undefined ? config.list("notes.displayref") : env.split(":").filter((r) => r !== ""));
     }
     add(this.refs);
     return new DisplayNotes([...names].map((n) => new NotesTree(repo, n)));

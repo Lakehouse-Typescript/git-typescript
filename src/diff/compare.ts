@@ -138,6 +138,7 @@ export function diffTrees(repo: Repository, a: Oid | null, b: Oid | null, opts: 
 
 /** Flat list of a tree's files. */
 export function listTree(repo: Repository, tree: Oid, each: (path: BStr, mode: number, oid: Oid) => void, base: BStr = "", want?: (dir: BStr) => boolean): void {
+  repo.refuseDepth(base);
   for (const e of repo.tree(tree)) {
     const path = base + e.name;
     if ((e.mode & S_IFMT) === MODE_TREE) {
@@ -271,6 +272,7 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
   if (ix.sparse) for (const e of ix.rows) if (isFolded(e)) folded.add(e.path);
   const visit = (oid: Oid, base: BStr, node: typeof cacheTree): void => {
     if (folded.has(base)) return;
+    repo.refuseDepth(base);
     // What a replaced top directory has instead is always looked at.
     if (node && node.count >= 0 && node.oid === oid && !opts.copiesHarder && (base !== "" || repo.odb.replaced(oid) === oid)) {
       if (o.cached) {

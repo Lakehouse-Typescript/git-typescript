@@ -109,7 +109,7 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   const { ctx, repo } = c;
   const { config } = repo;
   const diff = new DiffOptions(repo);
-  diff.loadUiConfig(config);
+  diff.loadMatchConfig(config);
   const o = fromConfig(repo);
   o.annotate = name === "annotate";
   const recent = ages(repo);

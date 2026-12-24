@@ -1,7 +1,7 @@
 import type { HashAlgo, ObjectType, Oid } from "../objects/hash.js";
 import { isNullOid } from "../objects/hash.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { GitError, isStepError } from "../util/errors.js";
 import { parseRef, RefRejected, StorageError, type PackRefsOptions, type RawRef, type RefBackend, type RefChange, type ReflogEdit, type RefHook, type RefRecord, type ReflogEntry } from "./backend.js";
 import { isPseudoRef, isSafeRefName, isValidRefName, locateRef, type RefHome } from "./names.js";
 import { NameRoom } from "./room.js";
@@ -153,7 +153,7 @@ export class RefStore {
     try {
       this.update("ORIG_HEAD", oid, o.old ?? undefined, { noDeref: true, ...(o.message === undefined ? { skipLog: true } : { message: o.message }) });
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       this.o.complain?.(`update_ref failed for ref 'ORIG_HEAD': ${e.message}`);
     }
   }
@@ -197,7 +197,7 @@ export class RefStore {
       try {
         this.delete(from, oid, { message, noDeref: true });
       } catch (e) {
-        if (!(e instanceof GitError) || e.code === "HOOK_REJECTED") throw e;
+        if (!isStepError(e, "HOOK_REJECTED")) throw e;
         throw new GitError(e.code, `${e.message}\nerror: unable to delete old ${from}`, { cause: e });
       }
     }
@@ -240,7 +240,7 @@ export class RefStore {
       try {
         stored = session.lock(name, false);
       } catch (e) {
-        throw e instanceof GitError && !(e instanceof StorageError) ? new GitError(e.code, `cannot lock ref '${name}': ${e.message}`, { cause: e.cause }) : e;
+        throw isStepError(e) && !(e instanceof StorageError) ? new GitError(e.code, `cannot lock ref '${name}': ${e.message}`, { cause: e.cause }) : e;
       }
       // In tables any name can have a log.
       const why = stored === null && this.backend.format === "files" ? room.blocker(name) : null;

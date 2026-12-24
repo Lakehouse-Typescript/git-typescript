@@ -92,8 +92,8 @@ function configure(repo: Repository, r: MergeRequest): void {
   const { config } = repo;
   for (const e of config.entries) {
     if (e.key !== "merge.stat" && e.key !== "merge.diffstat") continue;
-    const v = e.value?.toLowerCase() ?? "true";
-    r.stat = v === "compact" ? "compact" : ["false", "no", "off", "0", ""].includes(v) ? null : "full";
+    // Only words switch it off. Anything unknown asks for the usual summary.
+    r.stat = e.value === "compact" ? "compact" : /^(false|no|off|)$/i.test(e.value ?? "true") ? null : "full";
   }
   const ff = config.entry("merge.ff");
   if (ff) {

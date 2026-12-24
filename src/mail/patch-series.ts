@@ -166,7 +166,7 @@ export class PatchSeries {
     const format: PrettyFormat = { kind: quoted ? "mboxrd" : "email", ...(given?.terminator ? { terminator: true } : {}) };
     return new LogPrinter(repo, {
       out: context.out, options: log, format, date: undefined, color: false, mailmap: false,
-      decorations: new Decorations(repo, decorationFilter(repo, { include: [], exclude: [], all: false }), false), decorate: false,
+      decorations: new Decorations(repo, () => decorationFilter(repo), false), decorate: false,
       source: false, parents: query.parents, children: query.children,
       notes,
       email: this.email, mail: this.frame, highlight: null,

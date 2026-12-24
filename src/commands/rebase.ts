@@ -3,7 +3,6 @@ import { Options } from "../cli/options.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { TrailerConfig } from "../commit/trailers.js";
 import { parseBool } from "../config/config.js";
-import { checkDiffConfig } from "../diff/config.js";
 import { configuredCleanup } from "../sequencer/message.js";
 import { resumeRebase, type RebaseAction } from "../sequencer/rebase-resume.js";
 import { RebaseOptions } from "../sequencer/rebase-state.js";
@@ -152,9 +151,9 @@ interface Defaults {
 
 function configure(repo: Repository, g: Given): Defaults {
   const { config } = repo;
-  checkDiffConfig(config, false);
   configuredCleanup(repo);
   g.stat = config.bool("rebase.stat", false);
+  config.bool("rebase.abbreviatecommands");
   g.autostash = config.bool("rebase.autostash", false);
   g.forkPoint = config.bool("rebase.forkpoint") === false ? false : null;
   if (config.bool("commit.gpgsign", false)) g.sign = "";

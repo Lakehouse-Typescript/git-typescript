@@ -6,7 +6,7 @@ import { bin, splitLines, trimEndBytes, type BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
 import { diffColors } from "./colors.js";
 import { diffTreeIndex, diffTrees } from "./compare.js";
-import { diffcore, type DiffContext } from "./diffcore.js";
+import { byOrderFile, diffcore, type DiffContext } from "./diffcore.js";
 import { sideBytes, sideId } from "./content.js";
 import { DriverSet } from "./driver.js";
 import { quotesHigh } from "./names.js";
@@ -50,6 +50,8 @@ export function showCombined(repo: Repository, parents: readonly Oid[], result: 
   inner.recursive = true;
   inner.reverse = false;
   inner.follow = false;
+  // The files are ordered once it is clear which are shown.
+  inner.orderFile = null;
   const plain = comparesPlainly(opts) ? inner.clone() : inner;
   if (plain !== inner) {
     plain.relative = plain.skipTo = plain.rotateTo = null;
@@ -61,20 +63,22 @@ export function showCombined(repo: Repository, parents: readonly Oid[], result: 
   };
   const lists = parents.map((p) => compare(p, plain));
   const first = ["stat", "numstat", "shortstat", "dirstat", "summary"].some((f) => opts.has(f as "stat"));
-  const summed = opts.reverse ? inner.clone() : inner;
+  const summed = opts.reverse || opts.orderFile !== null ? inner.clone() : inner;
   summed.reverse = opts.reverse;
+  summed.orderFile = opts.orderFile;
   const firstParent = first ? (plain === summed ? lists[0]! : compare(parents[0]!, summed)) : [];
   if (firstParent.length) {
     const o = opts.clone();
     for (const f of ["raw", "patch", "name-only", "name-status", "check"] as const) o.formats.delete(f);
     showDiff(firstParent, o, cx);
   }
-  const files: CombinedFile[] = [];
+  let files: CombinedFile[] = [];
   const rest = lists.slice(1).map((l) => new Map(l.map((p) => [p.two.path, p])));
   for (const p of lists[0] ?? []) {
     const all = [p, ...rest.map((m) => m.get(p.two.path))];
     if (all.every((x) => x !== undefined)) files.push({ two: p.two, parents: all.map((x) => ({ one: x.one, status: x.status })) });
   }
+  if (opts.orderFile !== null) files = byOrderFile(repo, opts.orderFile, files, (f) => f.two.path);
   const { objects } = opts.pickaxe;
   const found = plain === inner || !objects.length ? files : files.filter((f) => [f.two, ...f.parents.map((p) => p.one)].some((s) => objects.includes(s.oid)));
   showFiles(found, opts, cx, firstParent.length > 0);

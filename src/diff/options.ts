@@ -9,7 +9,7 @@ import { regexProblem, usesUtf8 } from "../util/regex.js";
 import { fatal, GitError } from "../util/errors.js";
 import { autoColor, colorWhen, type ColorWhen } from "../util/color.js";
 import type { Output } from "../util/io.js";
-import { checkDiffConfig } from "./config.js";
+import { checkDiffConfig, checkMatchConfig } from "./config.js";
 import type { ExternalProgram } from "./external.js";
 import { MAX_SCORE, type DiffFormat, type DiffPair } from "./types.js";
 import type { DiffAlgorithm } from "./xdiff.js";
@@ -230,6 +230,15 @@ export class DiffOptions {
     return this.formats.has("patch");
   }
 
+  /** Settings about which lines belong together. */
+  loadMatchConfig(c: Config): void {
+    this.config = c;
+    checkMatchConfig(c);
+    this.indentHeuristic = c.bool("diff.indentheuristic", true);
+    const name = c.get("diff.algorithm");
+    if (name !== null) this.algorithm = algorithmName(name) ?? this.algorithm;
+  }
+
   /** Settings that plumbing honours too. */
   loadBasicConfig(c: Config, porcelain = false): void {
     this.config = c;
@@ -244,13 +253,13 @@ export class DiffOptions {
     if (d !== null) for (const m of parseDirstat(this, d)) this.repo?.ctx.warning(`Found errors in 'diff.dirstat' config variable:\n${m}`);
   }
 
-  /** Settings for the commands people use directly: diff, log, show, format-patch. */
-  loadUiConfig(c: Config): void {
+  /** Settings for the commands people use directly: diff, log, show, format-patch. `plain`: for output without colors. */
+  loadUiConfig(c: Config, plain = false): void {
     this.loadBasicConfig(c, true);
     this.fitTerminal = true;
     const ig = c.get("diff.ignoresubmodules");
     if (ig !== null) this.submoduleDefault = submoduleIgnore(ig);
-    this.loadColorConfig(c);
+    if (!plain) this.loadColorConfig(c);
     const ren = c.entry("diff.renames");
     this.detectRename = !ren ? "rename" : /^cop(y|ies)$/i.test(ren.value ?? "") ? "copy" : c.bool("diff.renames") ? "rename" : "none";
     const ctxLines = c.int("diff.context");
@@ -276,7 +285,7 @@ export class DiffOptions {
     if (c.bool("diff.relative", false) && this.repo) this.relative = this.repo.prefix;
     this.extDiff = true;
     const program = c.get("diff.external");
-    if (program) this.external = { command: program, trustExitCode: c.bool("diff.trustexitcode", false) };
+    if (program !== null) this.external = { command: program, trustExitCode: c.bool("diff.trustexitcode", false) };
     this.textconv = true;
     this.itaInvisible = true;
     this.loadPrefixConfig(c);

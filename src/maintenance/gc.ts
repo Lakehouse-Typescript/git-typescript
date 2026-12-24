@@ -130,16 +130,18 @@ export class GarbageCollection {
     // What a few loose objects need is no more than a pack of their own.
     if (much && !much.packs) args.push("--no-write-bitmap-index");
     else args.push(...repackAll(settings, { ...o, keep: this.keep() }));
-    if (!(await this.git(args))) {
-      repo.ctx.error("failed to run (null)");
-      throw new ExitError(128);
-    }
+    if (!(await this.git(args))) throw this.stopped();
     if (o.prune !== null) {
       const partial = repo.partial ? ["--exclude-promisor-objects"] : [];
-      await this.must(["prune", "--expire", o.prune, ...(o.quiet ? ["--no-progress"] : []), ...partial]);
+      if (!(await this.git(["prune", "--expire", o.prune, ...(o.quiet ? ["--no-progress"] : []), ...partial]))) throw this.stopped();
     }
     repo.odb.reset();
     removeStrayIndexes(repo);
+  }
+
+  private stopped(): ExitError {
+    this.repo.ctx.error("failed to run (null)");
+    return new ExitError(128);
   }
 
   /** Packs so large that they are better left alone. */

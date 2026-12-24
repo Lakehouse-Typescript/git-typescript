@@ -9,7 +9,7 @@ import { bin } from "../util/bytes.js";
 import type { Chooser } from "./choose.js";
 import type { PackPlan } from "./plan.js";
 import { Reach } from "./reach.js";
-import { objectTimes, recentObjects } from "./stray.js";
+import { anyOld, objectTimes, recentObjects } from "./stray.js";
 
 /** Ways to fill a pack other than walking from revisions. */
 
@@ -182,7 +182,7 @@ export function addCruft(plan: PackPlan, o: CruftOptions): Map<Oid, number> {
     plan.add(oid, type);
     if (type === "commit") starts.push({ oid, type });
   };
-  if (o.cutoff === null || o.cutoff === 0) {
+  if (o.cutoff === null || o.cutoff === 0 || !anyOld(times, o.cutoff)) {
     for (const oid of times.keys()) {
       o.count?.("Enumerating", ++n);
       add(oid);

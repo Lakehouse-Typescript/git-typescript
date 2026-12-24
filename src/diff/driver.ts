@@ -78,10 +78,15 @@ export class DriverSet {
   constructor(
     readonly attributes: Attributes | null,
     private readonly config: Config | null,
-    private readonly bigFile: number,
+    /** Files beyond this count as binary; null for what the settings say. */
+    private limit: number | null,
     private readonly utf8 = false,
   ) {
     this.plain = this.named("default") ?? bare("default");
+  }
+
+  private get bigFile(): number {
+    return (this.limit ??= this.config!.int("core.bigfilethreshold", 512 * 1024 * 1024));
   }
 
   static of(repo: Repository | null, cx: DiffContext = {}): DriverSet {
@@ -90,7 +95,7 @@ export class DriverSet {
     const key = attributes ?? repo;
     let s = DriverSet.cache.get(key);
     if (!s) {
-      s = new DriverSet(attributes ?? new Attributes(repo), repo.config, repo.config.int("core.bigfilethreshold", 512 * 1024 * 1024), usesUtf8(repo.ctx.env));
+      s = new DriverSet(attributes ?? new Attributes(repo), repo.config, null, usesUtf8(repo.ctx.env));
       DriverSet.cache.set(key, s);
     }
     return s;

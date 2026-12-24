@@ -10,7 +10,7 @@ import { adjustMode, Repository, parseSharedMode } from "./repository.js";
 import { isGitDir, openLayout, protectedConfig } from "./setup.js";
 import type { BStr } from "./util/bytes.js";
 import { adviceOn } from "./util/advice.js";
-import { fatal, GitError, isMissing, strerror } from "./util/errors.js";
+import { fatal, isMissing, isStepError, strerror } from "./util/errors.js";
 import { exists, mkdirs, readDirOrEmpty, readText, writeText } from "./util/fsutil.js";
 import { basename, isAbs, normalizeAbs, relative } from "./util/paths.js";
 
@@ -435,7 +435,7 @@ function createRefs(repo: Repository, o: InitOptions, config: Config, existed: b
   try {
     repo.refs.transaction().symref("HEAD", branch, undefined, { skipLog: true }).commit({ initial: true });
   } catch (e) {
-    if (e instanceof GitError || isMissing(e)) throw fatal(`could not set HEAD: ${(e as Error).message}`, "FATAL");
+    if (isStepError(e) || isMissing(e)) throw fatal(`could not set HEAD: ${(e as Error).message}`, "FATAL");
     throw e;
   }
 }

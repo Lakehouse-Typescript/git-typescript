@@ -1,7 +1,7 @@
 import { badVariable, missingValue } from "../config/config.js";
 import type { Repository } from "../repository.js";
 import { isHex, type BStr } from "../util/bytes.js";
-import { parseExpiry } from "../util/date.js";
+import { approxidate, parseExpiry } from "../util/date.js";
 import { fatal } from "../util/errors.js";
 import { exists, readDirOrEmpty } from "../util/fsutil.js";
 import type { Pack } from "../objects/pack.js";
@@ -47,7 +47,10 @@ export class GcSettings {
     const e = this.repo.config.entry(key);
     if (!e) return usual;
     if (e.value === null) throw missingValue(e);
-    if (parseExpiry(e.value, this.repo.ctx.clock) === null) throw badVariable(e, `Invalid ${key}: '${e.value}'`);
+    if (e.value === "now" || e.value === "never") return e.value;
+    const { clock } = this.repo.ctx;
+    const { ok, time } = approxidate(e.value, clock);
+    if (!ok || time >= clock.now()) throw badVariable(e, `Invalid ${key}: '${e.value}'`);
     return e.value;
   }
 

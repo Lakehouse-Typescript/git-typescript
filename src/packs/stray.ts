@@ -39,17 +39,27 @@ function hookedObjects(repo: Repository): Oid[] {
   const out: Oid[] = [];
   for (const cmd of repo.config.list("gc.recentobjectshook")) {
     const r = repo.ctx.run([cmd], { shell: true, stdout: "pipe", stderr: "inherit", stdin: "ignore", cwd: repo.workTree ?? repo.gitDir });
-    if (r.status !== 0) throw fatal("unable to enumerate additional recent objects");
+    const failed = (): Error => fatal("unable to enumerate additional recent objects");
     for (const l of lines(bin(r.stdout))) {
-      if (l.length !== repo.algo.hexsz || !/^[0-9a-fA-F]+$/.test(l)) throw fatal(`could not parse '${l}' as an object ID`);
+      if (l.length !== repo.algo.hexsz || !/^[0-9a-fA-F]+$/.test(l)) {
+        repo.ctx.error(`invalid extra cruft tip: '${l}'`);
+        throw failed();
+      }
       const oid = l.toLowerCase();
       if (repo.odb.has(oid, true)) out.push(oid);
     }
+    if (r.status !== 0) throw failed();
   }
   return out;
 }
 
-/** The objects of `times` that are newer than `cutoff`, and all that they lead to. */
+/** Something in `times` is old enough to go. */
+export function anyOld(times: ReadonlyMap<Oid, number>, cutoff: number): boolean {
+  for (const t of times.values()) if (t <= cutoff) return true;
+  return false;
+}
+
+/** The objects of `times` that are newer than `cutoff`, and all that they lead to. The hook may name more. */
 export function recentObjects(repo: Repository, times: ReadonlyMap<Oid, number>, cutoff: number, skip?: (oid: Oid) => boolean): Set<Oid> {
   const reach = new Reach(repo, { skip });
   for (const [oid, t] of times) if (t > cutoff) reach.add(oid);

@@ -71,7 +71,7 @@ export async function push(c: Invocation & { repo: Repository }): Promise<number
   }
   given = group[0] ?? given;
   const remote = remotesOf(repo).get(given, true);
-  if (!remote) {
+  if (!remote || (given === null && remote.name === "")) {
     throw fatal(
       "No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n\nand then push using the remote name\n\n    git push <name>\n\nTo push to multiple remotes at once, configure a remote group using\n\n    git config remotes.<groupname> \"<remote1> <remote2>\"\n\nand then push using the group name\n\n    git push <groupname>\n",
     );
@@ -171,7 +171,7 @@ function configuredRecursion(ctx: Context, config: Config): PushRecursion | "no"
   let how: PushRecursion | "no" = "no";
   for (const e of config.entries) {
     if (e.key === "submodule.recurse") how = parseBool(e.value) ? "on-demand" : "no";
-    else if (e.key === "push.recursesubmodules") how = recursion(ctx, config, e.value ?? "", "push.recursesubmodules argument");
+    else if (e.key === "push.recursesubmodules") how = recursion(ctx, config, e.value ?? "(null)", "push.recursesubmodules argument");
   }
   return how;
 }

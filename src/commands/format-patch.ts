@@ -5,6 +5,7 @@ import { DiffOptions } from "../diff/options.js";
 import { PatchSeries } from "../mail/patch-series.js";
 import { SeriesOptions } from "../mail/series-options.js";
 import { RevisionQuery } from "../revision/rev-list.js";
+import type { BStr } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 
 function withoutPrefix(config: Config): boolean {
@@ -20,14 +21,15 @@ export function formatPatch(c: Invocation): Promise<number> {
   const { ctx, repo } = c;
   const { config } = repo;
   const diff = new DiffOptions(repo);
-  diff.loadUiConfig(config);
+  diff.loadUiConfig(config, true);
   diff.color = "never";
   diff.extDiff = diff.textconv = diff.mnemonicPrefix = false;
   diff.srcPrefixSet = diff.dstPrefixSet = false;
   // Patches have to apply.
   diff.submodule = "short";
   diff.statGraphWidth = diff.statNameWidth = 0;
-  [diff.srcPrefix, diff.dstPrefix] = withoutPrefix(config) ? ["", ""] : ["a/", "b/"];
+  const prefix = (key: BStr, usual: BStr): BStr => (config.bool("diff.mnemonicprefix", false) ? null : config.get(key)) ?? usual;
+  [diff.srcPrefix, diff.dstPrefix] = withoutPrefix(config) ? ["", ""] : [prefix("diff.srcprefix", "a/"), prefix("diff.dstprefix", "b/")];
   const o = new SeriesOptions(repo);
   const rest = o.declare(new Options(ctx, ["git format-patch [<options>] [<since> | <revision-range>]"])).parse(c.args, { keepDashDash: true, keepUnknown: true });
   o.finish();

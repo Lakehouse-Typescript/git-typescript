@@ -8,7 +8,7 @@ import type { Oid } from "../objects/hash.js";
 import { MODE_FILE, MODE_TREE, modeType } from "../objects/tree.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { ExitError, GitError } from "../util/errors.js";
+import { ExitError, isStepError } from "../util/errors.js";
 import type { SmudgeMeta } from "./convert.js";
 import type { Pathspec } from "./pathspec.js";
 import { loadSparse } from "./sparse.js";
@@ -151,7 +151,7 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr, moved?: (
     try {
       refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       ctx.error(`update_ref failed for ref 'HEAD': ${e.message}`);
       throw new ExitError(1);
     }

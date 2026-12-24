@@ -109,6 +109,7 @@ class RevParse {
       this.repository = Repository.discover(ctx);
       if (this.repository.workTree !== null) ctx.trace.repo(this.repository.workTree);
       checkSettings(ctx, this.repository.config);
+      this.repository.checkStorage();
     }
     return this.repository;
   }

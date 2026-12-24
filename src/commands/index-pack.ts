@@ -40,7 +40,7 @@ export function indexPack(c: Invocation): number {
   const fsck = new FsckOptions();
   const o: IndexOptions = {};
   const version = config?.int("pack.indexversion") ?? null;
-  if (version !== null && version > 2) throw fatal(`bad pack.indexVersion=${version}`);
+  if (version !== null && (version > 2 || version < 0)) throw fatal(`bad pack.indexVersion=${version >>> 0}`);
   if (version === 1) style = { version: 1, bigFrom: 0x80000000 };
   const checks = (rest: BStr): void => {
     o.fsck = fsck;

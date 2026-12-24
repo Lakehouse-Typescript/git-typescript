@@ -293,7 +293,7 @@ export class Converter {
     const a = this.attributes.all(path);
     const auto = config.entry("core.autocrlf");
     const autocrlf = auto && auto.value?.toLowerCase() === "input" ? "input" : config.bool("core.autocrlf", false);
-    const coreEol = config.get("core.eol")?.toLowerCase();
+    const coreEol = config.entry("core.eol")?.value?.toLowerCase();
     const asked = askedFor(a);
     const { eol } = asked;
     const kind = asked.text ?? (autocrlf === false ? "binary" : "auto");

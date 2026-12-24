@@ -79,12 +79,17 @@ export class SeriesOptions {
       if (e?.value === null) throw missingValue(e);
       return e ? e.value : null;
     };
-    for (const h of c.list("format.headers")) this.addHeader(h);
+    const word = (key: BStr): BStr | undefined => c.entry(key)?.value?.toLowerCase();
+    text("format.pretty");
+    for (const h of c.all("format.headers")) {
+      if (h.value === null) throw fatal("format.headers without value", "CONFIG_INVALID");
+      this.addHeader(h.value);
+    }
     this.suffix = text("format.suffix") ?? this.suffix;
     this.to.push(...c.list("format.to"));
     this.cc.push(...c.list("format.cc"));
     this.subjectPrefix = text("format.subjectprefix") ?? this.subjectPrefix;
-    if (c.get("format.numbered")?.toLowerCase() !== "auto") this.numbered = c.bool("format.numbered");
+    if (word("format.numbered") !== "auto") this.numbered = c.bool("format.numbered");
     const attach = c.entry("format.attach");
     if (attach && attach.value !== "") this.attach = { boundary: attach.value ?? FULL_VERSION, inline: false };
     const thread = c.entry("format.thread");
@@ -94,10 +99,10 @@ export class SeriesOptions {
     const signature = text("format.signature");
     this.signatureFile = c.path("format.signaturefile", this.ctx);
     if (signature !== null) this.signature = signature;
-    else if (this.signatureFile !== null) this.readSignature(resolve(this.repo.top, this.signatureFile), this.signatureFile);
-    this.cover = c.get("format.coverletter")?.toLowerCase() === "auto" ? "auto" : c.bool("format.coverletter");
+    else if (this.signatureFile !== null) this.readSignature(this.signatureFile && resolve(this.repo.top, this.signatureFile), this.signatureFile);
+    this.cover = word("format.coverletter") === "auto" ? "auto" : c.bool("format.coverletter");
     this.directory = text("format.outputdirectory");
-    if (c.get("format.useautobase")?.toLowerCase() === "whenable") this.base = "try";
+    if (word("format.useautobase") === "whenable") this.base = "try";
     else if (c.bool("format.useautobase", false)) this.base = "auto";
     const from = c.entry("format.from");
     if (from) {
@@ -106,8 +111,8 @@ export class SeriesOptions {
       else if (on === null) this.fromSetting = from.value;
     }
     this.forceInBodyFrom = c.bool("format.forceinbodyfrom", false);
-    const mode = text("format.coverfromdescription");
-    if (mode !== null) this.coverText = coverText(mode);
+    const mode = c.entry("format.coverfromdescription")?.value;
+    if (mode != null) this.coverText = coverText(mode);
     this.maxName = c.int("format.filenamemaxlength", this.maxName);
     this.commitList = text("format.commitlistformat");
     this.mboxrd = c.bool("format.mboxrd", false);

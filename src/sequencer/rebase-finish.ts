@@ -5,7 +5,7 @@ import { printStat } from "../merge/stat.js";
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
-import { GitError } from "../util/errors.js";
+import { isStepError } from "../util/errors.js";
 import type { RebaseState } from "./rebase-state.js";
 import type { Rebase } from "./rebase.js";
 import { readRefs } from "./todo-edit.js";
@@ -47,7 +47,7 @@ export function moveBranch(repo: Repository, state: RebaseState, action: BStr, c
       f();
       return true;
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       repo.ctx.error(lead + e.message);
       if (careful) repo.ctx.error(`could not update ${what}`);
       return false;
@@ -75,7 +75,7 @@ function moveBranches({ repo, state, o }: Rebase): boolean {
       repo.refs.update(ref, now, old, { message: "rewritten during rebase" });
       good.push(ref);
     } catch (e) {
-      if (!(e instanceof GitError)) throw e;
+      if (!isStepError(e)) throw e;
       repo.ctx.error(`update_ref failed for ref '${ref}': ${e.message}`);
       bad.push(ref);
     }

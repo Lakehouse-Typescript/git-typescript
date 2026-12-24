@@ -204,7 +204,7 @@ export function diffTree(c: Invocation): number {
     pretty && !log.noCommitId
       ? new LogPrinter(repo, {
           out, options: log, format: pretty, date: log.date ?? undefined, color: d.useColor(out), mailmap: false,
-          decorations: new Decorations(repo, decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
+          decorations: new Decorations(repo, () => decorationFilter(repo), false), decorate: false, source: false, parents: q.parents,
           children: false, notes, email: { subjectPrefix: "" }, highlight: null, diff: { options: d, context: cx, follow, ...shown }, nul: d.nul, linePrefix: d.linePrefix,
         })
       : null;

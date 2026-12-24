@@ -1,4 +1,4 @@
-import { diffcore } from "../diff/diffcore.js";
+import { byOrderFile, diffcore } from "../diff/diffcore.js";
 import { diffFiles, diffTreeIndex } from "../diff/compare.js";
 import { DiffOptions, submoduleIgnore, type SubmoduleIgnore } from "../diff/options.js";
 import { DIRTY_UNTRACKED, type DiffPair } from "../diff/types.js";
@@ -53,6 +53,8 @@ export function collectStatus(repo: Repository, ix: Index, wt: WorkTree, o: Stat
   const finish = (pairs: DiffPair[], opts: DiffOptions): DiffPair[] => {
     const wanted = (p: DiffPair): boolean => p.status !== "U" && !p.unmodified && !all.has(p.two.path);
     const list = pairs.filter(wanted);
+    // The result is sorted by name, but the file has to be there.
+    if (opts.orderFile !== null) byOrderFile(repo, opts.orderFile, list, (p) => p.two.path);
     if (opts.detectRename === "none" || !pairs.some((p) => p.one.mode === 0 && p.two.mode !== 0) || !(opts.detectRename === "copy" || list.some((p) => p.two.mode === 0))) return list;
     // What is unmerged can still be the source of a copy, or the new place of a file.
     return diffcore(pairs.filter((p) => !p.unmodified), opts, { wt }).filter(wanted);
@@ -93,7 +95,8 @@ function sparseness(repo: Repository, ix: Index): number | "index" | null {
 function statusDiffOptions(repo: Repository, o: StatusOptions): DiffOptions {
   const c = repo.config;
   const d = new DiffOptions(repo);
-  d.loadBasicConfig(c);
+  d.loadBasicConfig(c, true);
+  d.orderFile = c.path("diff.orderfile", repo.ctx);
   d.recursive = true;
   d.itaInvisible = true;
   d.pathspec = o.pathspec ?? null;
