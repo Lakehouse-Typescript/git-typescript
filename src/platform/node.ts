@@ -9,7 +9,7 @@ import { dirname, resolve } from "../util/paths.js";
 import { offsetFor } from "./timezone.js";
 import { inflateRaw, InflateSize } from "./zlib/inflate.js";
 import { childProcess, crypto, isatty, net, os, tty, zlib } from "./builtins.js";
-import { die, heed, pause, resume, standBack, undoLater } from "./node-ending.js";
+import { die, expectSignals, heed, openEars, pause, resume, standBack, undoLater } from "./node-ending.js";
 import { nodeNetwork } from "./node-net.js";
 import { nodeWatcher } from "./node-watch.js";
 import type {
@@ -435,6 +435,7 @@ export const nodeProcesses: Processes = {
       detached: opts.detached ?? false,
     });
     let child: NodeChild;
+    if (!opts.detached) expectSignals();
     try {
       child = start();
     } catch (e) {
@@ -572,6 +573,7 @@ export const nodePlatform: Platform = {
   network: nodeNetwork,
   watcher: nodeWatcher,
   onDeath: standBack,
+  openEars,
   account(user, group) {
     const lines = (file: string): string[][] => fs.readFileSync(file, "latin1").split("\n").map((l) => l.split(":"));
     const u = lines("/etc/passwd").find((f) => f[0] === user);

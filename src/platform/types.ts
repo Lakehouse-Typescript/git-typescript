@@ -374,6 +374,8 @@ export interface Platform {
    * Only works while nothing synchronous runs.
    */
   onDeath?(f: () => void): () => Promise<void>;
+  /** Go on when no signal can get past us any more. For starting a program that may send one at once. */
+  openEars?(): Promise<void>;
   /** Look up a user and a group, whose rights the program can take on. Without a group it is the user's own. */
   account?(user: BStr, group: BStr | null): { become(): void } | "no user" | "no group";
   /** End as a signal ends a program. */

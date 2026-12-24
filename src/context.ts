@@ -205,6 +205,7 @@ export class Context implements ConfigEnvironment {
     this.stderr.flush();
     const t = opts.traceAs === null ? null : this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
     const none = { stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+    await this.platform.openEars?.();
     try {
       const child = this.platform.processes.spawn(argv, { cwd: this.place ?? undefined, env: this.env, ...opts, stdin: opts.stdin ?? "ignore", stderr: { fd } });
       const r = await child.wait();
@@ -225,6 +226,7 @@ export class Context implements ConfigEnvironment {
     this.stdout.flush();
     this.stderr.flush();
     const t = this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
+    await platform.openEars?.();
     const undo = platform.onDeath(() => this.runExitHandlers());
     try {
       const child = platform.processes!.spawn(argv, {

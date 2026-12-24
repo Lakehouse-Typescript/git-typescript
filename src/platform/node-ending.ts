@@ -20,11 +20,33 @@ const TASK = Symbol.for("git-typescript.task");
 let runTask: { runInThisContext(o: { breakOnSigint: boolean }): void } | null = null;
 
 const heard = Object.fromEntries(SIGNALS.map((s) => [s, () => void (inFront > 0 && KEYS.includes(s) ? 0 : end(s))]));
-let listening = false;
-function listen(on: boolean): void {
-  if (on === listening) return;
-  listening = on;
-  for (const s of SIGNALS) on ? process.on(s, heard[s]!) : process.off(s, heard[s]!);
+const listening = new Set<string>();
+/** Listen to exactly these signals. */
+function listen(signals: readonly string[]): void {
+  for (const s of SIGNALS) {
+    const on = signals.includes(s);
+    if (on === listening.has(s)) continue;
+    if (on) {
+      listening.add(s);
+      process.on(s, heard[s]!);
+    } else {
+      listening.delete(s);
+      process.off(s, heard[s]!);
+    }
+  }
+}
+
+/**
+ * A program that we are going to wait for is about to start, and may send a signal before we get to wait.
+ * Ctrl-C stops synchronous work anyway, and a listener added here would not outlast that.
+ */
+export function expectSignals(): void {
+  if (tidy && listening.size === 0) listen(SIGNALS.filter((s) => s !== "SIGINT"));
+}
+
+/** Go on in a turn in which every signal is heard, even while we work. */
+export async function openEars(): Promise<void> {
+  if (tidy) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /** End the way a signal ends a program that does not care for it. */
@@ -44,7 +66,7 @@ export function pause(ms: number): void {
 async function end(signal: string): Promise<void> {
   const t = tidy;
   tidy = null;
-  listen(false);
+  listen([]);
   for (const f of undos.splice(0).reverse()) f();
   t?.cleanUp();
   const page = signal === "SIGINT" ? t?.lastPage() : null;
@@ -60,7 +82,7 @@ async function end(signal: string): Promise<void> {
  * waits, but the engine itself can stop synchronous work at Ctrl-C, wherever it is.
  */
 function step(f: () => void): void {
-  listen(false);
+  listen([]);
   const global = globalThis as unknown as Record<symbol, unknown>;
   global[TASK] = () => {
     f();
@@ -74,7 +96,7 @@ function step(f: () => void): void {
     void end("SIGINT");
     return;
   }
-  if (tidy) listen(true);
+  if (tidy) listen(SIGNALS);
 }
 
 /** Run a command line, and tidy up when a signal ends it. */
