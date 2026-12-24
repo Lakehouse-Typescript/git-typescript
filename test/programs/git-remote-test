@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// A remote helper: "test::path" is the repository there, reached with connect, or with fetch and push when TEST_PLAIN is set.
+import { spawnSync } from "node:child_process";
+import { readSync } from "node:fs";
+const [, , , dir] = process.argv;
+const git = (args, o = {}) => spawnSync(process.env.TEST_GIT, args, { stdio: ["inherit", "pipe", "inherit"], ...o, env: { ...process.env, GIT_DIR: undefined, ...o.env } });
+
+function line() {
+  const b = Buffer.alloc(1);
+  let s = "";
+  while (readSync(0, b, 0, 1, null) === 1 && b[0] !== 10) s += b.toString();
+  return s;
+}
+const say = (...l) => process.stdout.write(l.map((x) => `${x}\n`).join(""));
+for (let l = line(); l !== ""; l = line()) {
+  const [word, ...rest] = l.split(" ");
+  if (word === "capabilities") say(...(process.env.TEST_PLAIN ? ["fetch", "push", "option"] : ["connect"]), "");
+  else if (word === "connect") {
+    say("");
+    process.exit(git([rest[0].slice(4), dir], { stdio: "inherit" }).status);
+  } else if (word === "option") say(rest[0] === "verbosity" ? "ok" : "unsupported");
+  else if (word === "list") {
+    const refs = git(["-C", dir, "show-ref"]).stdout.toString();
+    say(`@${git(["-C", dir, "symbolic-ref", "HEAD"]).stdout.toString().trim()} HEAD`, ...refs.split("\n"));
+  } else if (word === "fetch") {
+    const want = [rest[0]];
+    for (let m = line(); m !== ""; m = line()) want.push(m.split(" ")[1]);
+    const pack = git(["-C", dir, "pack-objects", "--revs", "--stdout", "-q"], { input: `${want.join("\n")}\n`, stdio: "pipe", maxBuffer: 1 << 28 }).stdout;
+    git(["unpack-objects", "-q"], { input: pack, stdio: ["pipe", "ignore", "inherit"], env: { GIT_DIR: process.env.GIT_DIR } });
+    say("");
+  } else if (word === "push") {
+    const all = [rest[0]];
+    for (let m = line(); m !== ""; m = line()) all.push(m.split(" ")[1]);
+    for (const spec of all) {
+      const [from, to] = spec.replace(/^\+/, "").split(":");
+      if (from === "") git(["-C", dir, "update-ref", "-d", to]);
+      else {
+        const pack = git(["pack-objects", "--revs", "--stdout", "-q"], { input: `${from}\n`, stdio: "pipe", maxBuffer: 1 << 28, env: { GIT_DIR: process.env.GIT_DIR } }).stdout;
+        git(["-C", dir, "unpack-objects", "-q"], { input: pack, stdio: ["pipe", "ignore", "inherit"] });
+        git(["-C", dir, "update-ref", to, git(["rev-parse", from], { env: { GIT_DIR: process.env.GIT_DIR } }).stdout.toString().trim()]);
+      }
+      say(`ok ${to}`);
+    }
+    say("");
+  }
+}

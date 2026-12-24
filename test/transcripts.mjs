@@ -1,0 +1,94 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { Git, MemoryFileSystem, nodePlatform, portablePlatform } from "../dist/index.js";
+import { gitIn, tempDir } from "./helpers.mjs";
+import { parts, Shell, text, utf8 } from "./shell.mjs";
+
+/**
+ * A transcript is a Markdown file whose indented parts hold commands and what they print: first the output, then the
+ * messages, then the status in brackets unless it is 0. Every git command happens a minute after the one before.
+ *
+ *     node test/transcripts.mjs --record [name...]     write down what the git of GIT_BINARY prints
+ */
+export const folder = new URL("./transcripts/", import.meta.url).pathname;
+const programs = new URL("./programs", import.meta.url).pathname;
+export const names = () => fs.readdirSync(folder).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3));
+
+/** Where a transcript runs: with refs in files on a disk, with a reftable, and in memory with nothing from Node.js. */
+export const PLACES = ["disk", "reftable", "memory"];
+
+export function parse(source) {
+  const steps = [];
+  const only = /<!-- only: ([\w ]+) -->/.exec(source)?.[1].split(" ") ?? PLACES;
+  let step = null;
+  source.split("\n").forEach((line, i) => {
+    if (line.startsWith("    $ ")) steps.push((step = { at: i + 1, command: line.slice(6), more: [], want: [], from: i, to: i + 1 }));
+    else if (step && /^    >( |$)/.test(line) && step.want.length === 0) step.more.push(line.slice(6)), (step.to = i + 1);
+    else if (step && line.startsWith("    ")) step.want.push(line.slice(4)), (step.to = i + 1);
+    else if (step && line === "") step.want.push("");
+    else step = null;
+  });
+  for (const s of steps) while (s.want.at(-1) === "") s.want.pop();
+  return { only, steps };
+}
+
+const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "" };
+
+function place(where) {
+  if (where === "memory") {
+    const files = new MemoryFileSystem();
+    files.mkdir("/w");
+    return { root: "/w", files, env: {}, make: (env) => new Git(portablePlatform({ fs: files }), { cwd: "/w", env }) };
+  }
+  const root = tempDir();
+  const env = where === "reftable" ? { GIT_DEFAULT_REF_FORMAT: "reftable" } : {};
+  return { root, files: nodePlatform.fs, env, make: (env) => gitIn(root, { author: undefined, config: {}, env }) };
+}
+
+/** Runs the steps; `check(step, got)` gets the lines that each one printed. */
+export async function play({ steps }, where, check) {
+  const { root, files, env, make } = place(where);
+  let clock = 1700000000;
+  const real = process.env.GIT_BINARY;
+  const git = async (args, { cwd, stdin, env }) => {
+    const now = String((clock += 60));
+    env = { ...env, GIT_TEST_DATE_NOW: now, GIT_AUTHOR_DATE: env.GIT_AUTHOR_DATE ?? `@${now} +0100`, GIT_COMMITTER_DATE: env.GIT_COMMITTER_DATE ?? `@${now} +0100` };
+    args = args.map((a) => Buffer.from(a, "latin1").toString("utf8"));
+    if (real) {
+      const r = spawnSync(real, args, { cwd, input: stdin, env: { ...process.env, ...env }, maxBuffer: 1 << 28 });
+      return { status: r.status ?? 128 + r.signal, out: text(r.stdout), err: text(r.stderr) };
+    }
+    const r = await make(env).run(args, { cwd, stdin, accept: "any" });
+    return { status: r.exitCode, out: text(r.stdoutBytes), err: utf8(r.stderr) };
+  };
+  const shell = new Shell(files, root, git, { ...FIXED, HOME: root, PATH: `${programs}:${process.env.PATH}`, TEST_GIT: real ?? path.join(programs, "../../bin/git-ts.cjs"), ...env });
+  const version = (await shell.line("git version")).out.trim().slice(12);
+  clock = 1700000000;
+  for (const s of steps) {
+    const r = await shell.line(utf8(s.command), s.more.map(utf8));
+    const shown = (t) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(t, "latin1")).replaceAll(root, "/w").replaceAll(version, "VERSION").replace(/\.\d{10}\.git\./g, ".NOW.git.").replace(/(crash_)\d+/g, "$1PID").replace(/\0/g, "\\0").replace(/\r/g, "\\r").replace(/\x1b/g, "\\e");
+    const lines = shown(r.out + (r.out && !r.out.endsWith("\n") ? "\\\n" : "") + r.err).replace(/\n$/, "").split("\n");
+    while (lines.at(-1) === "") lines.pop();
+    if (r.status !== 0) lines.push(`[${r.status}]`);
+    check(s, lines, shell.done);
+  }
+}
+
+if (process.argv[1] === new URL(import.meta.url).pathname) {
+  const [flag, ...which] = process.argv.slice(2);
+  if (flag !== "--record" || !process.env.GIT_BINARY) throw new Error("GIT_BINARY=/usr/bin/git node test/transcripts.mjs --record [name...]");
+  for (const name of which.length ? which : names()) {
+    const file = path.join(folder, `${name}.md`);
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    const t = parse(lines.join("\n"));
+    const found = [];
+    await play(t, t.only[0], (s, got, done) => {
+      found.push([s, got]);
+      if (done < parts(s.command).length) console.log(`${name} stops: ${parts(s.command).slice(0, done).map((p) => p[0]).join(" && ")} >>> ${parts(s.command).slice(done).map((p) => p[0]).join(" && ")}`);
+    });
+    for (const [s, got] of found.reverse()) lines.splice(s.from + 1 + s.more.length, s.to - s.from - 1 - s.more.length, ...got.map((l) => (l === "" ? "" : `    ${l}`)));
+    fs.writeFileSync(file, lines.join("\n"));
+    console.log(`${name}: ${t.steps.length} commands`);
+  }
+}
