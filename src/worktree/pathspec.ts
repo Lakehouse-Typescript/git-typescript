@@ -146,9 +146,10 @@ export class Pathspec {
           if (original[i] === ":") i++;
           rest = original.slice(i);
           if (rest === "" && !exclude && !top) {
-            // ":" alone means "no pathspec".
-            if (args.length > 1) continue;
-            return Pathspec.ALL;
+            // ":" alone means "no pathspec", and next to others everything.
+            if (args.length === 1) return Pathspec.ALL;
+            items.push({ ...Pathspec.exact("").items[0]!, original });
+            continue;
           }
         }
         if (literal && glob) throw fatal(`${original}: 'literal' and 'glob' are incompatible`);

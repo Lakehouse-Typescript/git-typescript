@@ -392,7 +392,7 @@ export class Revisions {
     const at = this.place(spec, o);
     if (at === null) return null;
     const { tree, path } = at;
-    const clean = path.replace(/\/+$/, "").replace(/^\/+/, path.startsWith("/") ? "/" : "");
+    const clean = path.replace(/([^/])\/$/, "$1");
     if (clean === "") return { oid: tree, mode: MODE_TREE, path, tree };
     const e = this.repo.treeEntry(tree, clean);
     if (!e || (path.endsWith("/") && (e.mode & S_IFMT) !== MODE_TREE)) return null;
@@ -483,7 +483,7 @@ export class Revisions {
     const onDisk = (p: BStr): boolean => {
       if (repo.workTree === null) return false;
       try {
-        return repo.ctx.fs.lstat(repo.abs(p)) !== null;
+        return repo.ctx.fs.lstat(join(repo.workTree, p)) !== null;
       } catch {
         return false;
       }

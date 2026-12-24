@@ -66,6 +66,7 @@ class Translator {
 
   private name(end: string): BStr {
     if (this.i >= this.p.length) throw this.o.bad("subpattern name expected");
+    if (/[0-9]/.test(this.p[this.i]!)) throw this.o.bad("subpattern name must start with a non-digit");
     return this.until(end, "syntax error in subpattern name (missing terminator?)");
   }
 

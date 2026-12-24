@@ -378,7 +378,7 @@ class Updater {
     for (const line of lines) {
       const bad = (): Error => fatal(`malformed index info ${line}`);
       const tab = line.indexOf("\t");
-      const m = tab < 0 ? null : /^([0-7]+) (?:(?:blob|tree|commit|tag) )?([0-9a-fA-F]+)(?: ([0-3]))?$/.exec(line.slice(0, tab));
+      const m = tab < 0 ? null : /^([0-7]+) (?:[^]* )?([0-9a-fA-F]+)(?: ([0-3]))?$/.exec(line.slice(0, tab));
       if (!m || m[2]!.length !== hex) throw bad();
       const mode = parseInt(m[1]!, 8);
       const oid = m[2]!.toLowerCase();

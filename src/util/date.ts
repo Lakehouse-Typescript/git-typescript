@@ -449,55 +449,78 @@ function isoWeek(d: Date): [year: number, week: number] {
   return [y, Math.ceil(((t.getTime() - Date.UTC(y, 0, 1)) / 86400000 + 1) / 7)];
 }
 
-/** strftime in the C locale. */
+/** What one conversion of strftime gives: a number with its usual width, a text, or another pattern. */
+type Conversion = BStr | { n: number; width: number; space?: true } | { pattern: string };
+
+/** Conversions without an alternative form. All others have one, which is the same in the C locale. */
+const NO_ALTERNATIVE: Record<string, string> = { E: "aAbBdDeFgGhHIjklmMSUVwW", O: "aAcDFxXY" };
+
+/** strftime in the C locale, with the flags and widths of the GNU library: "%-d" is a day without a zero in front. */
 export function strftime(fmt: BStr, d: Date, tz: number, zoneName: string, epoch: number): BStr {
-  const h12 = d.getUTCHours() % 12 || 12;
-  const yday = Math.floor((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000);
-  const sub = (f: string): string => strftime(f, d, tz, zoneName, epoch);
-  return fmt.replace(/%[EO]?([^])/g, (all, c: string) => {
-    switch (c) {
-      case "%": return "%";
-      case "a": return DAY3[d.getUTCDay()]!;
-      case "A": return DAY_FULL[d.getUTCDay()]!;
-      case "b": case "h": return MON3[d.getUTCMonth()]!;
-      case "B": return MONTH_FULL[d.getUTCMonth()]!;
-      case "c": return sub("%a %b %e %H:%M:%S %Y");
-      case "C": return pad(Math.floor(d.getUTCFullYear() / 100));
-      case "d": return pad(d.getUTCDate());
-      case "D": return sub("%m/%d/%y");
-      case "e": return String(d.getUTCDate()).padStart(2, " ");
-      case "F": return sub("%Y-%m-%d");
-      case "g": return pad(isoWeek(d)[0] % 100);
-      case "G": return String(isoWeek(d)[0]);
-      case "H": return pad(d.getUTCHours());
-      case "I": return pad(h12);
-      case "j": return pad(yday + 1, 3);
-      case "k": return String(d.getUTCHours()).padStart(2, " ");
-      case "l": return String(h12).padStart(2, " ");
-      case "m": return pad(d.getUTCMonth() + 1);
-      case "M": return pad(d.getUTCMinutes());
-      case "n": return "\n";
-      case "p": return d.getUTCHours() < 12 ? "AM" : "PM";
-      case "P": return d.getUTCHours() < 12 ? "am" : "pm";
-      case "r": return sub("%I:%M:%S %p");
-      case "R": return sub("%H:%M");
-      case "s": return String(epoch);
-      case "S": return pad(d.getUTCSeconds());
-      case "t": return "\t";
-      case "T": case "X": return sub("%H:%M:%S");
-      case "u": return String(d.getUTCDay() || 7);
-      case "U": return pad(Math.floor((yday + 7 - d.getUTCDay()) / 7));
-      case "V": return pad(isoWeek(d)[1]);
-      case "w": return String(d.getUTCDay());
-      case "W": return pad(Math.floor((yday + 7 - ((d.getUTCDay() + 6) % 7)) / 7));
-      case "x": return sub("%m/%d/%y");
-      case "y": return pad(d.getUTCFullYear() % 100);
-      case "Y": return String(d.getUTCFullYear());
-      case "z": return formatTz(tz);
-      case "Z": return zoneName;
-      default: return all;
-    }
+  return fmt.replace(/%([-_0^#]*)(\d*)([EO]?)([^])/g, (all, flags: string, width: string, alternative: string, c: string) => {
+    if (all === "%z") return formatTz(tz);
+    if (all === "%Z") return zoneName;
+    if (all === "%s") return String(epoch);
+    const v = NO_ALTERNATIVE[alternative]?.includes(c) ? null : conversion(c, d);
+    const pad = /^[^]*([-_0])/.exec(flags)?.[1];
+    if (v === null) return all.padStart(Number(width), pad === "0" ? "0" : " ");
+    const number = typeof v === "object" && "n" in v;
+    let text = typeof v === "string" ? v : "n" in v ? String(v.n) : strftime(v.pattern, d, tz, zoneName, epoch);
+    if (number && pad !== "-") text = text.padStart(v.width, pad === "_" || (v.space && pad === undefined) ? " " : "0");
+    if (flags.includes("#") && /[pZ]/.test(c)) text = text.toLowerCase();
+    else if ((flags.includes("^") && c !== "P") || (flags.includes("#") && /[aAbBh]/.test(c))) text = text.toUpperCase();
+    return text.padStart(Number(width), pad === "0" || (number && !v.space && pad === undefined) ? "0" : " ");
   });
+}
+
+function conversion(c: string, d: Date): Conversion | null {
+  const number = (n: number, width = 2): Conversion => ({ n, width });
+  const spaced = (n: number): Conversion => ({ n, width: 2, space: true });
+  const year = d.getUTCFullYear();
+  const h = d.getUTCHours();
+  const yday = Math.floor((d.getTime() - Date.UTC(year, 0, 1)) / 86400000);
+  switch (c) {
+    case "%": return "%";
+    case "a": return DAY3[d.getUTCDay()]!;
+    case "A": return DAY_FULL[d.getUTCDay()]!;
+    case "b": case "h": return MON3[d.getUTCMonth()]!;
+    case "B": return MONTH_FULL[d.getUTCMonth()]!;
+    case "c": return { pattern: "%a %b %e %H:%M:%S %Y" };
+    case "C": return number(Math.floor(year / 100));
+    case "d": return number(d.getUTCDate());
+    case "D": case "x": return { pattern: "%m/%d/%y" };
+    case "e": return spaced(d.getUTCDate());
+    case "F": return { pattern: "%Y-%m-%d" };
+    case "g": return number(isoWeek(d)[0] % 100);
+    case "G": return number(isoWeek(d)[0], 1);
+    case "H": return number(h);
+    case "I": return number(h % 12 || 12);
+    case "j": return number(yday + 1, 3);
+    case "k": return spaced(h);
+    case "l": return spaced(h % 12 || 12);
+    case "m": return number(d.getUTCMonth() + 1);
+    case "M": return number(d.getUTCMinutes());
+    case "n": return "\n";
+    case "p": return h < 12 ? "AM" : "PM";
+    case "P": return h < 12 ? "am" : "pm";
+    case "r": return { pattern: "%I:%M:%S %p" };
+    case "R": return { pattern: "%H:%M" };
+    case "s": return { n: Math.floor(d.getTime() / 1000), width: 1, space: true };
+    case "S": return number(d.getUTCSeconds());
+    case "t": return "\t";
+    case "T": case "X": return { pattern: "%H:%M:%S" };
+    case "u": return number(d.getUTCDay() || 7, 1);
+    case "U": return number(Math.floor((yday + 7 - d.getUTCDay()) / 7));
+    case "V": return number(isoWeek(d)[1]);
+    case "w": return number(d.getUTCDay(), 1);
+    case "W": return number(Math.floor((yday + 7 - ((d.getUTCDay() + 6) % 7)) / 7));
+    case "y": return number(year % 100);
+    case "Y": return number(year, 1);
+    // What is left of these two are the forms with flags, which do not know the zone.
+    case "z": return "+0000";
+    case "Z": return "GMT";
+    default: return null;
+  }
 }
 
 /** Largest time that still has a printable calendar date. */

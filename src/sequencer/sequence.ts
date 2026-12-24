@@ -2,6 +2,7 @@ import { runGit } from "../cli/nested.js";
 import { commentPrefix } from "../commit/message.js";
 import { clearOperationState, reflogAction } from "../commit/create.js";
 import { autoMaintenance } from "../commit/maintenance.js";
+import { DiffOptions } from "../diff/options.js";
 import { stagedPaths } from "../merge/apply.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { leaveConflicts } from "../merge/rerere.js";
@@ -87,7 +88,7 @@ export class Sequence {
     const { repo } = this;
     this.site.refresh(false);
     let strange = false;
-    const q = new RevisionQuery(repo, { unknown: () => ((strange = true), 1) });
+    const q = new RevisionQuery(repo, { diff: new DiffOptions(repo), unknown: () => ((strange = true), 1) });
     q.noWalk = "unsorted";
     q.parse([...(args[0] === "-" ? ["@{-1}", ...args.slice(1)] : args), "--"]);
     if (strange) throw usage();

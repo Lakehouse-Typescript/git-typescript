@@ -767,8 +767,8 @@ export class Repository {
   treeEntry(treeish: Oid, path: BStr): TreeEntry | null {
     let tree = this.peelTo(treeish, "tree");
     if (tree === null) return null;
-    const parts = path.split("/").filter((p) => p !== "");
-    if (parts.length === 0) return { mode: S_IFDIR, name: "", oid: tree };
+    if (path === "") return { mode: S_IFDIR, name: "", oid: tree };
+    const parts = path.replace(/\/$/, "").split("/");
     for (let i = 0; ; i++) {
       const e = this.entry(tree, parts[i]!);
       if (!e) return null;

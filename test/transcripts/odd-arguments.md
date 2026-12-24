@@ -114,3 +114,36 @@ More than a revision needs.
     Use '--' to separate paths from revisions, like this:
     'git <command> [<revision>...] -- [<file>...]'
     [128]
+
+A colon alone means everything, also next to other paths.
+
+    $ git ls-files : d; git ls-files d : ':!d'; git log --oneline -- : d/b; git commit -m three : a
+    a
+    d/b
+    a
+    a61a030 two
+    ec1972b one
+    On branch main
+    nothing to commit, working tree clean
+    [1]
+
+Dates in a format of one's own.
+
+    $ git log -1 --format=%ad --date='format:%-d.%-m.%y %-H:%M|%5d|%_5d|%-5d|%05e|%^a %^B|%#p|%Ey %Od %Ed|%E%|%5%|%q|%-j|%12F|%s'
+    14.11.23 23:17|00014|   14|   14|00014|TUE NOVEMBER|pm|23 14 %Ed|%|    %|%q|318|  2023-11-14|1700000240
+
+A path in a commit is written in one way only.
+
+    $ git rev-parse main:d//b
+    main:d//b
+    fatal: path 'd//b' exists on disk, but not in 'main'
+    [128]
+    $ git rev-parse main:/d
+    main:/d
+    fatal: path '/d' does not exist in 'main'
+    [128]
+    $ git rev-parse main:d/ main:./d/b main:; git ls-tree --name-only main d//b
+    47bc2e86f0644545158f53b4a8d1c6ff882b5a7a
+    01e79c32a8c99c557f0757da7cb6d65b3414466d
+    3194fec683c364de2ba54dbcf3b70363110696a6
+    d/b
