@@ -8,6 +8,7 @@ import { bin, toHex, type BStr } from "../util/bytes.js";
 import { fatal, strerror } from "../util/errors.js";
 import { mkdirs, removeFile, removeTree } from "../util/fsutil.js";
 import { basename, dirname } from "../util/paths.js";
+import { tempDir } from "../util/tempfile.js";
 import { ask } from "../worktree/prompt.js";
 import { WorkTree } from "../worktree/worktree.js";
 import { merge3 } from "./merge3.js";
@@ -251,7 +252,7 @@ class Versions {
     const dot = file.lastIndexOf(".");
     const [stem, ext] = dot < 0 ? [file, ""] : [file.slice(0, dot), file.slice(dot)];
     const folder = dirname(path);
-    this.dir = inTemp ? `${ctx.env["TMPDIR"] || "/tmp"}/git-mergetool-${toHex(ctx.platform.randomBytes(3))}` : null;
+    this.dir = inTemp ? `${tempDir(ctx)}/git-mergetool-${toHex(ctx.platform.randomBytes(3))}` : null;
     if (this.dir !== null) ctx.fs.mkdir(this.dir, 0o700);
     const lead = this.dir ?? (folder === "." ? "." : `./${folder}`);
     this.name = (what) => `${lead}/${stem}_${what}_${ctx.platform.pid()}${ext}`;

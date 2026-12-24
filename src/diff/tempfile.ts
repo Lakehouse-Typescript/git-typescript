@@ -3,14 +3,11 @@ import { S_IFGITLINK, S_IFLNK, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { toHex, type BStr } from "../util/bytes.js";
 import { removeTree } from "../util/fsutil.js";
+import { tempDir } from "../util/tempfile.js";
 import { baseName } from "./rename.js";
 import { sideBytes } from "./content.js";
 import type { DiffContext } from "./diffcore.js";
 import type { DiffSide } from "./types.js";
-
-export function tempDir(ctx: Context): BStr {
-  return ctx.env["TMPDIR"] || "/tmp";
-}
 
 /** A new private directory for scratch files. */
 export function makeTempDir(ctx: Context, name: string): BStr {

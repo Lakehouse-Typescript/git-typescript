@@ -7,6 +7,7 @@ import { fatal, strerror } from "./util/errors.js";
 import { removeTree } from "./util/fsutil.js";
 import { resolve } from "./util/paths.js";
 import { shQuote } from "./util/quote.js";
+import { tempDir } from "./util/tempfile.js";
 
 export interface HookOptions {
   /** Input for the hooks, built only when one exists. Each gets all of it. */
@@ -165,7 +166,7 @@ wait`;
 
 function* runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: readonly BStr[], jobs: number, input: Uint8Array | undefined, opts: HookOptions): Work<number> {
   const { ctx } = host;
-  const dir = `${ctx.env["TMPDIR"] || "/tmp"}/git-hooks-${toHex(ctx.platform.randomBytes(6))}`;
+  const dir = `${tempDir(ctx)}/git-hooks-${toHex(ctx.platform.randomBytes(6))}`;
   const forget = ctx.onExit(() => removeTree(ctx.fs, dir));
   try {
     ctx.fs.mkdir(dir, 0o700);

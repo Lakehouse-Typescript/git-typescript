@@ -5,6 +5,13 @@ import { removeFile } from "./fsutil.js";
 
 const cannotCreate = (path: BStr, why: BStr): GitError => fatal(`Unable to create temporary file '${path}': ${why}`);
 
+/** The system's place for temporary files. A new file system in memory gets one when it is needed. */
+export function tempDir(ctx: Context): BStr {
+  const set = ctx.env["TMPDIR"];
+  if (!set && !ctx.fs.stat("/tmp")) ctx.fs.mkdir("/tmp", 0o1777);
+  return set || "/tmp";
+}
+
 /** A private file for another program to read; removed by `remove`, or at the latest when the command ends. */
 export class TempFile {
   private readonly forget: () => void;
@@ -15,8 +22,8 @@ export class TempFile {
     this.forget = ctx.onExit(() => this.remove());
   }
 
-  /** `prefix` starts the file name; `dir` defaults to the system's place for temporary files. `fail` makes the error. */
-  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = ctx.env["TMPDIR"] || "/tmp", fail = cannotCreate, mode = 0o600): TempFile {
+  /** `prefix` starts the file name; It is in `dir`. `fail` makes the error. */
+  static create(ctx: Context, prefix: BStr, data: BStr | Uint8Array, dir: BStr = tempDir(ctx), fail = cannotCreate, mode = 0o600): TempFile {
     for (;;) {
       const path = `${dir}/${prefix}${toHex(ctx.platform.randomBytes(4))}`;
       try {

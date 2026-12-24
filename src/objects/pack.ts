@@ -376,6 +376,7 @@ export class Pack {
       return { code, size, dataAt: off + p, baseOffset: d > 0 && d < off ? off - d : -1 };
     }
     if (code === OBJ_REF_DELTA) {
+      if (p + this.algo.rawsz > b.length) return { code, size, dataAt: off + p, baseOffset: -1 };
       const baseOid = toHex(b, p, p + this.algo.rawsz);
       return { code, size, dataAt: off + p + this.algo.rawsz, baseOid };
     }

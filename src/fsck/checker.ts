@@ -257,10 +257,10 @@ export class Checker {
     const near = <T extends { local: boolean }>(list: T[]): T[] => (o.full ? list : list.filter((p) => p.local));
     const packs = near(odb.listedPacks());
     const midxes = near(odb.midxes().map((m) => ({ m, local: m.path.startsWith(odb.dir + "/") })));
+    const bitmaps = [...midxes.flatMap(({ m }) => m.layers().map((l) => midxSidecar(l, "bitmap"))), ...packs.map((p) => p.sidecar("bitmap"))];
     for (const p of packs) if (!checkReverse(repo, p)) this.status |= BAD_OBJECT;
     const blob = (oid: Oid): RawObject | null => odb.tryRead(oid, false, true);
     if (this.fsck.finish(blob, (oid) => this.isPromised(oid))) this.status |= BAD_OBJECT;
-    const bitmaps = [...midxes.flatMap(({ m }) => m.layers().map((l) => midxSidecar(l, "bitmap"))), ...packs.map((p) => p.sidecar("bitmap"))];
     for (const path of bitmaps) if (!checkBitmap(repo, path)) this.status |= BAD_OBJECT;
     const quiet = o.progress ? "--progress" : "--no-progress";
     if (repo.config.bool("core.multipackindex", true)) {

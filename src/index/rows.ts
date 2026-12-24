@@ -1,6 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import { bin, toHex, u16, u32, type BStr, type ByteWriter } from "../util/bytes.js";
-import { fatal } from "../util/errors.js";
+import { fatal, type GitError } from "../util/errors.js";
 import type { IndexEntry } from "./entry.js";
 
 /** Where the entries start, after the signature, the version and their number. */
@@ -13,6 +13,8 @@ export function decodeRows(b: Uint8Array, version: number, count: number, raw: n
   let prev = "";
   for (let i = 0; i < count; i++) {
     const start = at;
+    const cut = (): GitError => fatal(`malformed index: entry ${i} runs past the end`, "INDEX_CORRUPT");
+    if (start + 42 + raw > end) throw cut();
     const flags = u16(b, at + 40 + raw);
     let ext = 0;
     let p = at + 42 + raw;
@@ -32,17 +34,19 @@ export function decodeRows(b: Uint8Array, version: number, count: number, raw: n
       }
       if (strip > prev.length) throw fatal(`malformed name field in the index, near path '${prev}'`, "INDEX_CORRUPT");
       const nul = b.indexOf(0, p);
+      if (nul < 0) throw cut();
       path = prev.slice(0, prev.length - strip) + bin(b, p, nul);
       prev = path;
       at = nul + 1;
     } else {
       const len = flags & 0xfff;
       const nul = len === 0xfff ? b.indexOf(0, p) : p + len;
+      if (nul < 0 || nul > end) throw cut();
       path = bin(b, p, nul);
       // NUL padding to a multiple of eight, at least one byte.
       at = start + ((nul - start + 8) & ~7);
     }
-    if (at > end) throw fatal(`malformed index: entry ${i} runs past the end`, "INDEX_CORRUPT");
+    if (at > end) throw cut();
     rows[i] = {
       path,
       mode: u32(b, start + 24),
