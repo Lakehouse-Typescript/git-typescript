@@ -1,10 +1,11 @@
 import type { Repository } from "../repository.js";
 import type { BStr } from "../util/bytes.js";
+import { isAbs, normalizeAbs } from "../util/paths.js";
 
-/** The true path of a directory, or the one given when there is none. */
+/** The true path of a directory named from the top of the files, or the one given when there is none. */
 export function realDir(repo: Repository, given: BStr): BStr {
   const { ctx } = repo;
-  const path = ctx.abs(given);
+  const path = isAbs(given) ? given : normalizeAbs(`${repo.workDir}/${given}`);
   try {
     return ctx.fs.realpath(path);
   } catch {

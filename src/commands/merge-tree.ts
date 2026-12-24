@@ -12,6 +12,7 @@ import { mergeBases } from "../revision/graph.js";
 import { revisions } from "../revision/parse.js";
 import type { BStr } from "../util/bytes.js";
 import { fatal } from "../util/errors.js";
+import { relative } from "../util/paths.js";
 import { quotePath } from "../util/quote.js";
 
 interface Args {
@@ -110,7 +111,10 @@ function show(c: Invocation, a: Args, r: TreeMergeResult): void {
   const { ctx, repo } = c;
   const end = a.nul ? "\0" : "\n";
   const high = repo.config.bool("core.quotepath", true);
-  const name = (p: BStr): BStr => (a.nul ? p : quotePath(p, high));
+  const name = (p: BStr): BStr => {
+    const seen = repo.prefix === "" ? p : relative("/" + repo.prefix.replace(/\/$/, ""), "/" + p);
+    return a.nul ? seen : quotePath(seen, high);
+  };
   let out = a.stdin ? `${r.clean ? 1 : 0}\0` : "";
   out += r.tree + end;
   if (!r.clean) {

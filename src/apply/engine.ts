@@ -166,6 +166,7 @@ export class Applier {
     }
     if (this.wsErrors && opts.whitespace === "error") opts.apply = false;
     if (this.writesIndex) this.lock ??= opts.indexFile === null ? this.repo!.lockIndex() : LockFile.take(this.ctx, opts.indexFile);
+    if (this.usesIndex && !this.opts.cached) this.repo?.requireWorkTree();
     if (this.usesIndex || this.writesIndex) this.openIndex();
 
     const tasks = patches.map((patch): Task => ({ patch, result: "", rejected: false, stages: null, collides: false }));
