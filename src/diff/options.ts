@@ -133,6 +133,8 @@ export class DiffOptions {
   extDiff = false;
   /** The exit code depends on what external programs say. */
   private asksPrograms = false;
+  /** Blank lines only decide whether a file counts when somebody asks for the exit code. */
+  private asksBlankLines = false;
   /** diff.external */
   external: ExternalProgram | null = null;
   textconv = false;
@@ -205,7 +207,7 @@ export class DiffOptions {
 
   /** Whether only a look at the contents tells if a file counts as changed: external programs may have their own opinion. */
   get byContents(): boolean {
-    return this.forgives || this.asksPrograms;
+    return this.wsAll || this.wsChange || this.wsAtEol || this.wsCrAtEol || this.ignoreRegex.length > 0 || this.asksPrograms || this.asksBlankLines;
   }
 
   /** With --quiet, once the answer cannot change any more. */
@@ -344,6 +346,7 @@ export class DiffOptions {
       this.quick = true;
     }
     this.asksPrograms = this.exitCode && this.extDiff;
+    this.asksBlankLines = this.exitCode && this.ignoreBlankLines;
     if (this.maxDepth !== null && this.pathspec?.items.some((it) => !it.literal && it.lead !== it.match)) throw fatal("max-depth cannot be used with wildcard pathspecs");
   }
 }
