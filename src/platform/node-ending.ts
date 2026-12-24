@@ -89,9 +89,15 @@ export function supervise<T>(t: Tidy, start: () => Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * After something was heard, go on once signals had their turn: when one ends a child and is meant for us, too,
+ * the closed pipe can be heard first, and the signal only when Node.js looks again.
+ */
+const later = (f: () => void): void => void setImmediate(() => setImmediate(f));
+
 /** Go on after waiting. */
 export function resume(f: () => void): void {
-  if (tidy) setImmediate(() => (tidy ? step(f) : f()));
+  if (tidy) later(() => (tidy ? step(f) : f()));
   else f();
 }
 
@@ -112,8 +118,7 @@ export function undoLater(f: () => void): () => void {
 
 /** Leave the keys that stop a program to the one we wait for. `cleanUp` runs when another signal ends us. */
 export function standBack(cleanUp: () => void): () => Promise<void> {
-  // The end of a child can be heard before a signal that came first.
-  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+  const turn = (): Promise<void> => new Promise((resolve) => later(resolve));
   if (tidy) {
     inFront++;
     return async () => {
