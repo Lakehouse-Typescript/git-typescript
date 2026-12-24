@@ -50,12 +50,27 @@ export class UntrackedCache {
   root: CachedDir | null = null;
   /** Something may have changed unnoticed since this was last checked. */
   doubtful = false;
+  /** What was compared with the disk since this was read. */
+  readonly checked = new Set<CachedDir | RuleFile>();
 
   constructor(
     /** Where the cache may be used, as a line of text for each place. */
     readonly places: BStr[],
     readonly flags: number,
   ) {}
+
+  /**
+   * Before writing: what changed within the timestamp of the index may have changed again since,
+   * which the newer timestamp would hide, so it is only kept when it was checked.
+   */
+  forgetRecent(isRecent: (s: StatData) => boolean): void {
+    for (const f of [this.exclude, this.excludesFile]) if (!this.checked.has(f) && isRecent(f.stat)) f.stat = noStat();
+    const visit = (d: CachedDir): void => {
+      if (d.valid && !this.checked.has(d) && isRecent(d.stat)) d.forget();
+      for (const x of d.dirs.values()) visit(x);
+    };
+    if (this.root) visit(this.root);
+  }
 
   /**
    * A path became tracked, or is no longer: look again at the directories above it.

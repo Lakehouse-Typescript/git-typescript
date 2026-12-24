@@ -84,3 +84,29 @@ test("a whole session in memory", async () => {
   assert.deepEqual((await copy.log()).map((c) => c.subject), (await repo.log()).map((c) => c.subject));
   assert.equal((await copy.status()).clean, true);
 });
+
+test("a listing remembered in the second of a change is not trusted later", async () => {
+  let now = 1_700_000_000_000;
+  const fs = new MemoryFileSystem(() => now);
+  const git = new Git(portablePlatform({ fs }), { cwd: "/", author: { name: "Ada", email: "ada@example.com" } }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1" }));
+  fs.writeFile("/a", bytes("1\n"));
+  const repo = await git.init("/");
+  await repo.add();
+  await repo.commit("one");
+  await repo.run(["update-index", "--force-untracked-cache"]);
+  const untracked = async () => (await repo.run(["status", "-s"])).stdout.match(/(?<=\?\? ).*/g) ?? [];
+  now += 5000;
+  fs.mkdir("/u");
+  fs.writeFile("/u/u", bytes("u\n"));
+  fs.writeFile("/b.o", bytes("b\n"));
+  fs.mkdir("/.git/info", { recursive: true });
+  fs.writeFile("/.git/info/exclude", bytes("*.o\n"));
+  assert.deepEqual(await untracked(), ["u/"]);
+  now += 100;
+  fs.unlink("/u/u");
+  fs.writeFile("/.git/info/exclude", bytes("*.c\n"));
+  now += 1000;
+  // This writes the index with a timestamp later than both changes.
+  await repo.run(["update-index", "--chmod=+x", "a"]);
+  assert.deepEqual(await untracked(), ["b.o"]);
+});

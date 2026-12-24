@@ -340,6 +340,7 @@ export class WorkTree {
       const st = this.lstat(e.path, () => {});
       if (st && this.statMatches(e, st) && !this.contentMatches(e, st)) e.size = 0;
     }
+    ix.untracked?.forgetRecent((s) => this.isRecent(ix, s));
   }
 
   // ---- hashing and adding

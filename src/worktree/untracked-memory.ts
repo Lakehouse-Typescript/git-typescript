@@ -69,6 +69,7 @@ export class UntrackedMemory {
     if (!same.every((x) => x)) this.drop(this.root);
   }
   private sameFile(f: RuleFile, path: BStr): boolean {
+    this.cache.checked.add(f);
     const { fs } = this.repo.ctx;
     const st = fs.stat(path);
     if (st && f.oid !== null && this.matches(f.stat, st)) return true;
@@ -130,8 +131,12 @@ export class UntrackedMemory {
       }
     }
     if (!(dir.valid && this.told) && dir.rules !== null && this.staged(path) !== dir.rules) ignore.rulesIn(path);
-    if (dir.valid) this.settled.add(dir);
+    if (dir.valid) this.settle(dir);
     return dir.valid;
+  }
+  private settle(dir: CachedDir): void {
+    this.settled.add(dir);
+    this.cache.checked.add(dir);
   }
   private stat(path: BStr): Stat | null {
     return this.repo.ctx.fs.lstat(`${this.repo.workTree}/${path}`);
@@ -150,7 +155,7 @@ export class UntrackedMemory {
       fillStat(dir.stat, st);
       dir.valid = true;
       dir.checkOnly = checkOnly;
-      this.settled.add(dir);
+      this.settle(dir);
     };
   }
 

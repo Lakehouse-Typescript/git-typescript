@@ -816,7 +816,7 @@ export class Repository {
     noticePresentFiles(this, ix);
     if (this.workTree !== null) {
       ix.beforeWrite = (x) => {
-        if (x.rows.length) new WorkTree(this, () => x).markRacy(x);
+        if (x.rows.length || x.untracked) new WorkTree(this, () => x).markRacy(x);
       };
     }
     return ix;
