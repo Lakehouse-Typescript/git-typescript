@@ -77,15 +77,15 @@
      * [new branch]      HEAD -> new
     Cloning into 'no'...
     warning: --depth is ignored in local clones; use file:// instead.
-    $ git -C o rev-parse HEAD^{tree} > want; git -C s0 fetch -q origin $(cat want); git -C s0 cat-file -t $(cat want); git -C s0 fetch origin 1234567890123456789012345678901234567890; git fetch-pack --no-progress --all file://$PWD/o; git -C s fetch-pack --no-progress -k ../o refs/heads/main | wc; git upload-pack nowhere; git -C s0 fetch --negotiate-only --negotiation-tip=HEAD origin; git -C s0 fetch --refmap= -q origin main; git -C s0 fetch -q --no-tags --force origin '+refs/heads/*:refs/remotes/x/*' '^refs/heads/side'; git -C s0 branch -r
+    $ git -C o rev-parse HEAD^{tree} > want; git -C s0 fetch -q origin $(cat want); git -C s0 cat-file -t $(cat want); git -C s0 fetch origin 1234567890123456789012345678901234567890 2>&1 | sort; git fetch-pack --no-progress --all file://$PWD/o; git -C s fetch-pack --no-progress -k ../o refs/heads/main | wc; git upload-pack nowhere; git -C s0 fetch --negotiate-only --negotiation-tip=HEAD origin; git -C s0 fetch --refmap= -q origin main; git -C s0 fetch -q --no-tags --force origin '+refs/heads/*:refs/remotes/x/*' '^refs/heads/side'; git -C s0 branch -r
     tree
+    fatal: git upload-pack: not our ref 1234567890123456789012345678901234567890
+    fatal: remote error: upload-pack: not our ref 1234567890123456789012345678901234567890
     2
     adc870095ac4fbe4aef26073927dbae4ca2eda29
       origin/HEAD -> origin/main
       origin/main
       x/main
       x/new
-    fatal: git upload-pack: not our ref 1234567890123456789012345678901234567890
-    fatal: remote error: upload-pack: not our ref 1234567890123456789012345678901234567890
     fatal: not a git repository (or any of the parent directories): .git
     fatal: 'nowhere' does not appear to be a git repository

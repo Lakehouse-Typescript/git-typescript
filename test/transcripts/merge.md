@@ -230,11 +230,37 @@
     $ git log --merge --oneline; git merge --abort; git status -s
     fc84665 clash
     ac0c98a left
-    $ git merge clash && printf 'resolved\n' > n && git add n; git merge --continue; git show --format='%s %p'; git log -1 --format=%B
+    $ git merge clash; printf 'resolved\n' > n; git merge --continue; git add n; GIT_EDITOR=: git merge --continue; git show --format='%s %p'; git log -1 --format=%B
     Auto-merging n
     CONFLICT (content): Merge conflict in n
     Automatic merge failed; fix conflicts and then commit the result.
-    [1]
+    U	n
+    [main c487aae] Merge branch 'clash'
+     Author: Ada <ada@example.com>
+    Merge branch 'clash' ac0c98a fc84665
+
+    diff --cc n
+    index 35fe4ac,0bb0ee6..2ab19ae
+    --- a/n
+    +++ b/n
+    @@@ -1,9 -1,9 +1,1 @@@
+    --1
+    --2
+    - left
+     -clash
+    --4
+    --5
+    --6
+    --7
+    --8
+    --9
+    ++resolved
+    Merge branch 'clash'
+
+    error: Committing is not possible because you have unmerged files.
+    hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+    hint: as appropriate to mark resolution and make a commit.
+    fatal: Exiting because of an unresolved conflict.
     $ git reset -q --hard left && git merge -X ours clash; cat n && git reset -q --hard left && git merge -X theirs -m theirs clash; cat n
     Auto-merging n
     Merge made by the 'ort' strategy.
@@ -324,17 +350,17 @@
      2 files changed, 2 insertions(+)
      create mode 100644 x1
      create mode 100644 x2
-    *   561c7b3 Merge branches 'x1' and 'x2'
+    *   114ecee Merge branches 'x1' and 'x2'
     |\  
-    | * 546ad0c x2
-    * | ff5d255 x1
+    | * 73e30e3 x2
+    * | e04fb4b x1
     |/  
     * ac0c98a left
     tree 499978c38b351b5816a61b55b28bd6c4da1c954d
-    parent ff5d25513221dc82ba8e0390ef4e7e25fd611153
-    parent 546ad0c560238c349e96752a50fd55e9289ffcd1
-    author Ada <ada@example.com> 1700005580 +0100
-    committer Grace <grace@example.com> 1700005580 +0100
+    parent e04fb4b24f0eda679d851382df72191ef6f3b802
+    parent 73e30e3e87e9a186d1c26c51ad1e577084b297be
+    author Ada <ada@example.com> 1700005880 +0100
+    committer Grace <grace@example.com> 1700005880 +0100
 
     Merge branches 'x1' and 'x2'
     $ git merge clash left right
@@ -404,11 +430,11 @@
     \0\0\
     $ git merge-base left right; git merge-base --all main x1; git merge-base --octopus left right x1; git merge-base --is-ancestor left right && echo no
     de8659b80d7dbec7093c3f3e24c7bbb924a22aed
-    ff5d25513221dc82ba8e0390ef4e7e25fd611153
+    e04fb4b24f0eda679d851382df72191ef6f3b802
     de8659b80d7dbec7093c3f3e24c7bbb924a22aed
     [1]
     $ git merge-base --independent left main x1; git merge-base --fork-point main x1
-    561c7b3f664fe7c3054ff58462c282dbad75b453
+    114ecee89444a2be2825a5af1228cf45dc3079d5
     [1]
 
 ## Single files
@@ -535,5 +561,5 @@
      2 files changed, 2 insertions(+)
      create mode 100644 x1
      create mode 100644 x2
-    f663a2e joined
+    eff6974 joined
     fatal: refusing to merge unrelated histories

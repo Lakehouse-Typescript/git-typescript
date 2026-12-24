@@ -35,7 +35,7 @@ export function parse(source) {
   return { only, steps };
 }
 
-const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "" };
+const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "", GIT_TEST_MAINT_AUTO_DETACH: "0" };
 
 function place(where) {
   if (where === "memory") {
@@ -74,7 +74,7 @@ export async function play({ steps }, where, check) {
     const lines = shown(r.out + (r.out && !r.out.endsWith("\n") ? "\\\n" : "") + r.err).replace(/\n$/, "").split("\n");
     while (lines.at(-1) === "") lines.pop();
     if (r.status !== 0) lines.push(`[${r.status}]`);
-    check(s, lines, shell.done);
+    check(s, lines, r.skipped);
   }
 }
 
@@ -97,9 +97,9 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
     const lines = fs.readFileSync(file, "utf8").split("\n");
     const t = parse(lines.join("\n"));
     const found = [];
-    await play(t, t.only[0], (s, got, done) => {
+    await play(t, t.only[0], (s, got, skipped) => {
       found.push([s, got]);
-      if (done < parts(s.command).length) console.log(`${name} stops: ${parts(s.command).slice(0, done).map((p) => p[0]).join(" && ")} >>> ${parts(s.command).slice(done).map((p) => p[0]).join(" && ")}`);
+      if (skipped.length) console.log(`${name}.md:${s.at} skips ${skipped.join(" && ")}`);
     });
     for (const [s, got] of found.reverse()) lines.splice(s.from + 1 + s.more.length, s.to - s.from - 1 - s.more.length, ...got.map((l) => (l === "" ? "" : `    ${l}`)));
     fs.writeFileSync(file, lines.join("\n"));

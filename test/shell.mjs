@@ -104,10 +104,16 @@ export class Shell {
   async line(line, more = []) {
     let last = { status: 0, out: "", err: "" };
     more = [...more];
-    this.done = 0;
+    const skipped = [];
+    let skip = false;
     let out = "";
     let err = "";
     for (const [command, anyway] of parts(line)) {
+      if (skip) {
+        skipped.push(command);
+        skip = !anyway;
+        continue;
+      }
       let input = "";
       for (const parts of await this.words(command, more)) {
         last = await this.one(parts, input);
@@ -115,10 +121,9 @@ export class Shell {
         input = last.out;
       }
       out += last.out;
-      this.done++;
-      if (last.status !== 0 && !anyway) break;
+      skip = last.status !== 0 && !anyway;
     }
-    return { status: last.status, out, err };
+    return { status: last.status, out, err, skipped };
   }
 
   async one(parts, stdin) {

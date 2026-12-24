@@ -48,7 +48,7 @@
     warning: in the working copy of 'x.txt', CRLF will be replaced by LF the next time Git touches it
     warning: in the working copy of 'y.crlf', LF will be replaced by CRLF the next time Git touches it
     Updated 2 paths from the index
-    $ git config set core.autocrlf true; rm auto; git checkout auto; printf 'n\n' > new && git add new; git config set core.autocrlf input; printf 'm\r\n' > new && git add new; git ls-files --eol new; git config set core.safecrlf true; printf 'o\r\n' > o; git add o; git config unset core.safecrlf; git config unset core.autocrlf; printf 'x* text=auto\n' >> .gitattributes; git status -s; git add --renormalize .; git status -s
+    $ git config set core.autocrlf true; rm auto; git checkout auto; printf 'n\n' > new && git add new; git config set core.autocrlf input; printf 'm\r\n' > new && git add new; git ls-files --eol new; git config set core.safecrlf true; printf 'o\r\n' > o; git add o; git config unset core.safecrlf; git config unset core.autocrlf; printf 'x* text=auto\n' >> .gitattributes; printf 'm\r\n' > new; git status -s; git add --renormalize .; git status -s
     i/lf    w/crlf  attr/                 	new
      M .gitattributes
     AM new
