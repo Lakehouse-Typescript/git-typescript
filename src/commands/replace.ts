@@ -105,10 +105,11 @@ class Replacer {
     for (const n of names) {
       const oid = this.find(n);
       const ref = repo.replaceBase + oid;
+      const to = oid === null ? null : repo.refs.oid(ref);
       if (oid === null) repo.ctx.error(unresolved(n));
-      else if (repo.refs.oid(ref) === null) repo.ctx.error(`replace ref '${oid}' not found`);
+      else if (to === null) repo.ctx.error(`replace ref '${oid}' not found`);
       else {
-        repo.refs.delete(ref);
+        repo.refs.delete(ref, to);
         repo.ctx.out(`Deleted replace ref '${oid}'\n`);
         continue;
       }

@@ -189,7 +189,7 @@ class Adder {
     const { repo, start, c } = this;
     const at = lookUp(repo, start, true);
     if (at === null) return null;
-    if (at.commit !== null) return at as Named & { commit: Oid };
+    if (at.commit !== null && repo.peelTo(at.commit, "commit") !== null) return at as Named & { commit: Oid };
     const type = repo.odb.typeOf(at.oid);
     if (type) c.ctx.error(`object ${at.oid} is a ${type}, not a commit`);
     return null;

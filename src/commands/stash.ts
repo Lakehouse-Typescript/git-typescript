@@ -139,7 +139,8 @@ function clear(c: Invocation, args: BStr[]): number {
     c.ctx.error("git stash clear with arguments is unimplemented");
     return 128;
   }
-  if (c.repo.refs.oid(STASH) !== null) c.repo.refs.delete(STASH);
+  const tip = c.repo.refs.oid(STASH);
+  if (tip !== null) c.repo.refs.delete(STASH, tip);
   return 0;
 }
 

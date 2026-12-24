@@ -66,8 +66,7 @@ export interface RebasePoints {
 /** The commit a name stands for. */
 function commitNamed(repo: Repository, name: BStr, message: string): Oid {
   const found = revisions(repo).find(name, { want: "committish" });
-  const oid = found && repo.peelTo(found.oid, "commit");
-  if (found && oid === null) repo.ctx.error(`object ${found.oid} is a ${repo.odb.info(found.oid).type}, not a commit`);
+  const oid = found && revisions(repo).commitOf(found.oid);
   if (!oid) throw fatal(message, "REVISION_NOT_FOUND");
   return oid;
 }

@@ -146,7 +146,7 @@ export const mergeAutostash = {
   /** Forget it, for the caller to look after. */
   take(repo: Repository): Oid | null {
     const oid = repo.refs.oid(REF);
-    if (oid !== null) repo.refs.delete(REF, undefined, { noDeref: true, skipLog: true });
+    if (oid !== null) repo.refs.delete(REF, oid, { noDeref: true, skipLog: true });
     return oid;
   },
   apply: applyAutostash,

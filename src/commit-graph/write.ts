@@ -150,7 +150,7 @@ class GraphWriter {
     if (source.kind === "commits" && !source.list!.length) return true;
     const bar = this.bar(source.kind === "refs" ? "Collecting referenced commits" : "Collecting commits from input", 0);
     const add = (oid: Oid): void => {
-      const c = repo.peelTo(oid, "commit");
+      const c = repo.peelTo(oid, "commit", true);
       if (c) found.add(c);
       bar?.update(found.size);
     };

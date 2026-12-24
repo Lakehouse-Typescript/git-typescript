@@ -26,8 +26,8 @@ export function mergeSource(repo: Repository, name: BStr): MergeSource | null {
   const commit = found && repo.peelTo(found.oid, "commit");
   if (!found || commit === null) {
     if (found) {
-      const { type } = repo.odb.info(repo.peelTag(found.oid) ?? found.oid);
-      repo.ctx.error(`${name}: expected commit type, but the object dereferences to ${type} type`);
+      const type = repo.odb.typeOf(repo.peelTag(found.oid) ?? found.oid);
+      if (type !== null) repo.ctx.error(`${name}: expected commit type, but the object dereferences to ${type} type`);
     }
     return null;
   }

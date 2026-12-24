@@ -177,7 +177,14 @@ function expire(c: Invocation, args: BStr[]): number {
   const { repo } = c;
   const expirer = new ReflogExpirer(repo, o);
   if (o.staleFix && o.verbose) ctx.out("Marking reachable objects...\n");
-  if (all) for (const name of [...everyLog(repo, single)]) expirer.expire(name);
+  for (const name of all ? [...everyLog(repo, single)] : []) {
+    try {
+      expirer.expire(name);
+    } catch (e) {
+      // The log of a damaged ref is what it can be mended from.
+      if (!(e instanceof GitError) || e.code !== "REF_INVALID") throw e;
+    }
+  }
   let status = 0;
   for (const name of names) {
     const log = revisions(repo).findLog(name);

@@ -103,7 +103,8 @@ class ReftableBackend implements RefBackend {
       if (r.kind === 0) continue;
       const { name, value, peeled } = r.table.ref(r);
       const rec: RefRecord = value!.symref !== undefined ? { name, oid: null, symref: value!.symref } : { name, oid: value!.oid! };
-      if (peeled !== undefined) rec.peeled = peeled;
+      // A tag may be stored without its target, as git does when it converts a repository.
+      if (peeled) rec.peeled = peeled;
       out.push(rec);
     }
     return out;

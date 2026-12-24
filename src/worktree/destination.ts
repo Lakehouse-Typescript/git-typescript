@@ -28,7 +28,7 @@ export function lookUp(repo: Repository, arg: BStr, exact = false): Named | null
   const name = text === "@" ? "HEAD" : (rev.expandBranch(text, { local: true }) ?? text);
   const ref = `refs/heads/${name}`;
   const tip = isValidRefName(ref) ? repo.refs.oid(ref) : null;
-  if (tip !== null) return { name, oid: tip, commit: tip, branch: name };
+  if (tip !== null) return { name, oid: tip, commit: (repo.odb.typeOf(tip) ?? "commit") === "commit" ? tip : null, branch: name };
   return { name, oid, commit: repo.peelTo(oid, "commit"), branch: null };
 }
 

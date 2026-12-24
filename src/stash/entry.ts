@@ -101,11 +101,13 @@ export function dropStash(repo: Repository, s: StashEntry, quiet = false): void 
     ctx.error(`${s.name}: Could not drop stash entry`);
     throw new ExitError(128);
   }
+  const tip = refs.oid(STASH) ?? undefined;
   const count = refs.reflog(STASH).length;
   const newest = [...refs.reflog(STASH)].reverse();
   const place = /^\d+$/.test(at[1]!) ? Number(at[1]) : newest.findIndex((e) => e.new === s.oid);
   let i = 0;
   pruneReflog(repo, STASH, () => count - 1 - i++ === place, { rewrite: true, updateRef: true });
-  if (count <= 1) refs.delete(STASH);
+  // Naming the old value keeps a stash that somebody else makes just now.
+  if (count <= 1) refs.delete(STASH, tip);
   if (!quiet) ctx.out(`Dropped ${s.name} (${s.oid})\n`);
 }

@@ -507,9 +507,7 @@ Disable this message with "git config set --global advice.mergeConflict false"`)
     const own = repo.refs.oid(REWRITTEN + name);
     if (own !== null) return own;
     const found = revisions(repo).find(name, { want: "committish" });
-    const oid = found && repo.peelTo(found.oid, "commit");
-    if (found && oid === null) repo.ctx.error(`object ${found.oid} is a ${repo.odb.info(found.oid).type}, not a commit`);
-    return oid ?? null;
+    return found && revisions(repo).commitOf(found.oid);
   }
 
   private reset(t: TodoItem): StepResult {

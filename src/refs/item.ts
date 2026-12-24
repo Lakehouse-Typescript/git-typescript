@@ -191,7 +191,7 @@ export class RefItem {
   /** Commit behind the ref, or null for refs to other things and tags that lie about their target. */
   findCommit(o: { explain?: boolean } = {}): Oid | null {
     if (this.commit === undefined) {
-      const v = this.repo.odb.has(this.oid) ? this.object.follow() : null;
+      const v = this.object.exists ? this.object.follow() : null;
       this.commit = v?.type === "commit" ? v.oid : null;
       if (v && this.commit === null) this.other = v.type;
     }

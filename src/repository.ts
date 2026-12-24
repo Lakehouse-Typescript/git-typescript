@@ -696,11 +696,16 @@ export class Repository {
   }
 
   /** Peel to a type: tags to their target, commits to their tree. Null when impossible. */
-  peelTo(oid: Oid, want: ObjectType): Oid | null {
+  peelTo(oid: Oid, want: ObjectType, lenient = false): Oid | null {
     let cur = oid;
     for (;;) {
       const o = this.odb.tryInfo(cur);
-      if (!o) return want === "commit" && this.storedNode(cur) ? cur : null;
+      if (!o) {
+        if (want === "commit" && this.storedNode(cur)) return cur;
+        // Being damaged is worse than being gone: reading says so and ends the command.
+        if (!lenient && this.odb.has(cur, true)) this.odb.tryRead(cur);
+        return null;
+      }
       if (o.type === "commit") this.readGrafts();
       if (o.type === want) return cur;
       if (o.type === "tag") cur = parseTag(this.odb.read(cur, "tag").data, cur).object;

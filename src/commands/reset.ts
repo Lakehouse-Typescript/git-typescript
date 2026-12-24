@@ -123,10 +123,7 @@ function resolve(repo: Repository, name: BStr, onlyTree: boolean): { commit: Oid
     if (tree === null) throw fatal(`Could not parse object '${name}'.`);
     return { commit: null, tree };
   }
-  const commit = repo.peelTo(oid, "commit");
-  if (commit === null) {
-    repo.ctx.error(`object ${oid} is a ${repo.odb.typeOf(oid)}, not a commit`);
-    throw fatal(`Could not parse object '${name}'.`);
-  }
+  const commit = revisions(repo).commitOf(oid);
+  if (commit === null) throw fatal(`Could not parse object '${name}'.`);
   return { commit, tree: repo.node(commit).tree };
 }

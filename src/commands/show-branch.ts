@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { Options } from "../cli/options.js";
 import { missingValue } from "../config/config.js";
+import { isValidRefName } from "../refs/names.js";
 import type { Repository } from "../repository.js";
 import { colorOption, newRequest, wantsColor } from "../refs/options.js";
 import { chart, type ChartTip } from "../revision/branch-chart.js";
@@ -46,8 +47,9 @@ class Tips {
   }
   addRefs(prefix: BStr, wanted: (name: BStr) => boolean = () => true): number {
     const start = this.list.length;
-    for (const r of this.repo.refs.list(prefix)) {
-      const oid = r.oid === null || !wanted(r.name) ? null : this.repo.peelTo(r.oid, "commit");
+    for (const r of this.repo.refs.list(prefix, { broken: true })) {
+      if (r.broken && r.symref === undefined && r.oid === null && isValidRefName(r.name)) this.repo.ctx.warning(`ignoring broken ref ${r.name}`);
+      const oid = r.oid === null || !wanted(r.name) ? null : this.repo.peelTo(r.oid, "commit", true);
       if (oid !== null) this.add({ name: r.name.replace(/^refs\/(heads\/|remotes\/)?/, ""), oid });
     }
     const added = this.list.splice(start).sort((a, b) => versionCompare(a.name, b.name));
