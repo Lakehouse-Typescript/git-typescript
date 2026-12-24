@@ -40,8 +40,8 @@ tools such as `echo`, `cat`, `sed` and `sort`.
 
 ## Other tests
 
-- `test/random.test.mjs` makes up files, histories and packs, and checks what has to hold for all of them. `SEED=7
-  ROUNDS=200` looks at other ones, and a failure names its seed.
+- `test/random.test.mjs` makes up files, histories and packs, and checks what has to hold for all of them.
+  `SEED=7 ROUNDS=200` looks at other ones, and a failure names its seed.
 - `test/docs.test.mjs` type-checks and runs the examples in the README and in `docs/`. A value in a comment behind an
   expression, as in `status.clean; // true`, is compared with the result.
 - `GIT_BINARY=/usr/bin/git npm test` lets an installed git answer, which checks the tests themselves.
@@ -52,7 +52,7 @@ tools such as `echo`, `cat`, `sed` and `sort`.
 
 - `src/` is synchronous and platform-free, apart from the network. `node:` modules are imported in `src/platform/node*.ts`,
   `src/platform/builtins.ts`, `src/cli/node.ts` and `src/index.ts`.
-- Paths, ref names, messages and file content are byte strings inside, see
-  [Byte strings](docs/architecture.md#byte-strings).
+- Paths, ref names and messages are [byte strings](docs/architecture.md#byte-strings) inside, and content is
+  `Uint8Array`.
 - The package has no runtime dependencies. Development dependencies have lower bounds.
 - Commits follow `feat:`, `fix:`, `perf:` and `chore:`, with a body that says why, what and how.

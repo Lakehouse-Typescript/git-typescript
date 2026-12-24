@@ -117,7 +117,7 @@ createServer(nodeListener(handler)).listen(8080);
 ## Development
 
 [CONTRIBUTING.md](CONTRIBUTING.md) tells how to build and test, and [docs/architecture.md](docs/architecture.md) how the
-code is laid out. Tested on Linux with Node.js 22 and in Chromium.
+code is laid out. Tested on Linux with Node.js 22, 24 and 26, and in Chromium.
 
 ## License
 
