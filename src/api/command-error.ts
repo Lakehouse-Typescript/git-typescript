@@ -28,8 +28,9 @@ function explain({ stdout, stderr, code, exitCode }: CommandResult, args: readon
     else if (/^(?:hint|warning|usage|remote):/.test(line) || (line === "" && !/^(?: {4}|\t)/.test(lines[i + 1] ?? ""))) within = false;
     if (within) told.push(start ? start[1]! : line);
   }
-  if (told.length) return told.join("\n");
-  const rest = stderr.split("\n").filter((l) => !/^(?:hint|warning):/.test(l)).join("\n").trim();
+  // A hook tells its reasons in whatever form it likes.
+  if (told.length && code !== "HOOK_REJECTED") return told.join("\n");
+  const rest = stderr.split("\n").filter((l) => !/^(?:hint|warning):/.test(l)).join("\n").replace(/^(?:error|fatal): /gm, "").trim();
   // Some results are told where the output goes, in the last line.
   return rest || (code !== null && code !== "FATAL" && stdout.trim().split("\n").at(-1)) || `git ${args[0] ?? ""} exited with status ${exitCode}`;
 }

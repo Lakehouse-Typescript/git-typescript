@@ -81,7 +81,7 @@ export function findSources(repo: Repository, specs: readonly Refspec[]): Source
     if (s.pattern || s.matching || s.negative) continue;
     const from = s.src === "" ? null : sourceOf(repo, ours, s.src);
     if (typeof from === "string") {
-      repo.ctx.error(from);
+      repo.ctx.error(from, "REF_NOT_FOUND");
       failed = true;
     } else out.set(s, from);
   }

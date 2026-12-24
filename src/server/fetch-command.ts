@@ -20,7 +20,7 @@ export async function fetchCommand(r: Request): Promise<void> {
     if (a.startsWith("want-ref ")) refsWanted = true;
   }
   note(req);
-  if (!req.wants.size && !(waitForDone && req.haves)) return;
+  if (!req.wants.size && !waitForDone) return;
   const end = (): void => r.wire.write(new PacketWriter(r.trace).flush().take());
 
   if (!done && req.haves) {

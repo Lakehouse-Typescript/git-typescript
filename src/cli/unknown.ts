@@ -45,9 +45,9 @@ function correctionMode(ctx: Context, config: Config): Mode {
 /** Says that a command does not exist. Returns a status, or the name of the command to run instead. */
 export function unknownCommand(ctx: Context, config: Config, name: BStr): number | BStr {
   const mode = correctionMode(ctx, config);
-  ctx.because("USAGE");
   const lost = `git: '${name}' is not a git command. See 'git --help'.\n`;
   if (mode === "never") {
+    ctx.because("USAGE");
     ctx.err(lost);
     return 1;
   }
@@ -68,7 +68,9 @@ export function unknownCommand(ctx: Context, config: Config, name: BStr): number
     const [found] = near as [BStr];
     ctx.err(`WARNING: You called a Git command named '${name}', which does not exist.\n`);
     if (mode === "ask") {
-      return /^y/i.test(askTerminal(ctx, `Run '${found}' instead [y/N]? `, true)) ? found : 1;
+      if (/^y/i.test(askTerminal(ctx, `Run '${found}' instead [y/N]? `, true))) return found;
+      ctx.because("USAGE");
+      return 1;
     }
     if (mode.delay === 0) ctx.err(`Continuing under the assumption that you meant '${found}'.\n`);
     else {
@@ -77,6 +79,7 @@ export function unknownCommand(ctx: Context, config: Config, name: BStr): number
     }
     return found;
   }
+  ctx.because("USAGE");
   ctx.err(lost);
   if (near.length) ctx.err(`\nThe most similar command${near.length === 1 ? " is" : "s are"}\n${near.map((n) => `\t${n}\n`).join("")}`);
   return 1;

@@ -22,9 +22,10 @@ function alarm(repo: Repository, slot: "color.push" | "color.transport", detail:
 }
 
 /** The last word on a push that did not work out. */
-export function reportFailedPush(repo: Repository, url: BStr): void {
+export function reportFailedPush(repo: Repository, url: BStr, updates: readonly PushUpdate[]): void {
   const color = alarm(repo, "color.push", "error");
-  repo.ctx.because("PUSH_REJECTED");
+  // Without updates it did not get as far as the server.
+  if (updates.length || repo.ctx.failure === null) repo.ctx.because("PUSH_REJECTED");
   repo.ctx.err(`${color}error: failed to push some refs to '${anonymizeUrl(url)}'${color === "" ? "" : RESET}\n`);
 }
 
