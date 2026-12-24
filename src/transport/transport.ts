@@ -78,7 +78,7 @@ export async function using<T>(t: Transport, work: (t: Transport) => Promise<T>)
   try {
     result = await work(t);
   } catch (e) {
-    t.by.ctx.onExit(() => void t.close("break").catch(() => {}));
+    t.by.ctx.onExit(() => t.close("break"));
     throw e;
   }
   await t.close();

@@ -76,8 +76,12 @@ export class Context implements ConfigEnvironment {
   onProgress: ProgressCallback | null;
   /** What made the last command fail, for callers that want more than its message. */
   lastError: Error | null = null;
+  /** Hooks that cannot run, for which one hint is enough. */
+  readonly ignoredHooks = new Set<BStr>();
   /** Work to do when the invocation ends, e.g. removing lock files. */
-  private readonly atExit: (() => void)[] = [];
+  private readonly atExit: (() => unknown)[] = [];
+  /** Clean-up that takes its time, such as hanging up. */
+  readonly leaving: Promise<unknown>[] = [];
   /** The pager that shows our output. `leave` lets the user finish reading. */
   pager: { leave: (() => Promise<void>) | null } = { leave: null };
 
@@ -303,7 +307,8 @@ export class Context implements ConfigEnvironment {
 
   // ---- clean-up
 
-  onExit(f: () => void): () => void {
+  /** A promise that `f` returns goes to `leaving`; nobody has to wait for it. */
+  onExit(f: () => unknown): () => void {
     this.atExit.push(f);
     return () => {
       const i = this.atExit.indexOf(f);
@@ -313,7 +318,8 @@ export class Context implements ConfigEnvironment {
   runExitHandlers(): void {
     for (const f of this.atExit.splice(0).reverse()) {
       try {
-        f();
+        const more = f();
+        if (more instanceof Promise) this.leaving.push(more.catch(() => {}));
       } catch {
         // clean-up must never hide the real outcome
       }

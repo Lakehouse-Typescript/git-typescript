@@ -404,9 +404,7 @@ export class HelperTransport implements Transport {
     const { helper } = this;
     this.helper = null;
     if (!helper) return;
-    const gone = helper.close(how);
-    if (how) gone.catch(() => {});
-    else await gone;
+    await helper.close(how);
   }
 }
 

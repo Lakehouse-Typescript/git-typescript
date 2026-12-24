@@ -175,10 +175,7 @@ export class NativeTransport implements Transport {
     const { channel } = session;
     if (session.open && !how && !channel.stateless) await channel.send(new PacketWriter(channel.reader.trace).flush().take());
     await channel.finish();
-    const gone = channel.close();
-    // Nobody has to wait for what the other end thinks of a break.
-    if (how) gone.catch(() => {});
-    else await gone;
+    await channel.close();
   }
 }
 
