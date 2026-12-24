@@ -18,6 +18,7 @@ export type ToThread =
   /** Call everything off, tidy up and end. */
   | { do: "close" };
 export type FromThread =
+  /** The last word about a task that was run. */
   | { id: number; is: "outcome"; outcome: Outcome }
   | { id: number; is: "reply"; reply: HttpReply }
   | { id: number; is: "log"; text: string }
@@ -26,7 +27,7 @@ export type FromThread =
   | { id: number; is: "message"; line: string }
   | { id: number; is: "progress"; report: Progress }
   | { id: number; is: "question"; question: number; about: LoginRequest }
-  /** Nothing more comes. With an error the work was not done. */
+  /** The last word about other work. With an error it was not done. */
   | { id: number; is: "over"; error?: unknown };
 
 const calledOff = (): GitError => new GitError("ABORTED", "the work was called off, because its thread was closed");
@@ -40,7 +41,13 @@ interface Thread {
   worker: Worker;
   closing: boolean;
   work: Map<number, Work>;
+  /** Streams from here that somebody still reads. */
+  streams: number;
+  resting?: ReturnType<typeof setTimeout>;
 }
+
+/** How long a thread waits for more work before it ends, in milliseconds. */
+const REST = 10_000;
 
 export class NodeThreads implements Threads {
   private readonly all: Thread[] = [];
@@ -53,9 +60,10 @@ export class NodeThreads implements Threads {
     const idle = this.all.reduce<Thread | null>((a, b) => (a === null || b.work.size < a.work.size ? b : a), null);
     if (idle !== null && (idle.work.size === 0 || this.all.length >= this.count)) return idle;
     const worker = new (workerThreads().Worker)(new URL("./node-thread.js", import.meta.url), { execArgv: [] });
-    const t: Thread = { worker, closing: false, work: new Map() };
+    const t: Thread = { worker, closing: false, work: new Map(), streams: 0 };
     this.all.push(t);
     const gone = (e: unknown): void => {
+      clearTimeout(t.resting);
       const i = this.all.indexOf(t);
       if (i >= 0) this.all.splice(i, 1);
       for (const w of t.work.values()) {
@@ -66,18 +74,19 @@ export class NodeThreads implements Threads {
     };
     worker.on("message", (m: FromThread) => {
       const w = t.work.get(m.id);
-      if (m.is === "over") {
+      if (m.is === "over" || m.is === "outcome") {
         t.work.delete(m.id);
         w?.over?.();
-        // One that is being closed has to stay until it is gone.
-        if (t.work.size === 0 && this.all.includes(t)) worker.unref();
+        this.rest(t);
+      }
+      if (m.is === "over") {
         if (m.error !== undefined) w?.fail(m.error);
-      } else {
-        try {
-          w?.hear(m);
-        } catch (e) {
-          w?.fail(e);
-        }
+        return;
+      }
+      try {
+        w?.hear(m);
+      } catch (e) {
+        w?.fail(e);
       }
     });
     worker.on("error", gone);
@@ -85,22 +94,68 @@ export class NodeThreads implements Threads {
     return t;
   }
 
+  /** Without work a thread keeps no program alive, and it ends after a while. */
+  private rest(t: Thread): void {
+    // One that is being closed has to stay until it is gone.
+    if (t.work.size > 0 || !this.all.includes(t)) return;
+    t.worker.unref();
+    clearTimeout(t.resting);
+    if (t.streams > 0) return;
+    t.resting = setTimeout(() => {
+      this.all.splice(this.all.indexOf(t), 1);
+      t.worker.postMessage({ do: "close" } satisfies ToThread);
+    }, REST);
+    t.resting.unref();
+  }
+
+  /** The same stream, whose thread stays until it is read or cancelled: the rest of it may still be there. */
+  private watched<T>(t: Thread, body: ReadableStream<T>): ReadableStream<T> {
+    const reader = body.getReader();
+    t.streams++;
+    const over = (): void => {
+      t.streams--;
+      this.rest(t);
+    };
+    return new ReadableStream<T>(
+      {
+        async pull(to) {
+          try {
+            const { done, value } = await reader.read();
+            if (!done) return to.enqueue(value);
+          } catch (e) {
+            over();
+            throw e;
+          }
+          over();
+          to.close();
+        },
+        cancel(reason) {
+          over();
+          return reader.cancel(reason);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
   private start(message: (id: number) => ToThread, move: readonly object[], work: (thread: Thread, id: number) => Work): void {
     const t = this.pick();
     const id = ++this.last;
     t.work.set(id, work(t, id));
+    clearTimeout(t.resting);
     t.worker.ref();
     try {
       t.worker.postMessage(message(id), move as []);
     } catch (e) {
       t.work.get(id)?.over?.();
       t.work.delete(id);
-      if (t.work.size === 0) t.worker.unref();
+      this.rest(t);
       throw e;
     }
   }
 
   run(task: Task, on: Listeners): Promise<Outcome> {
+    const watched = this.watched.bind(this);
     return new Promise((resolve, reject) => {
       const work = (thread: Thread, id: number): Work => {
         const { worker } = thread;
@@ -121,7 +176,7 @@ export class NodeThreads implements Threads {
             }
             else if (m.is === "progress") on.onProgress?.(m.report);
             else if (m.is === "message") on.onRemoteMessage?.(m.line);
-            else if (m.is === "output") on.onOutput?.(m.body);
+            else if (m.is === "output") on.onOutput?.(watched(thread, m.body));
             else if (m.is === "question") answer(m.question, m.about);
           },
         };
@@ -140,6 +195,7 @@ export class NodeThreads implements Threads {
 
   serve(call: HttpCall, on: Listening): Promise<HttpReply> {
     if (on.signal.aborted) return Promise.reject(on.signal.reason as Error);
+    const watched = this.watched.bind(this);
     return new Promise((resolve, reject) => {
       this.start(
         (id) => ({ id, do: "serve", call }),
@@ -148,7 +204,7 @@ export class NodeThreads implements Threads {
           over: this.stopping(thread, id, on.signal),
           fail: reject,
           hear(m) {
-            if (m.is === "reply") resolve(m.reply);
+            if (m.is === "reply") resolve(m.reply.body ? { ...m.reply, body: watched(thread, m.reply.body) } : m.reply);
             else if (m.is === "log") on.log(m.text);
             else if (m.is === "received") on.received?.(m.updates);
           },
@@ -161,6 +217,7 @@ export class NodeThreads implements Threads {
     const end = (t: Thread): Promise<void> =>
       new Promise((resolve) => {
         t.closing = true;
+        clearTimeout(t.resting);
         t.worker.once("exit", () => resolve());
         t.worker.ref();
         t.worker.postMessage({ do: "close" } satisfies ToThread);

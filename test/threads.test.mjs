@@ -4,9 +4,11 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { once } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { createGit, nodeListener } from "../dist/index.js";
-import { gitIn, tempDir, writeFile } from "./helpers.mjs";
+import { author, gitIn, tempDir, writeFile } from "./helpers.mjs";
 
 async function filled(git, dir, bytes = 0) {
   const repo = await git.init(dir);
@@ -100,4 +102,38 @@ test("an idle thread lets the program end, and closing ends work in progress", a
   assert.deepEqual([r.status, r.stdout, r.stderr], [0, "first\n\nABORTED\n", ""]);
   for (const threads of [-1, 1.5, "2"]) assert.throws(() => createGit({ threads }), RangeError);
   for (const threads of [0, undefined]) assert.match(await createGit({ threads }).version(), /^git version /);
+});
+
+test("threads end when nothing is left to do and to read", async (t) => {
+  const threads = [];
+  const added = (w) => threads.push(w);
+  process.on("worker", added);
+  t.after(() => process.off("worker", added));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const git = createGit({ cwd: tempDir(), threads: 2, author });
+  const repo = await filled(git, "one", 3_000_000);
+  const [first] = threads;
+  let ended = false;
+  first.once("exit", () => (ended = true));
+
+  const reader = (await repo.stream(["cat-file", "blob", "HEAD:big"])).getReader();
+  let size = (await reader.read()).value.length;
+  t.mock.timers.tick(60_000);
+  await setImmediate();
+  for (let r = await reader.read(); !r.done; r = await reader.read()) size += r.value.length;
+  assert.deepEqual([size, ended, threads.length], [3_000_000, false, 1]);
+
+  t.mock.timers.tick(5000);
+  assert.equal((await repo.log()).length, 1);
+  t.mock.timers.tick(9999);
+  assert.equal((await repo.log()).length, 1);
+  assert.equal(threads.length, 1);
+  first.ref();
+  const exit = once(first, "exit");
+  t.mock.timers.tick(10_000);
+  await exit;
+
+  assert.equal((await repo.log()).length, 1);
+  assert.equal(threads.length, 2);
+  await git.close();
 });

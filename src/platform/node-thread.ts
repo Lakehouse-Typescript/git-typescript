@@ -21,7 +21,8 @@ function ask(id: number, about: LoginRequest): Promise<Login | null> {
   });
 }
 
-async function work(m: ToThread & { do: "run" | "serve" }, signal: AbortSignal): Promise<void> {
+/** Do what is asked for, and return the last thing to tell about it. */
+async function work(m: ToThread & { do: "run" | "serve" }, signal: AbortSignal): Promise<FromThread> {
   const { id } = m;
   if (m.do === "run") {
     const { wants } = m;
@@ -32,12 +33,13 @@ async function work(m: ToThread & { do: "run" | "serve" }, signal: AbortSignal):
       onRemoteMessage: wants.message ? (line) => tell({ id, is: "message", line }) : undefined,
       onOutput: wants.output ? (body) => tell({ id, is: "output", body }, [body]) : undefined,
     });
-    return tell({ id, is: "outcome", outcome });
+    return { id, is: "outcome", outcome };
   }
   const { answerCall } = await import("../server/http-handler.js");
   await new Promise<void>((over, fail) => {
     answerCall(nodePlatform, m.call, { signal, log: (text) => tell({ id, is: "log", text }), received: (updates) => tell({ id, is: "received", updates }), over }).then((reply) => tell({ id, is: "reply", reply }, reply.body ? [reply.body] : []), fail);
   });
+  return { id, is: "over" };
 }
 
 /** Errors in a form that can go to another thread. */
@@ -55,11 +57,11 @@ port.on("message", (m: ToThread) => {
   } else {
     const { id } = m;
     const stop = new AbortController();
-    const over = (error?: Error): void => {
+    const end = (last: FromThread): void => {
       running.delete(id);
-      tell({ id, is: "over", ...(error ? { error } : {}) });
+      tell(last);
     };
-    const done = work(m, stop.signal).then(() => over(), (e: unknown) => over(portable(e)));
+    const done = work(m, stop.signal).then(end, (e: unknown) => end({ id, is: "over", error: portable(e) }));
     running.set(id, { stop, done });
   }
 });

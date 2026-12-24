@@ -380,7 +380,8 @@ await Promise.all([repo.log(), repo.status(), repo.fsck()]);
 await git.close();
 ```
 
-Threads start when there is work. An idle one lets the program end, and `close` ends them right away.
+Threads start when there is work and end after ten seconds without any. An idle one lets the program end, and `close` ends
+them right away.
 
 ## Failures
 

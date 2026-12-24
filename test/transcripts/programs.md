@@ -286,7 +286,7 @@
 
 ## Filters
 
-    $ git config set filter.up.clean 'tr a-z A-Z'; git config set filter.up.smudge 'tr A-Z a-z'; echo '*.up filter=up' > .gitattributes; echo Text > a.up; git add a.up; git cat-file -p :a.up; rm a.up; git checkout a.up; cat a.up; git config set filter.up.clean false; echo x > a.up; git add a.up; git config set filter.up.required true; git add a.up; git -c filter.up.clean= add a.up
+    $ git config set filter.up.clean 'tr a-z A-Z'; git config set filter.up.smudge 'tr A-Z a-z'; echo '*.up filter=up' > .gitattributes; echo Text > a.up; git add a.up; git cat-file -p :a.up; rm a.up; git checkout a.up; cat a.up; git config set filter.up.clean false; echo x > a.up; git add a.up; git config set filter.up.required true; echo longer > a.up; git add a.up; git -c filter.up.clean= add a.up
     TEXT
     text
     Updated 1 path from the index

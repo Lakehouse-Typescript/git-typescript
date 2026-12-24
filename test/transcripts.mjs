@@ -44,16 +44,16 @@ function place(where) {
   if (where === "memory") {
     const files = new MemoryFileSystem();
     files.mkdir("/w");
-    return { root: "/w", files, env: {}, make: (env) => new Git(portablePlatform({ fs: files }), { cwd: "/w", env: { ...EDITORS, ...env } }) };
+    return { root: "/w", files, env: {}, git: new Git(portablePlatform({ fs: files }), { cwd: "/w", env: EDITORS }) };
   }
   const root = tempDir();
   const env = where === "reftable" ? { GIT_DEFAULT_REF_FORMAT: "reftable" } : {};
-  return { root, files: nodePlatform.fs, env, make: (env) => gitIn(root, { author: undefined, config: {}, env: { ...EDITORS, ...env } }) };
+  return { root, files: nodePlatform.fs, env, git: gitIn(root, { author: undefined, config: {}, env: EDITORS }) };
 }
 
 /** Runs the steps; `check(step, got)` gets the lines that each one printed. */
 export async function play({ steps }, where, check) {
-  const { root, files, env, make } = place(where);
+  const { root, files, env, git: ours } = place(where);
   let clock = 1700000000;
   const real = process.env.GIT_BINARY;
   const git = async (args, { cwd, stdin, env }) => {
@@ -64,7 +64,7 @@ export async function play({ steps }, where, check) {
       const r = spawnSync(real, args, { cwd, input: stdin, env: { ...process.env, ...env }, maxBuffer: 1 << 28 });
       return { status: r.status ?? 128 + r.signal, out: text(r.stdout), err: text(r.stderr) };
     }
-    const r = await make(env).run(args, { cwd, stdin, accept: "any" });
+    const r = await ours.run(args, { cwd, stdin, env, accept: "any" });
     return { status: r.exitCode, out: text(r.stdoutBytes), err: utf8(r.stderr) };
   };
   const shell = new Shell(files, root, git, { ...FIXED, HOME: root, PATH: `${programs}:${process.env.PATH}`, TEST_GIT: real ?? path.join(programs, "../../bin/git-ts.cjs"), ...env });
