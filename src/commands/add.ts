@@ -99,7 +99,7 @@ export async function add(c: Invocation): Promise<number> {
   });
 
   let status = 0;
-  using big = repo.bigFiles.begin();
+  using fresh = repo.newObjects();
   if (o.refresh) status = refresh(repo, ix, wt, spec, o.verbose);
   else {
     const untracked = o.update || o.resolved ? [] : listUntracked(repo, ix, { pathspec: spec, overFiles: true, ...(o.force ? { ignore: null } : {}) }).untracked;
@@ -128,7 +128,7 @@ export async function add(c: Invocation): Promise<number> {
     if (chmod !== null && paths.length) stager.chmod(spec, chmod === "+x");
     if (stager.failed) status = chmod !== null ? 255 : 1;
   }
-  big.finish();
+  fresh.finish();
   if ((o.refresh || !o.dryRun) && ix.changed) ix.writeTo(lock);
   return status;
 }

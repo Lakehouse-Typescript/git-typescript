@@ -1,7 +1,7 @@
 import type { FileSystem, Platform, Zlib } from "../platform/types.js";
 import { bin, concat, toHex, unbin, type BStr } from "../util/bytes.js";
 import { fatal, GitError, isErrno, isMissing, strerror } from "../util/errors.js";
-import { mkdirs, readDirOrEmpty } from "../util/fsutil.js";
+import { mkdirs, readDirOrEmpty, removeFile } from "../util/fsutil.js";
 import { join } from "../util/paths.js";
 import { findAlternates } from "./alternates.js";
 import { isObjectType, type HashAlgo, type ObjectType, type Oid, type RawObject } from "./hash.js";
@@ -79,7 +79,7 @@ class Store {
   ) {}
 
   loosePath(oid: Oid): BStr {
-    return `${this.dir}/${oid.slice(0, 2)}/${oid.slice(2)}`;
+    return (this.local ? this.odb.aside.get(oid) : undefined) ?? `${this.dir}/${oid.slice(0, 2)}/${oid.slice(2)}`;
   }
 
   scan(): Pack[] {
@@ -140,12 +140,13 @@ class Store {
       for (const e of readDirOrEmpty(this.odb.platform.fs, `${this.dir}/${two}`)) {
         if (e.name.length === want && /^[0-9a-f]+$/.test(e.name)) s.add(e.name);
       }
+      if (this.local) for (const oid of this.odb.aside.keys()) if (oid.startsWith(two)) s.add(oid.slice(2));
       this.looseDirs.set(two, s);
     }
     return s;
   }
-  noteLoose(oid: Oid): void {
-    this.looseDirs.get(oid.slice(0, 2))?.add(oid.slice(2));
+  noteLoose(oid: Oid, there = true): void {
+    this.looseDirs.get(oid.slice(0, 2))?.[there ? "add" : "delete"](oid.slice(2));
   }
   forgetLoose(): void {
     this.looseDirs.clear();
@@ -627,16 +628,58 @@ export class ObjectDatabase implements PackHome {
     return `${prefix}${toHex(this.platform.randomBytes(4))}${(this.tmpCounter++).toString(36)}`;
   }
 
-  private many = false;
+  /** Files of new objects that wait for the end of their group. */
+  readonly aside = new Map<Oid, BStr>();
+  private groups = 0;
   private unsafe = false;
-  /** Announce many loose objects; call the result when they are all there. */
-  expectMany(): () => void {
-    this.many = true;
-    return () => {
-      this.many = false;
-      if (this.unsafe) this.options.hardenAll?.();
-      this.unsafe = false;
+
+  /** Objects written from here on are kept only when `finish` is called, all of them together. Groups may hold others. */
+  group(): { finish(): void } & Disposable {
+    this.groups++;
+    return {
+      finish: () => {
+        if (this.groups === 1) this.keepAside();
+      },
+      [Symbol.dispose]: () => {
+        if (--this.groups === 0) this.dropAside();
+      },
     };
+  }
+  /** Store all that `f` writes, or none of it. */
+  transaction<T>(f: () => T): T {
+    using all = this.group();
+    const r = f();
+    all.finish();
+    return r;
+  }
+  /** Put the waiting files at their places. */
+  private keepAside(): void {
+    const { fs } = this.platform;
+    if (this.unsafe) this.options.hardenAll?.();
+    this.unsafe = false;
+    for (const [oid, tmp] of this.aside) {
+      const dir = `${this.dir}/${oid.slice(0, 2)}`;
+      const path = `${dir}/${oid.slice(2)}`;
+      try {
+        try {
+          fs.rename(tmp, path);
+        } catch (e) {
+          if (!isErrno(e, "ENOENT")) throw e;
+          mkdirs(fs, dir, (d) => this.options.adjust?.(d, true));
+          fs.rename(tmp, path);
+        }
+      } catch (e) {
+        throw this.writeFailure(e);
+      }
+      this.aside.delete(oid);
+    }
+  }
+  private dropAside(): void {
+    for (const [oid, tmp] of this.aside) {
+      removeFile(this.platform.fs, tmp);
+      this.all()[0]!.noteLoose(oid, false);
+    }
+    this.aside.clear();
   }
 
   writeLoose(oid: Oid, full: Uint8Array): void {
@@ -644,14 +687,15 @@ export class ObjectDatabase implements PackHome {
     const packed = zlib.deflate(full, this.options.looseLevel ?? 1);
     const dir = `${this.dir}/${oid.slice(0, 2)}`;
     const path = `${dir}/${oid.slice(2)}`;
-    const tmp = `${dir}/${this.tmpName("tmp_obj_")}`;
+    const waits = this.groups > 0;
+    const tmp = `${waits ? this.dir : dir}/${this.tmpName("tmp_obj_")}`;
     let fd: number;
     try {
       fd = fs.open(tmp, "wx", 0o444);
     } catch (e) {
       if (!isErrno(e, "ENOENT")) throw this.writeFailure(e);
       try {
-        mkdirs(fs, dir, (d) => this.options.adjust?.(d, true));
+        mkdirs(fs, waits ? this.dir : dir, (d) => this.options.adjust?.(d, true));
         fd = fs.open(tmp, "wx", 0o444);
       } catch (e2) {
         throw this.writeFailure(e2);
@@ -659,31 +703,21 @@ export class ObjectDatabase implements PackHome {
     }
     try {
       fs.write(fd, packed);
-      this.options.harden?.(fd, this.many);
-      this.unsafe = this.many;
+      this.options.harden?.(fd, waits);
+      this.unsafe = waits;
     } finally {
       fs.close(fd);
     }
     this.options.adjust?.(tmp, false);
-    fs.rename(tmp, path);
+    if (waits) this.aside.set(oid, tmp);
+    else fs.rename(tmp, path);
     this.all()[0]!.noteLoose(oid);
   }
 
-  private together = false;
-  /** Write many objects: where that is not allowed, the group as a whole fails. */
-  transaction<T>(f: () => T): T {
-    const before = this.together;
-    this.together = true;
-    try {
-      return f();
-    } finally {
-      this.together = before;
-    }
-  }
   private writeFailure(e: unknown): GitError {
     if (isErrno(e, "EACCES", "EPERM", "EROFS")) {
       const dir = this.shown(this.dir);
-      if (this.together) return new GitError("FATAL", "failed to start object transaction", { cause: e, detail: `unable to create temporary object directory in ${dir}: ${strerror(e)}` });
+      if (this.groups > 0) return new GitError("FATAL", "failed to start object transaction", { cause: e, detail: `unable to create temporary object directory in ${dir}: ${strerror(e)}` });
       return new GitError("FATAL", `insufficient permission for adding an object to repository database ${dir}`, { cause: e });
     }
     return new GitError("FATAL", `unable to create temporary file: ${(e as Error).message}`, { cause: e });

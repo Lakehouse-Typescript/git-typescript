@@ -236,7 +236,7 @@ export class Saver {
   private withFiles(ix: Index, wt: WorkTree, paths: readonly BStr[], failure = "Cannot save the current worktree state"): Index {
     const gone: BStr[] = [];
     const found = [];
-    using big = this.repo.bigFiles.begin();
+    using fresh = this.repo.newObjects();
     const stop = (why: string): never => {
       this.repo.ctx.err(`fatal: ${why}\n`);
       throw this.refuse(failure);
@@ -262,7 +262,7 @@ export class Saver {
       if (st && !wt.isRealDir(p)) found.push(entry(p, st));
       else if (!st) gone.push(p);
     }
-    big.finish();
+    fresh.finish();
     ix.removeMany(gone);
     ix.addMany(found);
     return ix;

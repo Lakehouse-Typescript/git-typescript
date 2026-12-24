@@ -617,7 +617,11 @@ export class PackReceiver {
   finish(): ReceivedPack {
     if (this.head) throw fatal("early EOF");
     if (this.unpacker) {
-      this.unpacker.finish();
+      try {
+        this.unpacker.finish();
+      } finally {
+        this.unpacker.close();
+      }
       return { pack: null, base: null, kept: false, objects: this.unpacker.stream.count, connected: false, modules: [] };
     }
     const x = this.indexer!;
@@ -640,5 +644,6 @@ export class PackReceiver {
 
   abort(): void {
     this.indexer?.abort();
+    this.unpacker?.close();
   }
 }

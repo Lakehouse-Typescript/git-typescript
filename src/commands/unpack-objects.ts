@@ -40,12 +40,16 @@ export function unpackObjects(c: Invocation): number {
     };
   }
   const x = new PackUnpacker(repo, o);
-  while (!x.stream.done) {
-    const b = ctx.stdin.readSome();
-    if (b.length === 0) break;
-    x.push(b);
+  try {
+    while (!x.stream.done) {
+      const b = ctx.stdin.readSome();
+      if (b.length === 0) break;
+      x.push(b);
+    }
+    x.finish();
+  } finally {
+    x.close();
   }
-  x.finish();
   (bar as Progress | null)?.stop();
   ctx.stdout.write(x.stream.rest);
   return x.failed ? 1 : 0;

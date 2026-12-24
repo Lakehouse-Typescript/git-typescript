@@ -138,7 +138,8 @@ class Updater {
     } catch (e) {
       lockError = e;
     }
-    using big = repo.bigFiles.begin();
+    using fresh = repo.newObjects();
+    this.fresh = fresh;
     try {
       let plain = false;
       for (let i = 0; i < args.length; i++) {
@@ -170,7 +171,7 @@ class Updater {
           else this.indexInfo();
         }
       }
-      big.finish();
+      fresh.finish();
       // Nothing else is done after this one.
       if (this.untrackedCache === "test") return testDirectoryTimes(repo) ? 0 : 1;
       this.settings();
@@ -248,8 +249,12 @@ class Updater {
     if (this.whole) ix.split = null;
   }
 
+  private fresh: { finish(): void } | null = null;
   private say(text: BStr): void {
-    if (this.verbose) this.c.ctx.out(text + "\n");
+    if (!this.verbose) return;
+    // Whoever reads this may look at the object right away.
+    this.fresh?.finish();
+    this.c.ctx.out(text + "\n");
   }
 
   // ---- one path

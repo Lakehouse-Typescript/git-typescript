@@ -345,6 +345,19 @@ export class Repository {
   get bigFiles(): BigFiles {
     return (this.big ??= new BigFiles(this));
   }
+  /** Content stored from here on is kept only once `finish` is called: a command that fails leaves nothing behind. */
+  newObjects(): { finish(): void } & Disposable {
+    const groups = [this.odb.group(), this.bigFiles.begin()];
+    const drop = (): void => groups.splice(0).forEach((g) => g[Symbol.dispose]());
+    const forget = this.ctx.onExit(drop);
+    return {
+      finish: () => groups.forEach((g) => g.finish()),
+      [Symbol.dispose]: () => {
+        drop();
+        forget();
+      },
+    };
+  }
   /** Where commands run once the repository is found: the top of the work tree, or a bare repository itself. */
   get top(): BStr {
     const { prefix, explicit, workTree, gitDir } = this.layout;
