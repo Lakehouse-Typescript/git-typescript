@@ -143,7 +143,7 @@ test("a history is the same after a stream, a bundle, a clone, a repack and with
     const r = await repo(d);
     await history(r, 40);
     const refs = await r.run("for-each-ref --format=%(objectname)%20%(refname) refs/heads refs/tags");
-    const questions = ["log --all --format=%H%P --topo-order", "log --graph --all --format=%s", "log --format=%s -- d", "rev-list --count --all", "merge-base --octopus main HEAD", "rev-list --objects --all --no-object-names", "log --stat --format=%h -M -5", "blame -s HEAD -- a", "describe --always --all"];
+    const questions = ["log --all --format=%H%P --topo-order", "log --graph --all --format=%s", "log --format=%s -- d", "rev-list --count --all", "rev-list --count --left-right main...HEAD", "rev-list --objects --all --no-object-names", "log --stat --format=%h -M -5", "blame -s HEAD -- a", "describe --always --all"];
     const ask = async () => Promise.all(questions.map(async (q) => (await r.git.run(q.split(" "), { cwd: "/r", accept: "any" })).stdout));
     const before = await ask();
     const same = async (what, dir) => assert.equal(await r.run("for-each-ref --format=%(objectname)%20%(refname) refs/heads refs/tags", { cwd: dir }), refs, `round ${n}: ${what}`);
