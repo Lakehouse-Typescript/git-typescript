@@ -198,6 +198,7 @@ class Switch {
   /** Local changes are in the way: take them off, move, and merge them back in. */
   private async moveAround(): Promise<ReturnType<typeof moveFiles>> {
     const { repo, to, o, old } = this;
+    if (old === null && !repo.readIndex().rows.length) return moveFiles(repo, old, to.commit, { ...o, merge: false });
     const name = to.create?.start ?? to.name;
     const message = `autostash while switching to '${name}'`;
     let saved;

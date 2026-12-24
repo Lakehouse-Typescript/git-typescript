@@ -259,7 +259,6 @@ export function showDirstat(pairs: DiffPair[], opts: DiffOptions, cx: ShowContex
   } else {
     for (const p of pairs) {
       const { one, two } = p;
-      if (p.status === "U") continue;
       let damage = 0;
       if (one.mode && two.mode && one.file === undefined && sameContent(one, two, opts.repo, cx)) damage = 0;
       else if (mode === "files") damage = 1;

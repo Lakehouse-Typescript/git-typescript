@@ -195,8 +195,9 @@ export class Merge {
       await mergeAutostash.finish(repo);
       return 1;
     }
-    this.say(`Fast-forward${r.message !== null ? " (no commit created; -m option ignored)" : ""}\n`);
-    await this.finish(head, to.commit, "Fast-forward");
+    const how = `Fast-forward${r.message !== null ? " (no commit created; -m option ignored)" : ""}`;
+    this.say(how + "\n");
+    await this.finish(head, to.commit, how);
     clearMergeState(repo);
     return 0;
   }

@@ -62,13 +62,15 @@ export async function rm(c: Invocation): Promise<number> {
   if (list.some((e) => isGitlink(e.mode)) && !gitmodulesClean(ix, wt)) throw fatal("please stage your changes to .gitmodules or stash them to proceed");
   const beyond: BStr[] = [];
   const unmatched = new Set(spec.unused(used));
+  const left = new Set<number>();
+  for (const e of outside) spec.selects(e, left);
+  // What only says which files to leave alone goes along with the paths that it is about.
+  const anyLeft = spec.items.some((it, i) => !it.exclude && left.has(i));
   spec.items.forEach((it, i) => {
     if (used.has(i) && !it.exclude) {
       if (!o.recursive && deep.has(i)) throw fatal(`not removing '${it.original}' recursively without -r`);
     } else if (unmatched.has(it) && !o.unmatched) {
-      const here = new Set<number>();
-      for (const e of outside) spec.selects(e, here);
-      if (here.has(i)) beyond.push(it.original);
+      if (it.exclude ? anyLeft : left.has(i)) beyond.push(it.original);
       else throw fatal(`pathspec '${it.original}' did not match any files`);
     }
   });

@@ -27,7 +27,6 @@ export function pickaxe(pairs: DiffPair[], opts: DiffOptions, cx: DiffContext): 
     const textOf = (s: DiffSide, d: DiffDriver | null): BStr => (d ? convertedText(s, d, opts, cx) : bin(sideBytes(s, repo, cx)));
     fetchContents(pairs, repo);
     test = (p) => {
-      if (p.status === "U") return false;
       const { one, two } = p;
       if (one.mode === 0 && two.mode === 0) return false;
       if ((one.mode || two.mode) === S_IFDIR) throw fatal("unable to read files to diff");
