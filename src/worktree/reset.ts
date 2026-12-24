@@ -148,6 +148,7 @@ export function moveHead(repo: Repository, to: Oid | null, name: BStr, moved?: (
     const old = repo.head();
     const message = action ? `${action}: updating ` : null;
     if (old !== null) refs.rememberHead(old, { old: refs.note("ORIG_HEAD"), message: message === null ? "" : `${message}ORIG_HEAD` });
+    else if (refs.readRaw("ORIG_HEAD")) refs.delete("ORIG_HEAD", refs.note("ORIG_HEAD") ?? undefined, { noDeref: true, skipLog: true });
     try {
       refs.update("HEAD", to, old, { message: message === null ? `reset: moving to ${name}` : `${message}HEAD` });
     } catch (e) {

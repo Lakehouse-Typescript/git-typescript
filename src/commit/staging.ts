@@ -146,6 +146,7 @@ function lastCommitIndex(repo: Repository, now: Index): Index {
   ix.timeSec = now.timeSec;
   ix.timeNsec = now.timeNsec;
   ix.replaceAll(list);
+  ix.workTreeUpdated = true;
   return ix;
 }
 

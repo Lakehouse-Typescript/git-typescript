@@ -56,11 +56,11 @@ export class Site {
     this.held = null;
   }
 
-  /** Bring the stat data of the index up to date, when it can be written. */
-  refresh(): void {
+  /** Bring the stat data of the index up to date, and `save` it when it can be written. */
+  refresh(save = true): void {
     const { ix, wt } = this.hold();
     wt.refresh(ix);
-    ix.tryWrite();
+    if (save) ix.tryWrite();
   }
 
   /** Change index and files together. Nothing is written when `f` says no. */

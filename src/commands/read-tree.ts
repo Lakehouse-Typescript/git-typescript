@@ -126,6 +126,7 @@ export function readTree(c: Invocation): number {
       if (!some && trees.length > 1 && repo.partial) repo.prefetch(ix.rows.filter((e) => modeType(e.mode) === "blob").map((e) => e.oid));
     }
     if (dryRun) return 0;
+    ix.workTreeUpdated = true;
     ix.writeTo(lock, { path: output === null ? undefined : ctx.abs(output) });
     return 0;
   } finally {

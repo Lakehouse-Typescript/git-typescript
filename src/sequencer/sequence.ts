@@ -85,7 +85,7 @@ export class Sequence {
 
   async start(args: readonly BStr[], usage: () => Error): Promise<number> {
     const { repo } = this;
-    this.site.refresh();
+    this.site.refresh(false);
     const q = new RevisionQuery(repo, {
       unknown: () => {
         throw usage();
