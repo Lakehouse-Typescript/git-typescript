@@ -150,6 +150,7 @@ export async function merge(c: Invocation): Promise<number> {
   r.scissors = x.cleanup === "scissors";
 
   const head = repo.head();
+  if (head !== null) repo.tryNode(head);
   if (head === null && r.squash) throw fatal("Squash commit into empty head not supported yet");
   if (head === null && r.fastForward === "never") throw fatal("Non-fast-forward commit does not make sense into an empty head");
   const sources = names.length === 1 && names[0] === "FETCH_HEAD" ? fetchedSources(repo) : names.map((n) => find(repo, n));

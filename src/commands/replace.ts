@@ -54,7 +54,7 @@ export async function replace(c: Invocation): Promise<number> {
 
   const { repo } = c;
   // Everything here is about the objects themselves.
-  repo.odb.replacements = null;
+  repo.seeStored();
   const r = new Replacer(repo, force);
   try {
     switch (act) {

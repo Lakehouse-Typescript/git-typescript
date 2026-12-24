@@ -109,12 +109,9 @@ export function ours({ repo, ix, head }: StrategyInput): StrategyStatus {
 /** Let every unmerged path be merged by itself. False when conflicts remain. */
 function mergeUnmerged({ repo, ix, wt }: StrategyInput): boolean {
   const paths = [...new Set(ix.rows.filter((e) => e.stage !== 0).map((e) => e.path))];
-  for (const p of paths) {
-    if (mergeOneFile(repo, ix, wt, p, statesOf(ix, p))) continue;
-    repo.ctx.err("fatal: merge program failed\n");
-    return false;
-  }
-  return true;
+  const left = paths.filter((p) => !mergeOneFile(repo, ix, wt, p, statesOf(ix, p)));
+  if (left.length) repo.ctx.err("fatal: merge program failed\n");
+  return left.length === 0;
 }
 
 /** Whether the index is not what HEAD has, saying so. */

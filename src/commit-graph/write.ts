@@ -74,7 +74,7 @@ export function writeCommitGraph(repo: Repository, o: GraphWriteOptions): boolea
     return true;
   }
   // The file is about the commits themselves.
-  repo.odb.replacements = null;
+  repo.seeStored();
   return !graphUsable(repo) || new GraphWriter(repo, o, repo.commitGraph).run();
 }
 

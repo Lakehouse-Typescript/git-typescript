@@ -50,7 +50,8 @@ export class Blamer {
       waiting.delete(c.oid);
       for (const origin of versions.in(c)) {
         if (!origin.entries.length) continue;
-        const parents = o.parents(c);
+        // A replaced commit can have itself for a parent.
+        const parents = o.parents(c).filter((p) => p !== c && p.oid !== c.oid);
         const left = parents.length ? this.pass(origin, parents) : origin.entries;
         for (const p of parents) for (const v of versions.in(p)) if (v.entries.length) enqueue(p);
         origin.entries = [];

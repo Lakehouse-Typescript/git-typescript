@@ -77,7 +77,7 @@ export class Reach {
           o.missing?.(it.oid, null, it.from);
         }
       } catch (e) {
-        if (!(e instanceof GitError)) throw e;
+        if (!(e instanceof GitError) || e.code === "FATAL") throw e;
         o.missing?.(it.oid, kind, it.from, e);
       }
     }

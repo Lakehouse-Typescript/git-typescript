@@ -153,7 +153,7 @@ function readConfig(repo: Repository): Settings {
 export async function packObjects(c: Invocation): Promise<number> {
   const { ctx, repo } = c;
   // A pack holds what is stored, not what stands in for it.
-  repo.odb.replacements = null;
+  repo.seeStored();
   const s = readConfig(repo);
   const clock = clockFor(ctx.platform, ctx.env);
   const o = new Options(ctx, USAGE);

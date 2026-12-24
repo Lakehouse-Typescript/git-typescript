@@ -218,7 +218,7 @@ export class Merge {
       ctx.out("Nope.\n");
       return null;
     }
-    const u = unpackTrees(repo, ix, wt, { trees, merge: true, update: true, trivialOnly: true, aggressive: true, stopEarly: true, command: "merge" });
+    const u = unpackTrees(repo, ix, wt, { trees, merge: true, update: true, trivialOnly: true, stopEarly: true, command: "merge" });
     if (!u.ok) {
       reportFailures(repo, u.failures, null);
       ctx.out("Nope.\n");

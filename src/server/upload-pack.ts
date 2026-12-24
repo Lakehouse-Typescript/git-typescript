@@ -21,6 +21,7 @@ export interface ServeOptions {
 /** Serve one fetch: the far end of `git fetch` and `git clone`. */
 export async function uploadPack(repo: Repository, wire: Wire, o: ServeOptions = {}): Promise<void> {
   const version = o.version ?? 0;
+  repo.seeStored();
   repo.ctx.trace.data("transfer", "negotiated-version", version);
   try {
     if (version === 2) await serve(repo, wire, o);

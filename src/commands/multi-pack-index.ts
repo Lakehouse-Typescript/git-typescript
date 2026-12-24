@@ -28,7 +28,7 @@ interface Shared {
 export async function multiPackIndex(c: Invocation): Promise<number> {
   const repo = c.repo;
   // Packs and bitmaps are about what is stored, not about what stands in for it.
-  repo.odb.replacements = null;
+  repo.seeStored();
   const shared: Shared = { objectDir: null, progress: c.ctx.stderr.isTTY };
   const subs: Record<string, (repo: Repository, args: BStr[], s: Shared) => number | Promise<number>> = { write, compact, verify, expire, repack };
   let run: (typeof subs)[string] = write;

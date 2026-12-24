@@ -338,7 +338,7 @@ class Unpacker {
     if (this.consumed.size && this.consumed.has(this.rows[lo]?.path ?? "")) return false;
     if (!known || known.count !== hi - lo || known.count <= 0 || this.sparse) return false;
     if (this.o.reset && this.o.update) return false;
-    return ids.every((x) => x === known.oid);
+    return ids.every((x) => x === known.oid) && (ids.length > 1 || !this.repo.odb.replacements?.().size);
   }
   private keepAll(lo: number, hi: number, old: CacheTree, into: CacheTree): boolean {
     for (let i = lo; i < hi; i++) this.out.push(this.rows[i]!);

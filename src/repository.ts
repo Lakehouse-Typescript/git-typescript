@@ -372,6 +372,11 @@ export class Repository {
     }
     return this.replacements;
   }
+  /** From now on see objects as they are stored, not what refs/replace puts in their place. Whatever is kept or handed out has to be complete that way. */
+  seeStored(): void {
+    this.odb.replacements = null;
+    this.nodes.clear();
+  }
   forgetReplacements(): void {
     this.replacements = null;
     this.nodes.clear();

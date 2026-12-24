@@ -26,6 +26,7 @@ export function prune(c: Invocation): number {
   const rest = o.parse(c.args);
   const { repo } = c;
   refusePrecious(repo, "prune");
+  repo.seeStored();
   const heads = rest.map((name): Oid => {
     const f = revisions(repo).find(name);
     if (!f) throw fatal(`unrecognized argument: ${name}`, "REVISION_NOT_FOUND");

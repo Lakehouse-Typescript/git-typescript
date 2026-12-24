@@ -152,7 +152,8 @@ export class Stager {
       throw new GitError("INVALID_ARGUMENT", `unable to add '${path}' to index`);
     }
     if (o.intent) {
-      if (old === null && !o.dryRun) put(wt.entryFor(ix, path, st, { intent: true }));
+      const e = wt.entryFor(ix, path, st, { intent: true });
+      if (old === null && !o.dryRun) put(e);
       if (!old?.intentToAdd) this.say("add", path + (dir && o.dryRun ? "/" : ""));
       return;
     }

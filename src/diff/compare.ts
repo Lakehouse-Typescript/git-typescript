@@ -177,7 +177,8 @@ export function worktreeSide(repo: Repository, wt: WorkTree, ix: Index, e: Index
     return { changed: true, side: side(e.path, mode, dirty & DIRTY_COMMITS ? repo.algo.nullOid : e.oid, { worktree: true, dirty }) };
   }
   // Commands that care have refreshed the index; to the others old stat data is a change.
-  if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && wt.refreshEntry(ix, e, st, true))) return { changed: false, side: side(e.path, e.mode, e.oid) };
+  // What stands in for a blob is not what the file was checked out from.
+  if (e.skipWorktree || e.assumeValid || wt.isUnchanged(ix, e, st) || (refresh && repo.odb.replaced(e.oid) === e.oid && wt.refreshEntry(ix, e, st, true))) return { changed: false, side: side(e.path, e.mode, e.oid) };
   return { changed: true, side: side(e.path, mode, repo.algo.nullOid, { worktree: true, dirty: mode === MODE_GITLINK ? DIRTY_COMMITS : 0 }) };
 }
 
@@ -270,9 +271,16 @@ export function diffTreeIndex(repo: Repository, tree: Oid | null, ix: Index, wt:
   if (ix.sparse) for (const e of ix.rows) if (isFolded(e)) folded.add(e.path);
   const visit = (oid: Oid, base: BStr, node: typeof cacheTree): void => {
     if (folded.has(base)) return;
-    if (node && node.count >= 0 && node.oid === oid && o.cached && !opts.copiesHarder) {
-      same.add(base);
-      return;
+    // What a replaced top directory has instead is always looked at.
+    if (node && node.count >= 0 && node.oid === oid && !opts.copiesHarder && (base !== "" || repo.odb.replaced(oid) === oid)) {
+      if (o.cached) {
+        same.add(base);
+        return;
+      }
+      if (!ix.sparse) {
+        for (const e of ix.under(base.slice(0, -1))) if (want(e.path, e.mode)) old.push({ path: e.path, mode: canonMode(e.mode), oid: e.oid });
+        return;
+      }
     }
     for (const e of repo.tree(oid)) {
       const path = base + e.name;

@@ -43,7 +43,7 @@ function verify(repoOf: () => Repository, args: BStr[]): number {
   o.bool("shallow", "if the commit-graph is split, only verify the tip file", (v) => (shallow = v));
   common(o, s);
   if (o.parse(args).length) throw o.usageError();
-  repo.odb.replacements = null;
+  repo.seeStored();
   return verifyGraph(repo, { objectDir: placeOf(repo, s.objectDir), shallow, progress: s.progress });
 }
 

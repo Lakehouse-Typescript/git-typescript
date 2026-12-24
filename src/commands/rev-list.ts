@@ -162,7 +162,7 @@ class RevList {
     for (const a of args) {
       if (a === "--") break;
       if (a.startsWith("--missing=") && MISSING.includes(a.slice(10))) this.missing = a.slice(10) as Missing;
-      if (a.startsWith("--connectivity-check=")) this.repo.odb.replacements = null;
+      if (a.startsWith("--connectivity-check=")) this.repo.seeStored();
       if (a === "--exclude-promisor-objects" || (this.missing !== null && this.missing !== "error")) this.repo.promisorFetch = () => false;
     }
   }
