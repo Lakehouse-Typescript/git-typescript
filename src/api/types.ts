@@ -99,6 +99,7 @@ export interface Branch {
   oid: string;
   current: boolean;
   remote: boolean;
+  /** As in "origin/main". */
   upstream: string | null;
   ahead: number;
   behind: number;

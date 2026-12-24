@@ -4,11 +4,14 @@ import type { CommandResult } from "./types.js";
 /** A command ended with a status that means failure. */
 export class GitCommandError extends GitError {
   override readonly name: string = "GitCommandError";
+  /** Everything the command printed. Left out when the error is shown. */
+  declare readonly result: CommandResult;
   constructor(
     readonly args: readonly string[],
-    readonly result: CommandResult,
+    result: CommandResult,
   ) {
     super(result.code ?? "FATAL", explain(result, args), { exitCode: result.exitCode });
+    Object.defineProperty(this, "result", { value: result, enumerable: false });
   }
 }
 

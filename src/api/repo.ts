@@ -387,7 +387,7 @@ export class Repo {
   }
   async branches(o: { remote?: boolean; all?: boolean } = {}): Promise<Branch[]> {
     const where = o.all ? ["refs/heads", "refs/remotes"] : [o.remote ? "refs/remotes" : "refs/heads"];
-    const fmt = ["%(refname)", "%(objectname)", "%(HEAD)", "%(upstream)", "%(upstream:track,nobracket)", "%(symref)"].join("%00");
+    const fmt = ["%(refname)", "%(objectname)", "%(HEAD)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(symref)"].join("%00");
     return rows(await this.text("for-each-ref", `--format=${fmt}`, ...where)).flatMap((l) => {
       const [ref, oid, head, upstream, track, symref] = l.split("\0") as [string, string, string, string, string, string];
       if (symref) return [];

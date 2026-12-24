@@ -17,8 +17,8 @@ export interface HttpHandlerOptions {
   /** Serve every repository, not only those with a file git-daemon-export-ok. */
   exportAll?: boolean;
   /**
-   * Who sends a request. Named users may push unless a repository says otherwise.
-   * An answer, such as one with status 401, turns the request down.
+   * Who sends a request; null for a guest. Guests may fetch, and named users may push too, unless a repository says
+   * otherwise. A guest who pushes is asked for a login. An answer, such as one with status 401, turns the request down.
    */
   user?: (request: Request) => string | null | Response | Promise<string | null | Response>;
   /** Gets what a server would write to its log. */
@@ -81,6 +81,10 @@ export function httpHandler(context: (env: Env) => Context, answer: (call: HttpC
       length: header("content-length"),
       body: request.body,
     });
+    if (status === 403 && o.user && user === null && /\/git-receive-pack$|[?&]service=git-receive-pack(?:&|$)/.test(url.pathname + url.search)) {
+      await body?.cancel();
+      return new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Basic realm="git"' } });
+    }
     return new Response(body, { status, headers });
   };
 }

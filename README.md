@@ -7,70 +7,66 @@ writes ordinary git repositories, and has no runtime dependencies.
 npm install git-typescript
 ```
 
-## Library
-
 ```ts
-import { clone, open } from "git-typescript";
+import { writeFile } from "node:fs/promises";
+import { clone } from "git-typescript";
 
 const repo = await clone("https://github.com/octocat/Hello-World.git", "hello");
 
 await repo.switch("greeting", { create: true });
-// ...edit some files...
+await writeFile("hello/README", "Hello World!\nHow are you?\n");
 await repo.add();
-const commit = await repo.commit("Say hello");
-await repo.push({ remote: "origin", refspecs: ["greeting"], setUpstream: true });
+await repo.commit("Say hello");
 
-const status = await repo.status(); // { branch: "greeting", ahead: 0, entries: [], ... }
-for (const c of await repo.log({ maxCount: 10, paths: ["README"] })) {
-  console.log(c.oid.slice(0, 7), c.author.name, c.subject);
-}
-```
-
-Results are plain typed objects:
-
-```ts
 const [file] = await repo.diff({ from: "main", to: "greeting" });
-file.kind;             // "modified"
-file.hunks[0].lines;   // [{ kind: "added", text: "...", newLine: 3, oldLine: null }, ...]
+file?.kind; // "modified"
+file?.hunks[0]?.lines[1]; // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
 
-const outcome = await repo.merge("feature");
-if (outcome.status === "conflicts") console.log(outcome.conflicts);
+await repo.push({ remote: "origin", refspecs: ["greeting"], setUpstream: true });
+(await repo.status()).ahead; // 0
 ```
 
-| Area | Methods |
+- **All of git.** More than 150 commands follow git 2.98, from `clone` to `rebase --interactive`, with its options, output
+  and configuration. They pass 99.9 % of the cases of git's own test suite that apply.
+- **Typed.** Status, history, diffs, merges and remotes are plain objects, and every failure has a code.
+- **In your process.** The library does the work itself, on machines with and without git, and can use worker threads.
+- **Everywhere.** The same repositories on disk, in memory and in IndexedDB; SHA-1 and SHA-256; `files` and `reftable`.
+
+## Library
+
+| Area | Methods of `Repo` |
 | --- | --- |
 | Files | `status` `add` `remove` `move` `restore` `reset` `clean` `listFiles` |
 | History | `commit` `log` `walk` `show` `diff` `patch` `apply` `blame` `grep` `describe` `mergeBase` `isAncestor` `reflog` |
 | Branches, tags, refs | `switch` `branches` `createBranch` `deleteBranch` `renameBranch` `setUpstream` `tags` `createTag` `refs` `updateRef` `resolve` |
 | Combining work | `merge` `rebase` `cherryPick` `revert` `resume` `stash` `stashes` `stashApply` |
-| Remotes | `clone` `fetch` `pull` `push` `remotes` `addRemote` `lsRemote` |
+| Remotes | `fetch` `pull` `push` `remotes` `addRemote` |
 | Objects | `readObject` `readFile` `listTree` `writeBlob` `writeTree` |
 | The rest | `worktrees` `submodules` `archive` `gc` `fsck` `getConfig` `setConfig` |
 
-Every git command is available through `run`, in the same process:
+Every other git command is available through `run`, in the same process:
 
 ```ts
 const { stdout } = await repo.run(["shortlog", "-sn", "HEAD"]);
+stdout; // "     2\tAda\n"
 ```
 
-A failed call rejects with a `GitCommandError` that carries `exitCode`, `code` and what the command printed.
-
-### Settings
+`createGit` takes settings: an identity, a login, configuration, progress, threads.
 
 ```ts
 import { createGit } from "git-typescript";
 
 const git = createGit({
-  cwd: "/srv/checkouts",
   author: { name: "Release Bot", email: "bot@example.com" },
   config: { "core.autocrlf": false },
   onCredential: ({ url }) => ({ username: "bot", password: process.env.TOKEN! }),
   onProgress: ({ title, done, total }) => console.log(title, done, total),
+  threads: 2,
 });
-const repo = await git.open("project");
+const app = await git.clone("https://example.com/team/app.git", "app", { signal: AbortSignal.timeout(60_000) });
 ```
 
-Each `Git` keeps its own settings, so one process can work for many users side by side.
+The [library guide](docs/library.md) has more.
 
 ## Browser
 
@@ -78,15 +74,15 @@ Each `Git` keeps its own settings, so one process can work for many users side b
 import { createGit } from "git-typescript/browser";
 
 const git = await createGit({
-  store: "my-app",                                  // keep files in IndexedDB
+  store: "my-app", // keep files in IndexedDB
   network: { corsProxy: "https://cors.example.com" },
 });
 const repo = await git.clone("https://github.com/octocat/Hello-World.git", "/hello", { depth: 1 });
-new TextDecoder().decode(git.files.readFile("/hello/README"));
+git.files.readTextFile("/hello/README"); // "Hello World!\n"
 ```
 
-The same `Repo` class works on an in-memory POSIX file system. It suits workers and edge runtimes too: the entry uses only
-web standard APIs.
+The entry uses web standard APIs only, so it suits workers and edge runtimes too. See the
+[browser guide](docs/browser.md).
 
 ## Command line
 
@@ -95,7 +91,7 @@ npx git-ts clone https://github.com/octocat/Hello-World.git
 npx git-ts log --oneline --graph
 ```
 
-`git-ts` takes the same commands, options and configuration as git 2.98 and shares repositories with it, so you can switch
+`git-ts` takes the same commands, options and configuration as git and shares repositories with it, so you can switch
 between the two at any time.
 
 ## Server
@@ -106,25 +102,22 @@ between the two at any time.
 import { createServer } from "node:http";
 import { createGit, nodeListener } from "git-typescript";
 
+const users = new Map([[`Basic ${btoa("ada:enchantress")}`, "ada"]]);
 const handler = createGit().httpHandler({
   root: "/srv/git",
   exportAll: true,
-  user: (request) => whoIs(request.headers.get("authorization")), // null for guests, who may only fetch
+  user: (request) => users.get(request.headers.get("authorization") ?? "") ?? null, // guests may fetch, named users may push
 });
 createServer(nodeListener(handler)).listen(8080);
 ```
 
-`git-ts daemon` serves the `git://` protocol, and `git-ts http-backend` runs behind web servers that speak CGI.
+`git-ts daemon` serves the `git://` protocol, and `git-ts http-backend` runs behind web servers that speak CGI. See the
+[server guide](docs/server.md).
 
 ## Development
 
-```sh
-npm install
-npm test
-```
-
-`npm test` builds the package and runs the tests in `test/`. Set `GIT_BINARY=/usr/bin/git` to have an installed git answer
-the same tests. `node test/browser.mjs` runs the browser entry in Chromium.
+[CONTRIBUTING.md](CONTRIBUTING.md) tells how to build and test, and [docs/architecture.md](docs/architecture.md) how the
+code is laid out. Tested on Linux with Node.js 22 and in Chromium.
 
 ## License
 

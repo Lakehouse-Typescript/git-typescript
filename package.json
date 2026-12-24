@@ -18,7 +18,7 @@
     "./browser": { "types": "./dist/browser.d.ts", "default": "./dist/browser.js" },
     "./package.json": "./package.json"
   },
-  "files": ["dist/", "bin/", "libexec/", "templates/", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"],
+  "files": ["dist/", "bin/", "libexec/", "templates/", "docs/", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"],
   "keywords": ["git", "vcs", "version-control", "typescript", "cli", "server", "browser", "isomorphic"],
   "scripts": {
     "build": "node scripts/build.mjs --all",

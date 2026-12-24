@@ -71,6 +71,29 @@ test("a login that is refused is asked for again", async () => {
   await assert.rejects(wrong.lsRemote(`${base}/open.git`), { message: `Authentication failed for '${base}/open.git/'` });
 });
 
+test("guests may fetch, and get asked for a login when they push", async () => {
+  const names = new Map([[`Basic ${btoa("ada:engine")}`, "ada"]]);
+  const seen = [];
+  const handler = gitIn(root).httpHandler({ root, exportAll: true, user: (r) => (seen.push(r.headers.has("authorization")), names.get(r.headers.get("authorization")) ?? null) });
+  const guests = http.createServer(nodeListener(handler));
+  await new Promise((r) => guests.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${guests.address().port}/guests.git`;
+  await gitIn(root).init("guests.git", { bare: true });
+  const git = gitIn(tempDir(), { onCredential: login });
+  const repo = await git.init("mine");
+  const first = await repo.commit({ message: "first", allowEmpty: true });
+  const [sent] = await repo.push({ remote: url, refspecs: ["main"] });
+  assert.equal(sent.status, "new");
+  assert.deepEqual([seen[0], seen.at(-1)], [false, true]);
+  seen.length = 0;
+  assert.deepEqual((await git.lsRemote(url, ["main"])).map((r) => r.oid), [first.oid]);
+  assert.deepEqual(new Set(seen), new Set([false]));
+  const stranger = gitIn(tempDir(), { onCredential: ({ rejected }) => (rejected ? null : { username: "bob", password: "x" }) });
+  await assert.rejects(stranger.run(["push", "-q", url, "main"], { cwd: repo.workTree }), { message: `Authentication failed for '${url}/'` });
+  guests.closeAllConnections();
+  guests.close();
+});
+
 test("what is not served", async () => {
   const git = gitIn(tempDir(), { onCredential: login });
   await assert.rejects(git.lsRemote(`${base}/closed.git`), { message: `repository '${base}/closed.git/' not found` });

@@ -197,7 +197,7 @@ test("clone, fetch, push and pull between directories", async () => {
   assert.deepEqual((await a.push()).map((u) => [u.to, u.status]), [["refs/heads/main", "updated"]]);
   const got = await b.fetch();
   assert.deepEqual(got.map((u) => [u.to, u.status, u.newOid]), [["refs/remotes/origin/main", "updated", two.oid]]);
-  assert.deepEqual((await b.branches()).map((x) => [x.upstream, x.ahead, x.behind]), [["refs/remotes/origin/main", 0, 1]]);
+  assert.deepEqual((await b.branches()).map((x) => [x.upstream, x.ahead, x.behind]), [["origin/main", 0, 1]]);
   assert.equal((await b.status()).behind, 1);
   assert.equal((await b.pull()).status, "done");
   assert.equal(await b.resolve("HEAD"), two.oid);
