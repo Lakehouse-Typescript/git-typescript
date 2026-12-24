@@ -1,6 +1,6 @@
 import type { MessagePort, Worker } from "node:worker_threads";
-import type { Listeners, Outcome, Task, Threads } from "../api/runner.js";
-import type { Login, LoginRequest, Progress } from "../context.js";
+import type { Listeners, Outcome, Task, Threads } from "../api/task.js";
+import type { Login, LoginRequest, Progress } from "../api/callbacks.js";
 import type { HttpCall, HttpReply } from "../server/http-handler.js";
 import { workerThreads } from "./builtins.js";
 

@@ -12,8 +12,8 @@ export { Git, type CloneOptions, type GitOptions, type InitOptions, type RunOpti
 export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PullOptions, type PushOptions } from "./api/repo.js";
 export { Files, type FileInfo } from "./api/files.js";
 export type * from "./api/types.js";
-export type { HttpHandler, HttpHandlerOptions } from "./server/http-handler.js";
-export type { Login, LoginRequest, Progress } from "./context.js";
+export type { HttpHandler, HttpHandlerOptions } from "./api/http.js";
+export type { CredentialCallback, Login, LoginRequest, Progress, ProgressCallback } from "./api/callbacks.js";
 export { GitError, type GitErrorCode } from "./util/errors.js";
 export { MemoryFileSystem } from "./platform/memory-fs.js";
 export { IndexedDbStore } from "./platform/idb-store.js";

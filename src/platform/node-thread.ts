@@ -1,6 +1,6 @@
 import { parentPort } from "node:worker_threads";
 import { runTask } from "../api/runner.js";
-import type { Login, LoginRequest } from "../context.js";
+import type { Login, LoginRequest } from "../api/callbacks.js";
 import { nodePlatform } from "../index.js";
 import type { FromThread, Port, ToThread } from "./node-threads.js";
 

@@ -10,7 +10,10 @@ export const VERSION_LINE = `git version ${FULL_VERSION}`;
 /** Sent to servers and to clients. */
 export const DEFAULT_AGENT = `git/${GIT_VERSION}-git-ts`;
 
-/** The version and what it was built for, one fact per line. */
+/**
+ * The version and what it was built for, one fact per line.
+ * @internal
+ */
 export function versionText(ctx: Context, build: boolean): string {
   if (!build) return VERSION_LINE + "\n";
   const { watcher, network } = ctx.platform;

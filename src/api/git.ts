@@ -1,12 +1,14 @@
 import { addConfigParameter } from "../cli/main.js";
-import type { Context, ContextInit, Env } from "../context.js";
+import type { Context, Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
-import type { HttpHandler, HttpHandlerOptions } from "../server/http-handler.js";
 import { bin, fromText, textBytes, toText, type BStr } from "../util/bytes.js";
 import { resolve } from "../util/paths.js";
+import type { CredentialCallback, ProgressCallback } from "./callbacks.js";
 import { GitCommandError } from "./command-error.js";
+import type { HttpHandler, HttpHandlerOptions } from "./http.js";
 import { Repo } from "./repo.js";
-import { runTask, taskContext, type Listeners, type Task, type Threads } from "./runner.js";
+import { runTask, taskContext } from "./runner.js";
+import type { Listeners, Task, Threads } from "./task.js";
 import type { CommandResult, Person } from "./types.js";
 
 export interface GitOptions {
@@ -18,8 +20,10 @@ export interface GitOptions {
   config?: Record<string, string | number | boolean>;
   /** Identity for new commits. It wins over settings and over variables of the process; `env` can still change it. */
   author?: Person;
-  onCredential?: ContextInit["onCredential"];
-  onProgress?: ContextInit["onProgress"];
+  /** Asked for a login before the configured credential helpers. Null goes on to these. */
+  onCredential?: CredentialCallback;
+  /** Told how far long work has come. */
+  onProgress?: ProgressCallback;
 }
 export interface Stoppable {
   /**
@@ -61,6 +65,9 @@ export interface CloneOptions extends Stoppable {
 
 /** Entry point: opens, creates and clones repositories, and runs any git command. */
 export class Git {
+  constructor(platform: Platform, options?: GitOptions, baseEnv?: () => Record<string, string>);
+  /** @internal */
+  constructor(platform: Platform, options?: GitOptions, baseEnv?: () => Env, threads?: Threads | null);
   constructor(
     readonly platform: Platform,
     readonly options: GitOptions = {},
@@ -105,6 +112,7 @@ export class Git {
     const { onCredential, onProgress } = this.options;
     return { ...(onCredential ? { onCredential } : {}), ...(onProgress ? { onProgress } : {}), ...(signal ? { signal } : {}) };
   }
+  /** @internal */
   context(o: RunOptions = {}): Context {
     return taskContext(this.platform, this.task([], o), this.listeners(o));
   }

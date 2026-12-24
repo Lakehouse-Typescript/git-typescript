@@ -1,8 +1,8 @@
 // Builds dist/: the bundled command line, and with --all the library modules and their types.
 import { build, transform } from "esbuild";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 const all = process.argv.includes("--all");
 const out = process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? "dist";
@@ -11,6 +11,22 @@ if (all) {
   rmSync(out, { recursive: true, force: true });
   const r = spawnSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.json", "--outDir", out, "--noEmit", "false"], { stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
+  keepPublicTypes(["index.d.ts", "browser.d.ts"]);
+}
+
+/** Declarations that nobody gets to from the entries only fill up search results. */
+function keepPublicTypes(entries) {
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, to] of readFileSync(file, "utf8").matchAll(/(?:from |import\()"(\.[^"]+)\.js"/g)) visit(resolve(dirname(file), `${to}.d.ts`));
+  };
+  for (const e of entries) visit(resolve(out, e));
+  for (const e of readdirSync(out, { recursive: true, withFileTypes: true })) {
+    const file = resolve(e.parentPath, e.name);
+    if (e.name.endsWith(".d.ts") && !seen.has(file)) rmSync(file);
+  }
 }
 
 // The command line comes in pieces, so that a command loads only what it uses. esbuild splits ES modules

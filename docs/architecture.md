@@ -68,8 +68,8 @@ until it succeeds, see `Repository.newObjects`.
 
 ## Building
 
-`scripts/build.mjs` compiles `src/` to modules in `dist/` with types, for the library and the browser entry. It also
-bundles the command line into pieces that load quickly: the common ones together, and one for each other command.
+`scripts/build.mjs` compiles `src/` to modules in `dist/`, for the library and the browser entry, with the type
+declarations that these two lead to. Anything marked `@internal` stays out of them. The script also bundles the command line into pieces that load quickly: the common ones together, and one for each other command.
 `libexec/` has the programs that hooks and other gits find when they look for git's own.
 
 ## Testing

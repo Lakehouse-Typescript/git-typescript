@@ -11,6 +11,7 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "declaration": true,
+    "stripInternal": true,
     "sourceMap": false,
     "skipLibCheck": true,
     "outDir": "dist",
