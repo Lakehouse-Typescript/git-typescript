@@ -42,6 +42,9 @@ export interface ContextInit {
 /** Variables to set in the environment of a program; undefined takes one away. */
 export type EnvChange = Record<string, BStr | undefined>;
 
+/** How to run a program, and how to name it in traces; null keeps it out of them. */
+export type RunOptions = SpawnOptions & { traceAs?: { cls?: string; hook?: string; env?: EnvChange } | null };
+
 export class Context implements ConfigEnvironment {
   readonly platform: Platform;
   readonly fs: FileSystem;
@@ -172,12 +175,12 @@ export class Context implements ConfigEnvironment {
   // ---- child processes
 
   /** Run to completion. Our own buffered output is written first so that the order is right. */
-  run(argv: readonly BStr[], opts: SpawnOptions & { traceAs?: { cls?: string; hook?: string; env?: EnvChange } } = {}): SpawnResult {
+  run(argv: readonly BStr[], opts: RunOptions = {}): SpawnResult {
     const p = this.platform.processes;
     if (!p) throw fatal(`cannot run ${argv[0]}: this platform has no processes`, "UNSUPPORTED");
     this.stdout.flush();
     this.stderr.flush();
-    const t = this.traceChild(argv, { shell: opts.shell, name: opts.argv0, ...opts.traceAs });
+    const t = opts.traceAs === null ? null : this.traceChild(argv, { shell: opts.shell, name: opts.argv0, ...opts.traceAs });
     const out = opts.stdout ?? "pipe";
     const err = opts.stderr ?? "inherit";
     const r = p.runSync(argv, {
@@ -188,10 +191,29 @@ export class Context implements ConfigEnvironment {
       stdout: out === "inherit" ? (this.stdout.fd !== null ? { fd: this.stdout.fd } : "pipe") : out,
       stderr: err === "inherit" ? (this.stderr.fd !== null ? { fd: this.stderr.fd } : "pipe") : err,
     });
-    t.exit(r.pid ?? 0, r.status);
+    t?.exit(r.pid ?? 0, r.status);
     if (out === "inherit" && this.stdout.fd === null) this.stdout.write(r.stdout);
     if (err === "inherit" && this.stderr.fd === null) this.stderr.write(r.stderr);
     return r;
+  }
+
+  /** Like `run`, but a signal that ends us meanwhile is heard, and our locks go away. */
+  async runOpen(argv: readonly BStr[], opts: RunOptions = {}): Promise<SpawnResult> {
+    const { fd } = this.stderr;
+    if (!this.platform.processes || fd === null || (opts.stdout ?? "pipe") === "pipe" || opts.stdout === "inherit") return this.run(argv, opts);
+    this.stdout.flush();
+    this.stderr.flush();
+    const t = opts.traceAs === null ? null : this.traceChild(argv, { shell: opts.shell, ...opts.traceAs });
+    const none = { stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+    try {
+      const child = this.platform.processes.spawn(argv, { cwd: this.place ?? undefined, env: this.env, ...opts, stdin: opts.stdin ?? "ignore", stderr: { fd } });
+      const r = await child.wait();
+      t?.exit(child.pid, r.status);
+      return { ...r, ...none, pid: child.pid };
+    } catch (e) {
+      t?.exit(0, -1);
+      return { status: -1, signal: null, ...none, pid: 0, error: (e as { code?: string }).code ?? "ENOENT" };
+    }
   }
 
   /** Run a program that the user works with, an editor for example. When we are ended meanwhile, our locks go away. */

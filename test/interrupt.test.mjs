@@ -29,14 +29,16 @@ test("signals", { skip: process.platform === "win32", timeout: 60_000 }, async (
   git(src, "add", ".");
   git(src, "commit", "-qm", "one");
 
-  await t.test("a hook at work", async () => {
-    mkdirSync(join(src, ".git/hooks"), { recursive: true });
-    writeFileSync(join(src, ".git/hooks/pre-commit"), "#!/bin/sh\n>started\nsleep 20\n", { mode: 0o755 });
-    writeFileSync(join(src, "a"), "two\n");
-    assert.equal(await interrupted(src, ["commit", "-qam", "two"], join(src, "started"), "SIGINT"), "SIGINT");
-    assert.deepEqual(readdirSync(join(src, ".git")).filter((f) => f.endsWith(".lock")), []);
-    git(src, "commit", "-qam", "two", "--no-verify");
-  });
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    await t.test(`a hook at work, ${signal}`, async () => {
+      mkdirSync(join(src, ".git/hooks"), { recursive: true });
+      writeFileSync(join(src, ".git/hooks/pre-commit"), `#!/bin/sh\n>${signal}\nsleep 20\n`, { mode: 0o755 });
+      writeFileSync(join(src, "a"), `${signal}\n`);
+      assert.equal(await interrupted(src, ["commit", "-qam", "two"], join(src, signal), signal), signal);
+      assert.deepEqual(readdirSync(join(src, ".git")).filter((f) => f.endsWith(".lock")), []);
+      git(src, "commit", "-qam", "two", "--no-verify");
+    });
+  }
 
   for (const signal of ["SIGINT", "SIGTERM"]) {
     await t.test(`a clone that waits for the other side, ${signal}`, async () => {

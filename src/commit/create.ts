@@ -2,6 +2,7 @@ import { formatIdent, type Ident } from "../ident.js";
 import { encodeCommit, type CommitData } from "../objects/commit.js";
 import type { Oid } from "../objects/hash.js";
 import { copyRewrittenNotes } from "../notes/rewrite.js";
+import { awaitHook } from "../hooks.js";
 import type { Repository } from "../repository.js";
 import { bin, isAscii, type BStr } from "../util/bytes.js";
 import { ExitError } from "../util/errors.js";
@@ -127,6 +128,11 @@ function commitHookEnv(repo: Repository, o: CommitHookOptions): Record<string, B
 /** Run one of the hooks around a commit. False when it refused. */
 export function commitHook(repo: Repository, name: string, args: readonly BStr[] = [], o: CommitHookOptions = {}): boolean {
   const r = repo.hook(name, [...args], { env: commitHookEnv(repo, o) });
+  return r === null || r === 0;
+}
+/** The same for hooks that may take long while the index is locked: a signal still finds us listening. */
+export async function awaitCommitHook(repo: Repository, name: string, args: readonly BStr[] = [], o: CommitHookOptions = {}): Promise<boolean> {
+  const r = await awaitHook(repo, name, args, { env: commitHookEnv(repo, o) });
   return r === null || r === 0;
 }
 

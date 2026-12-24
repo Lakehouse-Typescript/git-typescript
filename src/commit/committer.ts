@@ -20,7 +20,7 @@ import { collectStatus, type commitReason, type StatusResult } from "../worktree
 import { chooseAuthor } from "./author.js";
 import { mergeAutostash } from "../merge/autostash.js";
 import { runRerere } from "../merge/rerere.js";
-import { advanceHead, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
+import { advanceHead, awaitCommitHook, clearOperationState, commitHook, createCommit, firstLine, keptHeaders, mergeTagHeaders, postRewrite, reflogAction } from "./create.js";
 import { draftHelp, draftMessage, onlySignoffs, readTemplate, type Draft, type FixupKind } from "./draft.js";
 import { EditorError, launchEditor } from "./editor.js";
 import { autoMaintenance } from "./maintenance.js";
@@ -164,10 +164,10 @@ export class Committer {
     ctx.env["GIT_AUTHOR_NAME"] = author.name;
     ctx.env["GIT_AUTHOR_EMAIL"] = author.email;
     ctx.env["GIT_AUTHOR_DATE"] = `@${author.date.time} ${formatTz(author.date.tz)}`;
-    const hook = (name: string, args: BStr[] = []): boolean => commitHook(repo, name, args, { indexFile: staging.file, noEditor: !plan.editor });
+    const hook = (name: string, args: BStr[] = []): Promise<boolean> => awaitCommitHook(repo, name, args, { indexFile: staging.file, noEditor: !plan.editor });
     // What the hook does to the index counts for the commit, but not for deciding whether to make one.
     const hooked = r.verify && repo.hasHook("pre-commit");
-    if (hooked && !hook("pre-commit")) return 1;
+    if (hooked && !(await hook("pre-commit"))) return 1;
 
     const template = this.template();
     const draft = draftMessage(repo, {
@@ -180,7 +180,7 @@ export class Committer {
     if (hooked) staging.reread();
     const path = repo.gitPath("COMMIT_EDITMSG");
     const shown = repo.shownGitPath("COMMIT_EDITMSG");
-    if (!hook("prepare-commit-msg", [shown, ...draft.origin])) return 1;
+    if (!(await hook("prepare-commit-msg", [shown, ...draft.origin]))) return 1;
     if (plan.editor) {
       try {
         await launchEditor(repo, path, { env: { GIT_INDEX_FILE: staging.file } });
@@ -191,7 +191,7 @@ export class Committer {
         return 1;
       }
     }
-    if (r.verify && !hook("commit-msg", [shown])) return 1;
+    if (r.verify && !(await hook("commit-msg", [shown]))) return 1;
 
     let message = readText(ctx.fs, path);
     if (message === null) throw fatal("could not read commit message: No such file or directory");

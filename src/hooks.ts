@@ -1,6 +1,7 @@
 import { eventDisabled, hookJobs, listHooks, type Hook, type HookHost } from "./hook-list.js";
 import type { Repository } from "./repository.js";
-import type { ChildProcess, StdioSpec } from "./platform/types.js";
+import type { RunOptions } from "./context.js";
+import type { ChildProcess, SpawnResult, StdioSpec } from "./platform/types.js";
 import { toHex, unbin, type BStr } from "./util/bytes.js";
 import { fatal, strerror } from "./util/errors.js";
 import { removeTree } from "./util/fsutil.js";
@@ -40,8 +41,41 @@ export function runHook(repo: Repository, name: string, args: readonly BStr[], o
   return runHooks({ ctx: repo.ctx, config: repo.config, repo }, name, args, opts);
 }
 
+/** The same, still open to signals while hooks are at work: for the ones that may take long while we hold a lock. */
+export async function awaitHook(repo: Repository, name: string, args: readonly BStr[], opts: HookOptions = {}): Promise<number | null> {
+  const { ctx } = repo;
+  if (!ctx.canSpawn) return null;
+  const work = hookWork({ ctx, config: repo.config, repo }, name, args, opts);
+  let at = work.next();
+  while (!at.done) {
+    const { argv, ...how } = at.value;
+    at = await ctx.runOpen(argv, how).then((r) => work.next(r), (e) => work.throw(e));
+  }
+  return at.value;
+}
+
 /** The same without a repository. */
 export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opts: HookOptions = {}): number | null {
+  const work = hookWork(host, event, args, opts);
+  let at = work.next();
+  while (!at.done) {
+    const { argv, ...how } = at.value;
+    let r;
+    try {
+      r = host.ctx.run(argv, how);
+    } catch (e) {
+      at = work.throw(e);
+      continue;
+    }
+    at = work.next(r);
+  }
+  return at.value;
+}
+
+/** Asks for one program after the other to be run. */
+type Work<T> = Generator<{ argv: BStr[] } & RunOptions, T, SpawnResult>;
+
+function* hookWork(host: HookHost, event: BStr, args: readonly BStr[], opts: HookOptions): Work<number | null> {
   const all = listHooks(host, event);
   if (all.length === 0) return null;
   if (eventDisabled(host, event)) return 0;
@@ -60,9 +94,9 @@ export function runHooks(host: HookHost, event: BStr, args: readonly BStr[], opt
     let status = broken < 0 ? 0 : 1;
     if (jobs > 1) {
       if (broken >= 0) complaint();
-      return hooks.length ? status | runParallel(host, event, hooks, args, jobs, input, opts) : status;
+      return hooks.length ? status | (yield* runParallel(host, event, hooks, args, jobs, input, opts)) : status;
     }
-    for (const h of hooks) status |= runOne(host, event, h, args, input, opts);
+    for (const h of hooks) status |= yield* runOne(host, event, h, args, input, opts);
     if (broken >= 0) complaint();
     return status;
   } finally {
@@ -88,16 +122,17 @@ function program(host: HookHost, h: Hook, { cwd, env }: Place): BStr {
   return h.name !== null || resolve(cwd, shown) === resolve("/", h.command) ? shown : h.command;
 }
 
-function runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): number {
+function* runOne(host: HookHost, event: BStr, h: Hook, args: readonly BStr[], input: Uint8Array | undefined, opts: HookOptions): Work<number> {
   const { ctx } = host;
   const place = surroundings(host, opts);
-  const r = ctx.run([program(host, h, place), ...args], {
+  const r = yield {
+    argv: [program(host, h, place), ...args],
     ...place,
     shell: h.name !== null,
     stdin: input ?? "ignore",
     stdout: opts.onOutput ? "pipe" : (opts.stdout ?? (ctx.stderr.fd !== null ? { fd: ctx.stderr.fd } : "pipe")),
     traceAs: { cls: "hook", hook: event },
-  });
+  };
   if (r.error !== undefined) {
     complain(host, h, strerror({ code: r.error }));
     return 1;
@@ -124,7 +159,7 @@ work() { for i; do mkdir "$d/$i.lock" 2>/dev/null || continue; sh "$d/$i.sh" >"$
 while [ "$n" -gt 0 ]; do work "$@" & n=$((n - 1)); done
 wait`;
 
-function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: readonly BStr[], jobs: number, input: Uint8Array | undefined, opts: HookOptions): number {
+function* runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: readonly BStr[], jobs: number, input: Uint8Array | undefined, opts: HookOptions): Work<number> {
   const { ctx } = host;
   const dir = `${ctx.env["TMPDIR"] || "/tmp"}/git-hooks-${toHex(ctx.platform.randomBytes(6))}`;
   const forget = ctx.onExit(() => removeTree(ctx.fs, dir));
@@ -138,7 +173,7 @@ function runParallel(host: HookHost, event: BStr, hooks: readonly Hook[], args: 
       ctx.fs.writeFile(`${dir}/${i}.in`, input ?? new Uint8Array(0));
     });
     const traces = hooks.map((h) => ctx.traceChild([h.command, ...args], { cls: "hook", hook: event, shell: h.name !== null }));
-    const r = ctx.platform.processes!.runSync(["sh", "-c", WORKER, "sh", dir, String(Math.min(jobs, hooks.length)), ...hooks.map((_, i) => String(i))], { ...place, stdin: "ignore", stdout: "ignore", stderr: "inherit" });
+    const r = yield { argv: ["sh", "-c", WORKER, "sh", dir, String(Math.min(jobs, hooks.length)), ...hooks.map((_, i) => String(i))], ...place, stdout: "ignore", traceAs: null };
     if (r.error !== undefined) throw fatal(`cannot run sh: ${strerror({ code: r.error })}`);
     let status = 0;
     hooks.forEach((h, i) => {
