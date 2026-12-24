@@ -1,4 +1,6 @@
 import type { ByteSink, ByteSource } from "../platform/types.js";
+import { unbin, type BStr } from "../util/bytes.js";
+import { PipeClosed, type Output } from "../util/io.js";
 
 /** Writing waits when so much has not been read yet. */
 const FULL = 1 << 20;
@@ -56,6 +58,13 @@ export class Pipe implements ByteSource, ByteSink {
       this.wake = null;
     }
   }
+  /** Whether writers should wait until more has been read. */
+  get full(): boolean {
+    return !this.dropped && this.size >= FULL;
+  }
+  drained(): Promise<void> {
+    return this.full ? new Promise((resolve) => this.waiting.push(resolve)) : Promise.resolve();
+  }
   /** Whether the reader has gone. */
   get closed(): boolean {
     return this.dropped;
@@ -69,5 +78,35 @@ export class Pipe implements ByteSource, ByteSink {
   }
   private release(): void {
     for (const f of this.waiting.splice(0)) f();
+  }
+}
+
+/** Output that somebody reads while it is written. */
+export class PipeOutput implements Output {
+  readonly isTTY = false;
+  readonly fd = null;
+  private text = "";
+
+  constructor(private readonly pipe: Pipe) {}
+
+  write(data: BStr | Uint8Array): void {
+    if (this.pipe.closed) throw new PipeClosed();
+    if (typeof data === "string") {
+      this.text += data;
+      if (this.text.length > 1 << 16) this.flush();
+    } else if (data.length) {
+      this.flush();
+      void this.pipe.write(data);
+    }
+  }
+  flush(): void {
+    if (this.text === "") return;
+    const all = unbin(this.text);
+    this.text = "";
+    void this.pipe.write(all);
+  }
+  settle(): Promise<void> | undefined {
+    if (this.pipe.closed) throw new PipeClosed();
+    return this.pipe.full ? this.pipe.drained() : undefined;
   }
 }

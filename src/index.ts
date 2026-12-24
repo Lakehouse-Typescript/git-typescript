@@ -1,3 +1,4 @@
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { install } from "./cli/main.js";
 import { envBytes } from "./cli/node.js";
@@ -9,12 +10,14 @@ import { fromText } from "./util/bytes.js";
 
 /** git in TypeScript, for Node.js. Browsers and other runtimes: import from "git-typescript/browser". */
 
-export { GitCommandError } from "./api/command-error.js";
+export type { PathArgument, Paths } from "./api/args.js";
+export { GitCommandError, RefsRejectedError } from "./api/command-error.js";
 export { Git, type CloneOptions, type GitOptions, type InitOptions, type RunOptions, type Stoppable } from "./api/git.js";
-export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PullOptions, type PushOptions } from "./api/repo.js";
+export { Repo } from "./api/repo.js";
+export type * from "./api/options.js";
 export type * from "./api/types.js";
-export type { HttpHandler, HttpHandlerOptions } from "./api/http.js";
-export type { CredentialCallback, Login, LoginRequest, Progress, ProgressCallback } from "./api/callbacks.js";
+export type * from "./api/http.js";
+export type * from "./api/callbacks.js";
 export { GitError, type GitErrorCode } from "./util/errors.js";
 export { MemoryFileSystem } from "./platform/memory-fs.js";
 export { nodePlatform } from "./platform/node.js";
@@ -29,23 +32,28 @@ install.execPath ||= fromText(fileURLToPath(new URL("../libexec", import.meta.ur
 export interface NodeGitOptions extends GitOptions {
   /**
    * Run commands and answer requests in up to this many worker threads, which keeps the calling thread free.
-   * They start when there is work, and an idle one never keeps the program alive.
+   * They start when there is work, and an idle one never keeps the program alive. 0, the default, works without.
    */
-  threads?: number;
+  threads?: number | undefined;
 }
 
 /** A `Git` bound to this process: its directory, environment, files and network. */
 export function createGit(options: NodeGitOptions = {}): Git {
-  const { threads, ...rest } = options;
-  return new Git(nodePlatform, { cwd: process.cwd(), ...rest }, () => envBytes(process.env), threads === undefined ? null : new NodeThreads(threads));
+  const { threads = 0, cwd = ".", ...rest } = options;
+  if (!Number.isInteger(threads) || threads < 0) throw new RangeError(`threads must be a whole number, not ${threads}`);
+  return new Git(nodePlatform, { ...rest, cwd: path.resolve(cwd) }, () => envBytes(process.env), threads === 0 ? null : new NodeThreads(threads));
 }
 /** Open the repository that contains `path`. */
 export function open(path = ".", options?: NodeGitOptions): Promise<Repo> {
   return createGit(options).open(path);
 }
-export function init(path = ".", options?: InitOptions & { git?: NodeGitOptions }): Promise<Repo> {
-  return createGit(options?.git).init(path, options);
+/** Create a repository. The options of `createGit` go along with those of `init`. */
+export function init(path = ".", options: InitOptions & NodeGitOptions = {}): Promise<Repo> {
+  const { bare, initialBranch, objectFormat, refFormat, template, ...rest } = options;
+  return createGit(rest).init(path, { bare, initialBranch, objectFormat, refFormat, template });
 }
-export function clone(url: string, path: string, options?: CloneOptions & { git?: NodeGitOptions }): Promise<Repo> {
-  return createGit(options?.git).clone(url, path, options);
+/** Copy a repository. The options of `createGit` go along with those of `clone`. */
+export function clone(url: string, path: string, options: CloneOptions & NodeGitOptions = {}): Promise<Repo> {
+  const { branch, bare, mirror, depth, singleBranch, noCheckout, recurseSubmodules, filter, origin, signal, ...rest } = options;
+  return createGit(rest).clone(url, path, { branch, bare, mirror, depth, singleBranch, noCheckout, recurseSubmodules, filter, origin, signal });
 }

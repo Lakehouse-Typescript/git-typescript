@@ -1,66 +1,67 @@
 import { addConfigParameter } from "../cli/main.js";
 import type { Context, Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
-import { bin, fromText, textBytes, toText, type BStr } from "../util/bytes.js";
+import { fromText, textBytes, toText, type BStr } from "../util/bytes.js";
 import { resolve } from "../util/paths.js";
-import type { CredentialCallback, ProgressCallback } from "./callbacks.js";
+import { list } from "./args.js";
+import type { Callbacks } from "./callbacks.js";
 import { GitCommandError } from "./command-error.js";
 import type { HttpHandler, HttpHandlerOptions } from "./http.js";
 import { Repo } from "./repo.js";
 import { runTask, taskContext } from "./runner.js";
 import type { Listeners, Task, Threads } from "./task.js";
+import { given } from "./options.js";
+import { Result } from "./result.js";
 import type { CommandResult, Person } from "./types.js";
 
-export interface GitOptions {
+export interface GitOptions extends Callbacks {
   /** Directory that relative paths start from. */
-  cwd?: string;
+  cwd?: string | undefined;
   /** Environment for git and the programs it starts. In Node.js the process environment by default. */
-  env?: Record<string, string | undefined>;
+  env?: Record<string, string | undefined> | undefined;
   /** Settings applied to every call, as with `git -c`. */
-  config?: Record<string, string | number | boolean>;
+  config?: Record<string, string | number | boolean> | undefined;
   /** Identity for new commits. It wins over settings and over variables of the process; `env` can still change it. */
-  author?: Person;
-  /** Asked for a login before the configured credential helpers. Null goes on to these. */
-  onCredential?: CredentialCallback;
-  /** Told how far long work has come. */
-  onProgress?: ProgressCallback;
+  author?: Person | undefined;
 }
 export interface Stoppable {
   /**
-   * Calls the command off where it waits for a network or a program. It tidies up, and the promise rejects with
-   * the reason of the signal.
+   * Calls the command off where it waits for a network, a program or its turn. It tidies up, and the promise rejects
+   * with the reason of the signal.
    */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 export interface RunOptions extends Stoppable {
-  cwd?: string;
-  env?: Record<string, string | undefined>;
-  stdin?: string | Uint8Array;
+  /** Another directory to run in. */
+  cwd?: string | undefined;
+  /** Added to the environment; undefined takes a variable away. */
+  env?: Record<string, string | undefined> | undefined;
+  stdin?: string | Uint8Array | undefined;
   /** Statuses that are answers rather than failures. Default [0]. */
-  accept?: readonly number[] | "any";
+  accept?: readonly number[] | "any" | undefined;
 }
 
 export interface InitOptions {
-  bare?: boolean;
-  initialBranch?: string;
-  objectFormat?: "sha1" | "sha256";
-  refFormat?: "files" | "reftable";
+  bare?: boolean | undefined;
+  initialBranch?: string | undefined;
+  objectFormat?: "sha1" | "sha256" | undefined;
+  refFormat?: "files" | "reftable" | undefined;
   /** Copy hooks and other starter files from here. */
-  template?: string;
+  template?: string | undefined;
 }
 export interface CloneOptions extends Stoppable {
-  branch?: string;
-  bare?: boolean;
-  mirror?: boolean;
-  depth?: number;
-  singleBranch?: boolean;
+  branch?: string | undefined;
+  bare?: boolean | undefined;
+  mirror?: boolean | undefined;
+  depth?: number | undefined;
+  singleBranch?: boolean | undefined;
   /** Leave the work tree empty. */
-  noCheckout?: boolean;
-  recurseSubmodules?: boolean;
+  noCheckout?: boolean | undefined;
+  recurseSubmodules?: boolean | undefined;
   /** Partial clone, e.g. "blob:none". */
-  filter?: string;
+  filter?: string | undefined;
   /** Name for the remote; "origin" by default. */
-  origin?: string;
+  origin?: string | undefined;
 }
 
 /** Entry point: opens, creates and clones repositories, and runs any git command. */
@@ -77,7 +78,7 @@ export class Git {
 
   /** The same settings with some of them changed. */
   with(o: GitOptions): Git {
-    return new Git(this.platform, { ...this.options, ...o, env: { ...this.options.env, ...o.env }, config: { ...this.options.config, ...o.config } }, this.baseEnv, this.threads);
+    return new Git(this.platform, { ...this.options, ...given(o), cwd: this.dir(o.cwd), env: { ...this.options.env, ...o.env }, config: { ...this.options.config, ...o.config } }, this.baseEnv, this.threads);
   }
 
   private environment(extra: RunOptions["env"]): Env {
@@ -109,45 +110,98 @@ export class Git {
     return {
       argv,
       env: this.environment(o.env),
-      cwd: fromText(o.cwd ?? this.options.cwd ?? "/"),
+      cwd: fromText(this.dir(o.cwd)),
       stdin: typeof o.stdin === "string" ? textBytes(o.stdin) : (o.stdin ?? new Uint8Array(0)),
     };
   }
-  private listeners({ signal }: Stoppable): Listeners {
-    const { onCredential, onProgress } = this.options;
-    return { ...(onCredential ? { onCredential } : {}), ...(onProgress ? { onProgress } : {}), ...(signal ? { signal } : {}) };
-  }
-  /** @internal */
+  /** The surroundings of a call that looks into a repository itself. @internal */
   context(o: RunOptions = {}): Context {
-    return taskContext(this.platform, this.task([], o), this.listeners(o));
+    const ctx = taskContext(this.platform, this.task([], o), { signal: new AbortController().signal });
+    for (const [k, v] of Object.entries(this.options.config ?? {})) addConfigParameter(ctx, fromText(k), fromText(String(v)));
+    return ctx;
+  }
+
+  /** Listeners that hand on what the caller listens to. The first error one of them throws calls the work off. */
+  private listeners(stop: AbortController): Callbacks {
+    const { onCredential, onProgress, onRemoteMessage } = this.options;
+    const guard = <A, R>(f: ((a: A) => R) | undefined): ((a: A) => R) | undefined =>
+      f && ((a) => {
+        const failed = (e: unknown): never => {
+          stop.abort(e);
+          throw e;
+        };
+        try {
+          const r = f(a);
+          return r instanceof Promise ? (r.catch(failed) as R) : r;
+        } catch (e) {
+          return failed(e);
+        }
+      });
+    return { onCredential: guard(onCredential), onProgress: guard(onProgress), onRemoteMessage: guard(onRemoteMessage) };
+  }
+
+  private async perform(args: readonly string[], o: RunOptions, onOutput?: (output: ReadableStream<Uint8Array>) => void): Promise<CommandResult> {
+    o.signal?.throwIfAborted();
+    const argv: BStr[] = ["git"];
+    for (const [k, v] of Object.entries(this.options.config ?? {})) argv.push("-c", fromText(`${k}=${String(v)}`));
+    argv.push(...args.map(fromText));
+    const task = this.task(argv, o);
+    const own = new AbortController();
+    const signal = o.signal ? AbortSignal.any([o.signal, own.signal]) : own.signal;
+    const on: Listeners = { ...this.listeners(own), signal, onOutput };
+    const r = await (this.threads ? this.threads.run(task, on) : runTask(this.platform, task, on)).catch((e: unknown) => {
+      signal.throwIfAborted();
+      throw e;
+    });
+    if (r.exitCode !== 0) signal.throwIfAborted();
+    const result = new Result(r);
+    const ok = o.accept === "any" || (o.accept ?? [0]).includes(r.exitCode);
+    if (!ok) throw new GitCommandError(args, result);
+    return result;
   }
 
   /**
    * Run a git command and collect its output:
    * `await git.run(["log", "--oneline", "-5"])`.
    */
-  async run(args: readonly string[], o: RunOptions = {}): Promise<CommandResult> {
-    const argv: BStr[] = ["git"];
-    for (const [k, v] of Object.entries(this.options.config ?? {})) argv.push("-c", fromText(`${k}=${String(v)}`));
-    argv.push(...args.map(fromText));
-    o.signal?.throwIfAborted();
-    const task = this.task(argv, o);
-    const on = this.listeners(o);
-    const r = await (this.threads ? this.threads.run(task, on) : runTask(this.platform, task, on));
-    if (r.exitCode !== 0) o.signal?.throwIfAborted();
-    const { exitCode, stdout: stdoutBytes } = r;
-    const result: CommandResult = {
-      exitCode,
-      stdoutBytes,
-      get stdout() {
-        return toText(bin(stdoutBytes));
+  run(args: readonly string[], o: RunOptions = {}): Promise<CommandResult> {
+    return this.perform(args, o);
+  }
+
+  /**
+   * Run a git command and read its output while it is written, for long histories, big files and archives:
+   * `new Response(git.stream(["archive", "--format=zip", "main"]))`. The stream breaks off with an error when the
+   * command fails, and the command ends when nobody reads on.
+   */
+  stream(args: readonly string[], o: Omit<RunOptions, "accept"> = {}): ReadableStream<Uint8Array> {
+    const gone = new AbortController();
+    const signal = o.signal ? AbortSignal.any([o.signal, gone.signal]) : gone.signal;
+    let work: Promise<unknown>;
+    let from: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    return new ReadableStream<Uint8Array>(
+      {
+        start: () =>
+          new Promise<void>((ready, fail) => {
+            work = this.perform(args, { ...o, signal }, (output) => {
+              from = output.getReader();
+              ready();
+            });
+            work.catch(fail);
+          }),
+        async pull(to) {
+          const r = await from!.read();
+          if (!r.done) return to.enqueue(r.value);
+          await work;
+          to.close();
+        },
+        async cancel(why) {
+          gone.abort(why);
+          await from?.cancel(why).catch(() => {});
+          await work.catch(() => {});
+        },
       },
-      stderr: toText(r.stderr),
-      code: exitCode === 0 ? null : (r.code ?? (exitCode === 129 ? "USAGE" : "FATAL")),
-    };
-    const ok = o.accept === "any" || (o.accept ?? [0]).includes(exitCode);
-    if (!ok) throw new GitCommandError(args, result);
-    return result;
+      { highWaterMark: 0 },
+    );
   }
 
   private dir(path: string | undefined): string {
@@ -182,12 +236,12 @@ export class Git {
     if (o.depth) args.push(`--depth=${o.depth}`);
     if (o.filter) args.push(`--filter=${o.filter}`);
     if (o.origin) args.push(`--origin=${o.origin}`);
-    await this.run([...args, "--", url, dir], o.signal ? { signal: o.signal } : {});
+    await this.run([...args, "--", url, dir], { signal: o.signal });
     return Repo.open(this, dir);
   }
-  /** Branches and tags of a remote repository. */
-  async lsRemote(url: string, patterns: readonly string[] = []): Promise<{ name: string; oid: string }[]> {
-    const { stdout } = await this.run(["ls-remote", "--quiet", "--", url, ...patterns]);
+  /** Branches and tags of a remote repository, or those that match one of the patterns. */
+  async lsRemote(url: string, patterns: string | readonly string[] = [], o: Stoppable = {}): Promise<{ name: string; oid: string }[]> {
+    const { stdout } = await this.run(["ls-remote", "--quiet", "--", url, ...list(patterns)], { signal: o.signal });
     return stdout.split("\n").filter(Boolean).map((l) => ({ oid: l.slice(0, l.indexOf("\t")), name: l.slice(l.indexOf("\t") + 1) }));
   }
   /**
@@ -198,13 +252,7 @@ export class Git {
     let handler: Promise<HttpHandler> | null = null;
     const load = async (): Promise<HttpHandler> => {
       const { answerCall, httpHandler } = await import("../server/http-handler.js");
-      const log = (text: string): void => o.log?.(text);
-      const surroundings = (): Context => {
-        const ctx = this.context();
-        for (const [k, v] of Object.entries(this.options.config ?? {})) addConfigParameter(ctx, fromText(k), fromText(String(v)));
-        return ctx;
-      };
-      return httpHandler(surroundings, (call, signal) => (this.threads ? this.threads.serve(call, { log, signal }) : answerCall(this.platform, call, { log, signal })), o);
+      return httpHandler(() => this.context(), (call, on) => (this.threads ? this.threads.serve(call, on) : answerCall(this.platform, call, on)), o);
     };
     return async (request) => (await (handler ??= load()))(request);
   }

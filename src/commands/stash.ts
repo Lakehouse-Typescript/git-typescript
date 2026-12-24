@@ -216,7 +216,7 @@ function drop(c: Invocation, args: BStr[]): number {
 
 // ---- looking
 
-function list(c: Invocation, args: BStr[]): number {
+function list(c: Invocation, args: BStr[]): number | Promise<number> {
   const rest = new Options(c.ctx, [LIST]).parse(args, { keepUnknown: true });
   const { repo } = c;
   if (repo.refs.oid(STASH) === null) return 0;

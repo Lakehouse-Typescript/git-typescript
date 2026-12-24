@@ -47,8 +47,10 @@ export async function runGit(ctx: Context, args: readonly BStr[], o: NestedOptio
     stdin: o.stdin === "inherit" ? ctx.stdin : Input.fromBytes(typeof o.stdin === "string" ? unbin(o.stdin) : (o.stdin ?? new Uint8Array(0))),
     stdout: pick(o.stdout, ctx.stdout, out),
     stderr: pick(o.stderr ?? "inherit", ctx.stderr, err),
-    ...(ctx.onCredential ? { onCredential: ctx.onCredential } : {}),
-    ...(o.onProgress || ctx.onProgress ? { onProgress: o.onProgress ?? ctx.onProgress! } : {}),
+    onCredential: ctx.onCredential ?? undefined,
+    onProgress: o.onProgress ?? ctx.onProgress ?? undefined,
+    onRemoteMessage: ctx.onRemoteMessage ?? undefined,
+    onReceived: ctx.onReceived ?? undefined,
   });
   child.trace.ancestry = () => ["git", ...ctx.trace.ancestry()];
   child.pager = ctx.pager;

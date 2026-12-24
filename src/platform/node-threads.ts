@@ -1,13 +1,17 @@
 import type { MessagePort, Worker } from "node:worker_threads";
 import type { Listeners, Outcome, Task, Threads } from "../api/task.js";
 import type { Login, LoginRequest, Progress } from "../api/callbacks.js";
+import type { ReceivedUpdate } from "../api/http.js";
 import type { HttpCall, HttpReply, Listening } from "../server/http-handler.js";
 import { GitError } from "../util/errors.js";
 import { workerThreads } from "./builtins.js";
 
+/** What the caller listens to. */
+export type Wants = { credential: boolean; progress: boolean; message: boolean; output: boolean };
+
 /** What goes to a thread, and what comes back. Everything about one piece of work carries its number. */
 export type ToThread =
-  | { id: number; do: "run"; task: Task; credential: boolean; progress: boolean }
+  | { id: number; do: "run"; task: Task; wants: Wants }
   | { id: number; do: "serve"; call: HttpCall }
   | { id: number; do: "stop" }
   | { id: number; do: "credential"; question: number; answer: Login | null; error?: string }
@@ -17,6 +21,9 @@ export type FromThread =
   | { id: number; is: "outcome"; outcome: Outcome }
   | { id: number; is: "reply"; reply: HttpReply }
   | { id: number; is: "log"; text: string }
+  | { id: number; is: "received"; updates: ReceivedUpdate[] }
+  | { id: number; is: "output"; body: ReadableStream<Uint8Array> }
+  | { id: number; is: "message"; line: string }
   | { id: number; is: "progress"; report: Progress }
   | { id: number; is: "question"; question: number; about: LoginRequest }
   /** Nothing more comes. With an error the work was not done. */
@@ -39,9 +46,7 @@ export class NodeThreads implements Threads {
   private readonly all: Thread[] = [];
   private last = 0;
 
-  constructor(private readonly count: number) {
-    if (!Number.isInteger(count) || count < 1) throw new RangeError(`threads must be a positive whole number, not ${count}`);
-  }
+  constructor(private readonly count: number) {}
 
   /** The thread with the least to do; a new one while there may be more and all are busy. */
   private pick(): Thread {
@@ -115,19 +120,22 @@ export class NodeThreads implements Threads {
               else resolve(m.outcome);
             }
             else if (m.is === "progress") on.onProgress?.(m.report);
+            else if (m.is === "message") on.onRemoteMessage?.(m.line);
+            else if (m.is === "output") on.onOutput?.(m.body);
             else if (m.is === "question") answer(m.question, m.about);
           },
         };
       };
-      this.start((id) => ({ id, do: "run", task, credential: on.onCredential !== undefined, progress: on.onProgress !== undefined }), [], work);
+      const wants = { credential: !!on.onCredential, progress: !!on.onProgress, message: !!on.onRemoteMessage, output: !!on.onOutput };
+      this.start((id) => ({ id, do: "run", task, wants }), [], work);
     });
   }
 
   /** Tell the thread when the signal fires. Returns how to stop listening. */
-  private stopping({ worker }: Thread, id: number, signal: AbortSignal | undefined): () => void {
+  private stopping({ worker }: Thread, id: number, signal: AbortSignal): () => void {
     const stop = (): void => worker.postMessage({ id, do: "stop" } satisfies ToThread);
-    signal?.addEventListener("abort", stop, { once: true });
-    return () => signal?.removeEventListener("abort", stop);
+    signal.addEventListener("abort", stop, { once: true });
+    return () => signal.removeEventListener("abort", stop);
   }
 
   serve(call: HttpCall, on: Listening): Promise<HttpReply> {
@@ -142,6 +150,7 @@ export class NodeThreads implements Threads {
           hear(m) {
             if (m.is === "reply") resolve(m.reply);
             else if (m.is === "log") on.log(m.text);
+            else if (m.is === "received") on.received?.(m.updates);
           },
         }),
       );

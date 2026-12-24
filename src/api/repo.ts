@@ -1,23 +1,29 @@
 import { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import { parseRefspecs, sourcesOf } from "../transport/refspec.js";
-import { fromText, textBytes, toText } from "../util/bytes.js";
+import { remotesOf } from "../transport/remote.js";
+import { bin, fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
+import { unquoteC } from "../util/quote.js";
 import { compareTreeEntries, encodeTree } from "../objects/tree.js";
-import { GitCommandError } from "./command-error.js";
+import { list, only, pathspecs, plain, when, type Paths } from "./args.js";
+import { GitCommandError, RefsRejectedError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
-import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus } from "./parse.js";
+import type { CherryPickOptions, CommitOptions, DescribeOptions, DiffRequest, FetchOptions, LogOptions, MergeOptions, PullOptions, PushOptions, RebaseOptions, RevertOptions, StashOptions, StatusOptions } from "./options.js";
+import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus, RECORD_END } from "./parse.js";
+import { busy, inTurn } from "./queue.js";
 import type {
   BlameLine,
   Branch,
   CommandResult,
   Commit,
+  Conflict,
+  ConflictSide,
   FileDiff,
   GitObject,
   GrepMatch,
   MergeOutcome,
-  Person,
   Ref,
   RefUpdate,
   ReflogItem,
@@ -31,109 +37,21 @@ import type {
   Worktree,
 } from "./types.js";
 
-export interface LogOptions {
-  /** Revisions and ranges: "main", "v1.0..HEAD", ["main", "^release"]. HEAD by default. */
-  revisions?: string | readonly string[];
-  paths?: readonly string[];
-  maxCount?: number;
-  skip?: number;
-  since?: Date | string;
-  until?: Date | string;
-  author?: string;
-  /** Pattern the message has to match. */
-  grep?: string;
-  firstParent?: boolean;
-  noMerges?: boolean;
-  /** Every ref instead of just the given revisions. */
-  all?: boolean;
-  /** Follow one file across renames. */
-  follow?: boolean;
-  order?: "date" | "topo" | "author-date";
-  reverse?: boolean;
-}
-export interface DiffRequest {
-  /** Compare this revision... */
-  from?: string;
-  /** ...with this one, or with the files when missing. */
-  to?: string;
-  /** HEAD (or `from`) against the index. */
-  staged?: boolean;
-  paths?: readonly string[];
-  context?: number;
-  /** Detect renames; on by default. */
-  renames?: boolean;
-  copies?: boolean;
-  algorithm?: "myers" | "minimal" | "patience" | "histogram";
-  ignoreWhitespace?: "all" | "change" | "at-eol";
-}
-export interface CommitOptions {
-  message?: string;
-  author?: Person & { date?: Date };
-  /** Commit time; defaults to now. */
-  date?: Date;
-  amend?: boolean;
-  /** Stage changes of tracked files first. */
-  all?: boolean;
-  allowEmpty?: boolean;
-  /** Commit only these paths. */
-  paths?: readonly string[];
-  /** Sign with the configured key, or the one given. */
-  sign?: boolean | string;
-  signoff?: boolean;
-  /** Skip the pre-commit and commit-msg hooks. */
-  noVerify?: boolean;
-  trailers?: Record<string, string>;
-}
-export interface MergeOptions {
-  message?: string;
-  fastForward?: "allow" | "never" | "only";
-  squash?: boolean;
-  noCommit?: boolean;
-  strategy?: string;
-  strategyOptions?: readonly string[];
-  allowUnrelatedHistories?: boolean;
-}
-export interface FetchOptions extends Stoppable {
-  remote?: string;
-  refspecs?: readonly string[];
-  prune?: boolean;
-  tags?: boolean;
-  depth?: number;
-  unshallow?: boolean;
-  all?: boolean;
-  force?: boolean;
-}
-export interface PullOptions extends Stoppable {
-  remote?: string;
-  branch?: string;
-  rebase?: boolean;
-  fastForwardOnly?: boolean;
-}
-export interface PushOptions extends Stoppable {
-  remote?: string;
-  refspecs?: readonly string[];
-  /** "lease" refuses when the remote moved since the last fetch. */
-  force?: boolean | "lease";
-  tags?: boolean;
-  setUpstream?: boolean;
-  delete?: boolean;
-  atomic?: boolean;
-  dryRun?: boolean;
-  pushOptions?: readonly string[];
-}
-
-const list = (v: string | readonly string[] | undefined): string[] => (v === undefined ? [] : typeof v === "string" ? [v] : [...v]);
-const when = (d: Date | string): string => (typeof d === "string" ? d : `@${Math.floor(d.getTime() / 1000)}`);
-const paths = (p: readonly string[] | undefined): string[] => (p?.length ? ["--", ...p] : []);
-const stop = ({ signal }: Stoppable): Stoppable => (signal ? { signal } : {});
 const rows = (s: string): string[] => s.split("\n").filter((l) => l !== "");
+/** The conflicts that a command has left behind, or its failure when it stopped for another reason. */
+const stoppedByConflicts = (r: CommandResult): boolean => r.code === "MERGE_CONFLICT";
 
-/** One repository. Paths are relative to the directory it was opened in. */
+/**
+ * One repository. Paths are relative to the directory it was opened in, and stand for themselves: `{ pathspec }` is
+ * for patterns. Calls that change something wait for each other, so they can be made side by side; `run` starts at once.
+ */
 export class Repo {
   private constructor(
     readonly git: Git,
     readonly directory: string,
     readonly gitDir: string,
+    /** What all work trees share. The same as `gitDir` in the main one. */
+    readonly commonDir: string,
     /** Null for bare repositories. */
     readonly workTree: string | null,
     readonly objectFormat: "sha1" | "sha256",
@@ -144,12 +62,35 @@ export class Repo {
     if (!ctx.fs.stat(ctx.cwd)) throw new GitError("NOT_FOUND", `no such directory: ${directory}`);
     const r = Repository.discover(ctx);
     ctx.release();
-    return new Repo(git, directory, toText(r.gitDir), r.workTree === null ? null : toText(r.workTree), r.algo.name);
+    return new Repo(git, directory, toText(r.gitDir), toText(r.commonDir), r.workTree === null ? null : toText(r.workTree), r.algo.name);
   }
 
   /** Run any git command here. */
   run(args: readonly string[], o: RunOptions = {}): Promise<CommandResult> {
-    return this.git.run(args, { cwd: this.directory, ...o });
+    return this.git.run(args, this.here(o));
+  }
+  /** Run a git command here and read its output while it is written. */
+  stream(args: readonly string[], o: Omit<RunOptions, "accept"> = {}): ReadableStream<Uint8Array> {
+    return this.git.stream(args, this.here(o));
+  }
+  private here<T extends RunOptions>(o: T): T {
+    return { ...o, cwd: o.cwd === undefined ? this.directory : toText(resolve(fromText(this.directory), fromText(o.cwd))) };
+  }
+  /** Make a change once the ones before it are done. */
+  private change<T>(work: () => Promise<T>, { signal }: Stoppable = {}): Promise<T> {
+    return inTurn(this.git.platform, this.commonDir, work, signal);
+  }
+  private async do(args: readonly string[], o: RunOptions = {}): Promise<void> {
+    await this.change(() => this.run(args, o), o);
+  }
+  /** The same for what goes on with other repositories, which may take its time while work goes on here. */
+  private exchange<T>(work: () => Promise<T>, { signal }: Stoppable = {}): Promise<T> {
+    return inTurn(this.git.platform, `${this.commonDir} remotes`, work, signal);
+  }
+  /** Run something that refreshes the index on the way. It leaves that out while the index is being changed. */
+  private async look(args: readonly string[]): Promise<string> {
+    if (busy(this.git.platform, this.commonDir)) return (await this.run(args, { env: { GIT_OPTIONAL_LOCKS: "0" } })).stdout;
+    return this.change(() => this.text(...args));
   }
   private async text(...args: string[]): Promise<string> {
     return (await this.run(args)).stdout;
@@ -167,48 +108,52 @@ export class Repo {
   // ---- work tree and index
 
   /** What changed: staged, not staged, untracked, in conflict; and how the branch compares with its upstream. */
-  async status(o: { untracked?: "no" | "normal" | "all"; ignored?: boolean; paths?: readonly string[] } = {}): Promise<Status> {
+  async status(o: StatusOptions = {}): Promise<Status> {
     const args = ["status", "--porcelain=v2", "-z", "--branch", "--show-stash", "--ahead-behind", `--untracked-files=${o.untracked ?? "normal"}`];
     if (o.ignored) args.push("--ignored");
-    return parseStatus(await this.text(...args, ...paths(o.paths)));
+    return parseStatus(await this.look([...args, ...only(o.paths)]));
   }
   /** Stage files; without paths, everything that changed. */
-  async add(what?: string | readonly string[], o: { force?: boolean; intentToAdd?: boolean; updateOnly?: boolean } = {}): Promise<void> {
+  async add(what?: Paths, o: { force?: boolean | undefined; intentToAdd?: boolean | undefined; updateOnly?: boolean | undefined } = {}): Promise<void> {
     const args = ["add"];
     if (o.force) args.push("--force");
     if (o.intentToAdd) args.push("--intent-to-add");
     if (o.updateOnly) args.push("--update");
     else if (what === undefined) args.push("--all");
-    await this.run([...args, ...paths(list(what))]);
+    await this.do([...args, ...only(what)]);
   }
   /** Remove files from the index and from disk; with `cached` from the index only. */
-  async remove(what: string | readonly string[], o: { cached?: boolean; force?: boolean; recursive?: boolean } = {}): Promise<void> {
-    await this.run(["rm", "--quiet", ...(o.cached ? ["--cached"] : []), ...(o.force ? ["--force"] : []), ...(o.recursive ? ["-r"] : []), ...paths(list(what))]);
+  async remove(what: Paths, o: { cached?: boolean | undefined; force?: boolean | undefined; recursive?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["rm", "--quiet", ...(o.cached ? ["--cached"] : []), ...(o.force ? ["--force"] : []), ...(o.recursive ? ["-r"] : []), ...only(what)]);
   }
   /** Rename or move tracked files. */
-  async move(from: string | readonly string[], to: string, o: { force?: boolean } = {}): Promise<void> {
-    await this.run(["mv", ...(o.force ? ["--force"] : []), "--", ...list(from), to]);
+  async move(from: string | readonly string[], to: string, o: { force?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["mv", ...(o.force ? ["--force"] : []), "--", ...list(from), to]);
   }
   /** Bring files back from the index, or with `source` from a revision. */
-  async restore(what: string | readonly string[], o: { staged?: boolean; workTree?: boolean; source?: string } = {}): Promise<void> {
+  async restore(what: Paths, o: { staged?: boolean | undefined; workTree?: boolean | undefined; source?: string | undefined } = {}): Promise<void> {
     const args = ["restore"];
     if (o.staged) args.push("--staged");
     if (o.workTree ?? !o.staged) args.push("--worktree");
     if (o.source) args.push(`--source=${o.source}`);
-    await this.run([...args, ...paths(list(what))]);
+    await this.do([...args, ...only(what)]);
   }
   /** Point the branch at another commit. "soft" keeps index and files, "mixed" keeps the files, "hard" keeps neither. */
   async reset(to = "HEAD", mode: "soft" | "mixed" | "hard" | "merge" | "keep" = "mixed"): Promise<void> {
-    await this.run(["reset", "--quiet", `--${mode}`, to, "--"]);
+    await this.do(["reset", "--quiet", `--${mode}`, ...plain("a revision", to), "--"]);
   }
   /** Remove untracked files; returns what was removed. */
-  async clean(o: { directories?: boolean; ignored?: boolean; dryRun?: boolean; paths?: readonly string[] } = {}): Promise<string[]> {
+  async clean(o: { directories?: boolean | undefined; ignored?: boolean | undefined; dryRun?: boolean | undefined; paths?: Paths | undefined } = {}): Promise<string[]> {
     const args = ["-c", "core.quotePath=false", "clean", o.dryRun ? "--dry-run" : "--force", ...(o.directories ? ["-d"] : []), ...(o.ignored ? ["-x"] : [])];
-    return rows(await this.text(...args, ...paths(o.paths))).map((l) => l.replace(/^(Would remove|Removing) /, ""));
+    const said = await this.change(() => this.text(...args, ...only(o.paths)));
+    return rows(said).map((l) => {
+      const name = l.replace(/^(Would remove|Removing) /, "");
+      return name.startsWith('"') ? toText(unquoteC(fromText(name))?.value ?? fromText(name)) : name;
+    });
   }
   /** Tracked files. */
-  async listFiles(o: { paths?: readonly string[] } = {}): Promise<string[]> {
-    return (await this.text("ls-files", "-z", ...paths(o.paths))).split("\0").filter(Boolean);
+  async listFiles(o: { paths?: Paths | undefined } = {}): Promise<string[]> {
+    return (await this.text("ls-files", "-z", ...only(o.paths))).split("\0").filter(Boolean);
   }
 
   // ---- history
@@ -217,8 +162,7 @@ export class Repo {
   async commit(o: CommitOptions | string): Promise<Commit> {
     const c = typeof o === "string" ? { message: o } : o;
     const args = ["commit", "--quiet"];
-    if (c.message !== undefined) args.push("--file=-");
-    else if (c.amend) args.push("--no-edit");
+    args.push(c.message === undefined ? "--no-edit" : "--file=-");
     if (c.amend) args.push("--amend");
     if (c.all) args.push("--all");
     if (c.allowEmpty) args.push("--allow-empty");
@@ -230,8 +174,10 @@ export class Repo {
     const date = c.author?.date ?? c.date;
     if (date) args.push(`--date=${when(date)} +0000`);
     const env = c.date ? { GIT_COMMITTER_DATE: `${when(c.date)} +0000` } : undefined;
-    await this.run([...args, ...paths(c.paths)], { stdin: c.message ?? "", ...(env ? { env } : {}) });
-    return this.show("HEAD");
+    return this.change(async () => {
+      await this.run([...args, ...only(c.paths)], { stdin: c.message ?? "", env, signal: c.signal });
+      return this.show("HEAD");
+    }, c);
   }
 
   private logArgs(o: LogOptions): string[] {
@@ -248,22 +194,26 @@ export class Repo {
     if (o.follow) args.push("--follow");
     if (o.order) args.push(`--${o.order}-order`);
     if (o.reverse) args.push("--reverse");
-    return [...args, "--end-of-options", ...list(o.revisions), "--", ...(o.paths ?? [])];
+    return [...args, "--end-of-options", ...list(o.revisions), "--", ...pathspecs(o.paths)];
   }
   /** Commits, newest first. */
   async log(o: LogOptions = {}): Promise<Commit[]> {
     return parseCommits(await this.text(...this.logArgs(o)));
   }
-  /** Like `log`, a page at a time, for long histories. */
-  async *walk(o: LogOptions = {}, pageSize = 500): AsyncGenerator<Commit> {
-    let left = o.maxCount ?? Infinity;
-    let skip = o.skip ?? 0;
-    while (left > 0) {
-      const page = await this.log({ ...o, skip, maxCount: Math.min(left, pageSize) });
-      yield* page;
-      if (page.length < Math.min(left, pageSize)) return;
-      left -= page.length;
-      skip += page.length;
+  /** Like `log`, one commit after the other while history is read, for long ones. */
+  async *walk(o: LogOptions = {}): AsyncGenerator<Commit, void> {
+    const reader = this.stream(this.logArgs(o)).getReader();
+    let rest = "";
+    try {
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        rest += bin(r.value);
+        const end = rest.lastIndexOf(RECORD_END) + RECORD_END.length;
+        if (end < RECORD_END.length) continue;
+        yield* parseCommits(toText(rest.slice(0, end)));
+        rest = rest.slice(end);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
   }
   /** One commit. */
@@ -283,36 +233,35 @@ export class Repo {
     return args;
   }
   private diffTail(o: DiffRequest): string[] {
-    return ["--end-of-options", ...list(o.from), ...list(o.to), "--", ...(o.paths ?? [])];
+    const from = o.to === undefined ? o.from : (o.from ?? "HEAD");
+    return ["--end-of-options", ...list(from), ...list(o.to), "--", ...pathspecs(o.paths)];
   }
-  /** Changes as data. Defaults to unstaged changes, like `git diff`. */
+  /** Changes as data. Defaults to unstaged changes, like `git diff`. A file in conflict is compared with our side of it. */
   async diff(o: DiffRequest = {}): Promise<FileDiff[]> {
-    const args = this.diffArgs(o);
-    const raw = await this.text(...args, "--raw", "-z", ...this.diffTail(o));
-    if (raw === "") return [];
-    return parseDiff(raw, await this.text(...args, "--patch", ...this.diffTail(o)));
+    const plainly = !o.staged && o.from === undefined && o.to === undefined;
+    return parseDiff(await this.look([...this.diffArgs(o), ...(plainly ? ["--ours"] : []), "--raw", "-z", "--no-abbrev", "--patch", ...this.diffTail(o)]));
   }
   /** Changes as a patch that `apply` understands. */
   async patch(o: DiffRequest = {}): Promise<string> {
-    return this.text(...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o));
+    return this.look([...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o)]);
   }
   /** Apply a patch to the files; with `index` to the index as well, with `cached` only there. */
-  async apply(patch: string | Uint8Array, o: { index?: boolean; cached?: boolean; reverse?: boolean; threeWay?: boolean; check?: boolean } = {}): Promise<void> {
+  async apply(patch: string | Uint8Array, o: { index?: boolean | undefined; cached?: boolean | undefined; reverse?: boolean | undefined; threeWay?: boolean | undefined; check?: boolean | undefined } = {}): Promise<void> {
     const args = ["apply"];
     if (o.index) args.push("--index");
     if (o.cached) args.push("--cached");
     if (o.reverse) args.push("--reverse");
     if (o.threeWay) args.push("--3way");
     if (o.check) args.push("--check");
-    await this.run([...args, "-"], { stdin: patch });
+    await this.do([...args, "-"], { stdin: patch });
   }
   /** Who last changed each line. */
-  async blame(path: string, o: { revision?: string; from?: number; to?: number; ignoreWhitespace?: boolean; detectMoves?: boolean } = {}): Promise<BlameLine[]> {
+  async blame(path: string, o: { revision?: string | undefined; from?: number | undefined; to?: number | undefined; ignoreWhitespace?: boolean | undefined; detectMoves?: boolean | undefined } = {}): Promise<BlameLine[]> {
     const args = ["blame", "--line-porcelain"];
     if (o.ignoreWhitespace) args.push("-w");
     if (o.detectMoves) args.push("-M");
     if (o.from !== undefined || o.to !== undefined) args.push("-L", `${o.from ?? 1},${o.to ?? ""}`);
-    const text = await this.text(...args, ...list(o.revision), "--", path);
+    const text = await this.text(...args, ...plain("a revision", o.revision), "--", path);
     const out: BlameLine[] = [];
     let head: RegExpExecArray | null = null;
     let f: Record<string, string> = {};
@@ -340,12 +289,12 @@ export class Repo {
     return out;
   }
   /** Search tracked files, or those of a revision. Empty when nothing matches. */
-  async grep(pattern: string, o: { revision?: string; paths?: readonly string[]; ignoreCase?: boolean; fixed?: boolean; extended?: boolean; word?: boolean } = {}): Promise<GrepMatch[]> {
+  async grep(pattern: string, o: { revision?: string | undefined; paths?: Paths | undefined; ignoreCase?: boolean | undefined; fixed?: boolean | undefined; extended?: boolean | undefined; word?: boolean | undefined } = {}): Promise<GrepMatch[]> {
     const args = ["grep", "-z", "--line-number", "--column", "--no-color", "-I", "--full-name"];
     if (o.ignoreCase) args.push("--ignore-case");
     if (o.word) args.push("--word-regexp");
     args.push(o.fixed ? "--fixed-strings" : o.extended === false ? "--basic-regexp" : "--extended-regexp");
-    const r = await this.run([...args, "-e", pattern, ...list(o.revision), ...paths(o.paths)], { accept: [0, 1] });
+    const r = await this.run([...args, "-e", pattern, ...plain("a revision", o.revision), ...only(o.paths)], { accept: [0, 1] });
     return rows(r.stdout).map((l) => {
       const [name, line, column, ...text] = l.split("\0");
       const rev = o.revision !== undefined ? { revision: o.revision } : {};
@@ -354,16 +303,24 @@ export class Repo {
   }
   /** The best common ancestor; null for unrelated histories. */
   async mergeBase(a: string, b: string): Promise<string | null> {
-    return (await this.run(["merge-base", a, b], { accept: [0, 1] })).stdout.trim() || null;
+    return (await this.run(["merge-base", ...plain("a revision", [a, b])], { accept: [0, 1] })).stdout.trim() || null;
   }
   /** Whether everything in `ancestor` is also in `descendant`. */
   async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
-    return (await this.run(["merge-base", "--is-ancestor", ancestor, descendant], { accept: [0, 1] })).exitCode === 0;
+    return (await this.run(["merge-base", "--is-ancestor", ...plain("a revision", [ancestor, descendant])], { accept: [0, 1] })).exitCode === 0;
   }
-  /** Readable name such as "v1.2-4-gabc1234". */
-  async describe(revision = "HEAD", o: { tags?: boolean; always?: boolean; dirty?: boolean } = {}): Promise<string> {
-    const args = ["describe", ...(o.tags ? ["--tags"] : []), ...(o.always ? ["--always"] : [])];
-    return (await this.text(...args, ...(o.dirty ? ["--dirty"] : [revision]))).trim();
+  /** Readable name such as "v1.2-4-gabc1234"; null when no tag leads there. */
+  async describe(revision = "HEAD", o: DescribeOptions = {}): Promise<string | null> {
+    if (o.dirty && revision !== "HEAD") throw new GitError("INVALID_ARGUMENT", "dirty is about the files, so it goes with HEAD only");
+    const args = ["describe", ...(o.tags ? ["--tags"] : []), ...(o.always ? ["--always"] : []), ...(o.firstParent ? ["--first-parent"] : [])];
+    if (o.abbrev !== undefined) args.push(`--abbrev=${o.abbrev}`);
+    args.push(...list(o.match).map((p) => `--match=${p}`), ...list(o.exclude).map((p) => `--exclude=${p}`));
+    try {
+      return (o.dirty ? await this.look([...args, "--dirty"]) : await this.text(...args, ...plain("a revision", revision))).trim();
+    } catch (e) {
+      if (e instanceof GitCommandError && e.code === "NOT_FOUND") return null;
+      throw e;
+    }
   }
   /** Where a ref was before, latest first. */
   async reflog(ref = "HEAD"): Promise<ReflogItem[]> {
@@ -382,13 +339,13 @@ export class Repo {
   // ---- branches, tags, refs
 
   /** Switch to a branch; `create` starts it here or at `startPoint`. */
-  async switch(branch: string, o: { create?: boolean; startPoint?: string; force?: boolean; detach?: boolean; orphan?: boolean } = {}): Promise<void> {
+  async switch(branch: string, o: { create?: boolean | undefined; startPoint?: string | undefined; force?: boolean | undefined; detach?: boolean | undefined; orphan?: boolean | undefined } = {}): Promise<void> {
     const args = ["switch", "--quiet"];
     if (o.force) args.push("--discard-changes");
     if (o.detach) args.push("--detach");
     if (o.orphan) args.push("--orphan");
     else if (o.create) args.push("--create");
-    await this.run([...args, branch, ...list(o.startPoint)]);
+    await this.do([...args, ...plain("a branch", branch), ...plain("a start point", o.startPoint)]);
   }
   /** Null while HEAD is detached. */
   async currentBranch(): Promise<string | null> {
@@ -398,7 +355,7 @@ export class Repo {
     });
   }
   /** Local branches; with `remote` those of remotes, with `all` both. */
-  async branches(o: { remote?: boolean; all?: boolean } = {}): Promise<Branch[]> {
+  async branches(o: { remote?: boolean | undefined; all?: boolean | undefined } = {}): Promise<Branch[]> {
     const where = o.all ? ["refs/heads", "refs/remotes"] : [o.remote ? "refs/remotes" : "refs/heads"];
     const fmt = ["%(refname)", "%(objectname)", "%(HEAD)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(symref)"].join("%00");
     return rows(await this.text("for-each-ref", `--format=${fmt}`, ...where)).flatMap((l) => {
@@ -409,23 +366,23 @@ export class Repo {
     });
   }
   /** Create a branch at HEAD or `startPoint`, and stay on the current one. */
-  async createBranch(name: string, o: { startPoint?: string; force?: boolean; track?: boolean } = {}): Promise<void> {
-    await this.run(["branch", ...(o.force ? ["--force"] : []), ...(o.track === undefined ? [] : [o.track ? "--track" : "--no-track"]), "--", name, ...list(o.startPoint)]);
+  async createBranch(name: string, o: { startPoint?: string | undefined; force?: boolean | undefined; track?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["branch", ...(o.force ? ["--force"] : []), ...(o.track === undefined ? [] : [o.track ? "--track" : "--no-track"]), "--", name, ...list(o.startPoint)]);
   }
   /** Rejects with NOT_MERGED when commits would be lost, unless forced. */
-  async deleteBranch(name: string | readonly string[], o: { force?: boolean; remote?: boolean } = {}): Promise<void> {
-    await this.run(["branch", "--quiet", o.force ? "-D" : "-d", ...(o.remote ? ["--remotes"] : []), "--", ...list(name)]);
+  async deleteBranch(name: string | readonly string[], o: { force?: boolean | undefined; remote?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["branch", "--quiet", o.force ? "-D" : "-d", ...(o.remote ? ["--remotes"] : []), "--", ...list(name)]);
   }
   /** Rename a branch with its reflog and settings. */
-  async renameBranch(from: string, to: string, o: { force?: boolean } = {}): Promise<void> {
-    await this.run(["branch", o.force ? "-M" : "-m", "--", from, to]);
+  async renameBranch(from: string, to: string, o: { force?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["branch", o.force ? "-M" : "-m", "--", from, to]);
   }
   /** Set the upstream of a branch, or clear it with null. */
   async setUpstream(branch: string, upstream: string | null): Promise<void> {
-    await this.run(upstream === null ? ["branch", "--quiet", "--unset-upstream", branch] : ["branch", "--quiet", `--set-upstream-to=${upstream}`, branch]);
+    await this.do(["branch", "--quiet", upstream === null ? "--unset-upstream" : `--set-upstream-to=${upstream}`, "--", branch]);
   }
   /** All tags, or those that match a pattern such as "v1.*". */
-  async tags(o: { pattern?: string } = {}): Promise<Tag[]> {
+  async tags(o: { pattern?: string | undefined } = {}): Promise<Tag[]> {
     const fmt = ["%(refname)", "%(objectname)", "%(objecttype)", "%(*objectname)", "%(taggername)", "%(taggeremail:trim)", "%(taggerdate:raw)", "%(contents)"].join("%00") + "%00%01";
     const text = await this.text("for-each-ref", `--format=${fmt}`, o.pattern ? `refs/tags/${o.pattern}` : "refs/tags");
     return text
@@ -439,29 +396,29 @@ export class Repo {
       });
   }
   /** Tag HEAD or `target`. A message or a signature makes it an annotated tag. */
-  async createTag(name: string, o: { target?: string; message?: string; sign?: boolean | string; force?: boolean } = {}): Promise<void> {
+  async createTag(name: string, o: { target?: string | undefined; message?: string | undefined; sign?: boolean | string | undefined; force?: boolean | undefined } = {}): Promise<void> {
     const args = ["tag"];
     if (o.force) args.push("--force");
     if (o.sign) args.push(o.sign === true ? "--sign" : `--local-user=${o.sign}`);
     if (o.message !== undefined) args.push("--annotate", "--file=-");
-    await this.run([...args, "--", name, ...list(o.target)], { stdin: o.message ?? "" });
+    await this.do([...args, "--", name, ...list(o.target)], { stdin: o.message ?? "" });
   }
   /** Delete tags here; `push({ refspecs: ["v1"], delete: true })` does it on the remote. */
   async deleteTag(name: string | readonly string[]): Promise<void> {
-    await this.run(["tag", "--delete", "--", ...list(name)]);
+    await this.do(["tag", "--delete", "--", ...list(name)]);
   }
   /** Every ref below `prefix`, "refs/" by default. */
   async refs(prefix = "refs/"): Promise<Ref[]> {
     return this.with((r) => r.refs.list(fromText(prefix)).flatMap((x) => (x.oid === null ? [] : [{ name: toText(x.name), oid: x.oid, symbolicTarget: x.symref === undefined ? null : toText(x.symref) }])));
   }
   /** Set a ref. With `expected` only if it has that value now; null stands for "must be new". */
-  async updateRef(name: string, oid: string, o: { expected?: string | null; message?: string } = {}): Promise<void> {
+  async updateRef(name: string, oid: string, o: { expected?: string | null | undefined; message?: string | undefined } = {}): Promise<void> {
     const old = o.expected === undefined ? [] : [o.expected ?? ""];
-    await this.run(["update-ref", ...(o.message ? ["-m", o.message] : []), name, oid, ...old]);
+    await this.do(["update-ref", ...(o.message ? ["-m", o.message] : []), "--", name, oid, ...old]);
   }
   /** Delete a ref, with `expected` only if it has that value. */
   async deleteRef(name: string, expected?: string): Promise<void> {
-    await this.run(["update-ref", "-d", name, ...list(expected)]);
+    await this.do(["update-ref", "-d", "--", name, ...list(expected)]);
   }
   /** Full id of any revision expression; null when it names nothing. */
   async resolve(revision: string): Promise<string | null> {
@@ -482,58 +439,80 @@ export class Repo {
     if (o.squash) args.push("--squash");
     if (o.noCommit) args.push("--no-commit");
     if (o.strategy) args.push(`--strategy=${o.strategy}`);
-    for (const x of o.strategyOptions ?? []) args.push(`--strategy-option=${x}`);
+    for (const x of list(o.strategyOptions)) args.push(`--strategy-option=${x}`);
     if (o.allowUnrelatedHistories) args.push("--allow-unrelated-histories");
-    const before = await this.resolve("HEAD");
-    const r = await this.run([...args, ...list(revision)], { accept: "any" });
-    const head = await this.resolve("HEAD");
-    if (r.exitCode === 0) {
+    args.push(...plain("a revision", revision));
+    return this.change(async () => {
+      const before = await this.resolve("HEAD");
+      const r = await this.run(args, { accept: "any", signal: o.signal });
+      const head = await this.resolve("HEAD");
+      if (stoppedByConflicts(r)) return { status: "conflicts", head, conflicts: await this.conflicted() };
+      if (r.exitCode !== 0) throw new GitCommandError(args, r);
       const status = o.squash ? "squashed" : head === before ? (o.noCommit && (await this.resolve("MERGE_HEAD")) !== null ? "merged" : "up-to-date") : (await this.show("HEAD")).parents.length > 1 ? "merged" : "fast-forward";
       return { status, head, conflicts: [] };
-    }
-    const conflicts = await this.conflicted();
-    if (conflicts.length) return { status: "conflicts", head, conflicts };
-    throw new GitCommandError(args, r);
+    }, o);
   }
-  private async sequence(args: string[], o: Stoppable = {}): Promise<SequenceOutcome> {
-    const r = await this.run(args, { ...stop(o), accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" } });
-    const head = await this.resolve("HEAD");
-    if (r.exitCode === 0) return { status: "done", head, conflicts: [] };
-    const conflicts = await this.conflicted();
-    if (conflicts.length) return { status: "conflicts", head, conflicts };
-    throw new GitCommandError(args, r);
+  private sequence(args: string[], o: Stoppable = {}): Promise<SequenceOutcome> {
+    return this.change(async () => {
+      const r = await this.run(args, { accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" }, signal: o.signal });
+      const head = await this.resolve("HEAD");
+      if (stoppedByConflicts(r)) return { status: "conflicts", head, conflicts: await this.conflicted() };
+      if (r.exitCode !== 0) throw new GitCommandError(args, r);
+      return { status: "done", head, conflicts: [] };
+    }, o);
   }
   /** Move the commits of the current branch, or `branch`, on top of another one. */
-  rebase(upstream: string, o: { onto?: string; branch?: string; autosquash?: boolean; rebaseMerges?: boolean; updateRefs?: boolean; exec?: string } = {}): Promise<SequenceOutcome> {
+  async rebase(upstream: string, o: RebaseOptions = {}): Promise<SequenceOutcome> {
     const args = ["rebase", "--quiet"];
     if (o.onto) args.push(`--onto=${o.onto}`);
     if (o.autosquash) args.push("--autosquash");
     if (o.rebaseMerges) args.push("--rebase-merges");
     if (o.updateRefs) args.push("--update-refs");
     if (o.exec) args.push(`--exec=${o.exec}`);
-    return this.sequence([...args, upstream, ...list(o.branch)]);
+    return this.sequence([...args, ...plain("a revision", upstream), ...plain("a branch", o.branch)], o);
   }
   /** Apply the changes of other commits here. */
-  cherryPick(revision: string | readonly string[], o: { recordOrigin?: boolean; mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
-    return this.sequence(["cherry-pick", ...(o.recordOrigin ? ["-x"] : []), ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
+  async cherryPick(revision: string | readonly string[], o: CherryPickOptions = {}): Promise<SequenceOutcome> {
+    return this.sequence(["cherry-pick", ...(o.recordOrigin ? ["-x"] : []), ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...plain("a revision", revision)], o);
   }
   /** Commit the opposite of earlier commits. */
-  revert(revision: string | readonly string[], o: { mainline?: number; noCommit?: boolean } = {}): Promise<SequenceOutcome> {
-    return this.sequence(["revert", "--no-edit", ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...list(revision)]);
+  async revert(revision: string | readonly string[], o: RevertOptions = {}): Promise<SequenceOutcome> {
+    return this.sequence(["revert", "--no-edit", ...(o.mainline ? [`--mainline=${o.mainline}`] : []), ...(o.noCommit ? ["--no-commit"] : []), ...plain("a revision", revision)], o);
   }
   /** Go on with, skip a step of, or give up an operation that stopped on conflicts. */
-  resume(what: "merge" | "rebase" | "cherry-pick" | "revert" | "am", action: "continue" | "skip" | "abort" | "quit" = "continue"): Promise<SequenceOutcome> {
-    return this.sequence([what, `--${action}`]);
+  resume(what: "merge" | "rebase" | "cherry-pick" | "revert" | "am", action: "continue" | "skip" | "abort" | "quit" = "continue", o: Stoppable = {}): Promise<SequenceOutcome> {
+    return this.sequence([what, `--${action}`], o);
   }
 
-  /** Put changes aside, to be brought back with `stashApply`. */
-  async stash(o: { message?: string; includeUntracked?: boolean; keepIndex?: boolean; staged?: boolean; paths?: readonly string[] } = {}): Promise<void> {
+  /** The sides of a file in conflict; null when it is in none. Write the result to the file and `add` it. */
+  async conflict(path: string): Promise<Conflict | null> {
+    return this.with((r) => {
+      const at = toText(resolve(fromText(this.directory), fromText(path)));
+      const root = `${this.workTree ?? this.directory}/`;
+      const name = fromText(at.startsWith(root) ? at.slice(root.length) : path);
+      const ix = r.readIndex();
+      const side = (stage: number): ConflictSide | null => {
+        const e = ix.get(name, stage);
+        return e ? { oid: e.oid, mode: e.mode, data: (e.mode & 0o170000) === 0o160000 ? new Uint8Array(0) : r.odb.read(e.oid).data } : null;
+      };
+      const [base, ours, theirs] = [side(1), side(2), side(3)];
+      return base || ours || theirs ? { path: toText(name), base, ours, theirs } : null;
+    });
+  }
+
+  /** Put changes aside, to be brought back with `stashApply`. Null when there were none. */
+  async stash(o: StashOptions = {}): Promise<StashEntry | null> {
     const args = ["stash", "push", "--quiet"];
     if (o.message !== undefined) args.push("--message", o.message);
     if (o.includeUntracked) args.push("--include-untracked");
     if (o.keepIndex) args.push("--keep-index");
     if (o.staged) args.push("--staged");
-    await this.run([...args, ...paths(o.paths)]);
+    return this.change(async () => {
+      const before = (await this.stashes()).length;
+      await this.run([...args, ...only(o.paths)]);
+      const now = await this.stashes();
+      return now.length > before ? now[0]! : null;
+    });
   }
   /** What was put aside, latest first. */
   async stashes(): Promise<StashEntry[]> {
@@ -544,41 +523,38 @@ export class Repo {
     });
   }
   /** Bring changes back; `drop` forgets them once that worked. */
-  async stashApply(index = 0, o: { drop?: boolean; restoreIndex?: boolean } = {}): Promise<SequenceOutcome> {
+  async stashApply(index = 0, o: { drop?: boolean | undefined; restoreIndex?: boolean | undefined } = {}): Promise<SequenceOutcome> {
     return this.sequence(["stash", o.drop ? "pop" : "apply", "--quiet", ...(o.restoreIndex ? ["--index"] : []), `stash@{${index}}`]);
   }
   /** Forget changes that were put aside. */
   async stashDrop(index = 0): Promise<void> {
-    await this.run(["stash", "drop", "--quiet", `stash@{${index}}`]);
+    await this.do(["stash", "drop", "--quiet", `stash@{${index}}`]);
   }
 
   // ---- other repositories
 
   /** Every remote with its URLs and refspecs. */
   async remotes(): Promise<Remote[]> {
-    const names = rows(await this.text("remote"));
-    return Promise.all(
-      names.map(async (name) => ({
-        name,
-        url: (await this.text("remote", "get-url", name)).trim(),
-        pushUrl: (await this.text("remote", "get-url", "--push", name)).trim(),
-        fetch: await this.getConfigAll(`remote.${name}.fetch`),
-      })),
+    return this.with((repo) =>
+      remotesOf(repo)
+        .all()
+        .sort((a, b) => (a.name < b.name ? -1 : 1))
+        .map((r) => ({ name: toText(r.name), url: toText(r.urls[0] ?? ""), pushUrl: toText(r.pushTargets[0] ?? ""), fetch: repo.config.all(`remote.${r.name}.fetch`).map((e) => toText(e.value ?? "")) })),
     );
   }
   /** Name another repository. `fetch` gets its branches. */
   async addRemote(name: string, url: string): Promise<void> {
-    await this.run(["remote", "add", "--", name, url]);
+    await this.do(["remote", "add", "--", name, url]);
   }
   /** Remove a remote with its remote-tracking branches. */
   async removeRemote(name: string): Promise<void> {
-    await this.run(["remote", "remove", name]);
+    await this.do(["remote", "remove", "--", name]);
   }
   /** Change where a remote is, with `push` only for pushing. */
-  async setRemoteUrl(name: string, url: string, o: { push?: boolean } = {}): Promise<void> {
-    await this.run(["remote", "set-url", ...(o.push ? ["--push"] : []), "--", name, url]);
+  async setRemoteUrl(name: string, url: string, o: { push?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["remote", "set-url", ...(o.push ? ["--push"] : []), "--", name, url]);
   }
-  /** Get commits and update remote-tracking branches. Returns the refs that changed. */
+  /** Get commits and update remote-tracking branches. Returns the refs that changed, and rejects with a `RefsRejectedError` when some could not. */
   async fetch(o: FetchOptions = {}): Promise<RefUpdate[]> {
     const args = ["fetch", "--porcelain", "--no-progress"];
     if (o.prune) args.push("--prune");
@@ -587,21 +563,23 @@ export class Repo {
     if (o.unshallow) args.push("--unshallow");
     if (o.force) args.push("--force");
     if (o.all) args.push("--all");
-    else if (o.refspecs?.length) args.push(o.remote ?? "origin", ...o.refspecs);
-    else if (o.remote) args.push(o.remote);
-    const r = await this.run(args, { accept: [0, 1], ...stop(o) });
+    else if (list(o.refspecs).length) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
+    else if (o.remote) args.push(...plain("a remote", o.remote));
+    return this.exchange(() => this.fetched(args, o), o);
+  }
+  private async fetched(args: string[], o: FetchOptions): Promise<RefUpdate[]> {
+    const r = await this.run(args, { accept: "any", signal: o.signal });
     const from = await this.fetchSources(o);
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).map((l): RefUpdate => {
       const [oldOid, newOid, to] = l.slice(2).split(" ") as [string, string, string];
       return { from: from(to), to, status: flags[l[0]!] ?? "updated", oldOid: isNull(oldOid) ? null : oldOid, newOid: isNull(newOid) ? null : newOid };
     });
-    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw new GitCommandError(args, r);
-    return out;
+    return settled(args, r, out);
   }
   /** Says which ref of the remote one of ours was fetched from. */
   private async fetchSources(o: FetchOptions): Promise<(to: string) => string | null> {
-    const asked = parseRefspecs((o.refspecs ?? []).map(fromText), "fetch");
+    const asked = parseRefspecs(list(o.refspecs).map(fromText), "fetch");
     // Those without a place of their own are reported as FETCH_HEAD, one after the other.
     const loose = asked.filter((s) => s.dst === null && !s.negative).map((s) => s.src);
     const configured = (await this.remotes()).filter((r) => o.all || !o.remote || r.name === o.remote).flatMap((r) => parseRefspecs(r.fetch.map(fromText), "fetch"));
@@ -615,10 +593,10 @@ export class Repo {
   /** Fetch, then merge or rebase onto the upstream. */
   async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
-    if (o.remote || o.branch) args.push(o.remote ?? "origin", ...list(o.branch));
-    return this.sequence(args, o);
+    if (o.remote || o.branch) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a branch", o.branch));
+    return this.exchange(() => this.sequence(args, o), o);
   }
-  /** Send refs. Refused updates come back with status "rejected" and a reason. */
+  /** Send refs. Returns what became of each, and rejects with a `RefsRejectedError` when some were turned down. */
   async push(o: PushOptions = {}): Promise<RefUpdate[]> {
     const args = ["push", "--porcelain", "--no-progress"];
     if (o.force) args.push(o.force === "lease" ? "--force-with-lease" : "--force");
@@ -627,9 +605,12 @@ export class Repo {
     if (o.delete) args.push("--delete");
     if (o.atomic) args.push("--atomic");
     if (o.dryRun) args.push("--dry-run");
-    for (const p of o.pushOptions ?? []) args.push(`--push-option=${p}`);
-    if (o.remote || o.refspecs?.length) args.push(o.remote ?? "origin", ...(o.refspecs ?? []));
-    const r = await this.run(args, { accept: [0, 1], ...stop(o) });
+    for (const p of list(o.pushOptions)) args.push(`--push-option=${p}`);
+    if (o.remote || list(o.refspecs).length) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
+    return this.exchange(() => this.pushed(args, o), o);
+  }
+  private async pushed(args: string[], o: PushOptions): Promise<RefUpdate[]> {
+    const r = await this.run(args, { accept: "any", signal: o.signal });
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = this.with((repo) => {
       const find = (name: string | undefined): string | null => (name ? (revisions(repo).find(fromText(name), { quiet: true })?.oid ?? null) : null);
@@ -643,8 +624,7 @@ export class Repo {
         return [{ from: from || null, to, status: flags[flag]!, oldOid, newOid, ...(reason !== undefined ? { reason } : {}) }];
       });
     });
-    if (r.exitCode !== 0 && !out.some((u) => u.status === "rejected")) throw new GitCommandError(args, r);
-    return out;
+    return settled(args, r, out);
   }
 
   // ---- configuration
@@ -661,12 +641,12 @@ export class Repo {
     return this.with((r) => r.config.all(fromText(key)).map((e) => toText(e.value ?? "")));
   }
   /** Change a setting of this repository, or with `global` of the user. */
-  async setConfig(key: string, value: string | number | boolean, o: { global?: boolean } = {}): Promise<void> {
-    await this.run(["config", "set", ...(o.global ? ["--global"] : []), "--", key, String(value)]);
+  async setConfig(key: string, value: string | number | boolean, o: { global?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["config", "set", ...(o.global ? ["--global"] : []), "--", key, String(value)]);
   }
   /** Remove a setting. */
-  async unsetConfig(key: string, o: { global?: boolean } = {}): Promise<void> {
-    await this.run(["config", "unset", "--all", ...(o.global ? ["--global"] : []), "--", key], { accept: [0, 5] });
+  async unsetConfig(key: string, o: { global?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["config", "unset", "--all", ...(o.global ? ["--global"] : []), "--", key], { accept: [0, 5] });
   }
 
   // ---- objects
@@ -690,7 +670,7 @@ export class Repo {
     return new TextDecoder().decode(await this.readFile(revision, path));
   }
   /** Entries of a directory in a revision. */
-  async listTree(revision = "HEAD", o: { path?: string; recursive?: boolean; sizes?: boolean } = {}): Promise<TreeItem[]> {
+  async listTree(revision = "HEAD", o: { path?: string | undefined; recursive?: boolean | undefined; sizes?: boolean | undefined } = {}): Promise<TreeItem[]> {
     return this.with((r) => {
       const out: TreeItem[] = [];
       const spec = o.path ? `${revision}:${o.path.replace(/\/$/, "")}` : revision;
@@ -712,7 +692,7 @@ export class Repo {
     return this.with((r) => r.odb.write("blob", typeof data === "string" ? textBytes(data) : data));
   }
   /** Store one directory level; `path` is a plain name here. */
-  async writeTree(items: readonly { path: string; mode?: number; oid: string }[]): Promise<string> {
+  async writeTree(items: readonly { path: string; mode?: number | undefined; oid: string }[]): Promise<string> {
     const entries = items.map((i) => ({ name: fromText(i.path), mode: i.mode ?? 0o100644, oid: i.oid })).sort(compareTreeEntries);
     return this.with((r) => r.odb.write("tree", encodeTree(entries)));
   }
@@ -740,16 +720,14 @@ export class Repo {
     return out;
   }
   /** Check out another branch in a directory of its own. */
-  async addWorktree(path: string, o: { branch?: string; create?: boolean; startPoint?: string; detach?: boolean } = {}): Promise<Repo> {
-    const args = ["worktree", "add", "--quiet", ...(o.detach ? ["--detach"] : []), ...(o.create && o.branch ? ["-b", o.branch] : []), path];
-    if (o.startPoint) args.push(o.startPoint);
-    else if (o.branch && !o.create) args.push(o.branch);
-    await this.run(args);
+  async addWorktree(path: string, o: { branch?: string | undefined; create?: boolean | undefined; startPoint?: string | undefined; detach?: boolean | undefined } = {}): Promise<Repo> {
+    const start = o.startPoint ?? (o.create ? undefined : o.branch);
+    await this.do(["worktree", "add", "--quiet", ...(o.detach ? ["--detach"] : []), ...(o.create && o.branch ? ["-b", ...plain("a branch", o.branch)] : []), "--", path, ...list(start)]);
     return Repo.open(this.git, toText(resolve(fromText(this.directory), fromText(path))));
   }
   /** Remove an added work tree; `force` takes changes in it along. */
-  async removeWorktree(path: string, o: { force?: boolean } = {}): Promise<void> {
-    await this.run(["worktree", "remove", ...(o.force ? ["--force"] : []), path]);
+  async removeWorktree(path: string, o: { force?: boolean | undefined } = {}): Promise<void> {
+    await this.do(["worktree", "remove", ...(o.force ? ["--force"] : []), "--", path]);
   }
   /** Submodules with the commit that is recorded for each, and whether it is checked out. */
   async submodules(): Promise<Submodule[]> {
@@ -773,20 +751,26 @@ export class Repo {
     );
   }
   /** Check out the recorded commits; `init` sets up new submodules first. */
-  async updateSubmodules(o: { init?: boolean; recursive?: boolean; paths?: readonly string[] } = {}): Promise<void> {
-    await this.run(["submodule", "--quiet", "update", ...(o.init ? ["--init"] : []), ...(o.recursive ? ["--recursive"] : []), ...paths(o.paths)]);
+  async updateSubmodules(o: Stoppable & { init?: boolean | undefined; recursive?: boolean | undefined; paths?: Paths | undefined } = {}): Promise<void> {
+    await this.do(["submodule", "--quiet", "update", ...(o.init ? ["--init"] : []), ...(o.recursive ? ["--recursive"] : []), ...only(o.paths)], { signal: o.signal });
   }
-  /** Files of a revision as a tar or zip archive. */
-  async archive(revision = "HEAD", o: { format?: "tar" | "zip" | "tar.gz"; prefix?: string; paths?: readonly string[] } = {}): Promise<Uint8Array> {
-    return (await this.run(["archive", `--format=${o.format ?? "tar"}`, ...(o.prefix ? [`--prefix=${o.prefix}`] : []), revision, ...(o.paths ?? [])])).stdoutBytes;
+  /** Files of a revision as a tar or zip archive. `stream(["archive", ...])` is for big ones. */
+  async archive(revision = "HEAD", o: { format?: "tar" | "zip" | "tar.gz" | undefined; prefix?: string | undefined; paths?: Paths | undefined } = {}): Promise<Uint8Array> {
+    return (await this.run(["archive", `--format=${o.format ?? "tar"}`, ...(o.prefix ? [`--prefix=${o.prefix}`] : []), ...plain("a revision", revision), ...only(o.paths)])).stdoutBytes;
   }
   /** Tidy up: pack loose objects and drop what nothing needs. */
-  async gc(o: { aggressive?: boolean; prune?: string } = {}): Promise<void> {
-    await this.run(["gc", "--quiet", ...(o.aggressive ? ["--aggressive"] : []), ...(o.prune ? [`--prune=${o.prune}`] : [])]);
+  async gc(o: Stoppable & { aggressive?: boolean | undefined; prune?: string | undefined } = {}): Promise<void> {
+    await this.do(["gc", "--quiet", ...(o.aggressive ? ["--aggressive"] : []), ...(o.prune ? [`--prune=${o.prune}`] : [])], { signal: o.signal });
   }
   /** Check every object; the list is empty for a healthy repository. */
   async fsck(): Promise<string[]> {
     const r = await this.run(["fsck", "--full", "--no-dangling", "--no-progress"], { accept: "any" });
     return rows(r.stdout + r.stderr);
   }
+}
+
+/** What became of the refs, unless one of them could not be changed. */
+function settled(args: readonly string[], r: CommandResult, updates: RefUpdate[]): RefUpdate[] {
+  if (r.exitCode === 0) return updates;
+  throw updates.some((u) => u.status === "rejected") ? new RefsRejectedError(args, r, updates) : new GitCommandError(args, r);
 }

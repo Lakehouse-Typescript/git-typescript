@@ -1,4 +1,4 @@
-import type { HttpHandler, HttpHandlerOptions } from "../api/http.js";
+import type { HttpHandler, HttpHandlerOptions, ReceivedUpdate } from "../api/http.js";
 import { Context, type Env } from "../context.js";
 import { stoppable } from "../api/stoppable.js";
 import type { ByteSource, Platform } from "../platform/types.js";
@@ -10,7 +10,8 @@ import { MemoryOutput, PipeClosed } from "../util/io.js";
 import { resolve } from "../util/paths.js";
 import { fromStream, toStream } from "../util/streams.js";
 import { unlessStopped } from "../util/until.js";
-import { answerHttp } from "./http-backend.js";
+import { answerHttp, splitAddress } from "./http-backend.js";
+import { locate } from "./served-repo.js";
 
 /** A request that was let in, with its surroundings, in a form that another thread can take. */
 export interface HttpCall {
@@ -24,6 +25,8 @@ export interface HttpCall {
   encoding: BStr;
   length: BStr | null;
   body: ReadableStream<Uint8Array> | null;
+  /** Whoever serves the repositories has allowed this. */
+  granted: boolean;
 }
 export interface HttpReply {
   status: number;
@@ -38,7 +41,7 @@ const ABOUT_REQUEST = ["REMOTE_USER", "REMOTE_ADDR", "GIT_HTTP_EXPORT_ALL", "GIT
  * Serves repositories to git clients over HTTP. `context` makes the surroundings for one request, and `answer`
  * does the work once it is clear who asks for what.
  */
-export function httpHandler(context: () => Context, answer: (call: HttpCall, signal: AbortSignal) => Promise<HttpReply>, o: HttpHandlerOptions): HttpHandler {
+export function httpHandler(context: () => Context, answer: (call: HttpCall, on: Listening) => Promise<HttpReply>, o: HttpHandlerOptions): HttpHandler {
   const prefix = (o.prefix ?? "").replace(/\/+$/, "");
   return async (request) => {
     const url = new URL(request.url);
@@ -59,28 +62,60 @@ export function httpHandler(context: () => Context, answer: (call: HttpCall, sig
     // Only the address says which repository is meant, and only the request who asks.
     for (const k of [...LOCAL_ENV.filter((n) => !n.startsWith("GIT_CONFIG")), ...ABOUT_REQUEST]) delete ctx.env[k];
     Object.assign(ctx.env, env);
-    const { status, headers, body } = await answer({
+    const push = /\/git-receive-pack$|[?&]service=git-receive-pack(?:&|$)/.test(url.pathname + url.search);
+    const login = (): Response => new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Basic realm="git"' } });
+    const root = ctx.abs(fromText(o.root));
+    const file = resolve(root, path.slice(1));
+    const repository = repositoryAt(ctx, root, file);
+    ctx.release();
+    if (o.authorize) {
+      if (repository === null) return new Response(null, { status: 404 });
+      const allowed = await o.authorize({ user, repository, action: push ? "push" : "fetch", request });
+      if (typeof allowed !== "boolean") return allowed;
+      if (!allowed) return user === null && o.user ? login() : new Response("Access denied.\n", { status: 403 });
+    }
+    const call: HttpCall = {
       env: ctx.env,
       cwd: ctx.cwd,
       method: request.method,
-      path: resolve(ctx.abs(fromText(o.root)), path.slice(1)),
+      path: file,
       query: fromText(url.search.slice(1)),
       type: header("content-type") ?? "",
       encoding: header("content-encoding") ?? "",
       length: header("content-length"),
       body: request.body,
-    }, request.signal);
-    if (status === 403 && o.user && user === null && /\/git-receive-pack$|[?&]service=git-receive-pack(?:&|$)/.test(url.pathname + url.search)) {
+      granted: o.authorize !== undefined,
+    };
+    const log = (text: string): void => o.log?.(text);
+    const received = (updates: ReceivedUpdate[]): void => {
+      try {
+        o.onPush?.({ user, repository: repository!, updates });
+      } catch (e) {
+        log(`onPush: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
+      }
+    };
+    const { status, headers, body } = await answer(call, { signal: request.signal, log, received });
+    if (status === 403 && o.user && !o.authorize && user === null && push) {
       await body?.cancel();
-      return new Response(null, { status: 401, headers: { "WWW-Authenticate": 'Basic realm="git"' } });
+      return login();
     }
     return new Response(body, { status, headers });
   };
 }
 
+/** What the repository that an address leads to is called below the root, whichever way it was written. Null when the address leads to none. */
+function repositoryAt(ctx: Context, root: BStr, file: BStr): string | null {
+  const dir = splitAddress(file)?.dir;
+  if (dir === undefined || !(dir === root || dir.startsWith(root === "/" ? root : `${root}/`))) return null;
+  const path = locate(ctx, dir, false)?.path ?? dir;
+  return toText(path.slice(root.length).replace(/^\/+/, "").replace(/\/?\.git$/, (end) => (end[0] === "/" || path === `${root}/.git` ? "" : end))) || ".";
+}
+
 export interface Listening {
   /** Gets what a server would write to its log. */
   log(text: string): void;
+  /** A push has changed something. */
+  received?(updates: ReceivedUpdate[]): void;
   /** All is sent. */
   over?(): void;
   /** Fires when the client has gone. */
@@ -92,7 +127,7 @@ export function answerCall(platform: Platform, call: HttpCall, on: Listening): P
   // Somebody who does not read on is not waiting for the rest either.
   const unread = new AbortController();
   const signal = AbortSignal.any([on.signal, unread.signal]);
-  const ctx = new Context({ platform: stoppable(platform, signal), env: call.env, cwd: call.cwd, stdout: new MemoryOutput(), stderr: new MemoryOutput() });
+  const ctx = new Context({ platform: stoppable(platform, signal), env: call.env, cwd: call.cwd, stdout: new MemoryOutput(), stderr: new MemoryOutput(), onReceived: on.received?.bind(on) });
   const out = new Pipe([], () => unread.abort(new PipeClosed()));
   const headers: [string, string][] = [];
   let status = 200;

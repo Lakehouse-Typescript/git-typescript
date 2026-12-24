@@ -1,5 +1,5 @@
 import { GitError } from "../util/errors.js";
-import type { CommandResult } from "./types.js";
+import type { CommandResult, RefUpdate } from "./types.js";
 
 /** A command ended with a status that means failure. */
 export class GitCommandError extends GitError {
@@ -12,6 +12,22 @@ export class GitCommandError extends GitError {
   ) {
     super(result.code ?? "FATAL", explain(result, args), { exitCode: result.exitCode });
     Object.defineProperty(this, "result", { value: result, enumerable: false });
+  }
+}
+
+/** Some refs could not be changed by a fetch or a push. The others may have been. */
+export class RefsRejectedError extends GitCommandError {
+  override readonly name: string = "RefsRejectedError";
+  constructor(
+    args: readonly string[],
+    result: CommandResult,
+    /** What became of every ref. */
+    readonly updates: readonly RefUpdate[],
+  ) {
+    super(args, result);
+    // What the server has to say about it is often the only explanation.
+    const said = result.stderr.split("\n").flatMap((l) => (/^remote: /.test(l) ? [l.slice(8).trimEnd()] : []));
+    this.message = [...updates.flatMap((u) => (u.status === "rejected" ? [`${u.to} was rejected${u.reason === undefined ? "" : `: ${u.reason}`}`] : [])), ...said].join("\n");
   }
 }
 

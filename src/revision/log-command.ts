@@ -274,8 +274,9 @@ export class LogCommand {
   }
 
   /** Print what the walk finds. */
-  run(p: LogPrinter = this.printer()): void {
+  async run(p: LogPrinter = this.printer()): Promise<void> {
     const { settings, log } = this.query;
+    const { ctx } = this.repo;
     let left = -1;
     if ((this.selective || !this.d.always) && !settings.reverse) {
       left = settings.maxCount;
@@ -290,11 +291,13 @@ export class LogCommand {
     for (const [w, next] of ahead ? withUpcoming(steps) : each(steps)) {
       if (left === 0 && !w.boundary) break;
       if (p.show(w, next) && left > 0) left--;
+      const pause = ctx.stdout.settle?.() ?? ctx.breathe();
+      if (pause) await pause;
     }
   }
 
   /** Print the objects that were named, one by one. */
-  runObjects(p: LogPrinter = this.printer()): void {
+  async runObjects(p: LogPrinter = this.printer()): Promise<void> {
     const { query, repo } = this;
     if (!query.noWalk) return this.run(p);
     const w = query.machine();

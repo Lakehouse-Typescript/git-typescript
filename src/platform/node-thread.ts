@@ -24,16 +24,19 @@ function ask(id: number, about: LoginRequest): Promise<Login | null> {
 async function work(m: ToThread & { do: "run" | "serve" }, signal: AbortSignal): Promise<void> {
   const { id } = m;
   if (m.do === "run") {
+    const { wants } = m;
     const outcome = await runTask(nodePlatform, m.task, {
       signal,
-      ...(m.credential ? { onCredential: (about) => ask(id, about) } : {}),
-      ...(m.progress ? { onProgress: (report) => tell({ id, is: "progress", report }) } : {}),
+      onCredential: wants.credential ? (about) => ask(id, about) : undefined,
+      onProgress: wants.progress ? (report) => tell({ id, is: "progress", report }) : undefined,
+      onRemoteMessage: wants.message ? (line) => tell({ id, is: "message", line }) : undefined,
+      onOutput: wants.output ? (body) => tell({ id, is: "output", body }, [body]) : undefined,
     });
     return tell({ id, is: "outcome", outcome });
   }
   const { answerCall } = await import("../server/http-handler.js");
   await new Promise<void>((over, fail) => {
-    answerCall(nodePlatform, m.call, { signal, log: (text) => tell({ id, is: "log", text }), over }).then((reply) => tell({ id, is: "reply", reply }, reply.body ? [reply.body] : []), fail);
+    answerCall(nodePlatform, m.call, { signal, log: (text) => tell({ id, is: "log", text }), received: (updates) => tell({ id, is: "received", updates }), over }).then((reply) => tell({ id, is: "reply", reply }, reply.body ? [reply.body] : []), fail);
   });
 }
 

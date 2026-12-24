@@ -13,7 +13,7 @@ export interface Output {
   write(data: BStr | Uint8Array): void;
   flush(): void;
   /** Wait until the reader has taken what was written; missing when writing itself waits. */
-  settle?(): Promise<void>;
+  settle?(): Promise<void> | undefined;
   readonly isTTY: boolean;
   /** Whether a pager stands between us and the terminal. */
   readonly paged?: boolean;

@@ -7,13 +7,15 @@ import { portablePlatform } from "./platform/portable.js";
 
 /** git in TypeScript for browsers, workers and other runtimes that offer only web APIs. */
 
-export { GitCommandError } from "./api/command-error.js";
+export type { PathArgument, Paths } from "./api/args.js";
+export { GitCommandError, RefsRejectedError } from "./api/command-error.js";
 export { Git, type CloneOptions, type GitOptions, type InitOptions, type RunOptions, type Stoppable } from "./api/git.js";
-export { Repo, type CommitOptions, type DiffRequest, type FetchOptions, type LogOptions, type MergeOptions, type PullOptions, type PushOptions } from "./api/repo.js";
+export { Repo } from "./api/repo.js";
+export type * from "./api/options.js";
 export { Files, type FileInfo } from "./api/files.js";
 export type * from "./api/types.js";
-export type { HttpHandler, HttpHandlerOptions } from "./api/http.js";
-export type { CredentialCallback, Login, LoginRequest, Progress, ProgressCallback } from "./api/callbacks.js";
+export type * from "./api/http.js";
+export type * from "./api/callbacks.js";
 export { GitError, type GitErrorCode } from "./util/errors.js";
 export { MemoryFileSystem } from "./platform/memory-fs.js";
 export { IndexedDbStore } from "./platform/idb-store.js";
@@ -24,10 +26,10 @@ export { PACKAGE_VERSION, GIT_VERSION } from "./version.js";
 
 export interface BrowserGitOptions extends GitOptions {
   /** Keep the files in IndexedDB under this name. Without it they live as long as the page. */
-  store?: string;
+  store?: string | undefined;
   /** Files to use instead of a new in-memory file system. */
-  fs?: MemoryFileSystem;
-  network?: FetchNetworkOptions;
+  fs?: MemoryFileSystem | undefined;
+  network?: FetchNetworkOptions | undefined;
 }
 export interface BrowserGit extends Git {
   readonly files: Files;
@@ -40,6 +42,6 @@ export async function createGit(options: BrowserGitOptions = {}): Promise<Browse
   const { store: name, fs: given, network, ...rest } = options;
   const system = given ?? new MemoryFileSystem();
   const store = name === undefined ? null : await IndexedDbStore.attach(system, name);
-  const git = new Git(portablePlatform({ fs: system, network: fetchNetwork(network) }), { cwd: "/", ...rest }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+  const git = new Git(portablePlatform({ fs: system, network: fetchNetwork(network) }), { ...rest, cwd: rest.cwd ?? "/" }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }));
   return Object.assign(git, { files: new Files(system, rest.cwd), flush: () => store?.flush() ?? Promise.resolve() });
 }

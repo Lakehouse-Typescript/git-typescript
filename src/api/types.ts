@@ -22,7 +22,7 @@ export interface Commit {
   subject: string;
   /** Everything after the subject. */
   body: string;
-  /** The message exactly as stored. */
+  /** All of the message, without the line end after its last line. */
   message: string;
   /** Names of refs pointing here, such as "refs/heads/main". */
   refs: string[];
@@ -50,8 +50,11 @@ export interface Status {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** The upstream was configured and no longer exists. */
+  upstreamGone: boolean;
   stashes: number;
   entries: StatusEntry[];
+  /** Files, and directories that end in "/" when nothing in them is tracked. */
   untracked: string[];
   ignored: string[];
   /** Nothing staged, changed, conflicted or untracked. */
@@ -81,6 +84,7 @@ export interface FileDiff {
   oldPath: string | null;
   /** Null for deleted files. */
   newPath: string | null;
+  /** As in `0o100644`; 0 when there is no file. */
   oldMode: number;
   newMode: number;
   oldOid: string | null;
@@ -186,6 +190,23 @@ export interface ReflogItem {
   previous: string;
   message: string;
   who: Signature;
+}
+
+export interface ConflictSide {
+  oid: string;
+  mode: number;
+  /** Empty for a submodule, whose commit is `oid`. */
+  data: Uint8Array;
+}
+export interface Conflict {
+  /** From the top of the work tree. */
+  path: string;
+  /** What both sides started from; null when each added the file. */
+  base: ConflictSide | null;
+  /** Null when we deleted the file. */
+  ours: ConflictSide | null;
+  /** Null when they deleted the file. */
+  theirs: ConflictSide | null;
 }
 
 export interface MergeOutcome {

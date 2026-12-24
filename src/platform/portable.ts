@@ -19,12 +19,12 @@ export const portableZlib: Zlib = {
 };
 
 export interface PortableOptions {
-  fs?: FileSystem;
-  network?: Network;
+  fs?: FileSystem | undefined;
+  network?: Network | undefined;
   /** Milliseconds since the epoch. */
-  now?: () => number;
+  now?: (() => number) | undefined;
   /** Shown in reflogs when no name is configured. */
-  user?: { name: BStr; home?: BStr };
+  user?: { name: BStr; home?: BStr } | undefined;
 }
 
 export function portablePlatform(o: PortableOptions = {}): Platform {

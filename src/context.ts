@@ -1,4 +1,5 @@
-import type { CredentialCallback, ProgressCallback } from "./api/callbacks.js";
+import type { Callbacks, CredentialCallback, ProgressCallback, RemoteMessageCallback } from "./api/callbacks.js";
+import type { ReceivedUpdate } from "./api/http.js";
 import { execPath } from "./cli/install.js";
 import type { ConfigEnvironment } from "./config/config.js";
 import type { ByteSource, FileSystem, Platform, SpawnOptions, SpawnResult, StdioSpec } from "./platform/types.js";
@@ -15,9 +16,9 @@ import { unlessStopped } from "./util/until.js";
 
 export type Env = Record<string, BStr>;
 
-export interface ContextInit {
-  onCredential?: CredentialCallback;
-  onProgress?: ProgressCallback;
+export interface ContextInit extends Callbacks {
+  /** Told what a push has changed here. */
+  onReceived?: ((updates: ReceivedUpdate[]) => void) | undefined;
   platform: Platform;
   /** Environment variables, as byte strings. */
   env?: Env;
@@ -55,6 +56,8 @@ export class Context implements ConfigEnvironment {
   readonly trace: Trace;
   readonly onCredential: CredentialCallback | null;
   onProgress: ProgressCallback | null;
+  readonly onRemoteMessage: RemoteMessageCallback | null;
+  readonly onReceived: ((updates: ReceivedUpdate[]) => void) | null;
   /** What went wrong, for callers that want more than messages. Everything derived from this invocation shares it. */
   private readonly trouble: { error: Error | null; code: GitErrorCode | null } = { error: null, code: null };
   /** Hooks that cannot run, for which one hint is enough. */
@@ -86,6 +89,8 @@ export class Context implements ConfigEnvironment {
     const ask = init.onCredential;
     this.onCredential = ask ? async (about) => unlessStopped(init.platform.stop, Promise.resolve(ask(about))) : null;
     this.onProgress = init.onProgress ?? null;
+    this.onRemoteMessage = init.onRemoteMessage ?? null;
+    this.onReceived = init.onReceived ?? null;
   }
 
   get cwd(): BStr {

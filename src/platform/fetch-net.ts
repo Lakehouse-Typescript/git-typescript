@@ -6,10 +6,10 @@ export interface FetchNetworkOptions {
    * Browsers only let pages talk to servers that allow it. A proxy that adds the
    * needed headers can sit in between: a prefix put before the URL, or a function.
    */
-  corsProxy?: string | ((url: string) => string);
-  fetch?: typeof globalThis.fetch;
+  corsProxy?: (string | ((url: string) => string)) | undefined;
+  fetch?: typeof globalThis.fetch | undefined;
   /** Send cookies and stored credentials along. */
-  credentials?: RequestCredentials;
+  credentials?: RequestCredentials | undefined;
 }
 
 async function collect(body: ByteSource): Promise<Uint8Array> {

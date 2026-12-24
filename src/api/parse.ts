@@ -8,7 +8,7 @@ const CONFLICTS: Record<string, ConflictKind> = { DD: "both-deleted", AU: "added
 export const isNull = (oid: string): boolean => /^0+$/.test(oid);
 
 export function parseStatus(text: string): Status {
-  const s: Status = { branch: null, head: null, upstream: null, ahead: 0, behind: 0, stashes: 0, entries: [], untracked: [], ignored: [], clean: true };
+  const s: Status = { branch: null, head: null, upstream: null, ahead: 0, behind: 0, upstreamGone: false, stashes: 0, entries: [], untracked: [], ignored: [], clean: true };
   const f = text.split("\0");
   for (let i = 0; i < f.length; i++) {
     const l = f[i]!;
@@ -17,8 +17,9 @@ export function parseStatus(text: string): Status {
       const v = rest.join(" ");
       if (key === "branch.oid") s.head = v === "(initial)" ? null : v;
       else if (key === "branch.head") s.branch = v === "(detached)" ? null : v;
-      else if (key === "branch.upstream") s.upstream = v;
-      else if (key === "branch.ab") [s.ahead, s.behind] = v.split(" ").map((n) => Math.abs(Number(n))) as [number, number];
+      // Nothing to compare with follows for one that is gone.
+      else if (key === "branch.upstream") [s.upstream, s.upstreamGone] = [v, true];
+      else if (key === "branch.ab") [s.upstreamGone, s.ahead, s.behind] = [false, ...v.split(" ").map((n) => Math.abs(Number(n)))] as [boolean, number, number];
       else if (key === "stash") s.stashes = Number(v);
     } else if (l.startsWith("? ")) s.untracked.push(l.slice(2));
     else if (l.startsWith("! ")) s.ignored.push(l.slice(2));
@@ -44,6 +45,7 @@ export function parseStatus(text: string): Status {
 }
 
 /** Fields for `parseCommits`, one record per commit. */
+export const RECORD_END = "\0\x01";
 export const COMMIT_FORMAT = ["%H", "%T", "%P", "%an", "%ae", "%ad", "%cn", "%ce", "%cd", "%D", "%B"].join("%x00") + "%x00%x01";
 
 export function parseSignature(name: string, email: string, raw: string): Signature {
@@ -54,7 +56,7 @@ export function parseSignature(name: string, email: string, raw: string): Signat
 
 export function parseCommits(text: string): Commit[] {
   const out: Commit[] = [];
-  for (const record of text.split("\0\x01")) {
+  for (const record of text.split(RECORD_END)) {
     const f = record.replace(/^\n/, "").split("\0");
     if (f.length < 11) continue;
     const message = f.slice(10).join("\0").replace(/\n$/, "");
@@ -79,22 +81,25 @@ export function parseCommits(text: string): Commit[] {
   return out;
 }
 
-/** Reads `--raw -z --numstat -p` style output produced with full ids: raw records, a gap, then the patch. */
-export function parseDiff(raw: string, patch: string): FileDiff[] {
+/** Reads what `--raw -z --patch` prints with full ids: records, an empty one, then the patch. */
+export function parseDiff(text: string): FileDiff[] {
   const files: FileDiff[] = [];
-  const f = raw.split("\0");
-  for (let i = 0; i < f.length; ) {
-    const m = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])(\d*)$/.exec(f[i]!);
-    if (!m) {
-      i++;
-      continue;
-    }
+  const raw: string[] = [];
+  let at = 0;
+  const next = (): string => {
+    const end = text.indexOf("\0", at);
+    const field = text.slice(at, end);
+    at = end + 1;
+    return field;
+  };
+  while (text[at] === ":") {
+    const m = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])(\d*)$/.exec(next())!;
     const letter = m[5]!;
     const kind = KINDS[letter] ?? "modified";
     const two = letter === "R" || letter === "C";
-    const first = f[i + 1]!;
-    const second = two ? f[i + 2]! : first;
-    i += two ? 3 : 2;
+    const first = next();
+    const second = two ? next() : first;
+    raw.push(letter);
     files.push({
       kind,
       oldPath: kind === "added" ? null : first,
@@ -110,11 +115,17 @@ export function parseDiff(raw: string, patch: string): FileDiff[] {
       hunks: [],
     });
   }
-  const sections = splitPatch(patch);
+  const sections = splitPatch(text.slice(at + 1));
   files.forEach((file, i) => {
     if (sections[i]) readSection(file, sections[i]!);
   });
-  return files;
+  // A file in conflict comes twice: once to say so, and once with its changes.
+  return files.flatMap((f, i) => {
+    if (i > 0 && raw[i - 1] === "U" && files[i - 1]!.newPath === (f.newPath ?? f.oldPath)) return [];
+    const after = files[i + 1];
+    const same = raw[i] === "U" && after !== undefined && (after.newPath ?? after.oldPath) === f.newPath;
+    return [same ? { ...after, kind: "unmerged", oldPath: f.oldPath, newPath: f.newPath } : f];
+  });
 }
 
 /** One entry per file header. Content lines always start with " ", "+", "-" or "\\", so headers stand out. */

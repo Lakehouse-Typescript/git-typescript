@@ -33,6 +33,8 @@ export interface HttpCall {
   /** Content-Length, when there is one. */
   length: BStr | null;
   body: ByteSource;
+  /** Somebody else has decided that this may be done, whatever the repository says. */
+  granted?: boolean | undefined;
 }
 
 /** Where the answer goes: a status if it is not 200, headers, `start()`, then the body. */
@@ -63,6 +65,12 @@ const LOOSE = /\/objects\/[0-9a-f]{2}\/(?:[0-9a-f]{38}|[0-9a-f]{62})$/;
 const PACK = /\/objects\/pack\/pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(pack|idx)$/;
 const SERVICE = /\/git-(upload-pack|receive-pack|upload-archive)$/;
 const LISTS = /\/(?:HEAD|info\/refs|objects\/info\/(?:packs|alternates|http-alternates))$/;
+
+/** Splits an address into the repository and what is wanted from it; null for anything that is not served. */
+export function splitAddress(path: BStr): { dir: BStr; file: BStr } | null {
+  const at = SERVICE.exec(path) ?? LISTS.exec(path) ?? LOOSE.exec(path) ?? PACK.exec(path);
+  return at && { dir: path.slice(0, at.index), file: at[0] };
+}
 
 /** Answer the call; false when a service broke down after its answer had begun. */
 export async function answerHttp(ctx: Context, call: HttpCall, reply: HttpReply): Promise<boolean> {
@@ -113,13 +121,12 @@ class Exchange {
 
   async answer(): Promise<boolean> {
     const { method, path } = this.call;
-    const at = SERVICE.exec(path) ?? LISTS.exec(path) ?? LOOSE.exec(path) ?? PACK.exec(path);
+    const at = splitAddress(path);
     if (!at) throw new Refusal(404, `Request not supported: '${path}'`);
-    const file = at[0];
+    const { file } = at;
     const service = SERVICE.exec(file)?.[1] as Service | undefined;
     if (service ? method !== "POST" : method !== "GET" && method !== "HEAD") return this.wrongMethod(service ? "POST" : "GET, HEAD");
-    const dir = path.slice(0, at.index);
-    this.open(dir);
+    this.open(at.dir);
     if (service) return this.serve(service);
     if (file === "/info/refs") return this.refs();
     this.allowFiles();
@@ -150,14 +157,16 @@ class Exchange {
       if (e instanceof GitError && e.code === "NOT_A_REPOSITORY") throw new Refusal(404, `Not a git repository: '${dir}'`);
       throw e;
     }
-    if (ctx.env["GIT_HTTP_EXPORT_ALL"] === undefined && !exists(ctx.fs, `${this.repo.gitDir}/git-daemon-export-ok`)) throw new Refusal(404, `Repository not exported: '${dir}'`);
+    const { granted } = this.call;
+    if (!granted && ctx.env["GIT_HTTP_EXPORT_ALL"] === undefined && !exists(ctx.fs, `${this.repo.gitDir}/git-daemon-export-ok`)) throw new Refusal(404, `Repository not exported: '${dir}'`);
     const { config } = this.repo;
     const known = !!ctx.env["REMOTE_USER"];
+    const offered = (key: BStr, usual: boolean): boolean => granted || config.bool(key, usual);
     this.offers = {
-      files: config.bool("http.getanyfile", true),
-      "upload-pack": config.bool("http.uploadpack", true),
-      "receive-pack": config.bool("http.receivepack", known),
-      "upload-archive": config.bool("http.uploadarchive", known),
+      files: offered("http.getanyfile", true),
+      "upload-pack": offered("http.uploadpack", true),
+      "receive-pack": offered("http.receivepack", known),
+      "upload-archive": offered("http.uploadarchive", known),
     };
   }
 

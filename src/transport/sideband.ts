@@ -49,7 +49,9 @@ export class RemoteText {
     let out = "";
     for (let m = /[\n\r]/.exec(text); m; m = /[\n\r]/.exec(text)) {
       const line = text.slice(0, m.index);
-      if (!(ctx.onProgress && this.tell(line)) || this.progress) out += `${this.before}${this.dress(line)}${line === "" ? "" : this.behind}${m[0]}`;
+      const bar = this.tell(line);
+      if (!bar && line !== "") ctx.onRemoteMessage?.(toText(line));
+      if (!(ctx.onProgress && bar) || this.progress) out += `${this.before}${this.dress(line)}${line === "" ? "" : this.behind}${m[0]}`;
       text = text.slice(m.index + 1);
     }
     this.line = text;
@@ -58,6 +60,7 @@ export class RemoteText {
 
   /** Pass on the state of a progress bar; false for a line that is something else. */
   private tell(line: BStr): boolean {
+    if (!this.ctx.onProgress && !this.ctx.onRemoteMessage) return false;
     const m = /^([A-Z][^:%]*): +(?:\d+% \((\d+)\/(\d+)\)|(\d+))(?:, [^,]*)??(, done\.)?$/.exec(line);
     if (!m) return false;
     const now = this.ctx.platform.now();
@@ -72,6 +75,7 @@ export class RemoteText {
   /** Show what came without a line end. */
   finish(): void {
     if (this.line === "") return;
+    this.ctx.onRemoteMessage?.(toText(this.line));
     this.ctx.err(`${this.before}${this.dress(this.line)}\n`);
     this.line = "";
   }
@@ -79,6 +83,7 @@ export class RemoteText {
   /** What the other side says before it hangs up. */
   last(data: Uint8Array): void {
     this.finish();
+    this.ctx.onRemoteMessage?.(toText(bin(data)).trimEnd());
     this.ctx.err(`${this.before}${this.dress(bin(data))}\n`);
   }
 

@@ -2,15 +2,15 @@ import type { Invocation } from "../cli/command.js";
 import { fatal } from "../util/errors.js";
 import { LogCommand } from "../revision/log-command.js";
 
-export function log(c: Invocation): number {
+export async function log(c: Invocation): Promise<number> {
   const l = new LogCommand(c, { merges: "off", always: true, follow: true, want: "committish" });
-  l.run();
+  await l.run();
   return l.status();
 }
 
-export function show(c: Invocation): number {
+export async function show(c: Invocation): Promise<number> {
   const l = new LogCommand(c, { merges: "dense", always: true, format: "patch", noWalk: true, objects: true });
-  l.runObjects();
+  await l.runObjects();
   return l.status();
 }
 
@@ -33,12 +33,12 @@ If you need a replacement:
 
 `;
 
-export function whatchanged(c: Invocation): number {
+export async function whatchanged(c: Invocation): Promise<number> {
   const l = new LogCommand(c, { merges: "off", always: false, full: true, format: "raw", want: "committish" });
   if (!l.stillUsed) {
     c.ctx.err(FAREWELL);
     throw fatal("refusing to run without --i-still-use-this", "INVALID_ARGUMENT");
   }
-  l.run();
+  await l.run();
   return l.status();
 }

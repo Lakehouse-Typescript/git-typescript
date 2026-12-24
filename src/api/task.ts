@@ -2,7 +2,7 @@ import type { Env } from "../context.js";
 import type { HttpCall, HttpReply, Listening } from "../server/http-handler.js";
 import type { BStr } from "../util/bytes.js";
 import type { GitErrorCode } from "../util/errors.js";
-import type { CredentialCallback, ProgressCallback } from "./callbacks.js";
+import type { Callbacks } from "./callbacks.js";
 
 /** One command line with its surroundings, in a form that another thread can take. */
 export interface Task {
@@ -18,10 +18,10 @@ export interface Outcome {
   /** What kind of error ended the command, when that is known. */
   code: GitErrorCode | null;
 }
-export interface Listeners {
-  onCredential?: CredentialCallback;
-  onProgress?: ProgressCallback;
-  signal?: AbortSignal;
+export interface Listeners extends Callbacks {
+  signal: AbortSignal;
+  /** Gets the output to read while it is written. It does not wait for the end then. */
+  onOutput?: ((output: ReadableStream<Uint8Array>) => void) | undefined;
 }
 
 /** Runs commands and answers requests away from the thread that asks. */
