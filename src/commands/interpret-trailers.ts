@@ -35,7 +35,7 @@ export function interpretTrailers(c: Invocation): number {
     else add.push({ text, where, ifExists, ifMissing });
   });
   const files = p.parse(c.args);
-  if (o.onlyInput && add.length) throw p.usageError("--trailer with --only-input does not make sense");
+  if (o.onlyInput && add.length) throw p.usageFatal("--trailer with --only-input does not make sense");
   o.add = add;
   if (!files.length) {
     if (inPlace) throw fatal("no input file given for in-place editing");

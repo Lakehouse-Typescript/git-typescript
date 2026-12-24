@@ -122,6 +122,7 @@ class RepositoryDiff {
     this.q = new RevisionQuery(repo, {
       diff: this.d,
       objects: true,
+      still: true,
       unknown: (args, i) => {
         this.own.push(args[i]!);
         return 1;
@@ -282,6 +283,7 @@ class RepositoryDiff {
     const { repo, d, q } = this;
     const opts = this.special(["--cached", "--staged", "--merge-base"]);
     const cached = opts.has("--cached") || opts.has("--staged");
+    if (q.settings.maxCount >= 0) throw this.usage();
     if (!cached) repo.enterWorkTree();
     d.nameSides("c", cached ? "i" : "w");
     const { mergeDiff } = q.log;

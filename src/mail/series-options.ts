@@ -6,7 +6,7 @@ import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
 import { bin, type BStr } from "../util/bytes.js";
-import { fatal, strerror } from "../util/errors.js";
+import { ExitError, fatal, strerror } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { FULL_VERSION } from "../version.js";
 
@@ -155,7 +155,7 @@ export class SeriesOptions {
         this.listGiven = true;
       })
       .bool("numbered-files", "use simple number sequence for output file names", (v) => (this.numberedFiles = v))
-      .str("suffix", "sfx", "use <sfx> instead of '.patch'", (v) => (this.suffix = v ?? ""))
+      .str("suffix", "sfx", "use <sfx> instead of '.patch'", (v) => (this.suffix = v ?? ".patch"))
       .int("start-number", "n", "start numbering patches at <n> instead of 1", (v) => (this.startNumber = v))
       .str("v,reroll-count", "reroll-count", "mark the series as Nth re-roll", (v) => (this.reroll = v))
       .int("filename-max-length", "n", "max length of output filename", (v) => (this.maxName = v))
@@ -193,7 +193,7 @@ export class SeriesOptions {
       .opt("attach", "boundary", "attach the patch", (v, off) => (this.attach = off ? null : { boundary: v ?? FULL_VERSION, inline: false }))
       .opt("inline", "boundary", "inline the patch", (v) => (this.attach = { boundary: v ?? FULL_VERSION, inline: true }), { noNeg: true })
       .opt("thread", "style", "enable message threading, styles: shallow, deep", (v, off) => {
-        if (v !== null && v !== "shallow" && v !== "deep") throw o.usageError();
+        if (v !== null && v !== "shallow" && v !== "deep") throw new ExitError(129);
         this.threading = off ? "none" : (v ?? "shallow");
       })
       .str("signature", "signature", "add a signature", (v) => {
@@ -213,7 +213,7 @@ export class SeriesOptions {
         if (v === null) this.rangeDiffNotes = [];
         else (this.rangeDiffNotes ??= []).push(v);
       })
-      .int("creation-factor", "n", "percentage by which creation is weighted", (v) => (this.creationFactor = v))
+      .int("creation-factor", "n", "percentage by which creation is weighted", (v) => (this.creationFactor = v === -1 ? null : v))
       .bool("force-in-body-from", "show in-body From: even if identical to the e-mail header", (v) => (this.forceInBodyFrom = v));
   }
   /** The sender from the settings, as long as no option names another one. */

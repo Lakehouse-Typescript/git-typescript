@@ -17,7 +17,7 @@ import { graphStyle, GraphText } from "../revision/graph-text.js";
 import { withUpcoming } from "../revision/log-print.js";
 import { ObjectWalk, unwrapTags } from "../revision/objects.js";
 import { PrettyPrinter } from "../revision/pretty.js";
-import { RevisionQuery, type WalkedCommit } from "../revision/rev-list.js";
+import { RevisionQuery, sideMark, type WalkedCommit } from "../revision/rev-list.js";
 import type { Entry, HistoryWalk } from "../revision/walk.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
@@ -220,7 +220,7 @@ class RevList {
     const { diff } = this;
     if (log.recursive || log.fullDiff || merges || diff.picks || diff.filter !== null || [...diff.formats].some((f) => f !== "no-output")) throw this.usage();
     if (log.verbose) this.header = true;
-    if (log.notes.show) throw fatal("rev-list does not support display of notes", "INVALID_ARGUMENT");
+    if (log.notes.show ?? log.notesByDefault) throw fatal("rev-list does not support display of notes", "INVALID_ARGUMENT");
     if (this.nul && (this.header || log.format || log.graph || this.timestamp || this.bisect || this.diskUsage !== "no" || this.bitmaps || q.edgeHint || q.leftRight || q.cherryMark)) {
       throw fatal("-z option used with unsupported option", "INVALID_ARGUMENT");
     }
@@ -366,7 +366,7 @@ class RevList {
   private message(w: WalkedCommit): void {
     const { text, query: q } = this;
     const { format } = q.log;
-    const body = this.pretty!.print(w.oid, { parents: w.shown, mark: w.mark === "" ? ">" : w.mark, ...(this.graph ? { column: this.graph.columns } : {}) });
+    const body = this.pretty!.print(w.oid, { parents: w.shown, mark: sideMark(w), ...(this.graph ? { column: this.graph.columns } : {}) });
     text.write(body);
     text.rest();
     if (!format) text.write("\0");

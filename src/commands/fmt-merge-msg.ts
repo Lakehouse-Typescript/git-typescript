@@ -28,6 +28,6 @@ export function fmtMergeMsg(c: Invocation): number {
     }
   }
   const configured = logEntries(repo);
-  ctx.out(mergeMessage(repo, list, { message, log: log ?? configured, into }));
+  ctx.out(mergeMessage(repo, list, { message, log: log ?? configured, into, credits: true }));
   return 0;
 }

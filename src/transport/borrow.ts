@@ -32,6 +32,7 @@ export function addReferences(repo: Repository, list: readonly { path: BStr; opt
 function objectsOf(repo: Repository, path: BStr): BStr {
   const { ctx } = repo;
   const found = findLocal(ctx, path);
+  if (path === "") throw fatal("path '' does not exist", "NOT_FOUND");
   if (!found || found.bundle) throw fatal(`reference repository '${path}' is not a local repository.`, "NOT_A_REPOSITORY");
   const other = openLocal(ctx, found.path);
   try {

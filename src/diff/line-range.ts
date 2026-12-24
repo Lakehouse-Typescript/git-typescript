@@ -1,6 +1,6 @@
 import type { BStr } from "../util/bytes.js";
-import { fatal, GitError } from "../util/errors.js";
-import { posixRegExp } from "../util/regex.js";
+import { fatal } from "../util/errors.js";
+import { posixRegExp, regexProblem } from "../util/regex.js";
 import type { FuncMatcher } from "./driver.js";
 import { funcText } from "./hunks.js";
 
@@ -106,12 +106,10 @@ export class LineRangeReader {
   }
 
   private compile(pattern: BStr, where: string): RegExp {
-    try {
-      return posixRegExp(pattern, { utf8: this.utf8 });
-    } catch (e) {
-      if (e instanceof GitError) throw fatal(`${where}: Invalid regular expression`);
-      throw e;
-    }
+    const o = { utf8: this.utf8 };
+    const why = regexProblem(pattern, o);
+    if (why !== null) throw fatal(`${where}: ${why}`);
+    return posixRegExp(pattern, o);
   }
 }
 

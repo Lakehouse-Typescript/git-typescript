@@ -196,7 +196,7 @@ export async function packObjects(c: Invocation): Promise<number> {
     .bool("cruft", "create a cruft pack", (v) => (s.cruft = v))
     .opt("cruft-expiration", "time", "expire cruft objects older than <time>", (v, off) => {
       s.cruftCutoff = off || v === null ? null : when(v);
-      if (!off) s.cruft = s.cruft || v !== null;
+      if (!off) s.cruft = true;
     })
     .bool("sparse", "use the sparse reachability algorithm", (v) => (s.sparse = v))
     .bool("thin", "create thin packs", (v) => (s.thin = v))
@@ -252,7 +252,7 @@ export async function packObjects(c: Invocation): Promise<number> {
   if (s.cruft && (s.revs || internalRevs)) throw fatal("cannot use internal rev list with --cruft");
   if (!s.stdinPacks && !s.cruft) s.revs = s.revs || internalRevs;
   if (s.stdout) {
-    if (c.args.some((a) => a.startsWith("--max-pack-size"))) throw fatal("--max-pack-size cannot be used to build a pack for transfer");
+    if (s.maxPackSize > 0 && c.args.some((a) => a.startsWith("--max-pack-size"))) throw fatal("--max-pack-size cannot be used to build a pack for transfer");
     s.maxPackSize = 0;
   } else if (s.thin) throw fatal("--thin cannot be used to build an indexable pack");
   if (s.maxPackSize > 0 && s.maxPackSize < MIN_PACK_SIZE) {

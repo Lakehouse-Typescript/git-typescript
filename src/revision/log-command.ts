@@ -276,7 +276,7 @@ export class LogCommand {
   run(p: LogPrinter = this.printer()): void {
     const { settings, log } = this.query;
     let left = -1;
-    if (this.selective && !settings.reverse) {
+    if ((this.selective || !this.d.always) && !settings.reverse) {
       left = settings.maxCount;
       settings.maxCount = -1;
       if (left === 0) return;

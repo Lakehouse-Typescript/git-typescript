@@ -3,6 +3,7 @@ import type { Oid } from "../objects/hash.js";
 import { S_IFDIR, S_IFMT } from "../platform/types.js";
 import type { Repository } from "../repository.js";
 import { bin, splitLines, trimEndBytes, type BStr } from "../util/bytes.js";
+import { fatal } from "../util/errors.js";
 import { diffColors } from "./colors.js";
 import { diffTreeIndex, diffTrees } from "./compare.js";
 import { diffcore, type DiffContext } from "./diffcore.js";
@@ -35,8 +36,16 @@ export interface CombinedFile {
   parents: { one: DiffSide; status: DiffStatus }[];
 }
 
+/** Some options make no sense for a combined diff. */
+export function refuseCombined(opts: DiffOptions): void {
+  for (const [on, name] of [[opts.ignoreRegex.length, "--ignore-matching-lines"], [opts.outputFile !== null, "--output"]] as const) {
+    if (on) throw fatal(`combined diff and '${name}' cannot be used together`, "INVALID_ARGUMENT");
+  }
+}
+
 /** Trees against a tree, or against the work tree when `result` is null. */
 export function showCombined(repo: Repository, parents: readonly Oid[], result: Oid | null, opts: DiffOptions, cx: CombineContext): void {
+  refuseCombined(opts);
   const inner = opts.clone();
   inner.recursive = true;
   inner.reverse = false;
@@ -89,6 +98,7 @@ function showFiles(files: readonly CombinedFile[], opts: DiffOptions, cx: Combin
 
 /** One file of the work tree against two versions of it. */
 export function showCombinedFile(two: DiffSide, sides: DiffSide[], opts: DiffOptions, cx: CombineContext): void {
+  refuseCombined(opts);
   const gone = two.mode === 0 && !two.worktree;
   const f: CombinedFile = { two, gone, parents: sides.map((one) => ({ one, status: "M" })) };
   if (opts.has("raw") || opts.has("name-only") || opts.has("name-status")) cx.out.write(rawCombined(f, opts, cx));

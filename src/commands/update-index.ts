@@ -171,6 +171,8 @@ class Updater {
         }
       }
       big.finish();
+      // Nothing else is done after this one.
+      if (this.untrackedCache === "test") return testDirectoryTimes(repo) ? 0 : 1;
       this.settings();
       this.setSplitIndex();
       this.setUntrackedCache();
@@ -194,10 +196,6 @@ class Updater {
     const { ctx, repo } = c;
     if (how === null) return;
     const usual = untrackedSetting(repo.config);
-    if (how === "test") {
-      this.failed = !testDirectoryTimes(repo);
-      return;
-    }
     const on = how !== "off";
     if (usual === !on) {
       const [state, verb] = on ? ["false", "enable"] : ["true", "disable"];

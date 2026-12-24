@@ -55,7 +55,7 @@ async function create(c: Invocation, args: BStr[]): Promise<number> {
   const repo = c.maybeRepo;
   if (!repo) throw fatal("Need a repository to create a bundle.", "NOT_A_REPOSITORY");
   let unknown: BStr | null = null;
-  const query = new RevisionQuery(repo, { objects: true, unknown: (list, i) => ((unknown ??= list[i]!), 1) });
+  const query = new RevisionQuery(repo, { objects: true, fromTop: true, unknown: (list, i) => ((unknown ??= list[i]!), 1) });
   query.objects = true;
   query.parse(rest);
   if (unknown !== null) {

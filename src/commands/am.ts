@@ -119,6 +119,7 @@ export async function am(c: Invocation): Promise<number> {
     if (input.rebasing) o.threeWay = true;
     const { prefix } = repo;
     input.paths = paths.map((f) => (prefix === "" || f.startsWith("/") || f === "-" ? f : `${prefix}/${f}`));
+    if (o.interactive && !paths.length) throw fatal("interactive mode requires patches on the command line");
     return work.start(input);
   }
   if (paths.length || (action === null && !ctx.stdin.isTTY)) throw fatal(`previous rebase directory ${session.shown()} still exists but mbox given.`);

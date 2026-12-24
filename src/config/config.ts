@@ -418,14 +418,19 @@ export class Config {
   }
 
   loadText(text: BStr, src: ConfigSource, origin: ConfigOrigin, env: ConfigEnvironment, inc: IncludeContext | null, depth = 0): void {
-    let raw: RawEntry[];
+    const raw: RawEntry[] = [];
     try {
-      raw = parseConfig(text);
+      parseConfig(text, raw);
     } catch (e) {
       if (!(e instanceof ConfigSyntaxError)) throw e;
+      this.addAll(raw, src, origin, env, inc, depth);
       const what = origin === "file" ? `file ${src.shown}` : origin === "blob" ? `blob ${src.shown}` : origin === "standard input" ? "standard input" : `${origin} ${src.shown}`;
       throw fatal(`bad config line ${e.line} in ${what}`, "CONFIG_INVALID");
     }
+    this.addAll(raw, src, origin, env, inc, depth);
+  }
+
+  private addAll(raw: readonly RawEntry[], src: ConfigSource, origin: ConfigOrigin, env: ConfigEnvironment, inc: IncludeContext | null, depth: number): void {
     for (const r of raw) {
       if (this.urlsAllowed === false && REMOTE_URL.test(r.key)) {
         throw fatal("remote URLs cannot be configured in file directly or indirectly included by includeIf.hasconfig:remote.*.url", "CONFIG_INVALID");

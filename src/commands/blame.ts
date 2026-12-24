@@ -190,7 +190,8 @@ function run(c: Invocation, name: "blame" | "annotate"): number {
   const query = RevisionQuery.parse(repo, [...named.revs, "--"], { diff: others, objects: true, fallback: repo.bare && contents === null ? "HEAD" : undefined });
   diff.textconv = others.textconv;
   diff.indentHeuristic = others.indentHeuristic;
-  if (query.log.date) o.date = query.log.date;
+  if (name === "annotate") o.date = dateMode("iso");
+  else if (query.log.date) o.date = query.log.date;
   if (query.log.encoding !== undefined) o.encoding = query.log.encoding || null;
   o.digits = abbrev === 0 ? repo.algo.hexsz : abbrev;
   if (o.repeated === null && o.ages === null) {

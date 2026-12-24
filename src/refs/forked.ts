@@ -12,9 +12,9 @@ export function upstreamMatcher(repo: Repository, args: readonly BStr[]): (ref: 
     const m = a === "" ? null : revisions(repo).findRef(a);
     if (m && /^refs\/(heads|remotes)\//.test(m.ref)) names.add(m.ref);
     else {
-      const re = hasGlob(a) ? wildRegExp(a, { pathname: true }) : null;
-      if (re === null) throw fatal(`'${a}' is not a valid branch or pattern`, "INVALID_ARGUMENT");
-      globs.push(re);
+      if (!hasGlob(a)) throw fatal(`'${a}' is not a valid branch or pattern`, "INVALID_ARGUMENT");
+      const re = wildRegExp(a, { pathname: true });
+      if (re) globs.push(re);
     }
   }
   return (ref) => {

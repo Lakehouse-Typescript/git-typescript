@@ -32,5 +32,12 @@ export async function uploadPack(c: Invocation): Promise<void> {
 function patientWire(ctx: Context, seconds: number): Wire {
   const processes = ctx.platform.processes;
   if (!processes || ctx.stdin.fd === null) return stdioWire(ctx);
-  return { ...stdioWire(ctx), source: limited(processes.attach(ctx.stdin.fd, "r").source, seconds) };
+  let source: Wire["source"];
+  try {
+    source = processes.attach(ctx.stdin.fd, "r").source;
+  } catch {
+    // A file keeps nobody waiting.
+    return stdioWire(ctx);
+  }
+  return { ...stdioWire(ctx), source: limited(source, seconds) };
 }

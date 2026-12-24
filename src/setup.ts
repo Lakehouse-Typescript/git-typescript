@@ -84,6 +84,7 @@ function real(ctx: Context, p: BStr): BStr {
 
 /** Links on the way are followed, the last part need not exist. */
 export function realPlace(ctx: Context, dir: BStr): BStr {
+  if (dir === "") throw fatal("The empty string is not a valid path", "INVALID_ARGUMENT");
   const { fs } = ctx;
   try {
     const up = fs.realpath(dirname(dir));

@@ -146,8 +146,8 @@ export class LogOptions {
         this.dateGiven = true;
         break;
       case "--no-notes": this.notes.clear(); break;
-      case "--standard-notes": this.notes.addStandard(); break;
-      case "--no-standard-notes": this.notes.standard = false; break;
+      case "--standard-notes": this.notes.wantStandard(true); break;
+      case "--no-standard-notes": this.notes.wantStandard(false); break;
       case "--show-notes-by-default": this.notesByDefault = true; break;
       case "--show-signature": this.showSignature = true; break;
       case "--no-show-signature": this.showSignature = false; break;

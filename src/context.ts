@@ -125,7 +125,8 @@ export class Context implements ConfigEnvironment {
 
   /** Absolute form of a path given by the user. */
   abs(p: BStr): BStr {
-    return resolve(p.startsWith("/") ? "/" : this.cwd, p);
+    // Without a name there is nothing, not even here.
+    return p === "" ? p : resolve(p.startsWith("/") ? "/" : this.cwd, p);
   }
 
   // ---- messages

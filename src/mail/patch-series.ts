@@ -64,11 +64,13 @@ export class PatchSeries {
     const { diff, o } = this;
     const silent = diff.has("no-output");
     for (const f of ["name-only", "name-status", "check"] as const) if (diff.has(f)) throw fatal(`--${f} does not make sense`);
+    if (this.query.log.mergeDiff === "remerge") throw fatal("--remerge-diff does not make sense");
     diff.addFormat("patch");
     if (!o.patchOnly && !silent && diff.formats.size === 1) for (const f of ["stat", "summary"] as const) diff.addFormat(f);
     if (!diff.statWidth) diff.statWidth = 72;
     diff.fitTerminal = false;
-    diff.abbrev = -1;
+    if (this.query.log.abbrev === undefined) diff.abbrev = -1;
+    diff.rotateLoosely = true;
     if (o.binary) diff.binary = true;
     diff.recursive = true;
   }

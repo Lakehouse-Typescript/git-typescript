@@ -1,6 +1,6 @@
 import type { Oid } from "../objects/hash.js";
 import type { Repository } from "../repository.js";
-import { showCombined } from "./combined.js";
+import { refuseCombined, showCombined } from "./combined.js";
 import { diffTrees } from "./compare.js";
 import { diffcore } from "./diffcore.js";
 import type { DiffOptions } from "./options.js";
@@ -53,6 +53,7 @@ export function showCommitDiff(repo: Repository, commit: Oid, parents: readonly 
     const again = remerge(repo, parents[0]!, parents[1]!);
     against(again.tree, null, again.remarks);
   } else if (o.merges !== "off") {
+    refuseCombined(opts);
     shown = o.header(null) !== false;
     showCombined(repo, parents.map((p) => repo.node(p).tree), tree, opts, { ...cx, dense: o.merges === "dense", allPaths: o.allPaths });
   }

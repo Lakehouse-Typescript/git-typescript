@@ -19,7 +19,7 @@ import { signatureLines } from "./log-signature.js";
 import type { FileFollower } from "./follow.js";
 import type { MatchHighlighter } from "./message-filter.js";
 import { PrettyPrinter, type CommitExtras, type EmailOptions, type PrettyFormat } from "./pretty.js";
-import type { WalkedCommit } from "./rev-list.js";
+import { sideMark, type WalkedCommit } from "./rev-list.js";
 
 /** Prints commits the way log, show and their relatives do: name, message, notes and changes. */
 
@@ -284,7 +284,7 @@ export class LogPrinter {
     const x: CommitExtras = {
       parents: parentsOf(c),
       ...(this.graph ? { column: this.graph.columns } : {}),
-      mark: c.mark === "" ? ">" : c.mark,
+      mark: sideMark(c),
       ...(c.source === undefined ? {} : { source: c.source }),
       ...(c.reflog ? { reflog: c.reflog } : {}),
       ...(s.notes ? { notes: () => this.pretty.notes(s.notes!, c.oid, true) } : {}),

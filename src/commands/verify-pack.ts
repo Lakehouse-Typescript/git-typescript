@@ -17,12 +17,12 @@ export function verifyPack(c: Invocation): number {
   const packs = o.parse(c.args);
   if (packs.length < 1) throw o.usageError();
   const algo = format === null ? (c.maybeRepo?.algo ?? SHA1) : hashAlgo(format);
-  if (!algo) throw fatal(`unknown hash algorithm '${format}'`);
   let bad = 0;
   for (const p of packs) {
     const path = p.replace(/\.idx$/, "").replace(/\.pack$/, "") + ".pack";
     let ok = true;
     try {
+      if (!algo) throw fatal(`unknown hash algorithm '${format}'`);
       verifyPackFile({ ctx, repo: c.maybeRepo }, algo, ctx.abs(path), path, { stat: verbose || statOnly, statOnly });
     } catch (e) {
       if (!(e instanceof GitError)) throw e;

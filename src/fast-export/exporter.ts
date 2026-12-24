@@ -189,7 +189,7 @@ export class Exporter {
 
   private count(): void {
     const { progress } = this.settings;
-    if (progress > 0 && ++this.written % progress === 0) this.put(`progress ${this.written} objects\n`);
+    if (progress !== 0 && ++this.written % progress === 0) this.put(`progress ${this.written} objects\n`);
   }
 
   private blob(oid: Oid): void {

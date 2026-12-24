@@ -344,6 +344,8 @@ export class Committer {
   private untouched(message: BStr, template: NamedFile, comment: BStr): boolean {
     const { cleanup } = this.plan;
     if (cleanup === "verbatim") return false;
+    // Amending goes without a template, there or not.
+    if (this.plan.reused && !this.repo.ctx.fs.stat(template.path)) return false;
     const before = cleanupMessage(readTemplate(this.repo, template), cleanup === "scissors" ? "whitespace" : cleanup, comment);
     return message.startsWith(before) && onlySignoffs(message, before.length);
   }

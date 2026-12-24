@@ -63,7 +63,7 @@ export function shortlog(c: Invocation): number {
   if (!o.groups.length) o.groups.push({ by: "author" });
 
   const log = new Shortlog(o, c.maybeRepo ? mailmap(repo) : Mailmap.load(repo, true));
-  if (query.given && !query.walkReflogs) {
+  if (query.items.length && !query.walkReflogs) {
     const { log: l } = query;
     const collector = new CommitCollector(repo, log, l.format, {
       ...(l.date ? { date: l.date } : {}), ...(l.abbrev !== undefined ? { abbrev: l.abbrev } : {}), ...(l.encoding !== undefined ? { encoding: l.encoding } : {}),

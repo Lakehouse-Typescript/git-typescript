@@ -37,8 +37,7 @@ export function splitWords(repo: Repository, words: readonly Word[], after: read
   if (!last) return null;
   if (names.length === 1 && repo.bare && revisions(repo).find(last.text, { quiet: true }) !== null) throw fatal("missing <path> to blame");
   // The old order: file first, then the revision.
-  const { ctx } = repo;
-  const swapped = names.length === 2 && !ctx.fs.lstat(ctx.abs(last.text)) && revisions(repo).find(last.text, { quiet: true }) !== null;
+  const swapped = names.length === 2 && revisions(repo).find(last.text, { quiet: true }) !== null;
   const file = swapped ? names[0]! : last;
   return { path: file.text, revs: words.filter((w) => w !== file).map((w) => w.text) };
 }

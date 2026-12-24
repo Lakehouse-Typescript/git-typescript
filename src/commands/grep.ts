@@ -48,6 +48,7 @@ class Grep {
   private readonly colors: GrepColors;
   /** The program that is to open the files; "" for the usual one. */
   private pager: BStr | null = null;
+  private threads = 0;
   private readonly show: Omit<SearchOptions, "allMatch" | "colors">;
 
   constructor(private readonly c: Invocation) {
@@ -108,14 +109,15 @@ class Grep {
       .bool("break", "print empty line between matches from different files", (v) => (show.breaks = v))
       .bool("heading", "show filename only once above matches from same file", (v) => (show.heading = v))
       .group()
-      .call("C,context", "n", "show <n> context lines before and after matches", (v, off, how) => {
-        if (!off && !/^-?\d+$/.test(v)) throw o.fail(`${how.described} expects a numerical value`);
+      .call("C,context", "n", "show <n> context lines before and after matches", (v, off) => {
+        if (!off && !/^-?\d+$/.test(v)) throw o.fail("switch `C' expects a numerical value");
         const n = off ? 0 : Number(v);
-        show.before = show.after = n < 0 ? Infinity : n;
+        show.before = n < 0 ? Infinity : n;
+        show.after = Math.max(n, 0);
       })
       .int("B,before-context", "n", "show <n> context lines before matches", (v) => (show.before = v), { noNeg: true, unsigned: true })
       .int("A,after-context", "n", "show <n> context lines after matches", (v) => (show.after = v), { noNeg: true, unsigned: true })
-      .int("threads", "n", "use <n> worker threads", (v) => checkThreads(v))
+      .int("threads", "n", "use <n> worker threads", (v) => (this.threads = v))
       .num("shortcut for -C NUM", (n) => (show.before = show.after = n))
       .bool("p,show-function", "show a line with the function name before matches", (v) => (show.funcName = v))
       .bool("W,function-context", "show the surrounding function", (v) => (show.funcBody = v))
@@ -184,15 +186,16 @@ class Grep {
       if (text === undefined || text === "--") throw fatal("no pattern given");
       given.push({ text, origin: "command line, " });
     }
-    const expr = this.expression(show.columns);
     const { objects, paths } = this.split(repo, args, inTree);
-    if (this.recurse && this.untracked) throw fatal("option not supported with --recurse-submodules");
+    if (this.recurse && this.untracked) throw fatal("--untracked not supported with --recurse-submodules");
+    if (show.most === 0) return 1;
+    checkThreads(this.threads);
+    const expr = this.expression(show.columns);
     if (this.untracked && this.cached) throw fatal("options '--untracked' and '--cached' cannot be used together");
     if (this.noIndex && this.cached) throw fatal("options '--no-index' and '--cached' cannot be used together");
     if (inTree && this.standard !== null) throw fatal("--[no-]exclude-standard cannot be used for tracked contents");
     if (this.cached && objects.length) throw fatal("both --cached and trees are given");
     if (inTree && !this.cached && !objects.length) repo.enterWorkTree();
-    if (show.most === 0) return 1;
 
     const attributes = new Attributes(repo, "checkin", lazyIndex(repo));
     const spec = Pathspec.parse(repo, paths, { preferCwd: true, anyTree: this.noIndex && !around }, () => attributes).limitedTo(this.maxDepth);

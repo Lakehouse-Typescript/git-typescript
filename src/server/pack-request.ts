@@ -146,9 +146,11 @@ export class PackRequest {
       return true;
     }
     if (line.startsWith("deepen-since ")) {
-      m = /^\s*\+?(\d+)$/.exec(line.slice(13));
-      if (!m || !Number(m[1])) throw fatal(`Invalid deepen-since: ${line}`);
-      this.since = Number(m[1]);
+      m = /^\s*(?:\+?|(-))(\d*)$/.exec(line.slice(13));
+      const at = m ? Number(m[2]) : NaN;
+      // A negative time counts from the far end, where the last one has a meaning of its own.
+      if (!(at < 2 ** 64) || (m?.[1] && at === 1)) throw fatal(`Invalid deepen-since: ${line}`);
+      this.since = m?.[1] && at ? 2 ** 64 - at : at;
       return true;
     }
     if (line.startsWith("deepen-not ")) {

@@ -17,6 +17,8 @@ export interface RegexOptions {
   global?: boolean;
   /** A character may be several bytes, see `usesUtf8`. */
   utf8?: boolean;
+  /** Where the pattern is from, for complaints. */
+  from?: string;
 }
 
 /** Whether the user's locale has characters of more than one byte. */
@@ -25,8 +27,8 @@ export function usesUtf8(env: Readonly<Record<string, BStr | undefined>>): boole
 }
 
 class PatternError extends GitError {
-  constructor(p: BStr, readonly why: string) {
-    super("INVALID_ARGUMENT", `command line, '${p}': ${why}`);
+  constructor(p: BStr, readonly why: string, from = "command line") {
+    super("INVALID_ARGUMENT", `${from}, '${p}': ${why}`);
   }
 }
 const bad = (p: BStr, why: string): Error => new PatternError(p, why);
@@ -264,10 +266,9 @@ export function regexSource(p: BStr, o: RegexOptions, inside = false): string {
 
 /** Works on byte strings. */
 export function posixRegExp(p: BStr, o: RegexOptions = {}): RegExp {
-  const src = regexSource(p, o);
   try {
-    return new RegExp(src, o.global ? "g" : "");
+    return new RegExp(regexSource(p, o), o.global ? "g" : "");
   } catch (e) {
-    throw bad(p, (e as Error).message);
+    throw new PatternError(p, e instanceof PatternError ? e.why : (e as Error).message, o.from);
   }
 }

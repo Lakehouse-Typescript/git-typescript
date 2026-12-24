@@ -74,6 +74,7 @@ export async function tag(c: Invocation): Promise<number | void> {
       const m = /^([+-]?\d+)([kmg]?)$/i.exec(v);
       if (!m) throw p.fail("switch `n' expects an integer value with an optional k/m/g suffix");
       lines = Number(m[1]) * 1024 ** " kmg".indexOf(m[2]!.toLowerCase() || " ");
+      if (lines === -1) lines = null;
     }
   }, { noNeg: true });
   p.mode("d,delete", "delete tags", () => (mode = "d"));
@@ -81,7 +82,7 @@ export async function tag(c: Invocation): Promise<number | void> {
   p.group("Tag creation options");
   p.bool("a,annotate", "annotated tag, needs a message", (v) => (annotate = v));
   p.str("m,message", "message", "tag message", (v) => texts.push(v!), { noNeg: true });
-  p.str("F,file", "file", "read message from file", (v) => (file = v));
+  p.str("F,file", "file", "read message from file", (v) => (file = v || null));
   p.str("trailer", "trailer", "add custom trailer(s)", (v) => (v === null ? (trailers.length = 0) : trailers.push(v)));
   p.bool("e,edit", "force edit of tag message", (v) => (edit = v));
   p.bool("s,sign", "annotated and GPG-signed tag", (v) => (sign = v));
@@ -145,6 +146,7 @@ export async function tag(c: Invocation): Promise<number | void> {
   if (mode === "d") return deleteTags(repo, args) ? 0 : 1;
   if (mode === "v") return verifyTags(repo, args, r.format === null ? null : formatOf(r.format, scope)) ? 0 : 1;
 
+  if (args.length === 0) throw p.usageError();
   if (args.length > 2) throw fatal("too many arguments", "INVALID_ARGUMENT");
   if (texts.length && file !== null) throw fatal("options '-F' and '-m' cannot be used together", "INVALID_ARGUMENT");
   const [name = "", start = "HEAD"] = args;

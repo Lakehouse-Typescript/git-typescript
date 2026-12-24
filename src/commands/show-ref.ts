@@ -39,8 +39,8 @@ export function showRef(c: Invocation): number {
   p.flag("h", "show the HEAD reference, even if it would be filtered out", () => (head = true), { hidden: true });
   p.bool("d,dereference", "dereference tags into object IDs", (v) => (peel = v));
   p.opt("s,hash", "n", "only show SHA1 hash using <n> digits", (v, off, how) => {
-    hashOnly = !off;
-    if (v !== null) digits = p.digits(v, how);
+    hashOnly = true;
+    if (v !== null) digits = p.digits(v, { ...how, described: "option `hash'" });
   });
   p.abbrev((n) => (digits = n));
   p.bool("q,quiet", "do not print results to stdout (useful with --verify)", (v) => (quiet = v));

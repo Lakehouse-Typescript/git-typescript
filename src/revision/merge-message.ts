@@ -16,8 +16,10 @@ export const DEFAULT_LOG_ENTRIES = 20;
 export interface MergeMessageOptions {
   /** The user's own text, instead of "Merge branch ...". */
   message: BStr | null;
-  /** Commits to list for every merged head; 0 for none, negative for all. */
+  /** Commits to list for every merged head; none unless above 0. */
   log: number;
+  /** Name the people behind the listed commits, in comments. */
+  credits?: boolean;
   /** Name to use instead of the current branch. */
   into?: BStr | null;
 }
@@ -98,8 +100,8 @@ export function mergeMessage(repo: Repository, list: BStr, o: MergeMessageOption
   let out = o.message ?? (origins.length ? title(repo, origins, o.into ?? null) : "");
   const tags = heads.filter((h) => repo.odb.info(h.named).type === "tag");
   if (origins.length) out += tagTexts(repo, tags);
-  if (o.log !== 0) {
-    const log = shortlogs(repo, head, heads, o.log);
+  if (o.log > 0) {
+    const log = shortlogs(repo, head, heads, o.log, o.credits ?? false);
     if (log !== "" && out !== "" && !out.endsWith("\n")) out += "\n";
     out += log;
   }
@@ -178,12 +180,11 @@ class People {
   }
 }
 
-function shortlogs(repo: Repository, head: Oid, heads: readonly Head[], limit: number): BStr {
+function shortlogs(repo: Repository, head: Oid, heads: readonly Head[], limit: number, credits: boolean): BStr {
   const subject = new PrettyPrinter(repo, { kind: "user", text: "%s" }, { encoding: repo.config.get("i18n.commitencoding") ?? "UTF-8" });
   const prefix = commentPrefix(repo);
   const me = { author: repo.ident("author").name, committer: repo.ident("committer").name };
   let out = "";
-  if (limit < 0) limit = Infinity;
   for (const h of heads) {
     const authors = new People();
     const committers = new People();
@@ -199,7 +200,8 @@ function shortlogs(repo: Repository, head: Oid, heads: readonly Head[], limit: n
       authors.add(nameOf(author));
       if (++count <= limit) subjects.push(subject.print(c.oid).trim() || c.oid);
     }
-    out += `\n${authors.line("By", me.author, prefix)}${committers.line("Via", me.committer, prefix)}`;
+    out += "\n";
+    if (credits) out += authors.line("By", me.author, prefix) + committers.line("Via", me.committer, prefix);
     out += count > limit ? `* ${h.name}: (${count} commits)\n` : `* ${h.name}:\n`;
     if (h.branch !== null && repo.config.bool("merge.branchdesc", false)) {
       const text = repo.config.get(`branch.${h.branch}.description`);

@@ -107,12 +107,7 @@ export async function pull(c: Invocation): Promise<number> {
   on("update-shallow", "accept refs that update .git/shallow");
   value("refmap", "refmap", "specify fetch refmap", { noNeg: true });
   list("o,server-option", "server-specific", "option to transmit");
-  for (const n of ["4", "6"]) {
-    cli.bool(`${n},ipv${n}`, `use IPv${n} addresses only`, (v) => {
-      if (!v) throw cli.usageError(`unknown option \`no-ipv${n}'`);
-      h.set(`ipv${n}`, `--ipv${n}`);
-    });
-  }
+  for (const n of ["4", "6"]) on(`${n},ipv${n}`, `use IPv${n} addresses only`);
   list("negotiation-restrict", "revision", "report that we have only objects reachable from this object", { slot: "negotiation" });
   list("negotiation-tip", "revision", "alias of --negotiation-restrict", { slot: "negotiation", aliasOf: "negotiation-restrict" });
   list("negotiation-include", "revision", "ensure this ref is always sent as a negotiation have", { slot: "negotiation" });

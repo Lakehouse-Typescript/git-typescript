@@ -48,6 +48,11 @@ export class NotesSelection {
     this.show = true;
     this.standard = true;
   }
+  /** --[no-]standard-notes chooses the notes, without asking for any. */
+  wantStandard(on: boolean): void {
+    if (on) this.show ??= false;
+    this.standard = on;
+  }
   clear(): void {
     this.show = false;
     this.standard = null;

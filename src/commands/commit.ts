@@ -1,6 +1,7 @@
 import type { Invocation } from "../cli/command.js";
 import { namedFile } from "../cli/filename.js";
 import { isUsageRequest, Options } from "../cli/options.js";
+import { findPerson } from "../commit/author.js";
 import { warnAutoComment } from "../commit/comment.js";
 import { CommitRequest, Committer } from "../commit/committer.js";
 import { cleanupMode } from "../commit/message.js";
@@ -30,7 +31,7 @@ function declare(p: Options, r: CommitRequest, s: StatusSettings): void {
   p.bool("q,quiet", "suppress summary after successful commit", (v) => (r.quiet = v));
   p.count("v,verbose", "show diff in commit message template", () => s.verbose, (n) => (s.verbose = n));
   p.group("Commit message options");
-  p.str("F,file", "file", "read message from file", (v) => (r.file = namedFile(s.repo.ctx, s.repo, v ?? "")));
+  p.str("F,file", "file", "read message from file", (v) => (r.file = v === null ? null : namedFile(s.repo.ctx, s.repo, v)));
   p.str("author", "author", "override author for commit", (v) => (r.author = v));
   p.str("date", "date", "override date for commit", (v) => (r.date = v));
   p.str("m,message", "message", "commit message", (v) => (r.message = v === null ? null : line((r.message ? r.message + "\n" : "") + v)));
@@ -133,8 +134,10 @@ export async function commit(c: Invocation): Promise<number> {
     return oid;
   };
   const reused = reuse === null ? null : { oid: find(reuse), shown: reuse };
-  const fixup = r.fixup === null ? null : { kind: r.fixupKind, oid: find(r.fixup) };
-  const squash = r.squash === null ? null : find(r.squash);
+  // Trying it out does not ask for these.
+  const trial = r.dryRun || s.format !== null || s.nul;
+  const fixup = r.fixup === null || trial ? null : { kind: r.fixupKind, oid: find(r.fixup) };
+  const squash = r.squash === null || trial ? null : find(r.squash);
 
   if (r.patch) r.interactive = true;
   if (rewords) r.allowEmpty = true;
@@ -155,7 +158,8 @@ export async function commit(c: Invocation): Promise<number> {
   if (r.all && paths.length) throw fatal(`paths '${paths[0]} ...' with -a does not make sense`);
   if (args.length === 0 && (r.include || (r.only && !r.amend && !r.allowEmpty))) throw fatal("No paths with --include/--only does not make sense.");
 
-  if (s.format !== null || s.nul) r.dryRun = true;
+  if (trial) r.dryRun = true;
+  if (r.author !== null && !r.author.includes(">")) r.author = findPerson(repo, r.author);
   const format = s.resolveFormat("long");
 
   const mode: StagingMode = r.interactive ? "interactive" : r.all || (r.include && args.length > 0) ? "tracked" : args.length > 0 || r.only ? "only" : "index";

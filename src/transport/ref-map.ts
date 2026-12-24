@@ -66,7 +66,7 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
   let targets: FetchTarget[] = [];
   let followTags = o.tags === "follow";
   const aside: FetchTarget[] = [];
-  if (named.length) {
+  if (specs.length) {
     for (const s of specs) targets.push(...valid(repo, matching(repo, listed, byName, s, "merge")));
     followTags &&= specs.some((s) => s.dst !== null);
     // Refs that were asked for go to their usual places, too.
@@ -75,28 +75,30 @@ export function mapRefs(repo: Repository, remote: Remote, theirs: readonly Remot
     const gotBy = new Map(got.map((t) => [t.name, t]));
     for (const s of places) {
       // What is set up by its id is of use whatever else was asked for.
-      if (s.dst !== null && (s.pattern || s.exact || lookUp(gotBy, s.src))) aside.push(...valid(repo, matching(repo, got, gotBy, s, "none")));
+      if (!s.negative && (s.pattern || s.exact || lookUp(gotBy, s.src))) aside.push(...valid(repo, matching(repo, got, gotBy, s, "none")));
     }
   } else {
     if (o.refmap) throw fatal("--refmap option is only meaningful with command-line refspec(s)", "INVALID_ARGUMENT");
-    targets = usual(repo, remote, listed, byName, own);
+    targets = usual(repo, remote, listed, byName, own, o.prefetch ?? false);
     followTags &&= targets.some((t) => t.dst !== null);
   }
   if (o.tags === "all") targets.push(...matching(repo, listed, byName, ALL_TAGS, "not-for-merge"));
   else if (followTags) targets.push(...tagsToFollow(repo, theirs, targets));
   // Exceptions hold for tags as well, but what is left out still counts as near them.
-  const except = named.length ? specs : own;
+  const except = specs.length ? specs : own;
   const all = unique(repo, [...targets, ...aside].filter((t) => !excluded(except, t.name)));
   for (const t of all) t.old = t.dst === null ? null : repo.refs.oid(t.dst);
   return { targets: all, followTags };
 }
 
 /** What a fetch without refspecs gets. */
-function usual(repo: Repository, remote: Remote, listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, RemoteRef>, specs: readonly Refspec[]): FetchTarget[] {
+function usual(repo: Repository, remote: Remote, listed: readonly RemoteRef[], byName: ReadonlyMap<BStr, RemoteRef>, specs: readonly Refspec[], prefetch: boolean): FetchTarget[] {
   const all = remotesOf(repo);
   const branch = all.currentBranch();
   const merge = branch && branch.remote === remote.name ? branch.merge : [];
   if (!specs.length && !merge.length) {
+    // HEAD has no place of its own to be kept in.
+    if (prefetch) return [];
     const head = byName.get("HEAD");
     if (!head) throw fatal("couldn't find remote ref HEAD", "NOT_FOUND");
     return [{ name: "HEAD", oid: head.oid, exact: false, dst: null, force: false, use: "merge" }];

@@ -55,6 +55,9 @@ export interface WalkedCommit extends CommitNode {
   readonly reflog?: ReflogStep;
 }
 
+/** What %m stands for. */
+export const sideMark = (c: WalkedCommit): BStr => ("-=^".includes(c.mark || "?") ? c.mark : c.left ? "<" : ">");
+
 export interface RevisionOptions {
   /** Revision to use when the arguments name none, usually "HEAD". */
   fallback?: BStr;
@@ -74,6 +77,10 @@ export interface RevisionOptions {
   lost?: (oid: Oid, name: BStr) => boolean;
   /** Take all refs of the other work trees with --all, not only their HEAD: whatever is left out may be deleted. */
   everything?: boolean;
+  /** Only files at the top could be meant by a revision's name. */
+  fromTop?: boolean;
+  /** What is named gets compared; its history does not matter. */
+  still?: boolean;
 }
 
 /** What the refs of a work tree begin with when seen from another one. */
@@ -199,7 +206,7 @@ export class RevisionQuery {
       }
       if (this.revision(a)) {
         // Of `a^!` and `a^-` only `a` could be a file as well, and `a^@` never is one.
-        if (!dashDash && !this.missed && !a.endsWith("^@")) refuseBoth(repo, a.replace(/^\^|\^(?:!|-\d*)$/g, ""));
+        if (!dashDash && !this.missed && !a.endsWith("^@")) refuseBoth(repo, a.replace(/^\^|\^(?:!|-\d*)$/g, ""), this.o.fromTop ? "" : undefined);
         continue;
       }
       if (dashDash || a.startsWith("^")) throw fatal(`bad revision '${a}'`, "REVISION_NOT_FOUND");
@@ -528,6 +535,7 @@ export class RevisionQuery {
         if (this.cherryMark) throw together("--cherry-pick", "--cherry-mark");
         this.cherryPick = true;
         break;
+      case "--count": break;
       case "--parents": this.parents = true; break;
       case "--children": this.children = true; break;
       case "--reverse": s.reverse = !s.reverse; break;
@@ -605,7 +613,7 @@ export class RevisionQuery {
     if (diff && filter.ignoreCase) diff.pickaxe.ignoreCase = true;
     if (this.walkReflogs) this.openReflogs();
     else if (filter.uses("reflog")) throw fatal("the option '--grep-reflog' requires '--walk-reflogs'", "INVALID_ARGUMENT");
-    if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length && !this.noWalk) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
+    if (s.ancestryPath && !s.ancestryPath.length && !this.exclude.length && !this.noWalk && !this.o.still) throw fatal("--ancestry-path given but there are no bottom commits", "INVALID_ARGUMENT");
   }
 
   private refuseConflicts(narrowed: boolean): void {
@@ -615,6 +623,8 @@ export class RevisionQuery {
       if (s.maxCount >= 0) throw together("--max-count", "--max-count-oldest");
       if (s.skip > 0) throw together("--skip", "--max-count-oldest");
     }
+    const needsGraph = log.graphLaneLimit > 0 ? "--graph-lane-limit" : log.graphIndent !== null ? "--[no-]graph-indent" : null;
+    if (needsGraph !== null && !log.graph) throw fatal(`the option '${needsGraph}' requires '--graph'`, "INVALID_ARGUMENT");
     if (log.graph && log.linearBreak !== null) throw together("--show-linear-break", "--graph");
     if (this.walkReflogs) {
       const bad = this.exclude[this.beforeReflogs.exclude];
@@ -792,7 +802,7 @@ export class RevisionQuery {
     if (e.hidden) return "^";
     if (this.cherryMark && e.twin) return "=";
     if (this.leftRight) return e.left ? "<" : ">";
-    return this.cherryMark ? "+" : "";
+    return this.cherryMark && !this.log.graph ? "+" : "";
   }
 }
 

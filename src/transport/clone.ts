@@ -30,6 +30,7 @@ import { copyObjects, findLocal, openLocal, under, type LocalSource } from "./lo
 import { makePartial } from "./partial.js";
 import { ALL_TAGS, LOOKUP, mapRefs } from "./ref-map.js";
 import { headTarget } from "./remote-head.js";
+import { parseRefspec, type Refspec } from "./refspec.js";
 import type { RemoteRef } from "./remote-refs.js";
 import { isValidRemoteName, Remote, remotesOf } from "./remote.js";
 import { openTransport, using, type Transport } from "./transport.js";
@@ -212,6 +213,10 @@ class Clone {
     if (!isValidRemoteName(this.origin)) throw fatal(`'${this.origin}' is not a valid remote name`, "INVALID_ARGUMENT");
     if (o.revision !== null && o.branch !== null) throw fatal("options '--revision' and '--branch' cannot be used together", "USAGE");
     if (o.revision !== null && o.mirror) throw fatal("options '--revision' and '--mirror' cannot be used together", "USAGE");
+    if (o.revision !== null) {
+      this.asked = parseRefspec(o.revision, "fetch");
+      if (this.asked.negative) this.asked.src = o.revision;
+    }
     if (o.filterSubmodules && !o.filter) throw fatal("the option '--also-filter-submodules' requires '--filter'", "USAGE");
     if (o.submodules) {
       for (const p of o.submodules) file.add("submodule.active", p === "" ? "." : p);
@@ -332,7 +337,7 @@ class Clone {
   private prefixes(): BStr[] {
     const { o } = this;
     const forms = (name: BStr): BStr[] => LOOKUP.map((f) => f(name));
-    if (o.revision !== null) return this.isId(o.revision) ? ["HEAD"] : forms(o.revision);
+    if (o.revision !== null) return this.isId(o.revision) ? ["HEAD"] : forms(this.asked!.src);
     const out = this.remote.fetchSpecs.filter((s) => !s.negative && !s.exact).flatMap((s) => (s.pattern ? [s.src.slice(0, s.src.indexOf("*"))] : forms(s.src)));
     out.push(o.mirror ? "refs/" : "refs/heads/");
     if (!o.mirror && o.tags) out.push("refs/tags/");
@@ -340,6 +345,9 @@ class Clone {
     if (o.branch === null || !this.single) out.push("HEAD");
     return out;
   }
+
+  /** What --revision asks for. */
+  private asked: Refspec | null = null;
 
   private isId(text: BStr): boolean {
     return /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(text);
@@ -361,7 +369,7 @@ class Clone {
     const { single } = this;
     if (o.revision !== null) {
       const { revision } = o;
-      const r = this.isId(revision) ? { name: revision, oid: revision } : LOOKUP.map((f) => byName.get(f(revision))).find((x) => x);
+      const r = this.isId(revision) ? { name: revision, oid: revision } : LOOKUP.map((f) => byName.get(f(this.asked!.src))).find((x) => x);
       if (!r) throw fatal(`Remote revision ${revision} not found in upstream ${this.origin}`, "REF_NOT_FOUND");
       return { wanted: [{ name: r.name, oid: r.oid, dst: null }], head: r, theirs: null };
     }

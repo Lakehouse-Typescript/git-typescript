@@ -73,18 +73,19 @@ function makeRecord(repo: Repository, name: BStr): BStr {
 export function claimPath(repo: Repository, list: readonly LinkedWorktree[], path: BStr, o: { force: number; command: "add" | "move" }): void {
   const { fs } = repo.ctx;
   const abs = repo.ctx.abs(path);
+  const shown = path.startsWith("/") ? path : repo.prefix + path;
   const st = fs.lstat(abs);
   if (st) {
     const at = fs.stat(abs);
-    if (!at || !isDir(at.mode) || fs.readdir(abs).length > 0) throw fatal(`'${path}' already exists`, "INVALID_ARGUMENT");
+    if (!at || !isDir(at.mode) || fs.readdir(abs).length > 0) throw fatal(`'${shown}' already exists`, "INVALID_ARGUMENT");
   }
   const old = list.find((w) => w.path === realTarget(repo, abs));
   if (!old || old.id === null) return;
   const locked = old.locked !== null;
   if (o.force > (locked ? 1 : 0)) return deleteRecord(repo, old.id);
   const { command } = o;
-  if (locked) throw fatal(`'${path}' is a missing but locked worktree;\nuse '${command} -f -f' to override, or 'unlock' and 'prune' or 'remove' to clear`);
-  throw fatal(`'${path}' is a missing but already registered worktree;\nuse '${command} -f' to override, or 'prune' or 'remove' to clear`);
+  if (locked) throw fatal(`'${shown}' is a missing but locked worktree;\nuse '${command} -f -f' to override, or 'unlock' and 'prune' or 'remove' to clear`);
+  throw fatal(`'${shown}' is a missing but already registered worktree;\nuse '${command} -f' to override, or 'prune' or 'remove' to clear`);
 }
 
 /** Where something that may not exist yet would be, with the links on the way followed. */

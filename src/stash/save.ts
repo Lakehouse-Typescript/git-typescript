@@ -229,6 +229,7 @@ export class Saver {
     using file = TempFile.create(repo.ctx, "stash-index-", "", repo.gitDir);
     Index.fromTree(repo, headTree, file.path).write();
     await selectPatches(repo, { verb: "Stash", where: "", tree: headTree, change: "index", indexFile: file.path }, o.paths ?? [], picks);
+    repo.ctx.stdout.flush();
     return repo.readIndex(file.path).writeTree();
   }
 

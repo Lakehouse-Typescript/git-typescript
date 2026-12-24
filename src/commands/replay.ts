@@ -84,11 +84,17 @@ export function replay(c: Invocation): number {
     },
   });
   q.parse(args);
+  if (q.excludePromisor) {
+    ctx.error("unrecognized argument: --exclude-promisor-objects");
+    throw new ExitError(128);
+  }
+  // Commits are undone starting with the newest.
+  const oldestFirst = !given.revert;
+  if (oldestFirst && q.log.graph) throw fatal("options '--graph' and '--reverse' cannot be used together");
   const forced = (field: string): void => ctx.warning(`some rev walking options will be overridden as '${field}' bit in 'struct rev_info' will be forced`);
   if (q.settings.reverse) forced("reverse");
   if (q.settings.sort !== "none" && q.settings.sort !== "topo") forced("sort_order");
-  // Commits are undone starting with the newest.
-  q.settings.reverse = !given.revert;
+  q.settings.reverse = oldestFirst;
   q.settings.sort = "topo";
 
   if (!q.include.length) throw fatal("need some commits to replay");

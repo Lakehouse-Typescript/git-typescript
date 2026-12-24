@@ -19,9 +19,10 @@ export function column(c: Invocation): number {
   p.str("nl", "string", "padding space on right border", (v) => (o.nl = v ?? "\n"));
   p.int("padding", "n", "padding space between columns", (v) => (o.padding = v));
   const rest = p.parse(c.args);
+  if (command !== null && !/^--com/.test(c.args[0]!)) throw fatal("--command must be the first argument");
   if ((o.padding ?? 0) < 0) throw fatal("--padding must be non-negative");
   if (rest.length) throw p.usageError();
-  if (!o.width) delete o.width;
+  if (!o.width || o.width < 0) delete o.width;
 
   let layout: ColumnLayout;
   if (raw !== null) {

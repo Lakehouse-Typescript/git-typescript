@@ -43,6 +43,8 @@ export function chooseAuthor(repo: Repository, o: AuthorOptions): Ident {
     const exact = parseDate(o.date, clock);
     const guess = exact ? null : approxidate(o.date, clock);
     if (guess && !guess.ok) throw fatal(`invalid date format: ${o.date}`);
+    // Early ones are mistakes in all likelihood.
+    if (guess && guess.time < 1e8) throw fatal(`invalid date format: @${guess.time}`);
     const at = exact ?? { time: guess!.time, tz: clock.offset(guess!.time) };
     date = `@${at.time} ${formatTz(at.tz)}`;
   }
@@ -56,8 +58,8 @@ function authorLine(repo: Repository, oid: Oid): BStr | null {
 }
 
 /** The author of the newest commit whose author matches. */
-function findPerson(repo: Repository, pattern: BStr): BStr {
-  const wanted = posixRegExp(pattern, { ignoreCase: true, utf8: usesUtf8(repo.ctx.env) });
+export function findPerson(repo: Repository, pattern: BStr): BStr {
+  const wanted = posixRegExp(pattern, { ignoreCase: true, utf8: usesUtf8(repo.ctx.env), from: "header" });
   const seen = new Set<Oid>();
   const queue = new CommitQueue();
   const add = (oid: Oid): void => {

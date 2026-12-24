@@ -105,12 +105,14 @@ export class MailSplitter {
       return ctx.error(`cannot stat ${path}: ${strerror(e)}`), false;
     }
     if ((st.mode & 0o170000) === 0o040000) return this.maildir(path);
+    let text: BStr;
     try {
-      return this.mbox(path, bin(ctx.fs.readFile(ctx.abs(path))));
+      text = bin(ctx.fs.readFile(ctx.abs(path)));
     } catch (e) {
       ctx.error(`cannot open mbox ${path}: ${strerror(e)}`);
       return this.failed(path);
     }
+    return this.mbox(path, text);
   }
 
   private failed(path: BStr): false {

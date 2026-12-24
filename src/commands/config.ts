@@ -21,7 +21,7 @@ const GET =
   "git config get [<file-option>] [<display-option>] [--includes] [--all] [--regexp] [--value=<pattern>] [--fixed-value] [--default=<default>] [--url=<url>] <name>";
 const GET_ALONE =
   "git config get [<file-option>] [<display-option>] [--includes] [--all] [--regexp=<regexp>] [--value=<pattern>] [--fixed-value] [--default=<default>] <name>";
-const SET = "git config set [<file-option>] [--type=<type>] [--all] [--value=<pattern>] [--fixed-value] <name> <value>";
+const SET = "git config set [<file-option>] [--type=<type>] [--comment=<message>] [--all] [--value=<pattern>] [--fixed-value] <name> <value>";
 const UNSET = "git config unset [<file-option>] [--all] [--value=<pattern>] [--fixed-value] <name>";
 const RENAME = "git config rename-section [<file-option>] <old-name> <new-name>";
 const REMOVE = "git config remove-section [<file-option>] <name>";
@@ -631,7 +631,7 @@ const ACTIONS: [spec: string, action: Action, help: string][] = [
 /** How many arguments each action takes, and from which on a value pattern was given. */
 const COUNTS: Record<Action, [min: number, max: number, pattern?: number]> = {
   get: [1, 2, 2], "get-all": [1, 2, 2], "get-regexp": [1, 2, 2], "get-urlmatch": [2, 2], "replace-all": [2, 3, 3], add: [2, 2],
-  unset: [1, 2, 2], "unset-all": [1, 2, 2], "rename-section": [2, 2], "remove-section": [1, 1], list: [0, 0], edit: [0, 0],
+  unset: [1, 2, 2], "unset-all": [1, 2, 2], "rename-section": [2, 2], "remove-section": [1, 1], list: [0, 0], edit: [0, 9],
   "get-color": [1, 2], "get-colorbool": [1, 2], set: [2, 2], "set-matching": [3, 3, 3],
 };
 

@@ -59,6 +59,7 @@ function parseAll(c: Invocation, d: DiffOptions, text: string, own: (a: BStr) =>
   const q = new RevisionQuery(repo, {
     diff: d,
     objects: true,
+    still: true,
     own,
     unknown: () => {
       strange = true;
@@ -103,18 +104,23 @@ function combines(q: RevisionQuery): { dense: boolean } | null {
   return mergeDiff === "combined" || mergeDiff === "dense" ? { dense: mergeDiff === "dense" } : null;
 }
 
-const STAGES: Record<string, number> = { "-0": 0, "-1": 1, "-2": 2, "-3": 3, "--base": 1, "--ours": 2, "--theirs": 3 };
+const STAGES: Record<string, number> = { "--base": 1, "--ours": 2, "--theirs": 3 };
 
 export function diffFiles(c: Invocation): number {
   const { ctx, repo } = c;
   const d = new DiffOptions(repo);
   let stage: number | undefined;
   const q = parseAll(c, d, FILES_USAGE, (x) => {
-    if (Object.hasOwn(STAGES, x)) stage = STAGES[x];
+    // A number is that of a stage.
+    const n = /^-(\d+)$/.exec(x) ?? /^(?:-n|--max-count=)(\d+)$/.exec(x);
+    if (n) stage = Number(n[1]);
+    else if (Object.hasOwn(STAGES, x)) stage = STAGES[x];
     else return x === "-q";
     return true;
   });
-  if (q.items.length) throw usage(ctx, FILES_USAGE);
+  const { maxCount, since, until } = q.settings;
+  if (maxCount >= 0) stage = maxCount;
+  if (q.items.length || (stage ?? 0) > 3 || since !== null || until !== null) throw usage(ctx, FILES_USAGE);
   d.recursive = true;
   repo.enterWorkTree();
   const cx = prepareDiff(repo, d, q.pathArgs);

@@ -380,7 +380,7 @@ export class Options {
       if (a[1] !== "-") {
         const n = this.shorts(a, args, i, f);
         if (n === -2) break;
-        if (n < 0) rest.push(a);
+        if (n < 0) rest.push(this.unread ?? a);
         else i = n;
         continue;
       }
@@ -409,10 +409,14 @@ export class Options {
     return n;
   }
 
+  /** What is left of bundled switches when the first ones were known. */
+  private unread: BStr | null = null;
+
   /** Bundled switches. Returns the index of the last argument used, -1 when unknown, -2 to stop. */
   private shorts(a: BStr, args: readonly BStr[], i: number, f: ParseFlags): number {
     let at = 1;
     let first = true;
+    this.unread = null;
     while (at < a.length) {
       const c = a[at]!;
       const o = this.opts.find((x) => x.short === c && !x.noDash && x.kind !== "sub");
@@ -427,7 +431,10 @@ export class Options {
         }
         if (first) this.typo(a.slice(1));
         if (c === "h" && !f.noHelp) throw this.helpFor(f);
-        if (f.keepUnknown) return -1;
+        if (f.keepUnknown) {
+          if (!first) this.unread = "-" + a.slice(at);
+          return -1;
+        }
         if (c.charCodeAt(0) > 127) throw this.usageError(`unknown non-ascii option in string: \`${a}'`);
         throw this.usageError(`unknown switch \`${c}'`);
       }

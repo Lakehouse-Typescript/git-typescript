@@ -8,8 +8,8 @@ import { revisions } from "./parse.js";
 
 const HINT = "Use '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'";
 
-const isThere = (repo: Repository, path: BStr): boolean => {
-  const { ctx, workTree, prefix, layout } = repo;
+const isThere = (repo: Repository, path: BStr, prefix: BStr): boolean => {
+  const { ctx, workTree, layout } = repo;
   // Outside of the work tree names count from the current directory.
   const base = workTree === null || layout.prefix === null ? ctx.cwd : join(workTree, prefix);
   try {
@@ -20,9 +20,9 @@ const isThere = (repo: Repository, path: BStr): boolean => {
 };
 
 /** Whether a file of that name exists; ":/" starts at the top. */
-function namesFile(repo: Repository, arg: BStr): boolean {
-  if (!arg.startsWith(":/")) return isThere(repo, arg);
-  return arg.length > 2 && repo.workTree !== null && isThere(repo, join(repo.workTree, arg.slice(2)));
+function namesFile(repo: Repository, arg: BStr, prefix = repo.prefix): boolean {
+  if (!arg.startsWith(":/")) return isThere(repo, arg, prefix);
+  return arg.length > 2 && repo.workTree !== null && isThere(repo, join(repo.workTree, arg.slice(2)), prefix);
 }
 
 /** Whether a path argument makes sense: patterns do without a file. */
@@ -33,9 +33,9 @@ export function looksLikePath(repo: Repository, arg: BStr): boolean {
   return /^(?:[^\\]|\\[^])*?[*?[]/.test(arg) || namesFile(repo, arg);
 }
 
-/** Complain when a revision could also be a file. */
-export function refuseBoth(repo: Repository, arg: BStr): void {
-  if (repo.workTree === null || !namesFile(repo, arg)) return;
+/** Complain when a revision could also be a file below `prefix`. */
+export function refuseBoth(repo: Repository, arg: BStr, prefix = repo.prefix): void {
+  if (repo.workTree === null || !namesFile(repo, arg, prefix)) return;
   throw fatal(`ambiguous argument '${arg}': both revision and filename\n${HINT}`, "INVALID_ARGUMENT");
 }
 

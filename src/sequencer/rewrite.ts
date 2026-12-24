@@ -66,7 +66,7 @@ export class Rewrite {
       if (headRef === null && head !== null) this.note(head, "HEAD");
     }
     args.push("HEAD", `^${target}`, `--ancestry-path=${target}`, "--topo-order", "--reverse");
-    this.above = [...RevisionQuery.parse(repo, args).walk()].map((c) => c.oid);
+    this.above = [...RevisionQuery.parse(repo, args, { fromTop: true }).walk()].map((c) => c.oid);
     if (this.above.some((oid) => repo.node(oid).parents.length > 1)) throw new HistoryError("replaying merge commits is not supported yet!");
   }
 

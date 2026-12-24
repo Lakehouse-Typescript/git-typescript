@@ -18,7 +18,7 @@ export async function archive(c: Invocation): Promise<number> {
   let elsewhere: BStr | null = null;
   let program: BStr = "git-upload-archive";
   const o = new Options(ctx, ARCHIVE_USAGE);
-  o.str("o,output", "file", "write the archive to this file", (v) => (output = v));
+  o.str("o,output", "file", "write the archive to this file", (v) => (output = v || null));
   o.str("remote", "repo", "retrieve the archive from remote repository <repo>", (v) => (elsewhere = v));
   o.str("exec", "command", "path to the remote git-upload-archive command", (v) => (program = v ?? "git-upload-archive"));
   // A lone question about the options is for these few; -h is answered in full further on.

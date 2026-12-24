@@ -458,13 +458,13 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.flag("patch-with-stat", "synonym for '-p --stat'", () => (d.addFormat("patch"), d.addFormat("stat")));
   p.flag("numstat", "machine friendly --stat", () => d.addFormat("numstat"));
   p.flag("shortstat", "output only the last line of --stat", () => d.addFormat("shortstat"));
-  const dirstat = (lead: BStr) => (v: BStr | null, _off: boolean, how: Spelled) => {
+  const dirstat = (lead: BStr) => (v: BStr | null) => {
     d.addFormat("dirstat");
     const e = parseDirstat(d, lead + (v ?? ""));
-    if (e.length) throw fatal(`Failed to parse ${how.dashed === "-X" || how.dashed === "--dirstat" ? "--dirstat/-X" : how.dashed} option parameter:\n${e.join("")}`);
+    if (e.length) throw fatal(`Failed to parse --dirstat/-X option parameter:\n${e.join("")}`);
   };
   p.opt("X,dirstat", "params", "output the distribution of relative amount of changes for each sub-directory", dirstat(""), { noNeg: true, hint: "<param1>,<param2>..." });
-  p.flag("cumulative", "synonym for --dirstat=cumulative", () => dirstat("cumulative")(null, false, { described: "", dashed: "--cumulative" }));
+  p.flag("cumulative", "synonym for --dirstat=cumulative", () => dirstat("cumulative")(null));
   p.opt("dirstat-by-file", "params", "synonym for --dirstat=files,<param1>,<param2>...", dirstat("files,"), { noNeg: true, hint: "<param1>,<param2>..." });
   p.flag("check", "warn if changes introduce conflict markers or whitespace errors", () => d.addFormat("check"));
   p.flag("summary", "condensed summary such as creations, renames and mode changes", () => d.addFormat("summary"));
@@ -681,7 +681,7 @@ export function addDiffOptions(p: Options, d: DiffOptions, extra: { unified?: Op
   p.call("G", "regex", "look for differences that change the number of occurrences of the specified regex", (v, _o, how) => (d.pickaxe.touches = nonEmpty(v, how)));
   p.flag("pickaxe-all", "show all changes in the changeset with -S or -G", () => (d.pickaxe.all = true));
   p.flag("pickaxe-regex", "treat <string> in -S as extended POSIX regular expression", () => (d.pickaxe.regex = true));
-  p.call("O", "file", "control the order in which files appear in the output", (v) => (d.orderFile = v));
+  p.call("O", "file", "control the order in which files appear in the output", (v) => (d.orderFile = v || null));
   p.call("rotate-to", "path", "show the change in the specified path first", (v) => (d.rotateTo = v), { noNeg: true });
   p.call("skip-to", "path", "skip the output to the specified path", (v) => (d.skipTo = v), { noNeg: true });
   p.call("find-object", "object-id", "look for differences that change the number of occurrences of the specified object", (v) => {

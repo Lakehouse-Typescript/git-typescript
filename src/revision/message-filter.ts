@@ -47,9 +47,9 @@ export class MessageFilter {
     this.repo.keepCommits();
     const type = this.type ?? configuredType(this.repo);
     const o = { extended: type === "extended", fixed: type === "fixed", perl: type === "perl", ignoreCase: this.ignoreCase, utf8: usesUtf8(this.repo.ctx.env) };
-    const all = (l: BStr[]): RegExp[] => l.map((p) => posixRegExp(p, o));
+    const all = (l: BStr[], from = "header"): RegExp[] => l.map((p) => posixRegExp(p, { ...o, from }));
     const t = this.texts;
-    this.compiled = { author: all(t.author), committer: all(t.committer), message: all(t.message), reflog: all(t.reflog) };
+    this.compiled = { author: all(t.author), committer: all(t.committer), message: all(t.message, "command line"), reflog: all(t.reflog) };
   }
 
   matches(oid: Oid, reflogMessage: BStr | null = null): boolean {

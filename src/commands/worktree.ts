@@ -82,7 +82,7 @@ const add: Sub = (c, args) => {
   if (o.orphan && rest.length > 1) throw fatal("option '--orphan' and commit-ish cannot be used together", "INVALID_ARGUMENT");
   if (o.reason !== null && !o.lock) throw fatal("the option '--reason' requires '--lock'", "INVALID_ARGUMENT");
   const [path, start] = exactly(p, rest, 1, 2) as [BStr, BStr | undefined];
-  return new Adder(c, p, o, path.replace(/\/+$/, "") || path, start ?? null).run();
+  return new Adder(c, p, o, path, start ?? null).run();
 };
 
 function checkOrphan(p: Options, o: Wish): void {

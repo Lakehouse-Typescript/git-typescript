@@ -369,6 +369,7 @@ export class ConfigFile {
       }
       if (r.text === null || r.text === old) lock.rollback();
       else {
+        if (path === "") throw new GitError("CONFIG_INVALID", `could not write config file : ${strerror({ code: "ENOTDIR" })}`, { exitCode: CANNOT_WRITE });
         const mode = fs.stat(path)?.mode;
         lock.write(r.text);
         if (mode !== undefined && fs.stat(lock.lockPath)?.mode !== mode) fs.chmod(lock.lockPath, mode & 0o7777);

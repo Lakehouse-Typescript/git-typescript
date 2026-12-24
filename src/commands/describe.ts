@@ -61,7 +61,7 @@ export async function describe(c: Invocation): Promise<number> {
   let suffix = "";
   if (args.length === 0) {
     const state = dirty === null && broken === null ? "clean" : await workTreeState(c, broken !== null);
-    if (state === "dirty") suffix = dirty ?? "";
+    if (state === "dirty") suffix = dirty ?? "-dirty";
     else if (state === "broken") suffix = broken ?? "";
   } else if (dirty !== null) throw fatal("option '--dirty' and commit-ishes cannot be used together", "USAGE");
   else if (broken !== null) throw fatal("option '--broken' and commit-ishes cannot be used together", "USAGE");
@@ -92,7 +92,7 @@ function describeBlob(c: Invocation, d: Describer, blob: Oid): BStr {
 async function workTreeState(c: Invocation, brokenToo: boolean): Promise<"clean" | "dirty" | "broken"> {
   const { ctx, repo } = c;
   const o = { cwd: repo.enterWorkTree(), stdout: "ignore" } as const;
-  await runGit(ctx, ["update-index", "-q", "--refresh"], { ...o, stderr: "ignore" });
+  await runGit(ctx, ["update-index", "-q", "--refresh"], { ...o, stderr: brokenToo ? "inherit" : "ignore" });
   const { status } = await runGit(ctx, ["diff-index", "--quiet", "HEAD", "--"], { ...o, stderr: "inherit" });
   if (status <= 1) return status ? "dirty" : "clean";
   if (brokenToo) return "broken";

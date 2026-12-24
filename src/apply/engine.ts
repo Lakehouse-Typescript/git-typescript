@@ -1,7 +1,7 @@
 import type { Config } from "../config/config.js";
 import type { Context } from "../context.js";
 import { wsRuleFor, type WsRule } from "../diff/whitespace.js";
-import { fillStat, makeEntry, type Index, type IndexEntry } from "../index/index.js";
+import { fillStat, Index, makeEntry, type IndexEntry } from "../index/index.js";
 import { applyDelta } from "../objects/delta.js";
 import { isNullOid, type Oid } from "../objects/hash.js";
 import { MODE_GITLINK } from "../objects/tree.js";
@@ -678,8 +678,7 @@ export class Applier {
 
   private fakeAncestor(patches: readonly FilePatch[], file: BStr): void {
     const repo = this.repo!;
-    const ix = repo.readIndex(this.ctx.abs(file));
-    ix.replaceAll([]);
+    const ix = new Index(repo, this.ctx.abs(file));
     for (const p of patches) {
       const name = p.oldName ?? p.newName!;
       if (p.isNew) continue;
@@ -693,7 +692,15 @@ export class Applier {
       if (oid === null) throw new PatchError(`sha1 information is lacking or useless (${name}).`);
       ix.add(makeEntry(name, p.oldMode || 0o100644, oid));
     }
-    ix.write();
+    const lock = ix.lock();
+    try {
+      ix.writeTo(lock);
+    } catch (e) {
+      if (!isErrno(e) && !(e instanceof GitError)) throw e;
+      throw new PatchError(`could not write temporary index to ${file}`);
+    } finally {
+      lock.rollback();
+    }
   }
 
   /** The blob an index line names, when it is here. */
