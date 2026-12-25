@@ -1,6 +1,6 @@
 # git-typescript
 
-Node.js 22.15.0+ · [Source setup](#quick-start) · [Ecosystem][lh-hub]
+Node.js 22.15.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
 
 Read and write Git repositories in Node.js or a browser. Use the typed API,
 the `git-ts` command line, or the HTTP server.
@@ -9,16 +9,13 @@ the `git-ts` command line, or the HTTP server.
 
 ## Quick start
 
-These steps use Git, Node.js 24, and npm. Build from a fresh checkout.
+Install the package in your project.
 
 ```sh
-git clone https://github.com/Lakehouse-Typescript/git-typescript.git
-cd git-typescript
-npm ci
-npm run build
+npm install git-typescript
 ```
 
-Save `hello.mjs` in the repository root and run `node hello.mjs`. It creates
+Save `hello.mjs` in the same directory and run `node hello.mjs`. It creates
 a temporary repository, prints `Say hello` from the commit log, and cleans up.
 
 ```js
@@ -40,9 +37,6 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 ```
-
-To use the library in another project, run `npm pack` in the checkout. In your
-app, run `npm install` followed by the path to the generated `.tgz` file.
 
 ### Clone a remote repository
 
@@ -133,11 +127,12 @@ The entry uses web standard APIs only, so it suits workers and edge runtimes too
 
 ## Command line
 
-From the built checkout, inspect your working tree and the most recent commit.
+Install the CLI, then inspect the working tree and most recent commit in an existing repository.
 
 ```sh
-node bin/git-ts.cjs status --short
-node bin/git-ts.cjs log -1 --oneline
+npm install --global git-typescript
+git-ts status --short
+git-ts log -1 --oneline
 ```
 
 `git-ts` takes the same commands, options and configuration as git and shares repositories with it, so you can switch
@@ -191,4 +186,5 @@ code is laid out. Tested on Linux with Node.js 22, 24 and 26, and in Chromium.
 
 Apache-2.0
 
+[lh-pkg]: https://www.npmjs.com/package/git-typescript
 [lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs
