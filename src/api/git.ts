@@ -259,6 +259,10 @@ export class Git {
   async version(): Promise<string> {
     return (await this.run(["version"])).stdout.trim();
   }
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
+  }
+
   /** Call off what the threads of `threads` are doing, and end them. They also end with the program, and start again when needed. */
   async close(): Promise<void> {
     await this.threads?.close();

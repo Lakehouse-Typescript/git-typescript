@@ -98,7 +98,7 @@ stdout; // "     2\tAda\n"
 ```ts
 import { createGit } from "git-typescript";
 
-const git = createGit({
+await using git = createGit({
   author: { name: "Release Bot", email: "bot@example.com" },
   config: { "core.autocrlf": false },
   onCredential: ({ url }) => ({ username: "bot", password: process.env.TOKEN! }),
@@ -107,6 +107,11 @@ const git = createGit({
 });
 const app = await git.clone("https://example.com/team/app.git", "app", { signal: AbortSignal.timeout(60_000) });
 ```
+
+The owner of `createGit({ threads: 2 })` manages its worker pool. Scoped
+`await using` closes it when the block ends, including a failed clone. In
+JavaScript, call `await git.close()` in `finally`. Derived clients share the
+pool, so finish their operations before closing the owner.
 
 The [library guide](docs/library.md) has more.
 

@@ -137,3 +137,18 @@ test("threads end when nothing is left to do and to read", async (t) => {
   assert.equal(threads.length, 2);
   await git.close();
 });
+
+test("scoped disposal closes workers after a failed clone", async () => {
+  const git = createGit({ threads: 1 });
+  const dir = tempDir();
+  try {
+    await assert.rejects(git.clone(path.join(dir, "missing"), path.join(dir, "copy")));
+  } finally {
+    await git[Symbol.asyncDispose]();
+  }
+  try {
+    assert.match(await git.version(), /git version/);
+  } finally {
+    await git.close();
+  }
+});
