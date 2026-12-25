@@ -160,6 +160,23 @@ createServer(nodeListener(handler)).listen(8080);
 `git-ts daemon` serves the `git://` protocol, and `git-ts http-backend` runs behind web servers that speak CGI. See the
 [server guide](docs/server.md).
 
+## Page first-parent history
+
+```js
+async function* history(repo, revision = "HEAD") {
+  while (revision) {
+    const page = await repo.log({ revisions: revision, firstParent: true, maxCount: 50 });
+    yield* page;
+    revision = page.at(-1)?.parents[0];
+  }
+}
+```
+
+The first parent of the last commit is the next inclusive cursor. It pins
+the remaining walk even if the branch advances. `maxCount: 0` returns an
+empty list. For a full merge graph, pin the starting commit and page with
+`skip` and `maxCount` so both sides of a merge remain in the walk.
+
 ## Development
 
 [CONTRIBUTING.md](CONTRIBUTING.md) tells how to build and test, and [docs/architecture.md](docs/architecture.md) how the
