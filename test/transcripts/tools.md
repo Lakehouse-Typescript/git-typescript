@@ -2,7 +2,7 @@
 
 <!-- only: disk -->
 
-    $ git init -q -b main; mkdir d; echo 1 > a; echo 2 > d/b; ln -s a l; git add .; git commit -qm one; echo 11 > a; echo 22 > d/b; rm l; ln -s d l; git config set diff.tool mine; git config set difftool.mine.cmd 'echo "$MERGED: $LOCAL $REMOTE" | sed "s,/tmp/[^ ]*/,TMP/,g"; cat "$LOCAL" "$REMOTE"'; git difftool -y a; git difftool -y HEAD -- d; git config set difftool.prompt false; git difftool a; git difftool -x 'diff -u --label a --label b' a; git difftool --tool=nope -y a; git config set difftool.trustExitCode true; git difftool -y -x false; git difftool --no-index -y a d/b; git difftool
+    $ git init -q -b main; mkdir d; echo 1 > a; echo 2 > d/b; ln -s a l; git add .; git commit -qm one; echo 11 > a; echo 22 > d/b; rm l; ln -s d l; git config set diff.tool mine; git config set difftool.mine.cmd 'echo "$MERGED: $LOCAL $REMOTE" | sed "s,/tmp/[^ ]*/,TMP/,g"; cat "$LOCAL" "$REMOTE" || exit 1'; git difftool -y a; git difftool -y HEAD -- d; git config set difftool.prompt false; git difftool a; git difftool -x 'diff -u --label a --label b' a; git difftool --tool=nope -y a; git config set difftool.trustExitCode true; git difftool -y -x false; git difftool --no-index -y a d/b; git difftool
     a: TMP/a a
     1
     11
@@ -82,7 +82,7 @@
     warning: failed: 1
     fatal: options '--gui' and '--tool' cannot be used together
 
-    $ git difftool --tool-help | head -3; git mergetool --tool-help | head -3; git checkout -q .; git switch -q -c side; echo side > a; git rm -q d/b; git commit -qam side; git switch -q main; echo main > a; echo main > d/b; git commit -qam main; git merge side; git config set mergetool.mine.cmd 'cat "$BASE" "$LOCAL" "$REMOTE" > "$MERGED"'; git config set mergetool.mine.trustExitCode true; git config set merge.tool mine; git mergetool -y a; cat a; git status -s; echo m | git mergetool -y; git status -s; ls; git config set mergetool.keepBackup false; git reset -q --hard; git merge -q side; git config set mergetool.bad.cmd false; git config set mergetool.bad.trustExitCode true; git mergetool -y -t bad a; git status -s; git mergetool --tool=nope a; git mergetool -y nothere; echo a > order; git mergetool -y -O./order a; git merge --abort; git mergetool
+    $ git difftool --tool-help | head -1; git difftool --tool-help | grep "araxis "; git difftool --tool-help | grep "Use Vim" | head -1; git mergetool --tool-help | head -1; git mergetool --tool-help | grep "araxis "; git mergetool --tool-help | grep "Use Vim" | head -1; git checkout -q .; git switch -q -c side; echo side > a; git rm -q d/b; git commit -qam side; git switch -q main; echo main > a; echo main > d/b; git commit -qam main; git merge side; git config set mergetool.mine.cmd 'cat "$BASE" "$LOCAL" "$REMOTE" > "$MERGED"'; git config set mergetool.mine.trustExitCode true; git config set merge.tool mine; git mergetool -y a; cat a; git status -s; echo m | git mergetool -y; git status -s; ls; git config set mergetool.keepBackup false; git reset -q --hard; git merge -q side; git config set mergetool.bad.cmd false; git config set mergetool.bad.trustExitCode true; git mergetool -y -t bad a; git status -s; git mergetool --tool=nope a; git mergetool -y nothere; echo a > order; git mergetool -y -O./order a; git merge --abort; git mergetool
     'git difftool --tool=<tool>' may be set to one of the following:
     		araxis           Use Araxis Merge (requires a graphical session)
     		vimdiff          Use Vim

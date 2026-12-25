@@ -21,12 +21,12 @@ The programs of the machine are played by test/programs/table and test/programs/
     fatal: repository '/w/r' is not registered
 
     $ cd r; GIT_TEST_MAINT_SCHEDULER='launchctl:logger' git maintenance start --scheduler=launchctl; cat $HOME/log; ls $HOME/Library/LaunchAgents; cat $HOME/Library/LaunchAgents/org.git-scm.git.hourly.plist; GIT_TEST_MAINT_SCHEDULER='launchctl:logger' git maintenance stop; rm $HOME/log; cd ..
-    bootout gui/0 /w/Library/LaunchAgents/org.git-scm.git.hourly.plist
-    bootstrap gui/0 /w/Library/LaunchAgents/org.git-scm.git.hourly.plist
-    bootout gui/0 /w/Library/LaunchAgents/org.git-scm.git.daily.plist
-    bootstrap gui/0 /w/Library/LaunchAgents/org.git-scm.git.daily.plist
-    bootout gui/0 /w/Library/LaunchAgents/org.git-scm.git.weekly.plist
-    bootstrap gui/0 /w/Library/LaunchAgents/org.git-scm.git.weekly.plist
+    bootout gui/UID /w/Library/LaunchAgents/org.git-scm.git.hourly.plist
+    bootstrap gui/UID /w/Library/LaunchAgents/org.git-scm.git.hourly.plist
+    bootout gui/UID /w/Library/LaunchAgents/org.git-scm.git.daily.plist
+    bootstrap gui/UID /w/Library/LaunchAgents/org.git-scm.git.daily.plist
+    bootout gui/UID /w/Library/LaunchAgents/org.git-scm.git.weekly.plist
+    bootstrap gui/UID /w/Library/LaunchAgents/org.git-scm.git.weekly.plist
     org.git-scm.git.daily.plist
     org.git-scm.git.hourly.plist
     org.git-scm.git.weekly.plist

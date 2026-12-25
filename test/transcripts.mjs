@@ -35,7 +35,7 @@ export function parse(source) {
   return { only, steps };
 }
 
-const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "", GIT_TEST_MAINT_AUTO_DETACH: "0" };
+const FIXED = { GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com", GIT_CONFIG_NOSYSTEM: "1", GIT_DISCOVERY_ACROSS_FILESYSTEM: "1", TZ: "UTC", LC_ALL: "C.UTF-8", TERM: "dumb", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_TEMPLATE_DIR: "", GIT_TEST_MAINT_AUTO_DETACH: "0" };
 
 // The library never starts an editor on its own. Here the commands find the one they would find in a terminal.
 const EDITORS = { GIT_EDITOR: undefined, GIT_SEQUENCE_EDITOR: undefined };
@@ -73,7 +73,7 @@ export async function play({ steps }, where, check) {
   clock = 1700000000;
   for (const s of steps) {
     const r = await shell.line(utf8(s.command), s.more.map(utf8));
-    const shown = (t) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(t, "latin1")).replaceAll(root, "/w").replaceAll(version, "VERSION").replaceAll(programsOfGit, "/libexec").replace(/\.\d{10}\.git\./g, ".NOW.git.").replace(/(crash_)\d+/g, "$1PID").replace(/(git-difftool\.)\w+/g, "$1XXXXXX").replace(/(schedule_\w+_)\w+/g, "$1XXXXXX").replace(/\0/g, "\\0").replace(/\r/g, "\\r").replace(/\x1b/g, "\\e");
+    const shown = (t) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(t, "latin1")).replaceAll(root, "/w").replaceAll(`gui/${process.getuid?.() ?? 0} /w/Library/LaunchAgents/`, "gui/UID /w/Library/LaunchAgents/").replaceAll(version, "VERSION").replaceAll(programsOfGit, "/libexec").replace(/\.\d{10}\.git\./g, ".NOW.git.").replace(/(crash_)\d+/g, "$1PID").replace(/(git-difftool\.)\w+/g, "$1XXXXXX").replace(/(schedule_\w+_)\w+/g, "$1XXXXXX").replace(/\0/g, "\\0").replace(/\r/g, "\\r").replace(/\x1b/g, "\\e");
     const lines = shown(r.out + (r.out && !r.out.endsWith("\n") ? "\\\n" : "") + r.err).replace(/\n$/, "").split("\n");
     while (lines.at(-1) === "") lines.pop();
     if (r.status !== 0) lines.push(`[${r.status}]`);

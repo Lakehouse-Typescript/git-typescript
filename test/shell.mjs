@@ -197,6 +197,13 @@ export class Shell {
           return ok(read());
         case "ls":
           return ok(this.names(a[0] ?? ".").map((n) => `${n}\n`).join(""));
+        case "sed": {
+          // The in-memory shell only needs literal line-prefix substitutions.
+          const match = /^s\/\^([^/]*)\/([^/]*)\/$/.exec(a[0]);
+          if (!match) throw new Error("Unsupported sed expression: " + a[0]);
+          const [, prefix, replacement] = match;
+          return ok(stdin.replace(/[^\n]+/g, (line) => line.startsWith(prefix) ? replacement + line.slice(prefix.length) : line));
+        }
         case "sort":
           return ok(lines(read()).sort().join("\n") + "\n");
         case "grep":
