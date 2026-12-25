@@ -23,6 +23,7 @@
   "scripts": {
     "build": "node scripts/build.mjs --all",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:parity": "npm run build && node test/ls-files-parity.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },

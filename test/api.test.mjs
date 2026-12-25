@@ -245,3 +245,16 @@ test("a result shows and stores its text once", { skip: !own }, async () => {
   assert.doesNotMatch(inspect(r), /Uint8Array/);
   assert.equal(new TextDecoder().decode(r.stdoutBytes), r.stdout);
 });
+
+test("ls-files collapses an ignored directory reached by a partial pathspec", async () => {
+  const { dir, write } = await newRepo();
+  write(".gitignore", "ignore*\n");
+  write("ignoreDir/sub/file", "x");
+  write("ignored.txt", "x");
+  const git = gitIn(dir);
+  const list = async (...args) => (await git.run(["ls-files", "-oi", "--exclude-standard", "--directory", ...args])).stdout;
+  assert.equal(await list("--", "*.txt"), "ignoreDir/\nignored.txt\n");
+  assert.equal(await list("--", "other/*"), "");
+  assert.equal(await list("--no-empty-directory", "--", "*.txt"), "ignored.txt\n");
+  assert.equal(await list("--no-empty-directory", "--", "ignoreDir/sub/file"), "ignoreDir/\n");
+});

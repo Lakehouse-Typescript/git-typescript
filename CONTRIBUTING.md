@@ -40,6 +40,10 @@ tools such as `echo`, `cat`, `sed` and `sort`.
 
 ## Other tests
 
+Run `npm run test:parity` to compare `ls-files` with your installed Git on a shared index and worktree.
+It checks output bytes and exit codes across flag and pathspec combinations. Set `GIT_BINARY` to choose a reference executable.
+The comparison runs separately from the default suite.
+
 - `test/random.test.mjs` makes up files, histories and packs, and checks what has to hold for all of them.
   `SEED=7 ROUNDS=200` looks at other ones, and a failure names its seed.
 - `test/docs.test.mjs` type-checks and runs the examples in the README and in `docs/`. A value in a comment behind an

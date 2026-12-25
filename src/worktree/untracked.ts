@@ -326,7 +326,7 @@ export class Walker {
   }
 
   private holdsFiles(dir: BStr): boolean {
-    return this.list(dir).some((e) => !e.dir || this.holdsFiles(e.path + "/"));
+    return this.list(dir).some((e) => e.dir ? this.holdsFiles(e.path + "/") : !this.spec || this.spec.matches(e.path));
   }
 
   /** A directory without tracked files. */
@@ -346,7 +346,9 @@ export class Walker {
       else if (!o.onlyIgnored) this.untracked.push(shown);
       return ignored ? IGNORED : UNTRACKED;
     }
-    if (ignored && o.ignored === "matching" && whole) {
+    // ls-files -oi --directory names the ignored directory as soon as the
+    // pathspec reaches it. Only --no-empty-directory needs a matching file.
+    if (ignored && o.ignored === "matching" && (whole || (o.onlyIgnored && o.collapse))) {
       if (o.emptyDirs === false && !this.holdsFiles(shown)) return NOTHING;
       this.ignored.push(shown);
       return IGNORED;
