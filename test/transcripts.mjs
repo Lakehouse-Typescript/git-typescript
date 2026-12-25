@@ -67,7 +67,7 @@ export async function play({ steps }, where, check) {
     const r = await ours.run(args, { cwd, stdin, env, accept: "any" });
     return { status: r.exitCode, out: text(r.stdoutBytes), err: utf8(r.stderr) };
   };
-  const shell = new Shell(files, root, git, { ...FIXED, HOME: root, PATH: `${programs}:${process.env.PATH}`, TEST_GIT: real ?? path.join(programs, "../../bin/git-ts.cjs"), ...env });
+  const shell = new Shell(files, root, git, { ...FIXED, HOME: root, XDG_CONFIG_HOME: `${root}/.config`, PATH: `${programs}:${process.env.PATH}`, TEST_GIT: real ?? path.join(programs, "../../bin/git-ts.cjs"), ...env });
   const version = (await shell.line("git version")).out.trim().slice(12);
   const programsOfGit = (await shell.line("git --exec-path")).out.trim();
   clock = 1700000000;
