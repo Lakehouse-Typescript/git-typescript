@@ -1,0 +1,18 @@
+# Git features
+
+## Work with repositories
+
+- Clone repositories, inspect files and follow first-parent history one page at a time.
+- Use the typed library or run repository operations through the `git-ts` command line.
+
+## Run in the browser
+
+- Keep repository files in IndexedDB across browser sessions.
+- Configure a CORS proxy for network operations and limit clone depth.
+
+## Host and embed Git
+
+- Serve repositories over HTTP or open them directly from Node.js.
+- Give a worker pool a clear lifetime with asynchronous disposal.
+
+[Library](README.md#library) · [Browser](README.md#browser) · [Server guide](docs/server.md)

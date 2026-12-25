@@ -5,7 +5,7 @@ Node.js 22.15.0+ · [Source setup](#quick-start) · [Ecosystem][lh-hub]
 Read and write Git repositories in Node.js or a browser. Use the typed API,
 the `git-ts` command line, or the HTTP server.
 
-[Quick start](#quick-start) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
+[Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
 
 ## Quick start
 
