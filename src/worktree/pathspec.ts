@@ -74,13 +74,56 @@ function parseAttr(spec: BStr): AttrTest[] {
   return out;
 }
 
+/** For long lists of plain names, look up a path and its parents instead of trying every argument for every file. */
+class PlainPaths {
+  private readonly names = new Map<BStr, number[]>();
+  /** Directories that lead to a named path, even when they are also named themselves. */
+  readonly parents = new Set<BStr>();
+
+  constructor(items: readonly PathspecItem[]) {
+    items.forEach(({ match }, i) => {
+      const known = this.names.get(match);
+      if (known) {
+        known.push(i);
+        return;
+      }
+      this.names.set(match, [i]);
+      for (let end = match.lastIndexOf("/"); end > 0; end = match.lastIndexOf("/", end - 1)) {
+        const dir = match.slice(0, end);
+        if (this.parents.has(dir)) break;
+        this.parents.add(dir);
+      }
+    });
+  }
+
+  matches(path: BStr, used?: Set<number>): boolean {
+    let found = false;
+    for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const indices = this.names.get(path.slice(0, end));
+      if (!indices) continue;
+      if (!used) return true;
+      // A file can account for several arguments, including duplicates and enclosing directories.
+      for (const i of indices) used.add(i);
+      found = true;
+    }
+    return found;
+  }
+}
+
 export class Pathspec {
+  private readonly plain: PlainPaths | null = null;
+
   private constructor(
     readonly items: PathspecItem[],
     private readonly attributes: (() => Attributes) | null,
     /** How many directories below what an item names its files may be. */
     private readonly depth = Infinity,
-  ) {}
+  ) {
+    // Small lists are cheaper to scan. Keep all special matching rules in the general matcher.
+    if (items.length >= 16 && depth === Infinity && items.every((it) => it.plain && !it.icase && !it.exclude && !it.dirOnly && !it.attrs.length && it.match !== "")) {
+      this.plain = new PlainPaths(items);
+    }
+  }
 
   static readonly ALL = new Pathspec([], null);
 
@@ -233,10 +276,12 @@ export class Pathspec {
 
   /** Whether a file (or directory, without its slash) is selected. `used` collects matching item numbers. */
   matches(path: BStr, isDir = false, used?: Set<number>): boolean {
+    if (this.plain) return this.plain.matches(path, used);
     return this.pick((it) => this.itemMatches(it, path, isDir), used);
   }
   /** `matches` for a directory in a tree: files below it may have attributes that it lacks. */
   matchesTree(path: BStr): boolean {
+    if (this.plain) return this.plain.matches(path);
     return this.pick((it) => this.textMatches(it, path, true) && (!it.exclude || this.attrsMatch(it, path)));
   }
   /** Whether attributes play a part, so that a directory may match without its files. */
@@ -278,12 +323,14 @@ export class Pathspec {
 
   /** `matches` for an entry of the index; submodules count as directories, and so does what stands for a whole one. */
   selects(e: { path: BStr; mode: number }, used?: Set<number>): boolean {
+    if (this.plain) return this.plain.matches(e.path, used);
     if (!e.path.endsWith("/")) return this.matches(e.path, (e.mode & S_IFMT) === S_IFGITLINK, used);
     return this.pick((it) => this.takesAll(it, e.path.slice(0, -1)) && this.attrsMatch(it, e.path.slice(0, -1)), used);
   }
 
   /** Whether an exclusion covers a path. */
   excludes(path: BStr, isDir = false): boolean {
+    if (this.plain) return false;
     return this.items.some((it) => it.exclude && this.itemMatches(it, path, isDir));
   }
 
@@ -293,6 +340,7 @@ export class Pathspec {
    * slash, but not "dir/" or a wildcard.
    */
   covers(dir: BStr): boolean {
+    if (this.plain) return !this.plain.parents.has(dir) && this.plain.matches(dir);
     if (this.items.length === 0) return true;
     let whole = false;
     let sure = false;
@@ -309,11 +357,13 @@ export class Pathspec {
   }
   /** Whether an exclusion takes a directory away as a whole. */
   leavesOut(dir: BStr): boolean {
+    if (this.plain) return false;
     return this.items.some((it) => it.exclude && this.textMatches(it, dir + "/", true) && this.attrsMatch(it, dir + "/"));
   }
 
   /** Whether an item may take some files below a directory (no trailing slash) and leave others. */
   splits(dir: BStr): boolean {
+    if (this.plain) return this.plain.parents.has(dir);
     return this.items.some((it) => it.attrs.length > 0 || (this.reaches(it, dir) && !this.takesAll(it, dir)));
   }
   private takesAll(it: PathspecItem, dir: BStr): boolean {
@@ -324,10 +374,12 @@ export class Pathspec {
 
   /** Whether something below a directory (no trailing slash) might be selected. */
   mayContain(dir: BStr): boolean {
+    if (this.plain) return dir === "" || this.plain.parents.has(dir) || this.plain.matches(dir);
     return this.items.length === 0 || dir === "" || this.items.some((it) => !it.exclude && (it.attrs.length > 0 || this.reaches(it, dir)));
   }
   /** The same for a directory without tracked files, which needs the wanted attributes itself. */
   mayEnter(dir: BStr): boolean {
+    if (this.plain) return this.plain.parents.has(dir) || this.plain.matches(dir);
     return this.items.some((it) => !it.exclude && (this.reaches(it, dir) || this.textMatches(it, dir, true)) && this.attrsMatch(it, dir + "/"));
   }
   private reaches(it: PathspecItem, dir: BStr): boolean {
@@ -343,6 +395,7 @@ export class Pathspec {
 
   /** Whether the part of an item before its first wildcard goes through a directory. */
   passes(dir: BStr): boolean {
+    if (this.plain) return this.plain.parents.has(dir);
     return this.items.some((it) => {
       if (it.exclude) return false;
       const lead = it.lead.slice(0, dir.length + 1);

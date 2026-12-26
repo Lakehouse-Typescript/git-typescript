@@ -49,6 +49,23 @@ test("paths stand for themselves", async () => {
   assert.deepEqual((await repo.grep("changed", { paths: "[a].txt" })).map((m) => m.path), ["[a].txt"]);
 });
 
+test("a long list of paths matches whole components and accounts for every argument", async () => {
+  const { dir, repo, write } = await newRepo();
+  const files = Array.from({ length: 32 }, (_, i) => `src/${i}/file`);
+  const paths = [...files, "src/1", "src/1/file", "src/./1", "doc", "literal/*.txt"];
+  const selected = [...files, "src/1/sub/other", "doc/sub/page", "literal/*.txt"].sort();
+  for (const name of [...selected, "src/10/other", "docs/page", "literal/other.txt"]) write(name, "one\n");
+  await repo.add(paths);
+  assert.deepEqual(await repo.listFiles(), selected);
+  await repo.add();
+  assert.deepEqual(await repo.listFiles({ paths }), selected);
+  const git = gitIn(dir);
+  const listed = await git.run(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", ...paths]);
+  assert.equal(listed.stdout, selected.join("\n") + "\n");
+  await assert.rejects(repo.add([...paths, "src/1/missing"]), /pathspec 'src\/1\/missing' did not match/);
+  assert.deepEqual(await repo.listFiles({ paths: [...files, { pathspec: ":(exclude)src/1" }] }), files.filter((p) => p !== "src/1/file").sort());
+});
+
 test("values never turn into options", async () => {
   const { dir, repo } = await forked();
   const bad = `--exec=touch ${path.join(dir, "gotcha")}`;
