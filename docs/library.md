@@ -378,6 +378,9 @@ await Promise.all([
 (await repo.log({ maxCount: 2 })).map((c) => c.subject); // ["Two", "One"]
 ```
 
+Queued operations keep the message, merge options and abort signal supplied with each call. You can reuse the
+options object. To cancel a pending call, abort its original signal.
+
 `run` and `stream` start at once. Other processes are kept out by git's own lock files, as always.
 
 ## Threads

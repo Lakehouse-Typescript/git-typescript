@@ -136,6 +136,41 @@ test("queued changes keep the paths selected at the time of the call", async () 
   assert.equal(read("keep"), "keep");
 });
 
+test("reusing commit options cannot change messages already in the queue", async () => {
+  const { repo } = await newRepo();
+  const options = { message: "one", allowEmpty: true };
+  const one = repo.commit(options);
+  options.message = "two";
+  const two = repo.commit(options);
+  options.message = "unused";
+  options.signal = AbortSignal.abort();
+  const commits = await Promise.all([one, two]);
+  assert.deepEqual(commits.map((c) => c.message), ["one", "two"]);
+  assert.deepEqual((await repo.log()).map((c) => c.message), ["two", "one"]);
+});
+
+test("merge and grep report the options used by the command", async () => {
+  const { repo, write } = await newRepo();
+  write("f", "one\n");
+  await repo.add();
+  await repo.commit("one");
+  await repo.switch("side", { create: true });
+  write("f", "two\n");
+  const two = await repo.commit({ message: "two", all: true });
+  await repo.switch("main");
+
+  const grep = { revision: "side" };
+  const hits = repo.grep("two", grep);
+  grep.revision = "main";
+  assert.deepEqual(await hits, [{ path: "f", revision: "side", line: 1, column: 1, text: "two" }]);
+
+  const options = { squash: false };
+  const merge = repo.merge("side", options);
+  options.squash = true;
+  options.signal = AbortSignal.abort();
+  assert.deepEqual(await merge, { status: "fast-forward", head: two.oid, conflicts: [] });
+});
+
 test("a long list of paths matches whole components and accounts for every argument", async () => {
   const { dir, repo, write } = await newRepo();
   const files = Array.from({ length: 32 }, (_, i) => `src/${i}/file`);

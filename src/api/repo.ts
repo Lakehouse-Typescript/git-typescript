@@ -164,8 +164,9 @@ export class Repo {
   /** Commit what is staged, or with `all` every change in tracked files. Rejects with NOTHING_TO_COMMIT when there is nothing. */
   async commit(o: CommitOptions | string): Promise<Commit> {
     const c = typeof o === "string" ? { message: o } : o;
+    const { message, signal } = c;
     const args = ["commit", "--quiet"];
-    args.push(c.message === undefined ? "--no-edit" : "--file=-");
+    args.push(message === undefined ? "--no-edit" : "--file=-");
     if (c.amend) args.push("--amend");
     if (c.all) args.push("--all");
     if (c.allowEmpty) args.push("--allow-empty");
@@ -179,9 +180,9 @@ export class Repo {
     const env = c.date ? { GIT_COMMITTER_DATE: `${when(c.date)} +0000` } : undefined;
     const paths = only(c.paths);
     return this.change(async () => {
-      await this.run([...args, ...paths], { stdin: c.message ?? "", env, signal: c.signal });
+      await this.run([...args, ...paths], { stdin: message ?? "", env, signal });
       return this.show("HEAD");
-    }, c);
+    }, { signal });
   }
 
   private logArgs(o: LogOptions): string[] {
@@ -307,8 +308,9 @@ export class Repo {
     if (o.ignoreCase) args.push("--ignore-case");
     if (o.word) args.push("--word-regexp");
     args.push(o.fixed ? "--fixed-strings" : o.extended === false ? "--basic-regexp" : "--extended-regexp");
-    const r = await this.run([...args, "-e", pattern, ...plain("a revision", o.revision), "--", ...pathspecs(o.paths)], { accept: [0, 1] });
-    return parseGrep(r.stdout, o.revision);
+    const { revision } = o;
+    const r = await this.run([...args, "-e", pattern, ...plain("a revision", revision), "--", ...pathspecs(o.paths)], { accept: [0, 1] });
+    return parseGrep(r.stdout, revision);
   }
   /** The best common ancestor; null for unrelated histories. */
   async mergeBase(a: string, b: string): Promise<string | null> {
@@ -450,34 +452,35 @@ export class Repo {
   }
   /** Merge other branches into the current one. Conflicts are left in the files and listed. */
   async merge(revision: string | readonly string[], o: MergeOptions = {}): Promise<MergeOutcome> {
+    const { squash, noCommit, signal } = o;
     const args = ["merge", "--no-edit", "--no-stat"];
     if (o.message !== undefined) args.push("-m", o.message);
     if (o.fastForward === "never") args.push("--no-ff");
     if (o.fastForward === "only") args.push("--ff-only");
-    if (o.squash) args.push("--squash");
-    if (o.noCommit) args.push("--no-commit");
+    if (squash) args.push("--squash");
+    if (noCommit) args.push("--no-commit");
     if (o.strategy) args.push(`--strategy=${o.strategy}`);
     for (const x of list(o.strategyOptions)) args.push(`--strategy-option=${x}`);
     if (o.allowUnrelatedHistories) args.push("--allow-unrelated-histories");
     args.push(...plain("a revision", revision));
     return this.change(async () => {
       const before = await this.resolve("HEAD");
-      const r = await this.run(args, { accept: "any", signal: o.signal });
+      const r = await this.run(args, { accept: "any", signal });
       const head = await this.resolve("HEAD");
       if (stoppedByConflicts(r)) return { status: "conflicts", head, conflicts: await this.conflicted() };
       if (r.exitCode !== 0) throw new GitCommandError(args, r);
-      const status = o.squash ? "squashed" : head === before ? (o.noCommit && (await this.resolve("MERGE_HEAD")) !== null ? "merged" : "up-to-date") : (await this.show("HEAD")).parents.length > 1 ? "merged" : "fast-forward";
+      const status = squash ? "squashed" : head === before ? (noCommit && (await this.resolve("MERGE_HEAD")) !== null ? "merged" : "up-to-date") : (await this.show("HEAD")).parents.length > 1 ? "merged" : "fast-forward";
       return { status, head, conflicts: [] };
-    }, o);
+    }, { signal });
   }
-  private sequence(args: string[], o: Stoppable = {}): Promise<SequenceOutcome> {
+  private sequence(args: string[], { signal }: Stoppable = {}): Promise<SequenceOutcome> {
     return this.change(async () => {
-      const r = await this.run(args, { accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" }, signal: o.signal });
+      const r = await this.run(args, { accept: "any", env: { GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" }, signal });
       const head = await this.resolve("HEAD");
       if (stoppedByConflicts(r)) return { status: "conflicts", head, conflicts: await this.conflicted() };
       if (r.exitCode !== 0) throw new GitCommandError(args, r);
       return { status: "done", head, conflicts: [] };
-    }, o);
+    }, { signal });
   }
   /** Move the commits of the current branch, or `branch`, on top of another one. */
   async rebase(upstream: string, o: RebaseOptions = {}): Promise<SequenceOutcome> {
@@ -621,7 +624,8 @@ export class Repo {
   async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
     if (o.remote !== undefined || o.branch !== undefined) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a branch", o.branch));
-    return this.exchange(() => this.sequence(args, o), o);
+    const stop = { signal: o.signal };
+    return this.exchange(() => this.sequence(args, stop), stop);
   }
   /** Send refs. Returns what became of each, and rejects with a `RefsRejectedError` when some were turned down. */
   async push(o: PushOptions = {}): Promise<RefUpdate[]> {
@@ -634,9 +638,10 @@ export class Repo {
     if (o.dryRun) args.push("--dry-run");
     for (const p of list(o.pushOptions)) args.push(`--push-option=${p}`);
     if (o.remote !== undefined || o.refspecs !== undefined) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
-    return this.exchange(() => this.pushed(args, o), o);
+    const stop = { signal: o.signal };
+    return this.exchange(() => this.pushed(args, stop), stop);
   }
-  private async pushed(args: string[], o: PushOptions): Promise<RefUpdate[]> {
+  private async pushed(args: string[], o: Stoppable): Promise<RefUpdate[]> {
     const r = await this.run(args, { accept: "any", signal: o.signal });
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = this.with((repo) => {
