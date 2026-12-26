@@ -581,10 +581,15 @@ export class Repo {
     if (o.depth) args.push(`--depth=${o.depth}`);
     if (o.unshallow) args.push("--unshallow");
     if (o.force) args.push("--force");
-    if (o.all) args.push("--all");
-    else if (list(o.refspecs).length) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
-    else if (o.remote) args.push(...plain("a remote", o.remote));
-    return this.exchange(() => this.fetched(args, o), o);
+    const refspecs = plain("a refspec", o.refspecs);
+    const remote = o.remote ?? (refspecs.length ? "origin" : undefined);
+    if (o.all) {
+      if (remote !== undefined) throw new GitError("INVALID_ARGUMENT", "fetch with all cannot take a remote or refspecs");
+      args.push("--all");
+    } else args.push(...plain("a remote", remote), ...refspecs);
+    // Report the same sources we requested, even if the caller reuses the options.
+    const request = { remote, refspecs, all: o.all, signal: o.signal };
+    return this.exchange(() => this.fetched(args, request), request);
   }
   private async fetched(args: string[], o: FetchOptions): Promise<RefUpdate[]> {
     const r = await this.run(args, { accept: "any", signal: o.signal });
@@ -615,7 +620,7 @@ export class Repo {
   /** Fetch, then merge or rebase onto the upstream. */
   async pull(o: PullOptions = {}): Promise<SequenceOutcome> {
     const args = ["pull", "--quiet", "--no-edit", o.rebase ? "--rebase" : "--no-rebase", ...(o.fastForwardOnly ? ["--ff-only"] : [])];
-    if (o.remote || o.branch) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a branch", o.branch));
+    if (o.remote !== undefined || o.branch !== undefined) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a branch", o.branch));
     return this.exchange(() => this.sequence(args, o), o);
   }
   /** Send refs. Returns what became of each, and rejects with a `RefsRejectedError` when some were turned down. */
@@ -628,7 +633,7 @@ export class Repo {
     if (o.atomic) args.push("--atomic");
     if (o.dryRun) args.push("--dry-run");
     for (const p of list(o.pushOptions)) args.push(`--push-option=${p}`);
-    if (o.remote || list(o.refspecs).length) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
+    if (o.remote !== undefined || o.refspecs !== undefined) args.push(...plain("a remote", o.remote ?? "origin"), ...plain("a refspec", o.refspecs));
     return this.exchange(() => this.pushed(args, o), o);
   }
   private async pushed(args: string[], o: PushOptions): Promise<RefUpdate[]> {

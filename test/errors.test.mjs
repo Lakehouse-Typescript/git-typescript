@@ -86,6 +86,50 @@ test("combining work that does not go together", { skip: !own }, async () => {
   assert.equal((await repo.run(["status"])).code, null);
 });
 
+test("empty remote selections never fall back to the default branch or remote", async () => {
+  const { repo, dir } = await newRepo();
+  const one = await repo.commit({ message: "one", allowEmpty: true });
+  const git = gitIn(tempDir());
+  const hub = await git.clone(dir, "hub.git", { bare: true });
+  const copy = await git.clone(hub.directory, "copy");
+  const two = await repo.commit({ message: "two", allowEmpty: true });
+  await repo.push({ remote: hub.directory, refspecs: "main" });
+  await copy.createTag("local-only");
+  await copy.updateRef("refs/remotes/origin/stale", one.oid);
+  const calls = {
+    force: () => copy.push({ refspecs: [], force: true }),
+    tags: () => copy.push({ remote: "origin", refspecs: [], tags: true }),
+    push: () => copy.push({ remote: "", force: true }),
+    empty: () => copy.push({ refspecs: "" }),
+    fetch: () => copy.fetch({ refspecs: [], prune: true }),
+    mixed: () => copy.fetch({ refspecs: ["main", ""] }),
+    remote: () => copy.fetch({ remote: "" }),
+    all: () => copy.fetch({ all: true, refspecs: [] }),
+    filtered: () => copy.fetch({ all: true, refspecs: ["main"] }),
+    named: () => copy.fetch({ all: true, remote: "origin" }),
+    pull: () => copy.pull({ branch: "" }),
+  };
+  for (const [name, call] of Object.entries(calls)) await assert.rejects(call(), { code: "INVALID_ARGUMENT" }, name);
+  assert.equal(await hub.resolve("main"), two.oid);
+  assert.equal(await hub.resolve("refs/tags/local-only"), null);
+  assert.equal(await copy.resolve("HEAD"), one.oid);
+  assert.equal(await copy.resolve("origin/main"), one.oid);
+  assert.equal(await copy.resolve("origin/stale"), one.oid);
+  assert.equal((await copy.fetch({ all: true }))[0].newOid, two.oid);
+  await copy.pull();
+  assert.equal(await copy.resolve("HEAD"), two.oid);
+});
+
+test("fetch reports the refspecs supplied before the call was queued", async () => {
+  const { repo } = await newRepo();
+  const one = await repo.commit({ message: "one", allowEmpty: true });
+  const refspecs = ["main:copy"];
+  const pending = repo.fetch({ remote: ".", refspecs });
+  refspecs[0] = "other:copy";
+  assert.deepEqual(await pending, [{ from: "main", to: "refs/heads/copy", status: "new", oldOid: null, newOid: one.oid }]);
+  assert.equal(await repo.resolve("copy"), one.oid);
+});
+
 test("fetch and push say what moved from where to where", async () => {
   const { repo, write } = await newRepo();
   const dir = tempDir();

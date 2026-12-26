@@ -14,7 +14,7 @@ export interface StatusOptions {
   paths?: Paths | undefined;
 }
 export interface LogOptions {
-  /** Revisions and ranges: "main", "v1.0..HEAD", ["main", "^release"]. HEAD by default. */
+  /** Revisions and ranges: "main", "v1.0..HEAD", ["main", "^release"]. Omit for HEAD. An empty list is invalid. */
   revisions?: string | readonly string[] | undefined;
   /** Only commits that change these. */
   paths?: Paths | undefined;
@@ -124,12 +124,13 @@ export interface StashOptions {
 }
 export interface FetchOptions extends Stoppable {
   remote?: string | undefined;
+  /** One or more refspecs. Omit for the configured defaults. */
   refspecs?: string | readonly string[] | undefined;
   prune?: boolean | undefined;
   tags?: boolean | undefined;
   depth?: number | undefined;
   unshallow?: boolean | undefined;
-  /** From every remote. */
+  /** From every remote. Cannot be combined with remote or refspecs. */
   all?: boolean | undefined;
   force?: boolean | undefined;
 }
@@ -141,6 +142,7 @@ export interface PullOptions extends Stoppable {
 }
 export interface PushOptions extends Stoppable {
   remote?: string | undefined;
+  /** One or more refspecs. Omit for the configured defaults. */
   refspecs?: string | readonly string[] | undefined;
   /** "lease" refuses when the remote moved since the last fetch. */
   force?: boolean | "lease" | undefined;

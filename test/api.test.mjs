@@ -83,6 +83,31 @@ test("an empty path list never selects the whole repository", async () => {
   assert.deepEqual(await repo.clean({ dryRun: true }), ["untracked"]);
 });
 
+test("an empty revision list never selects HEAD or the upstream", async () => {
+  const { repo, write, read } = await newRepo();
+  write("f", "base");
+  await repo.add();
+  const base = await repo.commit("base");
+  await repo.switch("next", { create: true });
+  write("f", "next");
+  await repo.commit({ message: "next", all: true });
+  await repo.switch("main");
+  await repo.setUpstream("main", "next");
+  const calls = {
+    merge: () => repo.merge([]),
+    cherryPick: () => repo.cherryPick([]),
+    revert: () => repo.revert([]),
+    log: () => repo.log({ revisions: [] }),
+    walk: () => repo.walk({ revisions: [] }).next(),
+  };
+  for (const [name, call] of Object.entries(calls)) await assert.rejects(call(), { code: "INVALID_ARGUMENT" }, name);
+  assert.equal(await repo.resolve("HEAD"), base.oid);
+  assert.equal(read("f"), "base");
+  assert.deepEqual((await repo.log()).map((c) => c.subject), ["base"]);
+  assert.equal((await repo.merge(["next"])).status, "fast-forward");
+  assert.equal(read("f"), "next");
+});
+
 test("queued changes keep the paths selected at the time of the call", async () => {
   const { repo, write, read } = await newRepo();
   write("a", "base");

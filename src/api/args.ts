@@ -14,8 +14,14 @@ export const when = (d: Date | string): string => (typeof d === "string" ? d : `
 
 /** Values that stand where git also looks for options. None may turn into one. */
 export function plain(what: string, v: string | readonly string[] | undefined): string[] {
+  if (v === undefined) return [];
   const all = list(v);
-  for (const x of all) if (x.startsWith("-") && x !== "-") throw new GitError("INVALID_ARGUMENT", `${what} cannot start with a dash: ${x}`);
+  // An omitted argument can select the upstream or the default push destination.
+  if (!all.length) throw new GitError("INVALID_ARGUMENT", `expected at least one value for ${what}`);
+  for (const x of all) {
+    if (x === "") throw new GitError("INVALID_ARGUMENT", `${what} cannot be empty`);
+    if (x.startsWith("-") && x !== "-") throw new GitError("INVALID_ARGUMENT", `${what} cannot start with a dash: ${x}`);
+  }
   return all;
 }
 

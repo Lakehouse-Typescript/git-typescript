@@ -130,6 +130,9 @@ Queued changes use the paths supplied when you called the method, even if you re
 Names of branches, remotes and revisions may come from users: the typed methods take a value for nothing but a value, and
 answer one that starts with a dash with `INVALID_ARGUMENT`.
 
+An explicit empty revision list also rejects with `INVALID_ARGUMENT` in `log`, `walk`, `merge`, `cherryPick` and
+`revert`. For example, `repo.merge([])` leaves the branch and files alone even when an upstream is configured.
+
 ## History
 
 ```ts
@@ -289,6 +292,10 @@ await repo.pull({ rebase: true });
 await repo.addRemote("fork", "https://github.com/octocat/Hello-World.git");
 (await repo.remotes()).map((r) => r.name); // ["fork", "origin"]
 ```
+
+Omit `refspecs` to use the configured defaults for `fetch` and `push`. An empty list, an empty refspec or an empty
+remote name rejects with `INVALID_ARGUMENT` before contacting a remote. Use `fetch({ all: true })` on its own
+or choose a remote and refspecs. A queued fetch uses the refspecs supplied at the time of the call.
 
 When a ref is turned down, both reject with a `RefsRejectedError`. Its `updates` say what became of every ref, with a
 `reason` for those that are `"rejected"`, and its message includes what the server had to say.
