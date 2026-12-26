@@ -88,6 +88,44 @@ test("diffs as data and as patches", async () => {
   assert.equal((await repo.diff({ from: "HEAD~1", to: "HEAD" })).length, 2);
 });
 
+test("patches preserve non-UTF-8 lines in the worktree and index", async () => {
+  const { dir, repo, write } = await newRepo();
+  write("notes", "base\n");
+  write("other", "base\n");
+  await repo.add();
+  await repo.commit("base");
+
+  const latin1 = Buffer.from("café\n", "latin1");
+  write("notes", latin1);
+  write("other", "a real \uFFFD and a café\n");
+  await assert.rejects(repo.patch(), { code: "INVALID_ENCODING", message: /patchBytes/ });
+  const text = await repo.patch({ paths: "other" });
+  assert.match(text, /a real \uFFFD and a café/);
+  assert.deepEqual(Buffer.from(await repo.patchBytes({ paths: "other" })), Buffer.from(text));
+
+  const patch = await repo.patchBytes({ paths: "notes" });
+  await repo.restore(["notes", "other"]);
+  await repo.apply(patch, { index: true });
+  assert.deepEqual(fs.readFileSync(path.join(dir, "notes")), latin1);
+  assert.deepEqual(Buffer.from(await repo.readFile("", "notes")), latin1);
+  assert.deepEqual(await repo.patchBytes({ staged: true }), patch);
+  await assert.rejects(repo.patch({ staged: true }), { code: "INVALID_ENCODING" });
+  await repo.apply(patch, { index: true, reverse: true });
+  assert.equal((await repo.status()).clean, true);
+});
+
+test("queued apply keeps the supplied bytes when a buffer is reused", async () => {
+  const { repo, write, read } = await newRepo();
+  write("f", "base\n");
+  await repo.add();
+  await repo.commit("base");
+  const buffer = Buffer.from("padding--- a/f\n+++ b/f\n@@ -1 +1 @@\n-base\n+first\n");
+  const pending = repo.apply(buffer.subarray(7));
+  buffer.write("later", buffer.indexOf("first"));
+  await pending;
+  assert.equal(read("f"), "first\n");
+});
+
 test("diff keeps both halves of a type change with the right path", async () => {
   const { repo, write } = await newRepo();
   write("a", "first\nsecond\n");

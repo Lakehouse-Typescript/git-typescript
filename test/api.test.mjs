@@ -72,6 +72,7 @@ test("an empty path list never selects the whole repository", async () => {
     walk: () => repo.walk({ paths }).next(),
     diff: () => repo.diff({ paths }),
     patch: () => repo.patch({ paths }),
+    patchBytes: () => repo.patchBytes({ paths }),
     grep: () => repo.grep("edited", { paths }),
     archive: () => repo.archive("HEAD", { paths }),
   };

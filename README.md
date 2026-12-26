@@ -73,7 +73,7 @@ last?.subject; // "Say hello"
 | Area | Methods of `Repo` |
 | --- | --- |
 | Files | `status` `add` `remove` `move` `restore` `reset` `clean` `listFiles` |
-| History | `commit` `log` `walk` `show` `diff` `patch` `apply` `blame` `grep` `describe` `mergeBase` `isAncestor` `reflog` |
+| History | `commit` `log` `walk` `show` `diff` `patch` `patchBytes` `apply` `blame` `grep` `describe` `mergeBase` `isAncestor` `reflog` |
 | Branches, tags, refs | `switch` `currentBranch` `branches` `createBranch` `deleteBranch` `renameBranch` `setUpstream` `tags` `createTag` `deleteTag` `refs` `updateRef` `deleteRef` `resolve` |
 | Combining work | `merge` `rebase` `cherryPick` `revert` `resume` `conflict` `stash` `stashes` `stashApply` `stashDrop` |
 | Remotes | `fetch` `pull` `push` `remotes` `addRemote` `removeRemote` |

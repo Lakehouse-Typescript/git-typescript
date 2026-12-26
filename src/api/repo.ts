@@ -8,6 +8,7 @@ import { resolve } from "../util/paths.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { isNullOid, isOid } from "../objects/hash.js";
 import { compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
+import { decodeText } from "../worktree/convert.js";
 import { list, only, pathspecs, plain, when, type Paths } from "./args.js";
 import { GitCommandError, RefsRejectedError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
@@ -89,9 +90,12 @@ export class Repo {
     return inTurn(this.git.platform, `${this.commonDir} remotes`, work, signal);
   }
   /** Run something that refreshes the index on the way. It leaves that out while the index is being changed. */
+  private lookResult(args: readonly string[]): Promise<CommandResult> {
+    if (busy(this.git.platform, this.commonDir)) return this.run(args, { env: { GIT_OPTIONAL_LOCKS: "0" } });
+    return this.change(() => this.run(args));
+  }
   private async look(args: readonly string[]): Promise<string> {
-    if (busy(this.git.platform, this.commonDir)) return (await this.run(args, { env: { GIT_OPTIONAL_LOCKS: "0" } })).stdout;
-    return this.change(() => this.text(...args));
+    return (await this.lookResult(args)).stdout;
   }
   private async text(...args: string[]): Promise<string> {
     return (await this.run(args)).stdout;
@@ -241,9 +245,16 @@ export class Repo {
     const plainly = !o.staged && o.from === undefined && o.to === undefined;
     return parseDiff(await this.look([...this.diffArgs(o), ...(plainly ? ["--ours"] : []), "--raw", "-z", "--no-abbrev", "--patch", ...this.diffTail(o)]));
   }
-  /** Changes as a patch that `apply` understands. */
+  /** A UTF-8 patch. Rejects with INVALID_ENCODING if decoding would lose bytes. */
   async patch(o: DiffRequest = {}): Promise<string> {
-    return this.look([...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o)]);
+    const text = decodeText(await this.patchBytes(o), "UTF-8");
+    if (text === null) throw new GitError("INVALID_ENCODING", "patch contains invalid UTF-8, use repo.patchBytes() to preserve the original bytes");
+    return text;
+  }
+  /** The exact patch bytes for apply, including lines in other encodings. */
+  async patchBytes(o: DiffRequest = {}): Promise<Uint8Array> {
+    const result = await this.lookResult([...this.diffArgs(o), "--patch", "--binary", ...this.diffTail(o)]);
+    return result.stdoutBytes;
   }
   /** Apply a patch to the files; with `index` to the index as well, with `cached` only there. */
   async apply(patch: string | Uint8Array, o: { index?: boolean | undefined; cached?: boolean | undefined; reverse?: boolean | undefined; threeWay?: boolean | undefined; check?: boolean | undefined } = {}): Promise<void> {
@@ -253,7 +264,9 @@ export class Repo {
     if (o.reverse) args.push("--reverse");
     if (o.threeWay) args.push("--3way");
     if (o.check) args.push("--check");
-    await this.do([...args, "-"], { stdin: patch });
+    // Copy before queuing. A Buffer's slice would still share the caller's storage.
+    const stdin = typeof patch === "string" ? patch : new Uint8Array(patch);
+    await this.do([...args, "-"], { stdin });
   }
   /** Who last changed each line. */
   async blame(path: string, o: { revision?: string | undefined; from?: number | undefined; to?: number | undefined; ignoreWhitespace?: boolean | undefined; detectMoves?: boolean | undefined } = {}): Promise<BlameLine[]> {

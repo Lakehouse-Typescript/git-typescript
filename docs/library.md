@@ -165,7 +165,8 @@ await repo.mergeBase("HEAD", "origin/main"); // the id of a commit, or null
 
 ## Differences
 
-`diff` returns changes as data and `patch` as text. Both take the same request:
+`diff` returns structured changes. `patch` returns UTF-8 text and `patchBytes` returns the exact patch as a `Uint8Array`.
+All three take the same options.
 
 | Request | Compares |
 | --- | --- |
@@ -186,11 +187,15 @@ file?.kind; // "modified"
 file?.added; // 1
 file?.hunks[0]?.lines.at(-1); // { kind: "added", text: "How are you?", oldLine: null, newLine: 2 }
 
-const patch = await repo.patch();
+const patch = await repo.patchBytes();
 await repo.restore("README");
 await repo.apply(patch, { index: true });
 (await repo.status()).entries[0]?.staged; // "modified"
 ```
+
+Use `patchBytes()` to save or reapply changes when you don't know the file encoding. Git can include raw bytes
+in a text hunk, for example the Latin-1 byte for é. If the patch contains invalid UTF-8, `patch()` rejects with
+`INVALID_ENCODING`. `apply()` accepts either form and copies byte inputs before queuing the change.
 
 Modes are numbers as in the index, such as `0o100644` for a file and `0o100755` for a program.
 
@@ -420,6 +425,7 @@ try {
 | `IN_PROGRESS` | A merge, rebase, cherry-pick or revert has to be finished or given up first. |
 | `NOT_IN_PROGRESS` | There is nothing to continue or to give up. |
 | `PATCH_REJECTED` | A patch does not fit the files. |
+| `INVALID_ENCODING` | A patch contains invalid UTF-8. Read it with `patchBytes()`. |
 | `NOT_MERGED` | The branch has commits that are nowhere else. |
 | `IN_USE` | The branch is checked out in a work tree. |
 | `HOOK_REJECTED` | A hook said no. |
