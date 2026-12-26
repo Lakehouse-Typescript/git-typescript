@@ -72,6 +72,20 @@ export function tryRefspec(raw: BStr, kind: "fetch" | "push"): Refspec | null {
   return r;
 }
 
+/** Put "tag <name>" into the form of a refspec. */
+export function expandFetchTags(words: readonly BStr[]): BStr[] {
+  const out: BStr[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] !== "tag") out.push(words[i]!);
+    else {
+      const tag = words[++i];
+      if (tag === undefined) throw fatal("you need to specify a tag name", "INVALID_ARGUMENT");
+      out.push(`refs/tags/${tag}:refs/tags/${tag}`);
+    }
+  }
+  return out;
+}
+
 export function parseRefspec(raw: BStr, kind: "fetch" | "push"): Refspec {
   const r = tryRefspec(raw, kind);
   if (!r) throw fatal(`invalid refspec '${raw}'`, "INVALID_ARGUMENT");

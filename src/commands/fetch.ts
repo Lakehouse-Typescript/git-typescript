@@ -17,7 +17,7 @@ import { fetchFrom, type FetchOptions } from "../transport/fetch.js";
 import { noteCommits } from "../transport/fetched-graph.js";
 import { makePartial } from "../transport/partial.js";
 import type { TagMode } from "../transport/ref-map.js";
-import { parseRefspecs, type Refspec } from "../transport/refspec.js";
+import { expandFetchTags, parseRefspecs, type Refspec } from "../transport/refspec.js";
 import { remotesOf, type Remote } from "../transport/remote.js";
 import { negotiationAlgorithm } from "../transport/negotiate.js";
 import { negotiationTips } from "../transport/tips.js";
@@ -179,7 +179,7 @@ export async function fetch(c: Invocation & { repo: Repository }): Promise<numbe
     const prune = o.prune ?? remote.prune ?? config.bool("fetch.prune", false);
     const pruneTags = o.pruneTags ?? remote.pruneTags ?? config.bool("fetch.prunetags", false);
     Object.assign(shared, { prune, pruneTags });
-    const parsed = parseRefspecs([...named(specs), ...(o.stdin ? fromStdin(ctx) : [])], "fetch");
+    const parsed = parseRefspecs([...expandFetchTags(specs), ...(o.stdin ? fromStdin(ctx) : [])], "fetch");
     start();
     const r = await trace.regionAsync("fetch", "fetch-one", () =>
       fetchFrom(repo, remote, parsed, {
@@ -258,20 +258,6 @@ function members(repo: Repository, name: BStr): BStr[] | null {
 
 function unknownRemote(name: BStr): never {
   throw fatal(`no such remote or remote group: ${name}`, "NOT_FOUND");
-}
-
-/** Put "tag <name>" into the form of a refspec. */
-function named(words: readonly BStr[]): BStr[] {
-  const out: BStr[] = [];
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] !== "tag") out.push(words[i]!);
-    else {
-      const tag = words[++i];
-      if (tag === undefined) throw fatal("you need to specify a tag name", "INVALID_ARGUMENT");
-      out.push(`refs/tags/${tag}:refs/tags/${tag}`);
-    }
-  }
-  return out;
 }
 
 function fromStdin(ctx: Context): BStr[] {

@@ -1,6 +1,8 @@
 import { Repository } from "../repository.js";
 import { revisions } from "../revision/parse.js";
-import { parseRefspecs, sourcesOf } from "../transport/refspec.js";
+import { FetchHead } from "../transport/fetch-head.js";
+import { localName, LOOKUP } from "../transport/ref-map.js";
+import { expandFetchTags, parseRefspecs, sourcesOf } from "../transport/refspec.js";
 import { remotesOf } from "../transport/remote.js";
 import { bin, fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
@@ -596,6 +598,7 @@ export class Repo {
   }
   private async fetched(args: string[], o: FetchOptions): Promise<RefUpdate[]> {
     const r = await this.run(args, { accept: "any", signal: o.signal });
+    if (!r.stdoutBytes.length) return settled(args, r, []);
     const from = await this.fetchSources(o);
     const flags: Record<string, RefUpdate["status"]> = { " ": "updated", "+": "forced", "-": "deleted", t: "tag", "*": "new", "!": "rejected", "=": "up-to-date" };
     const out = rows(r.stdout).map((l): RefUpdate => {
@@ -609,14 +612,21 @@ export class Repo {
   }
   /** Says which ref of the remote one of ours was fetched from. */
   private async fetchSources(o: FetchOptions): Promise<(to: string) => string | null> {
-    const asked = parseRefspecs(list(o.refspecs).map(fromText), "fetch");
+    const asked = parseRefspecs(expandFetchTags(list(o.refspecs).map(fromText)), "fetch");
     // Those without a place of their own are reported as FETCH_HEAD, one after the other.
-    const loose = asked.filter((s) => s.dst === null && !s.negative).map((s) => s.src);
+    let loose = asked.filter((s) => s.dst === null && !s.negative);
+    if (loose.length && asked.some((s) => s.negative)) {
+      // The porcelain rows omit the source, and exclusions match the resolved name.
+      const fetched = this.with(FetchHead.names);
+      loose = loose.filter((s) => LOOKUP.some((expand) => fetched.has(expand(s.src))));
+    }
+    let next = 0;
     const configured = (await this.remotes()).filter((r) => o.all || !o.remote || r.name === o.remote).flatMap((r) => parseRefspecs(r.fetch.map(fromText), "fetch"));
-    const full = asked.map((s) => ({ ...s, dst: s.dst === null || s.dst.startsWith("refs/") ? s.dst : `refs/${/^(heads|tags|remotes)\//.test(s.dst) ? "" : "heads/"}${s.dst}` }));
+    const full = asked.map((s) => s.dst === null ? s : { ...s, dst: localName(s.dst) });
+    const specs = [...full, ...configured];
     return (to) => {
       const name = fromText(to);
-      const src = name === "FETCH_HEAD" ? (loose.shift() ?? "HEAD") : (sourcesOf([...full, ...configured], name)[0] ?? (name.startsWith("refs/tags/") ? name : null));
+      const src = name === "FETCH_HEAD" ? (loose[next++]?.src ?? "HEAD") : (sourcesOf(specs, name)[0] ?? (name.startsWith("refs/tags/") ? name : null));
       return src === null ? null : toText(src);
     };
   }

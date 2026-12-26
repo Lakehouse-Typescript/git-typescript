@@ -130,6 +130,28 @@ test("fetch reports the refspecs supplied before the call was queued", async () 
   assert.equal(await repo.resolve("copy"), one.oid);
 });
 
+test("tags and excluded refs do not take the next FETCH_HEAD entry", async () => {
+  const { repo, dir } = await newRepo();
+  const first = await repo.commit({ message: "one", allowEmpty: true });
+  await repo.createTag("v1");
+  await repo.createBranch("skip");
+  const second = await repo.commit({ message: "two", allowEmpty: true });
+  const { repo: copy } = await newRepo();
+
+  const tagged = await copy.fetch({ remote: dir, refspecs: ["tag", "v1", "main"] });
+  assert.deepEqual(tagged.map((u) => [u.from, u.to, u.newOid]), [
+    ["refs/tags/v1", "refs/tags/v1", first.oid],
+    ["main", "FETCH_HEAD", second.oid],
+  ]);
+  const selected = await copy.fetch({ remote: dir, refspecs: ["refs/heads/skip", "refs/heads/main", "^refs/heads/sk*"] });
+  assert.deepEqual(selected.map((u) => [u.from, u.to, u.newOid]), [["refs/heads/main", "FETCH_HEAD", second.oid]]);
+  const short = await copy.fetch({ remote: dir, refspecs: ["skip", "main", "^refs/heads/skip"] });
+  assert.deepEqual(short.map((u) => [u.from, u.newOid]), [["main", second.oid]]);
+  // A negative refspec is matched against the resolved name, never the shorthand.
+  const both = await copy.fetch({ remote: dir, refspecs: ["skip", "main", "^skip"] });
+  assert.deepEqual(both.map((u) => [u.from, u.newOid]), [["skip", first.oid], ["main", second.oid]]);
+});
+
 test("fetch and push say what moved from where to where", async () => {
   const { repo, write } = await newRepo();
   const dir = tempDir();

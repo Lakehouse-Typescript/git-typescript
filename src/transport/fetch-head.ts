@@ -1,5 +1,6 @@
 import type { Repository } from "../repository.js";
 import { unbin, type BStr } from "../util/bytes.js";
+import { readText } from "../util/fsutil.js";
 import { displayUrl } from "./fetch-table.js";
 import type { FetchTarget } from "./ref-map.js";
 
@@ -16,6 +17,22 @@ export class FetchHead {
 
   static path(repo: Repository): string {
     return repo.gitPath("FETCH_HEAD");
+  }
+
+  /** Full source names after the remote resolved short names and exclusions were applied. */
+  static names(repo: Repository): Set<BStr> {
+    const names = new Set<BStr>();
+    for (const line of (readText(repo.ctx.fs, FetchHead.path(repo)) ?? "").split("\n")) {
+      if (!line) continue;
+      // A ref name cannot contain a space. The URL after " of " can contain any of these words.
+      const m = /^[^\t]+\t[^\t]*\t(?:(branch|tag|remote-tracking branch) )?'([^ ]+)' of /.exec(line);
+      if (!m) names.add("HEAD");
+      else {
+        const prefix = m[1] === "branch" ? "refs/heads/" : m[1] === "tag" ? "refs/tags/" : m[1] === "remote-tracking branch" ? "refs/remotes/" : "";
+        names.add(prefix + m[2]);
+      }
+    }
+    return names;
   }
 
   /** Forget earlier fetches. */
