@@ -146,7 +146,8 @@ export class Repo {
   /** Remove untracked files; returns what was removed. */
   async clean(o: { directories?: boolean | undefined; ignored?: boolean | undefined; dryRun?: boolean | undefined; paths?: Paths | undefined } = {}): Promise<string[]> {
     const args = ["-c", "core.quotePath=false", "clean", o.dryRun ? "--dry-run" : "--force", ...(o.directories ? ["-d"] : []), ...(o.ignored ? ["-x"] : [])];
-    const said = await this.change(() => this.text(...args, ...only(o.paths)));
+    const paths = only(o.paths);
+    const said = await this.change(() => this.text(...args, ...paths));
     return rows(said).map((l) => parsePath(l.replace(/^(Would remove|Removing) /, "")));
   }
   /** Tracked files. */
@@ -172,8 +173,9 @@ export class Repo {
     const date = c.author?.date ?? c.date;
     if (date) args.push(`--date=${when(date)} +0000`);
     const env = c.date ? { GIT_COMMITTER_DATE: `${when(c.date)} +0000` } : undefined;
+    const paths = only(c.paths);
     return this.change(async () => {
-      await this.run([...args, ...only(c.paths)], { stdin: c.message ?? "", env, signal: c.signal });
+      await this.run([...args, ...paths], { stdin: c.message ?? "", env, signal: c.signal });
       return this.show("HEAD");
     }, c);
   }
@@ -510,9 +512,10 @@ export class Repo {
     if (o.includeUntracked) args.push("--include-untracked");
     if (o.keepIndex) args.push("--keep-index");
     if (o.staged) args.push("--staged");
+    const paths = only(o.paths);
     return this.change(async () => {
       const before = (await this.stashes()).length;
-      await this.run([...args, ...only(o.paths)]);
+      await this.run([...args, ...paths]);
       const now = await this.stashes();
       return now.length > before ? now[0]! : null;
     });

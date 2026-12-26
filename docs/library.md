@@ -123,6 +123,10 @@ await repo.add([{ pathspec: "*.tsx" }, { pathspec: ":(exclude)vendor" }]);
 await repo.listFiles(); // ["pages/[id].tsx", "pages/index.tsx"]
 ```
 
+Omit an optional path list to use the command's default scope. An explicit empty list rejects with
+`INVALID_ARGUMENT`. For example, `repo.clean({ paths: [] })` leaves untracked files alone.
+Queued changes use the paths supplied when you called the method, even if you reuse the array.
+
 Names of branches, remotes and revisions may come from users: the typed methods take a value for nothing but a value, and
 answer one that starts with a dash with `INVALID_ARGUMENT`.
 

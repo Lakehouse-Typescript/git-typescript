@@ -49,6 +49,67 @@ test("paths stand for themselves", async () => {
   assert.deepEqual((await repo.grep("changed", { paths: "[a].txt" })).map((m) => m.path), ["[a].txt"]);
 });
 
+test("an empty path list never selects the whole repository", async () => {
+  const { repo, write, read } = await newRepo();
+  write("tracked", "base");
+  await repo.add();
+  await repo.commit("base");
+  write("tracked", "edited");
+  write("untracked", "keep");
+  const before = await repo.status();
+  const paths = [];
+  const calls = {
+    clean: () => repo.clean({ paths }),
+    add: () => repo.add(paths, { updateOnly: true }),
+    commit: () => repo.commit({ message: "wrong files", paths, all: true }),
+    stash: () => repo.stash({ paths, includeUntracked: true }),
+    remove: () => repo.remove(paths),
+    restore: () => repo.restore(paths),
+    updateSubmodules: () => repo.updateSubmodules({ paths }),
+    status: () => repo.status({ paths }),
+    listFiles: () => repo.listFiles({ paths }),
+    log: () => repo.log({ paths }),
+    walk: () => repo.walk({ paths }).next(),
+    diff: () => repo.diff({ paths }),
+    patch: () => repo.patch({ paths }),
+    grep: () => repo.grep("edited", { paths }),
+    archive: () => repo.archive("HEAD", { paths }),
+  };
+  for (const [name, call] of Object.entries(calls)) await assert.rejects(call(), { code: "INVALID_ARGUMENT" }, name);
+  assert.deepEqual(await repo.status(), before);
+  assert.equal(read("tracked"), "edited");
+  assert.equal(read("untracked"), "keep");
+  assert.deepEqual(await repo.clean({ dryRun: true }), ["untracked"]);
+});
+
+test("queued changes keep the paths selected at the time of the call", async () => {
+  const { repo, write, read } = await newRepo();
+  write("a", "base");
+  write("b", "base");
+  await repo.add();
+  await repo.commit("base");
+  write("a", "edit");
+  write("b", "edit");
+  write("keep", "keep");
+  write("drop", "drop");
+
+  const paths = ["a"];
+  const commit = repo.commit({ paths, message: "only a" });
+  paths[0] = "b";
+  const stash = repo.stash({ paths });
+  paths[0] = "drop";
+  const clean = repo.clean({ paths });
+  paths.length = 0;
+
+  const [head, saved, removed] = await Promise.all([commit, stash, clean]);
+  assert.equal(await repo.readTextFile(head.oid, "a"), "edit");
+  assert.equal(await repo.readTextFile(head.oid, "b"), "base");
+  assert.equal(await repo.readTextFile(saved.oid, "b"), "edit");
+  assert.equal(read("b"), "base");
+  assert.deepEqual(removed, ["drop"]);
+  assert.equal(read("keep"), "keep");
+});
+
 test("a long list of paths matches whole components and accounts for every argument", async () => {
   const { dir, repo, write } = await newRepo();
   const files = Array.from({ length: 32 }, (_, i) => `src/${i}/file`);

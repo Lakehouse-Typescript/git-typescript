@@ -19,11 +19,13 @@ export function plain(what: string, v: string | readonly string[] | undefined): 
   return all;
 }
 
-const single = (p: Paths | undefined): PathArgument[] => (p === undefined ? [] : Array.isArray(p) ? [...(p as readonly PathArgument[])] : [p as PathArgument]);
-
 /** Paths the way git reads them where it takes patterns. */
 export function pathspecs(p: Paths | undefined): string[] {
-  return single(p).map((x) => (typeof x !== "string" ? x.pathspec : /^:|[*?[\\]/.test(x) ? `:(literal)${x}` : x));
+  if (p === undefined) return [];
+  const paths: readonly PathArgument[] = typeof p === "string" || "pathspec" in p ? [p] : p;
+  // Dropping an explicit empty selection would let commands like clean act on every file.
+  if (paths.length === 0) throw new GitError("INVALID_ARGUMENT", "paths must contain at least one path");
+  return paths.map((x) => (typeof x !== "string" ? x.pathspec : /^:|[*?[\\]/.test(x) ? `:(literal)${x}` : x));
 }
 /** `-- path...`, or nothing without paths. */
 export function only(p: Paths | undefined): string[] {
