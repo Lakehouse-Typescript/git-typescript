@@ -15,14 +15,15 @@ import { Paging } from "./pager.js";
 import { reportFailure, runBuiltin, userConfig } from "./run.js";
 import { unknownCommand } from "./unknown.js";
 
-const USAGE_TEXT = `usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
+export function usageText(ctx: Context): string {
+  return `usage: ${ctx.programName} [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
            [--exec-path[=<path>]] [--html-path] [--man-path] [--info-path]
            [-p | --paginate | -P | --no-pager] [--no-replace-objects] [--no-lazy-fetch]
            [--no-optional-locks] [--no-advice] [--bare] [--git-dir=<path>]
            [--work-tree=<path>] [--namespace=<name>] [--config-env=<name>=<envvar>]
            <command> [<args>]
 `;
-export { USAGE_TEXT };
+}
 
 export { execPath, install };
 
@@ -72,7 +73,7 @@ class Stop extends Error {
 async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<number> {
   const usage = (msg: string): Stop => {
     ctx.trace.command("_usage_");
-    ctx.err(`${msg}\n${USAGE_TEXT}`);
+    ctx.err(`${msg}\n${usageText(ctx)}`);
     return new Stop(129);
   };
   const setDir = (name: string, v: BStr): void => {
@@ -159,7 +160,7 @@ async function globalOptions(ctx: Context, args: BStr[], g: Globals): Promise<nu
       throw new Stop(0);
     } else {
       ctx.trace.command("_usage_");
-      ctx.err(`unknown option: ${a}\n${USAGE_TEXT}`);
+      ctx.err(`unknown option: ${a}\n${usageText(ctx)}`);
       throw new Stop(129);
     }
   }
@@ -298,7 +299,8 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
     ctx.trace.begin(argv, GIT_VERSION, (key) => early.get(key));
     const args = argv.slice(1) as BStr[];
     const prog = basename(argv[0] ?? "git").replace(/\.(cjs|mjs|js|exe)$/, "");
-    if (prog.startsWith("git-") && prog !== "git-ts") {
+    ctx.programName = prog === "git-ts" || prog === "git-typescript" ? prog : "git";
+    if (prog.startsWith("git-") && prog !== ctx.programName) {
       const name = prog.slice(4);
       if (!COMMANDS[name]) throw fatal(`cannot handle ${name} as a builtin`);
       status = await runBuiltin(ctx, name, args);
@@ -312,7 +314,7 @@ export async function main(ctx: Context, argv: readonly BStr[]): Promise<number>
       let name = rest.shift();
       if (name === undefined) {
         paging.apply(() => userConfig(ctx).config);
-        ctx.out(USAGE_TEXT + "\n" + commonHelp());
+        ctx.out(usageText(ctx) + "\n" + commonHelp(ctx.programName));
         status = 1;
       } else {
         if (name === "--version" || name === "-v") name = "version";

@@ -3,7 +3,7 @@
 ## Work with repositories
 
 - Clone repositories, inspect files and follow first-parent history one page at a time.
-- Use the typed library or run repository operations through the `git-ts` command line.
+- Use the typed library or run repository operations through the `git` command line.
 
 ## Run in the browser
 

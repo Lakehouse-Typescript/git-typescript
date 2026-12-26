@@ -2,7 +2,7 @@ import type { Invocation } from "../cli/command.js";
 import { CATEGORIES } from "../cli/command-list.js";
 import { HTML_PATH, INFO_PATH, MAN_PATH } from "../cli/install.js";
 import { aliasName, aliasWords, commandColumns, commonHelp, findAlias, mainCommands, MORE, otherCommands, table } from "../cli/listing.js";
-import { childEnv, USAGE_TEXT } from "../cli/main.js";
+import { childEnv, usageText } from "../cli/main.js";
 import { Options } from "../cli/options.js";
 import { userConfig } from "../cli/run.js";
 import { badLine, type Config, missingValue } from "../config/config.js";
@@ -217,7 +217,7 @@ export function help(c: Invocation): number {
         ctx.out(allCommands(ctx, userConfig(ctx).config, { external: external ?? true, aliases: aliases ?? true }));
         return 0;
       }
-      ctx.out(`${USAGE_TEXT}\n${commandColumns(ctx)}${MORE.slice(1)}`);
+      ctx.out(`${usageText(ctx)}\n${commandColumns(ctx)}${MORE.slice(1)}`);
       break;
     case "guides":
       ctx.out(`The Git concept guides are:\n${table(CATEGORIES["guide"]!)}${MORE}`);
@@ -244,6 +244,6 @@ export function help(c: Invocation): number {
     case null:
       if (rest.length) return showPage(ctx, rest[0]!, { format, commandsOnly });
   }
-  ctx.out(`${USAGE_TEXT}\n${commonHelp()}`);
+  ctx.out(`${usageText(ctx)}\n${commonHelp(ctx.programName)}`);
   return 0;
 }

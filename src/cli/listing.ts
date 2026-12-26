@@ -42,9 +42,9 @@ export function table(entries: readonly (readonly [string, string, string?])[], 
 export const commonCommands = (): string[] => COMMON.flatMap(([g]) => inGroup(g)).map((e) => e[0]);
 
 /** What plain `git` and `git help` print after the usage. */
-export function commonHelp(): string {
+export function commonHelp(program = "git"): string {
   const width = Math.max(...commonCommands().map((n) => n.length));
-  return "These are common Git commands used in various situations:\n" + COMMON.map(([g, title]) => `\n${title}\n${table(inGroup(g), width)}`).join("") + MORE;
+  return "These are common Git commands used in various situations:\n" + COMMON.map(([g, title]) => `\n${title.replace("git help", program + " help")}\n${table(inGroup(g), width)}`).join("") + MORE.replaceAll("git help", program + " help");
 }
 
 function programsIn(ctx: Context, dir: BStr): BStr[] {

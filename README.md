@@ -3,7 +3,7 @@
 Node.js 22.15.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
 
 Read and write Git repositories in Node.js or a browser. Use the typed API,
-the `git-ts` command line, or the HTTP server.
+the `git` command line, or the HTTP server.
 
 [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
 
@@ -127,16 +127,19 @@ The entry uses web standard APIs only, so it suits workers and edge runtimes too
 
 ## Command line
 
+The package installs `git`, `git-ts` and `git-typescript`. In npm scripts, the local
+`git` command takes precedence over the system installation.
+
 Install the CLI, then inspect the working tree and most recent commit in an existing repository.
 
 ```sh
 npm install --global git-typescript
-git-ts status --short
-git-ts log -1 --oneline
+git status --short
+git log -1 --oneline
 ```
 
-`git-ts` takes the same commands, options and configuration as git and shares repositories with it, so you can switch
-between the two at any time.
+When several Git installations share your PATH, use `git-ts status` or
+`git-typescript status` to select this implementation explicitly.
 
 ## Server
 
@@ -157,7 +160,7 @@ const handler = createGit().httpHandler({
 createServer(nodeListener(handler)).listen(8080);
 ```
 
-`git-ts daemon` serves the `git://` protocol, and `git-ts http-backend` runs behind web servers that speak CGI. See the
+`git daemon` serves the `git://` protocol, and `git http-backend` runs behind web servers that speak CGI. See the
 [server guide](docs/server.md).
 
 ## Page first-parent history

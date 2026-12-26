@@ -52,6 +52,7 @@ export class Context implements ConfigEnvironment {
   stdin: Input;
   stdout: Output;
   stderr: Output;
+  programName = "git";
   readonly clock: Clock;
   readonly trace: Trace;
   readonly onCredential: CredentialCallback | null;

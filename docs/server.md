@@ -138,8 +138,8 @@ export default { fetch: git.httpHandler({ root: "/srv", exportAll: true }) };
 ## On the command line
 
 ```sh
-git-ts daemon --base-path=/srv/git --export-all          # git://
-git-ts http-backend                                      # behind a web server that speaks CGI
+git daemon --base-path=/srv/git --export-all          # git://
+git http-backend                                      # behind a web server that speaks CGI
 ```
 
 Both take the options of git's own commands of that name.

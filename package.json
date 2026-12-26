@@ -14,7 +14,11 @@
   "license": "Apache-2.0",
   "engines": { "node": ">=22.15.0" },
   "sideEffects": false,
-  "bin": { "git-ts": "bin/git-ts.cjs" },
+  "bin": {
+    "git": "bin/git-ts.cjs",
+    "git-ts": "bin/git-ts.cjs",
+    "git-typescript": "bin/git-ts.cjs"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

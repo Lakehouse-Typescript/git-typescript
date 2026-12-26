@@ -234,7 +234,8 @@ export class Options {
         out += "\n";
         return;
       }
-      out += (i === 0 ? "usage: " : "   or: ") + l.split("\n").join("\n       ") + "\n";
+      const synopsis = l.replace(/^git(?= )/, this.ctx.programName);
+      out += (i === 0 ? "usage: " : "   or: ") + synopsis.split("\n").join("\n       ") + "\n";
     });
     let need = true;
     for (const o of this.opts) {
