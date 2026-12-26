@@ -1,4 +1,6 @@
-# Git features
+# Git TypeScript features
+
+[Quick start](README.md#quick-start) · [git-typescript](README.md)
 
 ## Work with repositories
 

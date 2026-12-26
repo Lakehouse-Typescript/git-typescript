@@ -1,9 +1,8 @@
-# git-typescript
+# Git TypeScript — Git library, CLI, and HTTP server
 
-Node.js 22.15.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
+Read and write Git repositories in Node.js and browsers with a typed JavaScript and TypeScript API. Use the `git` CLI for local work or serve repositories over HTTP.
 
-Read and write Git repositories in Node.js or a browser. Use the typed API,
-the `git` command line, or the HTTP server.
+Node.js 22.15.0+ · [`git-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
 [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
 

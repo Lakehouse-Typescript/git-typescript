@@ -1,7 +1,7 @@
 {
   "name": "git-typescript",
   "version": "0.1.0",
-  "description": "Git in TypeScript: a typed library, a command line and a server, for Node.js and the browser.",
+  "description": "Read and write Git repositories in Node.js and browsers with a typed JavaScript and TypeScript API.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lakehouse-Typescript/git-typescript.git"
