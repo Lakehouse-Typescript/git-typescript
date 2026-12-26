@@ -1,4 +1,6 @@
-import type { ChangeKind, Commit, ConflictKind, DiffHunk, FileDiff, Signature, Status, StatusEntry } from "./types.js";
+import { fromText, toText } from "../util/bytes.js";
+import { unquoteC } from "../util/quote.js";
+import type { ChangeKind, Commit, ConflictKind, DiffHunk, FileDiff, GrepMatch, Signature, Status, StatusEntry } from "./types.js";
 
 /** Readers for git's machine-friendly output formats. */
 
@@ -6,6 +8,26 @@ const KINDS: Record<string, ChangeKind> = { A: "added", M: "modified", D: "delet
 const CONFLICTS: Record<string, ConflictKind> = { DD: "both-deleted", AU: "added-by-us", UD: "deleted-by-them", UA: "added-by-them", DU: "deleted-by-us", AA: "both-added", UU: "both-modified" };
 
 export const isNull = (oid: string): boolean => /^0+$/.test(oid);
+
+/** Git quotes individual bytes, including the bytes of a UTF-8 character. */
+export function parsePath(name: string): string {
+  if (!name.startsWith('"')) return name;
+  const quoted = unquoteC(fromText(name));
+  return quoted ? toText(quoted.value) : name;
+}
+
+/** With grep -z only the matched text ends at a newline. Paths can contain newlines. */
+export function parseGrep(output: string, revision?: string): GrepMatch[] {
+  const hits: GrepMatch[] = [];
+  const prefix = revision === undefined ? "" : revision + ":";
+  for (const [, name, line, column, text] of output.matchAll(/([^\0]+)\0(\d+)\0(\d+)\0([^\n]*)\n/gy)) {
+    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    const hit: GrepMatch = { path, line: Number(line), column: Number(column), text };
+    if (revision !== undefined) hit.revision = revision;
+    hits.push(hit);
+  }
+  return hits;
+}
 
 export function parseStatus(text: string): Status {
   const s: Status = { branch: null, head: null, upstream: null, ahead: 0, behind: 0, upstreamGone: false, stashes: 0, entries: [], untracked: [], ignored: [], clean: true };
@@ -116,9 +138,12 @@ export function parseDiff(text: string): FileDiff[] {
     });
   }
   const sections = splitPatch(text.slice(at + 1));
-  files.forEach((file, i) => {
-    if (sections[i]) readSection(file, sections[i]!);
-  });
+  let section = 0;
+  for (const file of files) {
+    // One raw T record has two patches, deleting the old type and adding the new one.
+    const count = file.kind === "type-changed" ? 2 : 1;
+    for (let i = 0; i < count && section < sections.length; i++) readSection(file, sections[section++]!);
+  }
   // A file in conflict comes twice: once to say so, and once with its changes.
   return files.flatMap((f, i) => {
     if (i > 0 && raw[i - 1] === "U" && files[i - 1]!.newPath === (f.newPath ?? f.oldPath)) return [];

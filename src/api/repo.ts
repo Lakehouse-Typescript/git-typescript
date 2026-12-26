@@ -5,7 +5,6 @@ import { remotesOf } from "../transport/remote.js";
 import { bin, fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
-import { unquoteC } from "../util/quote.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { isNullOid, isOid } from "../objects/hash.js";
 import { compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
@@ -13,7 +12,7 @@ import { list, only, pathspecs, plain, when, type Paths } from "./args.js";
 import { GitCommandError, RefsRejectedError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
 import type { CherryPickOptions, CommitOptions, DescribeOptions, DiffRequest, FetchOptions, LogOptions, MergeOptions, PullOptions, PushOptions, RebaseOptions, RevertOptions, StashOptions, StatusOptions } from "./options.js";
-import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseSignature, parseStatus, RECORD_END } from "./parse.js";
+import { COMMIT_FORMAT, isNull, parseCommits, parseDiff, parseGrep, parsePath, parseSignature, parseStatus, RECORD_END } from "./parse.js";
 import { busy, inTurn } from "./queue.js";
 import type {
   BlameLine,
@@ -148,10 +147,7 @@ export class Repo {
   async clean(o: { directories?: boolean | undefined; ignored?: boolean | undefined; dryRun?: boolean | undefined; paths?: Paths | undefined } = {}): Promise<string[]> {
     const args = ["-c", "core.quotePath=false", "clean", o.dryRun ? "--dry-run" : "--force", ...(o.directories ? ["-d"] : []), ...(o.ignored ? ["-x"] : [])];
     const said = await this.change(() => this.text(...args, ...only(o.paths)));
-    return rows(said).map((l) => {
-      const name = l.replace(/^(Would remove|Removing) /, "");
-      return name.startsWith('"') ? toText(unquoteC(fromText(name))?.value ?? fromText(name)) : name;
-    });
+    return rows(said).map((l) => parsePath(l.replace(/^(Would remove|Removing) /, "")));
   }
   /** Tracked files. */
   async listFiles(o: { paths?: Paths | undefined } = {}): Promise<string[]> {
@@ -277,7 +273,7 @@ export class Repo {
           originalLine: Number(head[2]),
           line: Number(head[3]),
           text: l.slice(1),
-          path: f["filename"] ?? path,
+          path: f["filename"] === undefined ? path : parsePath(f["filename"]),
           author: parseSignature(f["author"] ?? "", (f["author-mail"] ?? "").replace(/^<|>$/g, ""), `${f["author-time"]} ${f["author-tz"]}`),
           summary: f["summary"] ?? "",
           boundary: "boundary" in f,
@@ -296,12 +292,8 @@ export class Repo {
     if (o.ignoreCase) args.push("--ignore-case");
     if (o.word) args.push("--word-regexp");
     args.push(o.fixed ? "--fixed-strings" : o.extended === false ? "--basic-regexp" : "--extended-regexp");
-    const r = await this.run([...args, "-e", pattern, ...plain("a revision", o.revision), ...only(o.paths)], { accept: [0, 1] });
-    return rows(r.stdout).map((l) => {
-      const [name, line, column, ...text] = l.split("\0");
-      const rev = o.revision !== undefined ? { revision: o.revision } : {};
-      return { path: o.revision !== undefined ? name!.slice(o.revision.length + 1) : name!, line: Number(line), column: Number(column), text: text.join("\0"), ...rev };
-    });
+    const r = await this.run([...args, "-e", pattern, ...plain("a revision", o.revision), "--", ...pathspecs(o.paths)], { accept: [0, 1] });
+    return parseGrep(r.stdout, o.revision);
   }
   /** The best common ancestor; null for unrelated histories. */
   async mergeBase(a: string, b: string): Promise<string | null> {

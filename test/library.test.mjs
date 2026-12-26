@@ -88,6 +88,38 @@ test("diffs as data and as patches", async () => {
   assert.equal((await repo.diff({ from: "HEAD~1", to: "HEAD" })).length, 2);
 });
 
+test("diff keeps both halves of a type change with the right path", async () => {
+  const { repo, write } = await newRepo();
+  write("a", "first\nsecond\n");
+  write("b", new Uint8Array([0, 1, 2]));
+  write("z", "before\n");
+  await repo.add();
+  await repo.commit("files");
+
+  // Stage links without needing symlink support on the host.
+  for (const name of ["a", "b"]) {
+    const oid = await repo.writeBlob("target-" + name);
+    await repo.run(["update-index", "--cacheinfo", "120000", oid, name]);
+  }
+  write("z", "after\n");
+  await repo.add("z");
+  const staged = await repo.diff({ staged: true });
+  assert.deepEqual(staged.map((f) => [f.newPath, f.kind, f.binary, f.added, f.deleted]), [
+    ["a", "type-changed", false, 1, 2],
+    ["b", "type-changed", true, 1, 0],
+    ["z", "modified", false, 1, 1],
+  ]);
+  assert.deepEqual(staged[0].hunks.map((h) => h.lines.map((l) => l.text)), [["first", "second"], ["target-a"]]);
+  assert.deepEqual(staged[0].hunks[1].lines[0], { kind: "added", text: "target-a", oldLine: null, newLine: 1, noNewline: true });
+  assert.deepEqual(staged[2].hunks[0].lines.map((l) => l.text), ["before", "after"]);
+  await repo.commit("links");
+  assert.deepEqual(await repo.diff({ from: "HEAD~1", to: "HEAD" }), staged);
+  assert.deepEqual((await repo.diff()).map((f) => [f.newPath, f.binary, f.added, f.deleted]), [
+    ["a", false, 2, 1],
+    ["b", true, 0, 1],
+  ]);
+});
+
 test("branches, tags and merging", async () => {
   const { repo, write, read } = await newRepo();
   write("f", "a\nb\nc\n");
@@ -237,6 +269,39 @@ test("objects, files of a revision, blame, grep and config", async () => {
   await repo.unsetConfig("demo.key");
   assert.equal(await repo.getConfig("demo.key"), null);
   assert.deepEqual(await repo.fsck(), []);
+});
+
+test("grep keeps newlines in paths and separates revisions from filenames", async () => {
+  const { repo, write } = await newRepo();
+  const name = "src/東京\npart:two.txt";
+  write(name, "a hit\nhit again");
+  write("main", "unrelated\n");
+  write("z", "last hit\n");
+  await repo.add();
+  await repo.commit("base");
+  const hits = [
+    { path: name, line: 1, column: 3, text: "a hit" },
+    { path: name, line: 2, column: 1, text: "hit again" },
+    { path: "z", line: 1, column: 6, text: "last hit" },
+  ];
+  assert.deepEqual(await repo.grep("hit"), hits);
+  write(name, "changed\n");
+  assert.deepEqual(await repo.grep("hit", { revision: "main" }), hits.map((h) => ({ ...h, revision: "main" })));
+  assert.deepEqual(await repo.grep("hit", { paths: name }), []);
+});
+
+test("blame returns the original filename across a rename with either core.quotePath setting", async () => {
+  const { repo, write } = await newRepo();
+  const name = 'src/東京\n"quoted"\\tab\t.txt';
+  write(name, "first\nsecond\n");
+  await repo.add();
+  await repo.commit("base");
+  await repo.move(name, "now.txt");
+  await repo.commit("rename");
+  for (const quote of [true, false]) {
+    await repo.setConfig("core.quotePath", quote);
+    assert.deepEqual((await repo.blame("now.txt")).map((l) => l.path), [name, name]);
+  }
 });
 
 test("paths count from the directory of the caller", async () => {
