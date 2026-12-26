@@ -6,7 +6,9 @@ import { bin, fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
 import { resolve } from "../util/paths.js";
 import { unquoteC } from "../util/quote.js";
-import { compareTreeEntries, encodeTree } from "../objects/tree.js";
+import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
+import { isNullOid, isOid } from "../objects/hash.js";
+import { compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
 import { list, only, pathspecs, plain, when, type Paths } from "./args.js";
 import { GitCommandError, RefsRejectedError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
@@ -705,8 +707,31 @@ export class Repo {
   }
   /** Store one directory level; `path` is a plain name here. */
   async writeTree(items: readonly { path: string; mode?: number | undefined; oid: string }[]): Promise<string> {
-    const entries = items.map((i) => ({ name: fromText(i.path), mode: i.mode ?? 0o100644, oid: i.oid })).sort(compareTreeEntries);
-    return this.with((r) => r.odb.write("tree", encodeTree(entries)));
+    return this.with((r) => {
+      const names = new Set<string>();
+      const entries = items.map(({ path, mode = MODE_FILE, oid }) => {
+        const name = fromText(path);
+        if (!name || name.includes("/") || name.includes("\0") || name === "." || name === ".." || isHfsDotGit(name) || isNtfsDotGit(name)) {
+          throw new GitError("INVALID_ARGUMENT", `invalid tree entry name: ${path}`);
+        }
+        if (names.has(name)) throw new GitError("INVALID_ARGUMENT", `duplicate tree entry: ${path}`);
+        names.add(name);
+        if (mode !== MODE_FILE && mode !== MODE_EXEC && mode !== MODE_TREE && mode !== MODE_LINK && mode !== MODE_GITLINK) {
+          throw new GitError("INVALID_ARGUMENT", `invalid mode for ${path}: ${mode}`);
+        }
+        if (mode === MODE_LINK && [DOT_GITMODULES, DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_MAILMAP].some((file) => isDotName(name, file))) {
+          throw new GitError("INVALID_ARGUMENT", `${path} cannot be a symbolic link`);
+        }
+        oid = oid.toLowerCase();
+        if (!isOid(oid, r.algo) || isNullOid(oid)) throw new GitError("INVALID_ARGUMENT", `invalid object id for ${path}: ${oid}`);
+        const type = r.odb.spareType(oid);
+        // A submodule's commit normally lives in a different repository.
+        if (type === null && mode !== MODE_GITLINK) throw new GitError("OBJECT_NOT_FOUND", `object ${oid} for ${path} is unavailable`);
+        if (type !== null && type !== modeType(mode)) throw new GitError("OBJECT_TYPE_MISMATCH", `expected ${modeType(mode)} for ${path}, got ${type}`);
+        return { name, mode, oid };
+      });
+      return r.odb.write("tree", encodeTree(entries.sort(compareTreeEntries)));
+    });
   }
 
   // ---- the rest

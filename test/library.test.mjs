@@ -339,3 +339,33 @@ test("failures say what went wrong", async () => {
   await assert.rejects(gitIn("/").open("/"), /not a git repository/i);
   assert.equal(await repo.resolve("nope"), null);
 });
+
+test("writeTree checks one directory level before storing the tree", async () => {
+  const { repo } = await newRepo();
+  const oid = await repo.writeBlob("hello");
+  const dir = await repo.writeTree([]);
+  const bad = { code: "INVALID_ARGUMENT" };
+  for (const path of ["", "a/b", "a\0b", ".", "..", ".Git"]) {
+    await assert.rejects(repo.writeTree([{ path, oid }]), bad);
+  }
+  await assert.rejects(repo.writeTree([{ path: "a", oid }, { path: "a", oid }]), bad);
+  await assert.rejects(repo.writeTree([
+    { path: "a", oid }, { path: "a.", oid }, { path: "a", oid: dir, mode: 0o040000 },
+  ]), bad);
+  await assert.rejects(repo.writeTree([{ path: "a", oid, mode: 0o100600 }]), bad);
+  await assert.rejects(repo.writeTree([{ path: ".gitmodules", oid, mode: 0o120000 }]), bad);
+  for (const id of [oid.slice(1), "g".repeat(oid.length), "0".repeat(oid.length)]) {
+    await assert.rejects(repo.writeTree([{ path: "a", oid: id }]), bad);
+  }
+  const absent = "f".repeat(oid.length);
+  await assert.rejects(repo.writeTree([{ path: "a", oid: absent }]), { code: "OBJECT_NOT_FOUND" });
+  await assert.rejects(repo.writeTree([{ path: "a", oid: dir }]), { code: "OBJECT_TYPE_MISMATCH" });
+  await assert.rejects(repo.writeTree([{ path: "a", oid, mode: 0o040000 }]), { code: "OBJECT_TYPE_MISMATCH" });
+  const tree = await repo.writeTree([
+    { path: "sub", oid: absent, mode: 0o160000 },
+    { path: "d", oid: dir, mode: 0o040000 },
+    { path: "d.txt", oid: oid.toUpperCase() },
+    { path: "link", oid, mode: 0o120000 },
+  ]);
+  assert.deepEqual((await repo.listTree(tree)).map((e) => e.path), ["d.txt", "d", "link", "sub"]);
+});
