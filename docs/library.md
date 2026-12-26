@@ -449,7 +449,7 @@ try {
 | `CONFIG_INVALID`, `CONFIG_NOT_FOUND` | A setting or its file is wrong or missing. |
 | `USAGE`, `INVALID_ARGUMENT` | The command was called with something it does not know. |
 | `ABORTED` | The work was given up, for example over an empty message. |
-| `UNSUPPORTED` | This platform cannot do that, for example start programs in a browser. |
+| `UNSUPPORTED` | Choose a runtime with the required capability. For example, use Node.js to start programs. |
 | `FATAL` | Anything else; the message has the details. |
 
 ## Objects and refs
