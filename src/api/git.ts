@@ -1,9 +1,11 @@
+/// <reference lib="esnext.disposable" preserve="true" />
+
 import { addConfigParameter } from "../cli/main.js";
 import type { Context, Env } from "../context.js";
 import type { Platform } from "../platform/types.js";
 import { fromText, textBytes, toText, type BStr } from "../util/bytes.js";
 import { resolve } from "../util/paths.js";
-import { list } from "./args.js";
+import { count, list, nonempty } from "./args.js";
 import type { Callbacks } from "./callbacks.js";
 import { GitCommandError } from "./command-error.js";
 import type { HttpHandler, HttpHandlerOptions } from "./http.js";
@@ -106,13 +108,11 @@ export class Git {
     return env;
   }
 
-  private task(argv: BStr[], o: RunOptions): Task {
-    return {
-      argv,
-      env: this.environment(o.env),
-      cwd: fromText(this.dir(o.cwd)),
-      stdin: typeof o.stdin === "string" ? textBytes(o.stdin) : (o.stdin ?? new Uint8Array(0)),
-    };
+  private task(argv: BStr[], { env, cwd, stdin }: RunOptions): Task {
+    if (typeof stdin === "string") stdin = textBytes(stdin);
+    // Posting to a worker already copies ordinary buffers. Shared memory and local reads need a snapshot.
+    else if (stdin && (!this.threads || !(stdin.buffer instanceof ArrayBuffer))) stdin = new Uint8Array(stdin);
+    return { argv, env: this.environment(env), cwd: fromText(this.dir(cwd)), stdin: stdin ?? new Uint8Array(0) };
   }
   /** The surroundings of a call that looks into a repository itself. @internal */
   context(o: RunOptions = {}): Context {
@@ -142,9 +142,11 @@ export class Git {
 
   private async perform(args: readonly string[], o: RunOptions, onOutput?: (output: ReadableStream<Uint8Array>) => void): Promise<CommandResult> {
     o.signal?.throwIfAborted();
+    const accept = o.accept === "any" ? "any" : o.accept?.slice();
+    const command = args.slice();
     const argv: BStr[] = ["git"];
     for (const [k, v] of Object.entries(this.options.config ?? {})) argv.push("-c", fromText(`${k}=${String(v)}`));
-    argv.push(...args.map(fromText));
+    for (const arg of command) argv.push(fromText(arg));
     const task = this.task(argv, o);
     const own = new AbortController();
     const signal = o.signal ? AbortSignal.any([o.signal, own.signal]) : own.signal;
@@ -155,8 +157,8 @@ export class Git {
     });
     if (r.exitCode !== 0) signal.throwIfAborted();
     const result = new Result(r);
-    const ok = o.accept === "any" || (o.accept ?? [0]).includes(r.exitCode);
-    if (!ok) throw new GitCommandError(args, result);
+    const ok = accept === "any" || (accept ?? [0]).includes(r.exitCode);
+    if (!ok) throw new GitCommandError(command, result);
     return result;
   }
 
@@ -175,23 +177,38 @@ export class Git {
    */
   stream(args: readonly string[], o: Omit<RunOptions, "accept"> = {}): ReadableStream<Uint8Array> {
     const gone = new AbortController();
-    const signal = o.signal ? AbortSignal.any([o.signal, gone.signal]) : gone.signal;
+    const external = o.signal;
+    const signal = external ? AbortSignal.any([external, gone.signal]) : gone.signal;
     let work: Promise<unknown>;
     let from: ReadableStreamDefaultReader<Uint8Array> | undefined;
     return new ReadableStream<Uint8Array>(
       {
-        start: () =>
+        start: (to) =>
           new Promise<void>((ready, fail) => {
             work = this.perform(args, { ...o, signal }, (output) => {
-              from = output.getReader();
+              const reader = output.getReader();
+              from = reader;
+              // A producer can be waiting for a paused reader, or still starting in a worker.
+              const abort = (): void => {
+                to.error(signal.reason);
+                void reader.cancel(signal.reason).catch(() => {});
+              };
+              if (signal.aborted) abort();
+              else if (external) {
+                const release = (): void => external.removeEventListener("abort", abort);
+                external.addEventListener("abort", abort, { once: true });
+                void reader.closed.then(release, release);
+              }
               ready();
             });
             work.catch(fail);
           }),
         async pull(to) {
           const r = await from!.read();
+          signal.throwIfAborted();
           if (!r.done) return to.enqueue(r.value);
           await work;
+          signal.throwIfAborted();
           to.close();
         },
         async cancel(why) {
@@ -217,7 +234,7 @@ export class Git {
     const dir = this.dir(path);
     const args = ["init", "--quiet"];
     if (o.bare) args.push("--bare");
-    if (o.initialBranch) args.push(`--initial-branch=${o.initialBranch}`);
+    if (o.initialBranch !== undefined) args.push(`--initial-branch=${nonempty("initialBranch", o.initialBranch)}`);
     if (o.objectFormat) args.push(`--object-format=${o.objectFormat}`);
     if (o.refFormat) args.push(`--ref-format=${o.refFormat}`);
     if (o.template !== undefined) args.push(`--template=${o.template}`);
@@ -232,10 +249,10 @@ export class Git {
     if (o.noCheckout) args.push("--no-checkout");
     if (o.recurseSubmodules) args.push("--recurse-submodules");
     if (o.singleBranch !== undefined) args.push(o.singleBranch ? "--single-branch" : "--no-single-branch");
-    if (o.branch) args.push(`--branch=${o.branch}`);
-    if (o.depth) args.push(`--depth=${o.depth}`);
-    if (o.filter) args.push(`--filter=${o.filter}`);
-    if (o.origin) args.push(`--origin=${o.origin}`);
+    if (o.branch !== undefined) args.push(`--branch=${nonempty("branch", o.branch)}`);
+    if (o.depth !== undefined) args.push(`--depth=${count("depth", o.depth, 1)}`);
+    if (o.filter !== undefined) args.push(`--filter=${nonempty("filter", o.filter)}`);
+    if (o.origin !== undefined) args.push(`--origin=${nonempty("origin", o.origin)}`);
     await this.run([...args, "--", url, dir], { signal: o.signal });
     return Repo.open(this, dir);
   }

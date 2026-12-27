@@ -13,12 +13,14 @@ export interface StatusOptions {
   ignored?: boolean | undefined;
   paths?: Paths | undefined;
 }
-export interface LogOptions {
+export interface LogOptions extends Stoppable {
   /** Revisions and ranges: "main", "v1.0..HEAD", ["main", "^release"]. Omit for HEAD. An empty list is invalid. */
   revisions?: string | readonly string[] | undefined;
   /** Only commits that change these. */
   paths?: Paths | undefined;
+  /** Maximum commits to return. Zero returns an empty page. */
   maxCount?: number | undefined;
+  /** Number of commits to skip before applying maxCount. */
   skip?: number | undefined;
   since?: Date | string | undefined;
   until?: Date | string | undefined;

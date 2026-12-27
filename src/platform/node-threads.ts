@@ -116,21 +116,16 @@ export class NodeThreads implements Threads {
       t.streams--;
       this.rest(t);
     };
+    // Cancelling a pending read also settles it. Count the stream once in either case.
+    void reader.closed.then(over, over);
     return new ReadableStream<T>(
       {
         async pull(to) {
-          try {
-            const { done, value } = await reader.read();
-            if (!done) return to.enqueue(value);
-          } catch (e) {
-            over();
-            throw e;
-          }
-          over();
-          to.close();
+          const { done, value } = await reader.read();
+          if (done) to.close();
+          else to.enqueue(value);
         },
         cancel(reason) {
-          over();
           return reader.cancel(reason);
         },
       },

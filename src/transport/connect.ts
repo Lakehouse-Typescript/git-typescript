@@ -97,6 +97,8 @@ export async function startProgram(ctx: Context, argv: BStr[], s: StartOptions):
   ctx.stdout.flush();
   ctx.stderr.flush();
   const t = ctx.traceChild(argv, { shell: s.shell, cls: s.cls, env: s.env });
+  // A helper can receive Ctrl-C as soon as it starts. The clone needs its cleanup handler in place first.
+  await ctx.platform.openEars?.();
   const child = processes.spawn(argv, { cwd: s.cwd ?? ctx.cwd, env: changed(ctx, s.env), shell: s.shell, stdin: "pipe", stdout: "pipe", stderr: ctx.stderr.fd === null ? "pipe" : { fd: ctx.stderr.fd }, ...(s.share ? { extra: atTheirPlaces(s.share) } : {}) });
   if (child.pid === -1) {
     const why = await child.wait().then(() => null, (e: unknown) => e);

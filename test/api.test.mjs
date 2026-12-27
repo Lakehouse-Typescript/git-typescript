@@ -49,6 +49,51 @@ test("paths stand for themselves", async () => {
   assert.deepEqual((await repo.grep("changed", { paths: "[a].txt" })).map((m) => m.path), ["[a].txt"]);
 });
 
+test("typed paths keep their own matching rules when the environment sets Git defaults", async () => {
+  const { dir, repo, write, read } = await newRepo();
+  for (const name of ["a", "A", "[a]", "dir/a"]) write(name, "first\n");
+  const withEnv = (env) => gitIn(dir, { env: { ...repo.git.options.env, ...env } }).open(dir);
+  const insensitive = await withEnv({ GIT_ICASE_PATHSPECS: "1" });
+  await insensitive.add("a");
+  assert.deepEqual(await repo.listFiles(), ["a"]);
+  assert.deepEqual(await insensitive.clean({ dryRun: true, paths: "a" }), []);
+  await repo.add();
+  await repo.commit("first");
+  write("A", "upper\n");
+  write("a", "lower\n");
+  await insensitive.restore("a");
+  assert.equal(read("A"), "upper\n");
+  assert.deepEqual((await insensitive.status({ paths: "a" })).entries, []);
+  assert.deepEqual(await insensitive.diff({ paths: "a" }), []);
+  assert.equal(await insensitive.patch({ paths: "a" }), "");
+  assert.deepEqual(await insensitive.grep("upper", { paths: "a" }), []);
+  await insensitive.commit({ message: "upper", paths: "A" });
+  assert.deepEqual((await insensitive.log({ paths: "a" })).map((c) => c.subject), ["first"]);
+  assert.deepEqual(await Array.fromAsync(insensitive.walk({ paths: "a" }), (c) => c.subject), ["first"]);
+  assert.deepEqual(await insensitive.listFiles({ paths: { pathspec: ":(icase)a" } }), ["A", "a"]);
+  assert.equal((await insensitive.run(["ls-files", "--", "a"])).stdout, "A\na\n");
+
+  for (const key of ["GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"]) {
+    const configured = await withEnv({ [key]: "1" });
+    assert.deepEqual(await configured.listFiles({ paths: "[a]" }), ["[a]"], key);
+    assert.deepEqual(await configured.listFiles({ paths: { pathspec: "*a" } }), ["a", "dir/a"], key);
+  }
+});
+
+test("clean reports only removed paths when another repository stays in place", async () => {
+  const { repo, write, read } = await newRepo();
+  await repo.git.init("out/keep");
+  write("out/keep/file", "safe");
+  write("out/foo", "one");
+  write("out/bar\nxyz", "two");
+  const paths = ["out/bar\nxyz", "out/foo"];
+  assert.deepEqual((await repo.clean({ directories: true, dryRun: true })).sort(), paths);
+  assert.equal(read("out/foo"), "one");
+  assert.deepEqual((await repo.clean({ directories: true })).sort(), paths);
+  assert.equal(read("out/keep/file"), "safe");
+  assert.deepEqual(await repo.clean({ directories: true, dryRun: true }), []);
+});
+
 test("an empty path list never selects the whole repository", async () => {
   const { repo, write, read } = await newRepo();
   write("tracked", "base");
@@ -83,6 +128,18 @@ test("an empty path list never selects the whole repository", async () => {
   assert.deepEqual(await repo.clean({ dryRun: true }), ["untracked"]);
 });
 
+test("empty and NUL paths reject the entire selection before a change", async () => {
+  const { repo, write, read } = await newRepo();
+  write("keep", "keep");
+  for (const bad of ["", "x\0y", { pathspec: "" }, { pathspec: "*\0" }, null]) {
+    await assert.rejects(repo.clean({ paths: bad }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(repo.clean({ paths: ["keep", bad] }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(repo.add(["keep", bad]), { code: "INVALID_ARGUMENT" });
+  }
+  assert.equal(read("keep"), "keep");
+  assert.deepEqual(await repo.listFiles(), []);
+});
+
 test("an empty revision list never selects HEAD or the upstream", async () => {
   const { repo, write, read } = await newRepo();
   write("f", "base");
@@ -95,6 +152,7 @@ test("an empty revision list never selects HEAD or the upstream", async () => {
   await repo.setUpstream("main", "next");
   const calls = {
     merge: () => repo.merge([]),
+    rebase: () => repo.rebase("next", { onto: "" }),
     cherryPick: () => repo.cherryPick([]),
     revert: () => repo.revert([]),
     log: () => repo.log({ revisions: [] }),
@@ -230,6 +288,104 @@ test("changes that are asked for at the same time follow each other", async () =
   assert.deepEqual((await repo.log({ maxCount: 2 })).map((c) => c.subject), ["four", "three"]);
 });
 
+test("a walk snapshots its query when created and opens the stream on the first read", async () => {
+  const { repo, write } = await newRepo();
+  write("a", "a");
+  await repo.add();
+  await repo.commit({ message: "one", date: new Date("2023-01-01Z") });
+  write("b", "b");
+  await repo.add();
+  await repo.commit({ message: "two", date: new Date("2023-01-02Z") });
+  const pattern = { pathspec: "a*" };
+  const options = { maxCount: 1, revisions: ["main"], paths: [pattern], since: new Date("2022-01-01Z") };
+  const history = repo.walk(options);
+  options.maxCount = 0;
+  options.revisions[0] = "missing";
+  options.since.setUTCFullYear(2030);
+  pattern.pathspec = "b*";
+  write("a", "later");
+  await repo.commit({ message: "three", all: true, date: new Date("2023-01-03Z") });
+  assert.deepEqual(await Array.fromAsync(history, (c) => c.subject), ["three"]);
+});
+
+test("log and walk agree on pagination and reject invalid bounds", async () => {
+  const { repo } = await newRepo();
+  for (const message of ["one", "two", "three"]) await repo.commit({ message, allowEmpty: true });
+  for (const options of [{ maxCount: 0 }, { skip: 0, maxCount: 1 }, { skip: 1, maxCount: 1 }, { skip: 3 }]) {
+    const commits = await repo.log(options);
+    assert.deepEqual(commits.map((c) => c.subject), ["three", "two", "one"].slice(options.skip ?? 0, (options.skip ?? 0) + (options.maxCount ?? 3)));
+    assert.deepEqual(await Array.fromAsync(repo.walk(options)), commits);
+  }
+  for (const field of ["maxCount", "skip", "since", "until"]) {
+    const invalid = field === "since" || field === "until" ? [new Date(NaN)] : [-1, 1.5, NaN, Infinity, 2 ** 31];
+    for (const value of invalid) {
+      const opts = { [field]: value };
+      await assert.rejects(repo.log(opts), { code: "INVALID_ARGUMENT" });
+      await assert.rejects(repo.walk(opts).next(), { code: "INVALID_ARGUMENT" });
+    }
+  }
+});
+
+test("history cancellation uses the original signal even for buffered commits", { skip: !own }, async () => {
+  const { repo } = await newRepo();
+  for (const message of ["one", "two", "three"]) await repo.commit({ message, allowEmpty: true });
+  const stop = new AbortController();
+  const options = { signal: stop.signal };
+  const walk = repo.walk(options);
+  options.signal = undefined;
+  assert.equal((await walk.next()).value.subject, "three");
+  const why = new Error("stop reading");
+  stop.abort(why);
+  await assert.rejects(walk.next(), (e) => e === why);
+  assert.equal((await walk.next()).done, true);
+  await assert.rejects(repo.log({ signal: stop.signal }), (e) => e === why);
+  await assert.rejects(repo.walk({ signal: stop.signal }).next(), (e) => e === why);
+  assert.equal((await repo.log()).length, 3);
+});
+
+test("commands keep input bytes, accepted statuses and error arguments from the call", { skip: !own }, async () => {
+  const { repo } = await newRepo();
+  const expected = await repo.writeBlob("first");
+  const stdin = Buffer.from("..first..").subarray(2, 7);
+  const result = repo.run(["hash-object", "--stdin"], { stdin });
+  const stream = repo.stream(["hash-object", "--stdin"], { stdin });
+  stdin.write("later");
+  assert.equal((await result).stdout.trim(), expected);
+  assert.equal((await new Response(stream).text()).trim(), expected);
+
+  const shared = new Uint8Array(new SharedArrayBuffer(5));
+  shared.set(Buffer.from("first"));
+  const pending = repo.run(["hash-object", "--stdin"], { stdin: shared });
+  shared.fill(0);
+  assert.equal((await pending).stdout.trim(), expected);
+
+  const args = ["rev-parse", "--verify", "missing"];
+  const accept = [0];
+  const failed = repo.git.run(args, { accept });
+  args[2] = "changed";
+  accept.push(128);
+  await assert.rejects(failed, (e) => {
+    assert.ok(e instanceof GitCommandError);
+    assert.deepEqual(e.args, ["rev-parse", "--verify", "missing"]);
+    return true;
+  });
+});
+
+test("aborting a stream discards unread output and preserves the reason", { skip: !own }, async () => {
+  const { repo } = await newRepo();
+  for (const subject of ["first", "second", "third"]) {
+    await repo.commit({ message: subject + "\n\n" + "x".repeat(70000), allowEmpty: true });
+  }
+  const stop = new AbortController();
+  const reader = repo.stream(["log", "--format=%B"], { signal: stop.signal }).getReader();
+  assert.equal((await reader.read()).done, false);
+  const why = new Error("finished reading");
+  stop.abort(why);
+  await assert.rejects(reader.read(), (e) => e === why);
+  await assert.rejects(reader.closed, (e) => e === why);
+  assert.equal((await repo.show()).subject, "third");
+});
+
 test("history and output while they are read", async () => {
   const { repo } = await newRepo();
   const n = 700;
@@ -306,6 +462,9 @@ test("one side of a conflict can be missing", async () => {
   const [f, added] = [await inside.conflict("f"), await inside.conflict("new")];
   assert.deepEqual([f.path, f.base !== null, f.ours !== null, f.theirs], ["sub/f", true, true, null]);
   assert.deepEqual([added.base, added.ours !== null, added.theirs !== null], [null, true, true]);
+  assert.deepEqual(await inside.conflict(path.join(repo.workTree, "sub/f")), f);
+  assert.equal(await inside.conflict("f/."), null);
+  await assert.rejects(inside.conflict("../../f"), { code: "INVALID_ARGUMENT" });
 });
 
 test("names for a commit, and none", async () => {
@@ -385,15 +544,25 @@ test("a result shows and stores its text once", { skip: !own }, async () => {
   assert.equal(new TextDecoder().decode(r.stdoutBytes), r.stdout);
 });
 
-test("ls-files collapses an ignored directory reached by a partial pathspec", async () => {
+test("ls-files collapses an ignored directory reached by a partial pathspec", async (t) => {
   const { dir, write } = await newRepo();
   write(".gitignore", "ignore*\n");
   write("ignoreDir/sub/file", "x");
   write("ignored.txt", "x");
   const git = gitIn(dir);
-  const list = async (...args) => (await git.run(["ls-files", "-oi", "--exclude-standard", "--directory", ...args])).stdout;
+  const args = ["ls-files", "-oi", "--exclude-standard", "--directory"];
+  const list = async (...paths) => (await git.run([...args, ...paths])).stdout;
   assert.equal(await list("--", "*.txt"), "ignoreDir/\nignored.txt\n");
   assert.equal(await list("--", "other/*"), "");
   assert.equal(await list("--no-empty-directory", "--", "*.txt"), "ignored.txt\n");
-  assert.equal(await list("--no-empty-directory", "--", "ignoreDir/sub/file"), "ignoreDir/\n");
+  const nested = ["--no-empty-directory", "--", "ignoreDir/sub/file"];
+  assert.equal(await list(...nested, "other/*"), "ignoreDir/\n");
+  await t.test("a single path with a prefix longer than the directory", async (t) => {
+    const result = await git.run([...args, ...nested], { accept: "any" });
+    if (!own && result.exitCode === 128 && result.stderr.includes("directory entry not superset of prefix")) {
+      return t.skip(`installed Git failed internally: ${result.stderr.trim()}`);
+    }
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout, "ignoreDir/\n");
+  });
 });

@@ -62,6 +62,19 @@ test("files by their names in text", async () => {
   assert.throws(() => files.readFile("ü"), { code: "ENOENT", message: "ENOENT: no such file or directory, open '/home/ü'" });
 });
 
+test("conflicts below a work tree rooted at / use the opened directory", async () => {
+  const git = await browserGit();
+  const repo = await git.init("/");
+  git.files.writeFile("/nested/file", "ours");
+  const oid = await repo.writeBlob("ours");
+  await repo.run(["update-index", "--index-info"], { stdin: `100644 ${oid} 2\tnested/file\n` });
+  const nested = await git.open("/nested");
+  const conflict = await nested.conflict("./file");
+  assert.equal(conflict?.path, "nested/file");
+  assert.equal(conflict.ours.oid, oid);
+  assert.deepEqual(await nested.conflict("/nested/file"), conflict);
+});
+
 test("a whole session in memory", async () => {
   const fs = new MemoryFileSystem();
   const git = new Git(portablePlatform({ fs }), { cwd: "/", author: { name: "Ada", email: "ada@example.com" } }, () => ({ HOME: "/", GIT_CONFIG_NOSYSTEM: "1" }));

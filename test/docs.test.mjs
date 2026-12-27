@@ -29,10 +29,14 @@ test("links in the documentation lead somewhere", () => {
 test("the examples in the documentation fit the types", () => {
   fs.mkdirSync(work, { recursive: true });
   for (const p of all) fs.writeFileSync(path.join(work, `${p.name}.mts`), p.source);
-  const compilerOptions = { noEmit: true, strict: true, target: "es2023", module: "nodenext", lib: ["es2023", "dom", "dom.iterable"], types: ["node"], skipLibCheck: true };
-  fs.writeFileSync(path.join(work, "tsconfig.json"), JSON.stringify({ compilerOptions, include: ["*.mts"] }));
-  const r = spawnSync(process.execPath, [path.join(top, "node_modules/typescript/bin/tsc"), "-p", work], { encoding: "utf8" });
-  assert.equal(r.stdout, "");
+  // Node's ambient types can hide a missing library reference in the browser declarations.
+  for (const browser of [true, false]) {
+    const files = all.filter((p) => p.browser === browser).map((p) => `${p.name}.mts`);
+    const compilerOptions = { noEmit: true, strict: true, target: "es2023", module: "nodenext", lib: ["es2023", "dom", "dom.iterable"], types: [], skipDefaultLibCheck: true };
+    fs.writeFileSync(path.join(work, "tsconfig.json"), JSON.stringify({ compilerOptions, files }));
+    const r = spawnSync(process.execPath, [path.join(top, "node_modules/typescript/bin/tsc"), "-p", work], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  }
 });
 
 test("the examples in the documentation do what they say", { concurrency: 4, skip: !!process.env.GIT_BINARY }, async (t) => {

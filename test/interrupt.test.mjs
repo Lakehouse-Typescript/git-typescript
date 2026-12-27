@@ -1,6 +1,7 @@
 // Ctrl-C and its relatives leave no locks and no half-made clones behind.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,10 +15,18 @@ const git = (cwd, ...args) => assert.equal(spawnSync(process.execPath, [program,
 /** Start a command, send the signal as soon as `file` is there, and wait for the end. */
 async function interrupted(cwd, args, file, signal) {
   const child = spawn(process.execPath, [program, ...args], { cwd, env, stdio: "ignore", detached: true });
-  const end = new Promise((resolve) => child.on("exit", (status, by) => resolve(by ?? status)));
-  while (!existsSync(file)) await new Promise((r) => setTimeout(r, 20));
-  process.kill(-child.pid, signal);
-  return end;
+  const check = setInterval(() => {
+    if (!existsSync(file)) return;
+    clearInterval(check);
+    process.kill(-child.pid, signal);
+  }, 20);
+  try {
+    const [status, by] = await once(child, "exit");
+    assert.ok(existsSync(file), `${args[0]} exited with ${by ?? status} before creating ${file}`);
+    return by ?? status;
+  } finally {
+    clearInterval(check);
+  }
 }
 
 test("signals", { skip: process.platform === "win32", timeout: 60_000 }, async (t) => {
@@ -43,9 +52,10 @@ test("signals", { skip: process.platform === "win32", timeout: 60_000 }, async (
   for (const signal of ["SIGINT", "SIGTERM"]) {
     await t.test(`a clone that waits for the other side, ${signal}`, async () => {
       const started = join(dir, signal);
-      const args = ["clone", "-q", "-u", `sh -c '>"${started}"; sleep 20' x`, `file://${src}`, "copy"];
+      const copy = `copy-${signal}`;
+      const args = ["clone", "-q", "-u", `sh -c '>"${started}"; sleep 20' x`, `file://${src}`, copy];
       assert.equal(await interrupted(dir, args, started, signal), signal);
-      assert.equal(existsSync(join(dir, "copy")), false);
+      assert.equal(existsSync(join(dir, copy)), false);
     });
   }
 });

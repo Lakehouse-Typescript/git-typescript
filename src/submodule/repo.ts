@@ -5,7 +5,8 @@ import { isDir, S_IFLNK, S_IFMT } from "../platform/types.js";
 import type { BStr } from "../util/bytes.js";
 import { ExitError, fatal, GitError } from "../util/errors.js";
 import { submoduleGitDir } from "./gitdir.js";
-import { submodules } from "./modules.js";
+import type { Gitlink } from "./links.js";
+import { isActiveSubmodule, submodules } from "./modules.js";
 
 /** Finding and opening the repositories of submodules. */
 
@@ -79,6 +80,25 @@ export function checkDotGit(repo: Repository, path: BStr): void {
 }
 export function isPopulated(repo: Repository, path: BStr): boolean {
   return populatedGitDir(repo, path) !== null;
+}
+
+/** Both the library and status use the index name, even when the displayed path is relative. */
+export function inspectGitlink(repo: Repository, link: Gitlink): {
+  name: BStr;
+  state: "conflicted" | "uninitialized" | "current" | "different";
+  head: Oid | null;
+} {
+  const { path } = link;
+  const module = submodules(repo).byPath(path);
+  if (!module) throw fatal(`no submodule mapping found in .gitmodules for path '${path}'`);
+  const { name } = module;
+  if (link.unmerged) return { name, state: "conflicted", head: null };
+  const active = isActiveSubmodule(repo, path, name);
+  checkGitFile(repo, path);
+  const checkout = active ? openSubmodule(repo, path) : null;
+  if (!checkout) return { name, state: "uninitialized", head: null };
+  const head = checkout.head();
+  return { name, state: head === null || head === link.oid ? "current" : "different", head };
 }
 
 const open = new WeakMap<Repository, Map<BStr, Repository>>();

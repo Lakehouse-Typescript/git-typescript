@@ -1,7 +1,7 @@
 import type { Context } from "./context.js";
 
 /** Release of this package. */
-export const PACKAGE_VERSION = "0.1.0";
+export const PACKAGE_VERSION = "0.2.0";
 /** Git release whose behaviour and formats this one follows. */
 export const GIT_VERSION = "2.98.0";
 /** Both, as patches and people get to see them. */

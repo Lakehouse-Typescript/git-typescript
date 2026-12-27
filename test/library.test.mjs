@@ -39,6 +39,28 @@ test("commits, history and status", async () => {
   assert.equal((await repo.reflog())[0].previous, second.oid);
 });
 
+test("typed history and blame preserve Unicode and explicit follow options", async () => {
+  const { repo, write } = await newRepo();
+  await repo.setConfig("i18n.logOutputEncoding", "ISO-8859-1");
+  await repo.setConfig("log.follow", true);
+  write("old", "café\n");
+  await repo.add();
+  const first = await repo.commit({ message: "café", author: { name: "André", email: "a@example.com" } });
+  assert.equal(first.subject, "café");
+  assert.equal(first.author.name, "André");
+  await repo.move("old", "new");
+  await repo.commit("move");
+  assert.equal((await repo.run(["log", "-1", "--format=%s", "HEAD~"])).stdoutBytes[3], 0xe9);
+  const [line] = await repo.blame("new");
+  assert.deepEqual([line.summary, line.author.name, line.text], ["café", "André", "café"]);
+  for (const follow of [true, false]) {
+    const query = { paths: "new", follow };
+    const commits = await repo.log(query);
+    assert.deepEqual(commits.map((c) => c.subject), follow ? ["move", "café"] : ["move"]);
+    assert.deepEqual(await Array.fromAsync(repo.walk(query)), commits);
+  }
+});
+
 test("the author that was asked for wins over the surroundings", async () => {
   const { dir, repo } = await newRepo();
   await repo.run(["config", "user.name", "From Settings"]);
@@ -86,6 +108,25 @@ test("diffs as data and as patches", async () => {
   assert.deepEqual([r.kind, r.oldPath, r.newPath, r.similarity], ["renamed", "old name.txt", "new näme.txt", 100]);
   assert.equal((await repo.status()).entries[0].from, "old name.txt");
   assert.equal((await repo.diff({ from: "HEAD~1", to: "HEAD" })).length, 2);
+});
+
+test("typed patches from subdirectories apply to the same files with diff.relative enabled", async () => {
+  const { repo, dir, write, read } = await newRepo();
+  write("file", "outside\n");
+  write("sub/file", "inside\n");
+  await repo.add();
+  await repo.commit("base");
+  await repo.setConfig("diff.relative", true);
+  const nested = await repo.git.open(path.join(dir, "sub"));
+  write("sub/file", "updated\n");
+  assert.equal((await nested.run(["diff", "--name-only"])).stdout, "file\n");
+  assert.deepEqual((await nested.diff({ paths: "file" })).map((f) => f.newPath), ["sub/file"]);
+  const patch = await nested.patchBytes({ paths: "file" });
+  await nested.restore("file");
+  await nested.apply(patch, { index: true });
+  assert.equal(read("sub/file"), "updated\n");
+  assert.equal(read("file"), "outside\n");
+  assert.equal(await nested.readTextFile("", "file"), "updated\n");
 });
 
 test("patches preserve non-UTF-8 lines in the worktree and index", async () => {
@@ -327,6 +368,11 @@ test("file and tree reads use the opened directory, even when the root has the s
   assert.equal(await app.readTextFile("", absolute), "staged");
   assert.equal(await app.readTextFile("HEAD", "../src/main"), "root");
   assert.equal(await app.readTextFile("HEAD", "src/../src/main"), "nested");
+  for (const name of ["", "src/main\0"]) {
+    await assert.rejects(app.readFile("HEAD", name), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(app.listTree("HEAD", { path: name }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(app.conflict(name), { code: "INVALID_ARGUMENT" });
+  }
   await assert.rejects(app.readFile("HEAD", "../../src/main"), { code: "INVALID_ARGUMENT" });
   await assert.rejects(app.readFile("", "src/main/."), { code: "REVISION_NOT_FOUND" });
   await assert.rejects(app.readFile("HEAD", "src/main/"), { code: "REVISION_NOT_FOUND" });
@@ -461,6 +507,35 @@ test("work trees, submodules and archives", async () => {
   assert.deepEqual(await repo.submodules(), [{ name: "the lib", path: "vendor/lib", url: lib.dir, recorded: l.oid, state: "current" }]);
   const tar = await repo.archive("HEAD", { prefix: "p/" });
   assert.equal(new TextDecoder("latin1").decode(tar.subarray(0, 512 * 6)).includes("p/f"), true);
+});
+
+test("submodule names and recorded commits survive display punctuation and a different checkout", async () => {
+  const { dir, repo } = await newRepo();
+  const lib = await newRepo();
+  const first = await lib.repo.commit({ message: "lib", allowEmpty: true });
+  const location = "vendor/東京 (copy)";
+  await repo.run(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--name", "my lib", lib.dir, location]);
+  const expected = { name: "my lib", path: location, url: lib.dir, recorded: first.oid, state: "current" };
+  assert.deepEqual(await repo.submodules(), [expected]);
+  const checkout = await repo.git.open(path.join(dir, location));
+  await checkout.commit({ message: "another", allowEmpty: true });
+  const vendor = await repo.git.open(path.join(dir, "vendor"));
+  assert.deepEqual(await vendor.submodules(), [{ ...expected, path: "東京 (copy)", state: "different" }]);
+  fs.unlinkSync(path.join(dir, ".gitmodules"));
+  assert.deepEqual(await repo.submodules(), [{ ...expected, state: "different" }]);
+});
+
+test("submodule status keeps newlines and conflict stages separate from names", async () => {
+  const { repo, write } = await newRepo();
+  const { oid } = await repo.commit({ message: "base", allowEmpty: true });
+  const location = "vendor/a\nb";
+  write(".gitmodules", '[submodule "lib"]\n\tpath = "vendor/a\\nb"\n\turl = ../lib\n');
+  await repo.run(["update-index", "--add", "--cacheinfo", "160000", oid, location]);
+  const link = { name: "lib", path: location, url: null, recorded: oid, state: "uninitialized" };
+  assert.deepEqual(await repo.submodules(), [link]);
+  const zero = "0".repeat(oid.length);
+  await repo.run(["update-index", "-z", "--index-info"], { stdin: `0 ${zero}\t${location}\0` + `160000 ${oid} 2\t${location}\0` });
+  assert.deepEqual(await repo.submodules(), [{ ...link, recorded: zero, state: "conflicted" }]);
 });
 
 test("a quilt series becomes commits", async () => {

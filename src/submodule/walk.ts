@@ -5,8 +5,8 @@ import { fatal } from "../util/errors.js";
 import type { Oid } from "../objects/hash.js";
 import type { Gitlink, Names } from "./links.js";
 import { PipeClosed } from "../util/io.js";
-import { isActiveSubmodule, submodules } from "./modules.js";
-import { checkGitFile, isPopulated, openSubmodule, submoduleEnv } from "./repo.js";
+import { submodules } from "./modules.js";
+import { checkGitFile, inspectGitlink, isPopulated, openSubmodule, submoduleEnv } from "./repo.js";
 import { askInside, gitInside } from "./run.js";
 
 /** A readable name for a submodule's commit: a tag near it, or whatever ref leads to it. */
@@ -32,20 +32,15 @@ export async function submoduleStatus(repo: Repository, link: Gitlink, names: Na
   const { ctx } = repo;
   const { path } = link;
   const shown = names.show(path);
-  const s = submodules(repo).byPath(path);
-  if (!s) throw fatal(`no submodule mapping found in .gitmodules for path '${path}'`);
+  const { state, head } = inspectGitlink(repo, link);
   const print = async (mark: string, oid: Oid, describe: boolean): Promise<void> => {
     if (o.quiet) return;
     const name = describe ? await describeCommit(repo, path, oid) : null;
     ctx.out(`${mark}${oid} ${shown}${name === null ? "" : ` (${name})`}\n`);
   };
-  if (link.unmerged) return print("U", repo.algo.nullOid, false);
-  const active = isActiveSubmodule(repo, path, s.name);
-  checkGitFile(repo, path);
-  if (!active || !isPopulated(repo, path)) return print("-", link.oid, false);
-  const head = openSubmodule(repo, path)?.head() ?? null;
-  if (head === null || head === link.oid) await print(" ", link.oid, true);
-  else await print("+", o.cached ? link.oid : head, true);
+  if (state === "conflicted") return print("U", repo.algo.nullOid, false);
+  if (state === "uninitialized") return print("-", link.oid, false);
+  await print(state === "current" ? " " : "+", o.cached ? link.oid : (head ?? link.oid), true);
   if (!o.recursive) return;
   const args = ["submodule--helper", "status", "--recursive", ...(o.cached ? ["--cached"] : []), ...(o.quiet ? ["--quiet"] : []), names.nested(path)];
   const r = await gitInside(repo, path, args, { stdout: "inherit" });

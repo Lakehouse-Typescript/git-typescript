@@ -55,6 +55,43 @@ test("a failure says what kind it is", { skip: !own }, async () => {
   fs.unlinkSync(path.join(dir, ".git/hooks/pre-commit"));
 });
 
+test("a ref update cannot turn into a deletion or lose an expected value", async () => {
+  for (const [objectFormat, refFormat] of [["sha1", "files"], ["sha256", "reftable"]]) {
+    const { repo } = await newRepo({ objectFormat, refFormat });
+    const one = await repo.commit({ message: "one", allowEmpty: true });
+    const two = await repo.commit({ message: "two", allowEmpty: true });
+    const name = "refs/heads/saved";
+    await repo.updateRef(name, "HEAD~", { expected: null });
+    const zero = "0".repeat(one.oid.length);
+    for (const value of ["", zero]) {
+      await assert.rejects(repo.deleteRef(name, value), { code: "INVALID_ARGUMENT" });
+      await assert.rejects(repo.updateRef(name, value, { expected: null }), { code: "INVALID_ARGUMENT" });
+      await assert.rejects(repo.updateRef(name, two.oid, { expected: value }), { code: "INVALID_ARGUMENT" });
+    }
+    await assert.rejects(repo.deleteRef(name, null), { code: "INVALID_ARGUMENT" });
+    assert.equal(await repo.resolve(name), one.oid);
+    await assert.rejects(repo.deleteRef(name, two.oid));
+    assert.equal(await repo.resolve(name), one.oid);
+    await repo.updateRef(name, two.oid, { expected: one.oid });
+    await repo.deleteRef(name, two.oid);
+    assert.equal(await repo.resolve(name), null);
+    await repo.updateRef(name, one.oid, { expected: null });
+    await repo.run(["update-ref", name, zero, one.oid]);
+    assert.equal(await repo.resolve(name), null);
+  }
+});
+
+test("an empty restore source leaves local changes in place", async () => {
+  const { repo, write, read } = await newRepo();
+  write("f", "staged");
+  await repo.add();
+  write("f", "edited");
+  await assert.rejects(repo.restore("f", { source: "" }), { code: "INVALID_ARGUMENT" });
+  assert.equal(read("f"), "edited");
+  await repo.restore("f");
+  assert.equal(read("f"), "staged");
+});
+
 test("combining work that does not go together", { skip: !own }, async () => {
   const { repo, write } = await newRepo();
   write("f", "1\n");
@@ -84,6 +121,28 @@ test("combining work that does not go together", { skip: !own }, async () => {
   assert.deepEqual([r.exitCode, r.code], [1, "MERGE_CONFLICT"]);
   await repo.resume("rebase", "abort");
   assert.equal((await repo.run(["status"])).code, null);
+});
+
+test("invalid clone and fetch selections stop before creating files or updating refs", async () => {
+  const { repo, dir } = await newRepo();
+  const one = await repo.commit({ message: "one", allowEmpty: true });
+  const root = tempDir();
+  const git = gitIn(root);
+  const copy = await git.clone(dir, "copy");
+  const two = await repo.commit({ message: "two", allowEmpty: true });
+  const invalid = { code: "INVALID_ARGUMENT" };
+  for (const depth of [0, -1, 1.5, NaN, Infinity, 2 ** 31]) {
+    await assert.rejects(git.clone(dir, "unused", { depth }), invalid);
+    await assert.rejects(copy.fetch({ depth }), invalid);
+  }
+  for (const key of ["branch", "origin", "filter"]) {
+    await assert.rejects(git.clone(dir, "unused", { [key]: "" }), invalid);
+  }
+  await assert.rejects(git.init("unused", { initialBranch: "" }), invalid);
+  assert.equal(fs.existsSync(path.join(root, "unused")), false);
+  assert.equal(await copy.resolve("origin/main"), one.oid);
+  await copy.fetch();
+  assert.equal(await copy.resolve("origin/main"), two.oid);
 });
 
 test("empty remote selections never fall back to the default branch or remote", async () => {

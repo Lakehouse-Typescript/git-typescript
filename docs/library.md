@@ -123,9 +123,12 @@ await repo.add([{ pathspec: "*.tsx" }, { pathspec: ":(exclude)vendor" }]);
 await repo.listFiles(); // ["pages/[id].tsx", "pages/index.tsx"]
 ```
 
-Omit an optional path list to use the command's default scope. An explicit empty list rejects with
-`INVALID_ARGUMENT`. For example, `repo.clean({ paths: [] })` leaves untracked files alone.
-Queued changes use the paths supplied when you called the method, even if you reuse the array.
+Omit an optional path list to use the command's default scope. Supply one or more nonempty names or patterns
+to select files. Empty lists, empty names and NUL bytes reject with `INVALID_ARGUMENT` before any files change.
+Queued changes keep the paths you supplied, even if you reuse the array.
+
+Typed methods choose matching rules per path, independently of the shell's `GIT_*_PATHSPECS` settings.
+Use `{ pathspec: ":(icase)readme.md" }` for a case-insensitive match. `run` and `stream` honor the shell settings.
 
 Names of branches, remotes and revisions may come from users: the typed methods take a value for nothing but a value, and
 answer one that starts with a dash with `INVALID_ARGUMENT`.
@@ -147,11 +150,14 @@ const [release] = await repo.log({ revisions: "v1.0", maxCount: 1 });
 release?.subject; // "Initial commit"
 ```
 
-`walk` hands out the same commits while git still reads history, and stops it as soon as you leave the loop. That suits
-long histories:
+`log` and `walk` take `skip` and `maxCount` as whole numbers from 0 to 2,147,483,647. A page with
+`maxCount: 0` is empty. Both methods return UTF-8 text and accept an abort signal.
+
+`walk` captures your options when called and resolves revision names on the first read. Use a commit ID
+to pin the starting point. Leaving the loop stops the walk.
 
 ```ts
-for await (const c of repo.walk({ revisions: ["main", "^origin/main"] })) {
+for await (const c of repo.walk({ revisions: ["main", "^origin/main"], signal: AbortSignal.timeout(30_000) })) {
   if (c.parents.length > 1) break;
 }
 
@@ -169,7 +175,8 @@ await repo.mergeBase("HEAD", "origin/main"); // the id of a commit, or null
 ## Differences
 
 `diff` returns structured changes. `patch` returns UTF-8 text and `patchBytes` returns the exact patch as a `Uint8Array`.
-All three take the same options.
+All three take the same options. Select paths from the directory you opened. Results and patches use
+repository-relative names so you can reapply the patch with any `diff.relative` setting.
 
 | Request | Compares |
 | --- | --- |
@@ -316,8 +323,8 @@ try {
 URLs can be `https://`, `http://`, `ssh://`, `user@host:path`, `git://`, `file://` or a path. SSH uses the `ssh` program
 and its configuration.
 
-Partial and shallow clones save time on large repositories. Objects that a partial clone left out arrive when they are
-needed:
+Partial and shallow clones save time on large repositories. Set `depth` to a positive whole number in
+`clone` or `fetch` to limit history. A partial clone retrieves objects as you need them.
 
 ```ts
 import { clone } from "git-typescript";
@@ -356,9 +363,9 @@ const git = createGit({
 const repo = await git.clone("https://github.com/octocat/Hello-World.git", "hello", { signal: AbortSignal.timeout(60_000) });
 ```
 
-Calls that may take long have a `signal`: `clone`, `fetch`, `pull`, `push`, `commit`, `merge`, `rebase`, `cherryPick`,
-`revert`, `resume`, `gc`, `run` and `stream`. It ends the work wherever that stands, also inside of a hook. Half-finished
-files are removed, and the promise rejects with the reason of the signal.
+Pass a `signal` to `clone`, `fetch`, `pull`, `push`, `commit`, `merge`, `rebase`, `cherryPick`, `revert`, `resume`,
+`gc`, `log`, `walk`, `run` or `stream`. Aborting stops the work and cleans up temporary files. The promise or
+next read rejects with the signal's reason, including when a walk has buffered more commits.
 
 ## Calls side by side
 
@@ -381,7 +388,8 @@ await Promise.all([
 Queued operations keep the message, merge options and abort signal supplied with each call. You can reuse the
 options object. To cancel a pending call, abort its original signal.
 
-`run` and `stream` start at once. Other processes are kept out by git's own lock files, as always.
+`run` and `stream` start at once and keep the arguments and input bytes supplied at call time.
+You can reuse the input buffer immediately. `run` also keeps its own copy of the accepted exit codes.
 
 ## Threads
 
@@ -477,8 +485,14 @@ await repo.readTextFile("morning", "README"); // "Good morning\n"
 Without a path, `listTree` lists the root of the revision. Use `readFile("", "2:notes")` for the staged
 file named `2:notes` and `readObject(":2:notes")` for stage 2 of a conflict in `notes`.
 
-`updateRef` with `expected` changes a ref only when it still has that value, which makes updates safe when several
-processes work on one repository.
+Use `updateRef(name, oid, { expected: null })` to create a ref. For an existing ref, pass its current ID as
+`expected` to update it only while it still points there. `deleteRef(name, expected)` checks the same condition
+before deletion. Use a nonzero object ID or a revision for each value. An empty string or an all-zero ID
+rejects with `INVALID_ARGUMENT`.
+
+`submodules()` reports each path relative to the directory you opened. The `recorded` field holds the commit
+from the superproject's index, even when the checkout points elsewhere. A conflicted entry has an all-zero
+ID until you stage the resolution.
 
 ## Any git command
 

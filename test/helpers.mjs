@@ -27,7 +27,7 @@ const settings = (cwd) => ({
 /** The same calls answered by an installed git: set GIT_BINARY to check the tests themselves. */
 class Installed extends Git {
   async run(args, o = {}) {
-    const env = { ...process.env, ...Object.fromEntries(Object.entries(this.context(o).env)) };
+    const env = { ...process.env, ...this.context(o).env, LC_ALL: "C" };
     for (const [k, v] of Object.entries({ ...this.options.env, ...o.env })) if (v === undefined) delete env[k];
     const config = Object.entries(this.options.config ?? {}).flatMap(([k, v]) => ["-c", `${k}=${v}`]);
     const child = spawn(process.env.GIT_BINARY, [...config, ...args], { cwd: o.cwd ?? this.options.cwd, env });
@@ -35,7 +35,10 @@ class Installed extends Git {
     const all = async (s) => Buffer.concat(await s.toArray());
     const [out, err, status] = await Promise.all([all(child.stdout), all(child.stderr), new Promise((r) => child.on("close", r))]);
     const result = { exitCode: status, stdoutBytes: new Uint8Array(out), stdout: out.toString(), stderr: err.toString(), code: status === 0 ? null : "FATAL" };
-    if (status !== 0 && args[0] !== "diff") {
+    // The library distinguishes a valid commit with no matching tag from an unknown revision.
+    if (status === 128 && args[0] === "describe" && /^fatal: (No names found, cannot describe anything\.|No (annotated )?tags can describe |no tag exactly matches )/m.test(result.stderr)) {
+      result.code = "NOT_FOUND";
+    } else if (status !== 0 && args[0] !== "diff") {
       const { stdout } = await this.run(["diff", "--name-only", "--diff-filter=U"], { ...o, stdin: "", accept: "any" });
       if (stdout !== "") result.code = "MERGE_CONFLICT";
     }

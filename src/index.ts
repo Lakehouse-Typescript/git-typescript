@@ -1,3 +1,5 @@
+/// <reference types="node" preserve="true" />
+
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { install } from "./cli/main.js";
