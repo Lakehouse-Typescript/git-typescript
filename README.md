@@ -185,9 +185,10 @@ empty list. For a full merge graph, pin the starting commit and page with
 
 ## Handle errors
 
-Import `GitError` and `isGitError` from
-`git-typescript/errors`. Use `isGitError(error, 'REF_NOT_FOUND')` to narrow a caught value and its
-`code` in TypeScript. The guard checks the error class and the exact code.
+Import `GitError` and `isGitError` from `git-typescript` or
+`git-typescript/errors`. Use `isGitError(error, 'REF_NOT_FOUND')` to narrow a
+caught value and its `code` in TypeScript. The guard checks the error class
+and the exact code.
 
 ## Development
 

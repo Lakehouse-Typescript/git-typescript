@@ -59,3 +59,4 @@ export function clone(url: string, path: string, options: CloneOptions & NodeGit
   const { branch, bare, mirror, depth, singleBranch, noCheckout, recurseSubmodules, filter, origin, signal, ...rest } = options;
   return createGit(rest).clone(url, path, { branch, bare, mirror, depth, singleBranch, noCheckout, recurseSubmodules, filter, origin, signal });
 }
+export { isGitError } from "./error-catalog.js";
