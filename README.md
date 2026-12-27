@@ -194,6 +194,17 @@ Import `GitError` and `isGitError` from
 [CONTRIBUTING.md](CONTRIBUTING.md) tells how to build and test, and [docs/architecture.md](docs/architecture.md) how the
 code is laid out. Tested on Linux with Node.js 22, 24 and 26, and in Chromium.
 
+### Replay Git commands in memory
+
+The in-memory suite runs the command transcripts against a fresh virtual
+filesystem. Use it to compare output, exit status and repository state for
+operations such as stash and worktree changes.
+
+```sh
+npm run build
+node --test test/memory.test.mjs
+```
+
 ## License
 
 Apache-2.0
