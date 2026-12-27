@@ -55,6 +55,10 @@ export function toText(s: BStr): string {
   return nonAscii.test(s) ? decoder.decode(unbin(s)) : s;
 }
 
+export function decodeUtf8(bytes: Uint8Array): string {
+  return decoder.decode(bytes);
+}
+
 export function textBytes(s: string): Uint8Array {
   return encoder.encode(s);
 }

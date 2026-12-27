@@ -24,6 +24,16 @@ async function forked() {
   return r;
 }
 
+test("UTF-8 reads preserve a leading U+FEFF in the index and commit", async () => {
+  const { repo, write } = await newRepo();
+  const text = "\uFEFFtitle\n";
+  write("note", text);
+  await repo.add("note");
+  assert.equal(await repo.readTextFile("", "note"), text);
+  await repo.commit("save text");
+  assert.equal(await repo.readTextFile("HEAD", "note"), text);
+});
+
 test("paths stand for themselves", async () => {
   const { repo, write } = await newRepo();
   const odd = ["*.txt", "[a].txt", ":x", "a.txt", "-n", "sp ace", "ü.txt"];

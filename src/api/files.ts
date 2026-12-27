@@ -1,6 +1,6 @@
 import { FsError, type MemoryFileSystem } from "../platform/memory-fs.js";
 import { isDir, type EntryKind } from "../platform/types.js";
-import { fromText, textBytes, toText, type BStr } from "../util/bytes.js";
+import { decodeUtf8, fromText, textBytes, toText, type BStr } from "../util/bytes.js";
 import { mkdirs, removeTree } from "../util/fsutil.js";
 import { dirname, resolve } from "../util/paths.js";
 
@@ -30,7 +30,7 @@ export class Files {
     return this.at(path, (fs, p) => new Uint8Array(fs.readFile(p)));
   }
   readTextFile(path: string): string {
-    return new TextDecoder().decode(this.readFile(path));
+    return decodeUtf8(this.readFile(path));
   }
   /** Write a whole file, creating the directories it needs. */
   writeFile(path: string, data: string | Uint8Array, o: { executable?: boolean } = {}): void {

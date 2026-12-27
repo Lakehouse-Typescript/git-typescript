@@ -7,7 +7,7 @@ import { FetchHead } from "../transport/fetch-head.js";
 import { localName, LOOKUP } from "../transport/ref-map.js";
 import { expandFetchTags, parseRefspecs, sourcesOf } from "../transport/refspec.js";
 import { remotesOf } from "../transport/remote.js";
-import { bin, fromText, textBytes, toText } from "../util/bytes.js";
+import { bin, decodeUtf8, fromText, textBytes, toText } from "../util/bytes.js";
 import { ExitError, GitError } from "../util/errors.js";
 import { MemoryOutput } from "../util/io.js";
 import { isAbs, resolve } from "../util/paths.js";
@@ -766,7 +766,7 @@ export class Repo {
   }
   /** A file's content in a revision, read as UTF-8. */
   async readTextFile(revision: string, path: string): Promise<string> {
-    return new TextDecoder().decode(await this.readFile(revision, path));
+    return decodeUtf8(await this.readFile(revision, path));
   }
   /** Entries of a directory in a revision. Without a path, list the root tree. */
   async listTree(revision = "HEAD", o: { path?: string | undefined; recursive?: boolean | undefined; sizes?: boolean | undefined } = {}): Promise<TreeItem[]> {
