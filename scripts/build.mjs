@@ -11,7 +11,7 @@ if (all) {
   rmSync(out, { recursive: true, force: true });
   const r = spawnSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.json", "--outDir", out, "--noEmit", "false"], { stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
-  keepPublicTypes(["index.d.ts", "browser.d.ts"]);
+  keepPublicTypes(["index.d.ts", "browser.d.ts", "error-catalog.d.ts"]);
 }
 
 /** Declarations that nobody gets to from the entries only fill up search results. */

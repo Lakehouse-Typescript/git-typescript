@@ -183,6 +183,12 @@ the remaining walk even if the branch advances. `maxCount: 0` returns an
 empty list. For a full merge graph, pin the starting commit and page with
 `skip` and `maxCount` so both sides of a merge remain in the walk.
 
+## Handle errors
+
+Import `GitError` and `isGitError` from
+`git-typescript/errors`. Use `isGitError(error, 'REF_NOT_FOUND')` to narrow a caught value and its
+`code` in TypeScript. The guard checks the error class and the exact code.
+
 ## Development
 
 [CONTRIBUTING.md](CONTRIBUTING.md) tells how to build and test, and [docs/architecture.md](docs/architecture.md) how the
