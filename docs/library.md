@@ -473,6 +473,10 @@ await repo.updateRef("refs/heads/morning", stdout.trim(), { message: "new branch
 await repo.readTextFile("morning", "README"); // "Good morning\n"
 ```
 
+`readFile`, `readTextFile` and the `path` option of `listTree` resolve names from the directory you opened.
+Without a path, `listTree` lists the root of the revision. Use `readFile("", "2:notes")` for the staged
+file named `2:notes` and `readObject(":2:notes")` for stage 2 of a conflict in `notes`.
+
 `updateRef` with `expected` changes a ref only when it still has that value, which makes updates safe when several
 processes work on one repository.
 

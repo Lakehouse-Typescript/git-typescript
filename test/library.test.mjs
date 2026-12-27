@@ -309,6 +309,48 @@ test("objects, files of a revision, blame, grep and config", async () => {
   assert.deepEqual(await repo.fsck(), []);
 });
 
+test("file and tree reads use the opened directory, even when the root has the same names", async () => {
+  const { dir, repo, write } = await newRepo();
+  write("src/main", "root");
+  write("app/src/main", "nested");
+  await repo.add();
+  await repo.commit("base");
+  const app = await repo.git.open(path.join(dir, "app"));
+  const absolute = path.join(dir, "app/src/main");
+  write("app/src/main", "staged");
+  await app.add("src/main");
+  write("app/src/main", "unstaged");
+
+  assert.equal(await app.readTextFile("HEAD", "src/main"), "nested");
+  assert.equal(await app.readTextFile("", "src/main"), "staged");
+  assert.equal(await app.readTextFile("HEAD", absolute), "nested");
+  assert.equal(await app.readTextFile("", absolute), "staged");
+  assert.equal(await app.readTextFile("HEAD", "../src/main"), "root");
+  assert.equal(await app.readTextFile("HEAD", "src/../src/main"), "nested");
+  await assert.rejects(app.readFile("HEAD", "../../src/main"), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(app.readFile("", "src/main/."), { code: "REVISION_NOT_FOUND" });
+  await assert.rejects(app.readFile("HEAD", "src/main/"), { code: "REVISION_NOT_FOUND" });
+  const [file] = await app.listTree("HEAD", { path: "src/" });
+  assert.equal(file.path, "src/main");
+  assert.equal(file.oid, await repo.resolve("HEAD:app/src/main"));
+  assert.equal((await app.listTree("HEAD", { path: path.dirname(absolute) }))[0].oid, file.oid);
+  assert.deepEqual(await app.listTree(), await repo.listTree());
+  assert.equal((await app.readObject("HEAD:src/main")).oid, await repo.resolve("HEAD:src/main"));
+});
+
+test("staged filenames starting with a digit and colon are literal, even during a conflict", async () => {
+  const { repo, write } = await newRepo();
+  write("f", "ordinary");
+  for (let stage = 0; stage <= 3; stage++) write(`${stage}:f`, `literal ${stage}`);
+  await repo.add();
+  assert.equal(await repo.readTextFile("", "0:f"), "literal 0");
+  const oid = await repo.writeBlob("conflict");
+  await repo.run(["update-index", "--index-info"], { stdin: `0 ${"0".repeat(oid.length)}\tf\n100644 ${oid} 2\tf\n` });
+  for (let stage = 0; stage <= 3; stage++) assert.equal(await repo.readTextFile("", `${stage}:f`), `literal ${stage}`);
+  assert.equal((await repo.readObject(":2:f")).oid, oid);
+  await assert.rejects(repo.readFile("", "f"), { code: "REVISION_NOT_FOUND" });
+});
+
 test("grep keeps newlines in paths and separates revisions from filenames", async () => {
   const { repo, write } = await newRepo();
   const name = "src/東京\npart:two.txt";

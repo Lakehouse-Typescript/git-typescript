@@ -1,4 +1,5 @@
 import { Repository } from "../repository.js";
+import { isFolded } from "../index/index.js";
 import { revisions } from "../revision/parse.js";
 import { FetchHead } from "../transport/fetch-head.js";
 import { localName, LOOKUP } from "../transport/ref-map.js";
@@ -6,11 +7,12 @@ import { expandFetchTags, parseRefspecs, sourcesOf } from "../transport/refspec.
 import { remotesOf } from "../transport/remote.js";
 import { bin, fromText, textBytes, toText } from "../util/bytes.js";
 import { GitError } from "../util/errors.js";
-import { resolve } from "../util/paths.js";
+import { isAbs, resolve } from "../util/paths.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { isNullOid, isOid } from "../objects/hash.js";
 import { compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
 import { decodeText } from "../worktree/convert.js";
+import { normalize } from "../worktree/pathspec.js";
 import { list, only, pathspecs, plain, when, type Paths } from "./args.js";
 import { GitCommandError, RefsRejectedError } from "./command-error.js";
 import type { Git, RunOptions, Stoppable } from "./git.js";
@@ -44,6 +46,24 @@ import type {
 const rows = (s: string): string[] => s.split("\n").filter((l) => l !== "");
 /** The conflicts that a command has left behind, or its failure when it stopped for another reason. */
 const stoppedByConflicts = (r: CommandResult): boolean => r.code === "MERGE_CONFLICT";
+
+/** Keep a literal file name separate from revision syntax, including index stages like ":2:f". */
+function objectAtPath(r: Repository, revision: string, path: string): string {
+  const name = fromText(path);
+  const full = isAbs(name) ? r.tryRepoPath(name) : normalize(r.prefix + name);
+  if (full === null) throw new GitError("INVALID_ARGUMENT", `'${path}' is outside the repository`);
+  // A trailing slash, "." or ".." still requires a directory after normalization.
+  const key = full && !full.endsWith("/") && /(^|\/)\.{0,2}$/.test(name) ? full + "/" : full;
+  if (revision === "") {
+    const entry = r.readIndex().get(key);
+    if (!entry || isFolded(entry)) throw new GitError("REVISION_NOT_FOUND", `path '${path}' is not in the index at stage 0`);
+    return entry.oid;
+  }
+  const tree = revisions(r).tree(fromText(revision));
+  const entry = r.treeEntry(tree, key);
+  if (!entry) throw new GitError("REVISION_NOT_FOUND", `path '${path}' does not exist in '${revision}'`);
+  return entry.oid;
+}
 
 /**
  * One repository. Paths are relative to the directory it was opened in, and stand for themselves: `{ pathspec }` is
@@ -703,19 +723,17 @@ export class Repo {
   }
   /** A file's content in a revision; use "" for the staged version. */
   async readFile(revision: string, path: string): Promise<Uint8Array> {
-    const o = await this.readObject(`${revision}:${path}`);
-    if (o.type !== "blob") throw new GitError("OBJECT_TYPE_MISMATCH", `${path} is not a file in ${revision}`);
-    return o.data;
+    return this.with((r) => r.blob(objectAtPath(r, revision, path)));
   }
   /** A file's content in a revision, read as UTF-8. */
   async readTextFile(revision: string, path: string): Promise<string> {
     return new TextDecoder().decode(await this.readFile(revision, path));
   }
-  /** Entries of a directory in a revision. */
+  /** Entries of a directory in a revision. Without a path, list the root tree. */
   async listTree(revision = "HEAD", o: { path?: string | undefined; recursive?: boolean | undefined; sizes?: boolean | undefined } = {}): Promise<TreeItem[]> {
     return this.with((r) => {
       const out: TreeItem[] = [];
-      const spec = o.path ? `${revision}:${o.path.replace(/\/$/, "")}` : revision;
+      const tree = o.path ? objectAtPath(r, revision, o.path) : revisions(r).tree(fromText(revision));
       const visit = (oid: string, base: string): void => {
         for (const e of r.tree(oid)) {
           const kind = e.mode & 0o170000;
@@ -725,7 +743,7 @@ export class Repo {
           else out.push({ path, mode: e.mode, type, oid: e.oid, size: type === "blob" && o.sizes ? r.odb.info(e.oid).size : null });
         }
       };
-      visit(revisions(r).tree(fromText(spec)), o.path ? o.path.replace(/\/$/, "") + "/" : "");
+      visit(tree, o.path ? o.path.replace(/\/$/, "") + "/" : "");
       return out;
     });
   }
