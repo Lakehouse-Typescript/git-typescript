@@ -16,6 +16,8 @@ npm install git-typescript
 
 Save `hello.mjs` in the same directory and run `node hello.mjs`. It creates
 a temporary repository, prints `Say hello` from the commit log, and cleans up.
+The `maxCount: 1` option asks for just the newest commit. To inspect history
+in an existing checkout, use the [library examples](#library).
 
 ```js
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';

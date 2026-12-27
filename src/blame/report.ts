@@ -151,7 +151,8 @@ export class Report {
       const { author } = this.of(e.origin.commit);
       return o.showEmail ? `<${author.email}>` : author.name;
     };
-    const widest = (of: (e: Entry) => number): number => Math.max(...entries.map(of));
+    const widest = (of: (e: Entry) => number): number =>
+      entries.reduce((width, entry) => Math.max(width, of(entry)), 0);
     const nameWidth = widest((e) => displayWidth(name(e)));
     const pathWidth = o.showName || entries.some((e) => e.origin.path !== path) ? widest((e) => displayWidth(e.origin.path)) : 0;
     const digits = (n: number): number => String(n).length;
@@ -194,11 +195,13 @@ export class Report {
   private idWidth(entries: readonly Entry[]): number {
     const { digits } = this.o;
     const { hexsz } = this.repo.algo;
-    const marks = Math.max(...entries.map((e) => this.marks(e).length));
+    const marks = entries.reduce((width, entry) => Math.max(width, this.marks(entry).length), 0);
     if (digits !== null) return digits < hexsz ? Math.min(digits + marks, hexsz) : digits;
     const names = revisions(this.repo);
     let longest = 0;
-    for (const oid of new Set(entries.map((e) => e.origin.commit.oid))) longest = Math.max(longest, names.abbrev(oid).length);
+    const ids = new Set<Oid>();
+    for (const entry of entries) ids.add(entry.origin.commit.oid);
+    for (const oid of ids) longest = Math.max(longest, names.abbrev(oid).length);
     return longest + marks;
   }
 
