@@ -236,6 +236,10 @@ export class Repo {
     const args = ["log", `--format=${COMMIT_FORMAT}`, "--date=raw", "--encoding=UTF-8", "--decorate=full", "--no-show-signature", "--no-color"];
     if (o.maxCount !== undefined) args.push(`--max-count=${count("maxCount", o.maxCount)}`);
     if (o.skip !== undefined) args.push(`--skip=${count("skip", o.skip)}`);
+    if (o.maxCountOldest !== undefined) {
+      if (o.maxCount !== undefined || o.skip) throw new GitError("INVALID_ARGUMENT", "use maxCountOldest separately from maxCount and skip");
+      args.push(`--max-count-oldest=${count("maxCountOldest", o.maxCountOldest)}`);
+    }
     if (o.since) args.push(`--since=${when(o.since)}`);
     if (o.until) args.push(`--until=${when(o.until)}`);
     if (o.author) args.push(`--author=${o.author}`);

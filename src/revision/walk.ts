@@ -107,6 +107,8 @@ export interface Start {
 }
 
 export class Entry {
+  /** Each reflog occurrence has its own selector, even when several entries point at one commit. */
+  declare reflog?: ReflogStep;
   flags = 0;
   /** After simplification. */
   parents: readonly Oid[];
@@ -651,30 +653,30 @@ export class HistoryWalk {
   /** The commits a reflog leads through; repeated ones count each time. */
   *along(log: Iterable<ReflogStep>): Generator<Step> {
     const { s } = this;
-    let current: ReflogStep | null = null;
     const entries = function* (w: HistoryWalk): Generator<Entry> {
       for (const step of log) {
         const oid = step.entry.new;
         if (!w.repo.knownNode(oid) && w.repo.odb.tryInfo(oid)?.type !== "commit") continue;
         const node = w.repo.node(oid);
-        current = step;
         const e = new Entry(node);
+        e.reflog = step;
         if (s.since !== null && step.entry.time < s.since) continue;
         if (s.prune) w.simplify(e);
         yield e;
       }
     };
-    for (const step of this.output(entries(this), false, () => current)) yield { ...step, reflog: current };
+    yield* this.output(entries(this), false);
   }
 
-  private *output(source: Iterable<Entry>, rewrite: boolean, reflog: (() => ReflogStep | null) | null = null): Generator<Step> {
+  private *output(source: Iterable<Entry>, rewrite: boolean): Generator<Step> {
     const { s } = this;
     const border: Entry[] = [];
     let left = s.maxCount;
     const last: Entry[] = [];
+    let first = 0;
     if (left !== 0 && s.maxCountOldest !== 0) {
       for (const e of source) {
-        if (!this.wanted(e, reflog?.())) continue;
+        if (!this.wanted(e, e.reflog)) continue;
         if (rewrite) this.rewriteParents(e);
         if (s.skip > 0) {
           s.skip--;
@@ -684,20 +686,27 @@ export class HistoryWalk {
           // A commit is no border once it had its turn, unless another child comes later.
           e.flags &= ~CHILD_SHOWN;
           if (s.boundary) this.lookBehind(e, border);
-          last.push(e);
-          if (last.length > s.maxCountOldest) for (const p of last.shift()!.parents) this.entry(p).flags &= ~CHILD_SHOWN;
+          // Rotate the retained tail in place instead of shifting it for every commit.
+          if (last.length < s.maxCountOldest) last.push(e);
+          else {
+            if (s.boundary) for (const p of last[first]!.parents) this.entry(p).flags &= ~CHILD_SHOWN;
+            last[first] = e;
+            first = (first + 1) % last.length;
+          }
           continue;
         }
         if (s.boundary) this.lookBehind(e, border);
         e.flags |= SHOWN;
-        if (reflog) this.mentioned(e.node.oid);
-        yield { entry: e, boundary: false };
+        if (e.reflog) this.mentioned(e.node.oid);
+        yield { entry: e, boundary: false, reflog: e.reflog };
         // Children that come later do not look behind it any more.
         if (rewrite && !s.reverse) e.parents = [];
         if (--left === 0 || this.hooks.enough?.()) break;
       }
-      for (const e of last) {
-        yield { entry: e, boundary: s.boundary && e.has(CHILD_SHOWN) };
+      for (let i = 0; i < last.length; i++) {
+        const e = last[(first + i) % last.length]!;
+        if (e.reflog) this.mentioned(e.node.oid);
+        yield { entry: e, boundary: s.boundary && e.has(CHILD_SHOWN), reflog: e.reflog };
         // In case it is listed once more as a border.
         e.unread = true;
       }

@@ -4,7 +4,7 @@ Read and write Git repositories in Node.js and browsers with a typed JavaScript 
 
 Node.js 22.15.0+ · [`git-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
-[Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
+[Quick start](#quick-start) · [Browser](#browser) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Library](#library) · [CLI](#command-line) · [Server](#server) · [Development](#development) · [License](#license)
 
 ## Quick start
 
@@ -14,11 +14,13 @@ Install the package in your project.
 npm install git-typescript
 ```
 
-Save `hello.mjs` in the same directory and run `node hello.mjs`. It creates
-a temporary repository, prints `Say hello` from the commit log and `Hello!` from
-the committed file, then cleans up.
-The `maxCount: 1` option asks for just the newest commit. To inspect history
-in an existing checkout, use the [library examples](#library).
+Save the example as `hello.mjs` in your project and run `node hello.mjs`.
+It creates a temporary repository on branch `main`, commits one file, then reads
+both the commit message (`Say hello`) and the file contents (`Hello!`).
+The `finally` block removes the temporary repository.
+
+To try the same read operations in an existing checkout, see the
+[library examples](#library). Use `maxCount: 1` to request only the newest commit.
 
 ```js
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';

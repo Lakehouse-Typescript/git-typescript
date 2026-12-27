@@ -10,9 +10,9 @@ library (src/api)      command line (src/cli)      server (src/server)
                    platform (src/platform)
 ```
 
-Everything goes through the commands. `repo.log()` runs `git log` with a format of its own and parses the answer, so the
-library and the command line cannot drift apart. Only direct access to objects and names, such as `readObject` and
-`resolve`, takes the short way.
+The library and CLI share command implementations. For example, `repo.log()` runs `git log` with a
+specific output format and parses the result. Low-level operations such as `readObject` and
+`resolve` access objects and names directly.
 
 ## Where things are
 

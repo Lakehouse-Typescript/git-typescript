@@ -20,6 +20,8 @@ export interface LogOptions extends Stoppable {
   paths?: Paths | undefined;
   /** Maximum commits to return. Zero returns an empty page. */
   maxCount?: number | undefined;
+  /** Keep the oldest matching commits. Use this in place of maxCount and skip. */
+  maxCountOldest?: number | undefined;
   /** Number of commits to skip before applying maxCount. */
   skip?: number | undefined;
   since?: Date | string | undefined;

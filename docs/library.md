@@ -153,6 +153,11 @@ release?.subject; // "Initial commit"
 `log` and `walk` take `skip` and `maxCount` as whole numbers from 0 to 2,147,483,647. A page with
 `maxCount: 0` is empty. Both methods return UTF-8 text and accept an abort signal.
 
+Use `maxCountOldest` in place of pagination to select the oldest matching commits.
+For example, `await repo.log({ paths: ["src"], maxCountOldest: 3, reverse: true })`
+returns the first three changes to `src` in chronological order. The walk examines the
+matching history and keeps a rolling window of the requested size.
+
 `walk` captures your options when called and resolves revision names on the first read. Use a commit ID
 to pin the starting point. Leaving the loop stops the walk.
 
@@ -203,9 +208,10 @@ await repo.apply(patch, { index: true });
 (await repo.status()).entries[0]?.staged; // "modified"
 ```
 
-Use `patchBytes()` to save or reapply changes when you don't know the file encoding. Git can include raw bytes
-in a text hunk, for example the Latin-1 byte for é. If the patch contains invalid UTF-8, `patch()` rejects with
-`INVALID_ENCODING`. `apply()` accepts either form and copies byte inputs before queuing the change.
+Use `patchBytes()` to preserve the original encoding when saving or reapplying changes. Git text
+hunks can include raw bytes such as Latin-1 é. The text form, `patch()`, requires UTF-8 and
+raises `INVALID_ENCODING` for other byte sequences. `apply()` accepts either form and copies byte
+inputs before queuing the change.
 
 Modes are numbers as in the index, such as `0o100644` for a file and `0o100755` for a program.
 
@@ -425,40 +431,40 @@ try {
 }
 ```
 
-| Code | Meaning |
+| Code | Meaning and next step |
 | --- | --- |
-| `NOT_A_REPOSITORY` | There is no repository here, or at the URL. |
-| `UNSAFE_REPOSITORY` | The repository belongs to somebody else; see `safe.directory`. |
-| `NOT_FOUND` | No such file, remote, work tree or repository on a server. |
-| `REVISION_NOT_FOUND`, `REVISION_AMBIGUOUS` | A name for a commit leads nowhere, or to several. |
-| `REF_NOT_FOUND`, `REF_INVALID` | There is no such branch or tag, or it cannot be called that. |
-| `REF_CONFLICT` | The ref has another value than expected, or was changed by somebody else. |
+| `NOT_A_REPOSITORY` | Point the operation at a Git repository on disk or at a repository URL. |
+| `UNSAFE_REPOSITORY` | Check ownership and review `safe.directory` for repositories you trust. |
+| `NOT_FOUND` | Verify the file path, remote, work tree or hosted repository name. |
+| `REVISION_NOT_FOUND`, `REVISION_AMBIGUOUS` | Use a revision that resolves to exactly one commit. |
+| `REF_NOT_FOUND`, `REF_INVALID` | Check that the branch or tag exists and its name follows Git ref rules. |
+| `REF_CONFLICT` | Read the current ref and compare it with the value you expected before retrying. |
 | `ALREADY_EXISTS` | There is a branch, tag, remote or directory of that name. |
 | `NOTHING_TO_COMMIT` | Everything is committed. |
-| `IDENTITY_MISSING` | A commit needs a name and an address: the `author` option, or `user.name` and `user.email`. |
-| `PATH_IGNORED` | The file is ignored; `force` adds it all the same. |
-| `WOULD_OVERWRITE` | Changes that are not committed are in the way. |
-| `MERGE_CONFLICT` | Files with conflicts have to be resolved first. |
-| `MERGE_FAILED` | The histories do not go together this way, for example without a fast-forward. |
-| `IN_PROGRESS` | A merge, rebase, cherry-pick or revert has to be finished or given up first. |
-| `NOT_IN_PROGRESS` | There is nothing to continue or to give up. |
-| `PATCH_REJECTED` | A patch does not fit the files. |
-| `INVALID_ENCODING` | A patch contains invalid UTF-8. Read it with `patchBytes()`. |
-| `NOT_MERGED` | The branch has commits that are nowhere else. |
+| `IDENTITY_MISSING` | Supply a name and email through `author` or set `user.name` and `user.email`. |
+| `PATH_IGNORED` | Review the ignore rule. Use `force` to add the file intentionally. |
+| `WOULD_OVERWRITE` | Commit or stash local changes to preserve them before continuing. |
+| `MERGE_CONFLICT` | Resolve the conflicting files and stage the results. |
+| `MERGE_FAILED` | Choose a merge strategy that fits the histories. A fast-forward requires a direct descendant. |
+| `IN_PROGRESS` | Complete or abort the active merge, rebase, cherry-pick or revert first. |
+| `NOT_IN_PROGRESS` | Start the operation before requesting continuation or cancellation. |
+| `PATCH_REJECTED` | Check the target files and context lines against the patch. |
+| `INVALID_ENCODING` | Preserve the patch’s original bytes with `patchBytes()`. |
+| `NOT_MERGED` | The branch contains unique commits. Merge or preserve them before deletion. |
 | `IN_USE` | The branch is checked out in a work tree. |
-| `HOOK_REJECTED` | A hook said no. |
+| `HOOK_REJECTED` | Review the hook output and address the reported checks. |
 | `LOCKED` | Another process is changing the same file. |
-| `AUTH_REQUIRED` | The server wants a login, or another one. |
-| `PUSH_REJECTED` | The server refused a ref. |
-| `NO_UPSTREAM`, `NO_REMOTE` | The branch has nothing to pull from or push to; `setUpstream` and `addRemote` help. |
-| `REMOTE_ERROR`, `PROTOCOL_ERROR` | The server cannot be reached, or its answer breaks the protocol. |
-| `OBJECT_NOT_FOUND`, `OBJECT_CORRUPT`, `OBJECT_TYPE_MISMATCH` | An object is missing, damaged or of another type. |
-| `INDEX_CORRUPT`, `INDEX_CONFLICT` | The index is damaged, or has conflicts. |
-| `CONFIG_INVALID`, `CONFIG_NOT_FOUND` | A setting or its file is wrong or missing. |
-| `USAGE`, `INVALID_ARGUMENT` | The command was called with something it does not know. |
-| `ABORTED` | The work was given up, for example over an empty message. |
+| `AUTH_REQUIRED` | Authenticate with the server or renew the current credentials. |
+| `PUSH_REJECTED` | Review the server’s explanation for the rejected ref. |
+| `NO_UPSTREAM`, `NO_REMOTE` | Configure the remote with `addRemote` and the tracking branch with `setUpstream`. |
+| `REMOTE_ERROR`, `PROTOCOL_ERROR` | Check connectivity and confirm that the endpoint speaks the expected Git protocol. |
+| `OBJECT_NOT_FOUND`, `OBJECT_CORRUPT`, `OBJECT_TYPE_MISMATCH` | Verify the object ID, integrity and expected type. |
+| `INDEX_CORRUPT`, `INDEX_CONFLICT` | Check index integrity and resolve conflicting entries. |
+| `CONFIG_INVALID`, `CONFIG_NOT_FOUND` | Verify the configuration path and setting values. |
+| `USAGE`, `INVALID_ARGUMENT` | Check the command’s arguments and options against its usage text. |
+| `ABORTED` | The operation stopped early. For a commit, check that the message contains text. |
 | `UNSUPPORTED` | Choose a runtime with the required capability. For example, use Node.js to start programs. |
-| `FATAL` | Anything else; the message has the details. |
+| `FATAL` | Read the message for details specific to the operation. |
 
 ## Objects and refs
 
