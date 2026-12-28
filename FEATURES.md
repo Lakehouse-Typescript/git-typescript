@@ -17,4 +17,4 @@
 - Serve repositories over HTTP or open them directly from Node.js.
 - Give a worker pool a clear lifetime with asynchronous disposal.
 
-[Library](README.md#library) · [Browser](README.md#browser) · [Server guide](docs/server.md)
+[Library](docs/recipes.md#library) · [Browser](docs/recipes.md#browser) · [Server guide](docs/server.md)
