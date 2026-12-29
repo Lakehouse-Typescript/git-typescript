@@ -1,6 +1,6 @@
-# Git TypeScript — Git library for Node.js and browsers
+# Git TypeScript
 
-Create commits, inspect diffs and read repository history through a typed Git API. Store repositories on disk, in memory or in IndexedDB. The package also includes a CLI and an HTTP server.
+Read Git history, compare changes and create commits from Node.js or the browser. The same typed API works with repositories on disk, in memory and in IndexedDB. A CLI and an HTTP server are included.
 
 Node.js 22.15+ · [`git-typescript` on npm](https://www.npmjs.com/package/git-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
@@ -10,7 +10,7 @@ Node.js 22.15+ · [`git-typescript` on npm](https://www.npmjs.com/package/git-ty
 npm install git-typescript
 ```
 
-Save this as `hello.mjs`. It creates a temporary repository, commits a file on `main` and reads it back from `HEAD`.
+Save this as `hello.mjs` to commit `hello.txt` on `main` in a temporary repository. The script reads the file back from `HEAD`.
 
 ```js
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -33,7 +33,7 @@ try {
 }
 ```
 
-Run `node hello.mjs`. You’ll see `Say hello` followed by `Hello!`. The example removes the temporary repository on exit.
+Run `node hello.mjs`. You’ll see the commit subject (`Say hello`), then the contents of the committed file (`Hello!`). The script removes the temporary repository on exit.
 
 ## Guides
 

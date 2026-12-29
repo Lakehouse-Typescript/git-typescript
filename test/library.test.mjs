@@ -321,6 +321,38 @@ test("clone, fetch, push and pull between directories", async () => {
   assert.ok((await git.lsRemote(path.join(root, "hub.git"))).some((r) => r.name === "HEAD"));
 });
 
+test("reads a complete chart from one revision with directory-relative names and independent bytes", async () => {
+  const { repo, write } = await newRepo();
+  write("chart/Chart.yaml", "v1");
+  write("chart/templates/+ Å.yaml", "v1");
+  write("excluded.txt", "outside");
+  await repo.add();
+  const initial = await repo.commit("feat: add a chart");
+  write("chart/Chart.yaml", "v2");
+  await repo.commit({ message: "feat: advance the chart", all: true });
+  const files = await repo.readTreeFiles(initial.oid, { path: "chart/", maxFiles: 2, maxBytes: 4 });
+  assert.deepEqual([...files.keys()], ["Chart.yaml", "templates/+ Å.yaml"]);
+  assert.deepEqual(files.get("templates/+ Å.yaml"), await repo.readFile(initial.oid, "chart/templates/+ Å.yaml"));
+  files.get("Chart.yaml")[1] = 0;
+  assert.equal(new TextDecoder().decode(files.get("templates/+ Å.yaml")), "v1");
+  assert.equal(new TextDecoder().decode((await repo.readTreeFiles()).get("chart/Chart.yaml")), "v2");
+  await assert.rejects(repo.readTreeFiles("HEAD", { path: "chart", maxBytes: 3 }), /maxBytes/);
+  await assert.rejects(repo.readTreeFiles("HEAD", { path: "chart", maxFiles: 1 }), /maxFiles/);
+  await assert.rejects(repo.readTreeFiles("HEAD", { maxBytes: -1 }), /maxBytes/);
+  await assert.rejects(repo.readTreeFiles("HEAD", { path: "missing" }), { code: "REVISION_NOT_FOUND" });
+  const link = await repo.writeTree([{ path: "current", oid: await repo.writeBlob("Chart.yaml"), mode: 0o120000 }]);
+  await assert.rejects(repo.readTreeFiles(link), /regular file/);
+});
+
+test("a snapshot accepts regular files written with the historical group-writable mode", async () => {
+  const { repo } = await newRepo();
+  const blob = await repo.writeBlob("name: receipts\n");
+  const { stdout } = await repo.run(["mktree"], { stdin: `100664 blob ${blob}\tChart.yaml\n` });
+  const tree = stdout.trim();
+  assert.equal((await repo.listTree(tree))[0].mode, 0o100664);
+  assert.deepEqual((await repo.readTreeFiles(tree)).get("Chart.yaml"), await repo.readFile(tree, "Chart.yaml"));
+});
+
 test("objects, files of a revision, blame, grep and config", async () => {
   const { repo, write } = await newRepo();
   write("src/a.txt", "alpha\nbeta\n");

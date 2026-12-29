@@ -13,7 +13,7 @@ import { MemoryOutput } from "../util/io.js";
 import { isAbs, resolve } from "../util/paths.js";
 import { DOT_GITATTRIBUTES, DOT_GITIGNORE, DOT_GITMODULES, DOT_MAILMAP, isDotName, isHfsDotGit, isNtfsDotGit } from "../util/dotgit.js";
 import { isNullOid, isOid } from "../objects/hash.js";
-import { compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
+import { canonMode, compareTreeEntries, encodeTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK, MODE_TREE, modeType } from "../objects/tree.js";
 import { decodeText } from "../worktree/convert.js";
 import { normalize } from "../worktree/pathspec.js";
 import { count, list, nonempty, only, PATH_ENV, pathspecs, plain, when, type Paths } from "./args.js";
@@ -771,6 +771,49 @@ export class Repo {
   /** A file's content in a revision, read as UTF-8. */
   async readTextFile(revision: string, path: string): Promise<string> {
     return decodeUtf8(await this.readFile(revision, path));
+  }
+  /** Read a directory of regular files from one resolved tree. Keys are relative to the selected directory. */
+  async readTreeFiles(revision = "HEAD", o: { path?: string; maxFiles?: number; maxBytes?: number } = {}): Promise<Map<string, Uint8Array>> {
+    nonempty("a revision", revision);
+    for (const key of ["maxFiles", "maxBytes"] as const) {
+      const limit = o[key];
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+        throw new GitError("INVALID_ARGUMENT", `${key} must be a nonnegative safe integer`);
+      }
+    }
+    return this.with((r) => {
+      const root = o.path === undefined ? revisions(r).tree(fromText(revision)) : objectAtPath(r, revision, o.path);
+      const files = new Map<string, Uint8Array>();
+      const blobs = new Map<string, Uint8Array>();
+      let remaining = o.maxBytes;
+      const visit = (tree: string, prefix: string): void => {
+        r.refuseDepth(prefix);
+        for (const e of r.tree(tree)) {
+          const path = prefix + toText(e.name);
+          const mode = canonMode(e.mode);
+          if (mode === MODE_TREE) {
+            visit(e.oid, path + "/");
+            continue;
+          }
+          if (mode !== MODE_FILE && mode !== MODE_EXEC) {
+            throw new GitError("INVALID_ARGUMENT", `expected a regular file at '${path}'`);
+          }
+          if (files.has(path)) throw new GitError("INVALID_ARGUMENT", `duplicate file name: ${path}`);
+          if (o.maxFiles !== undefined && files.size >= o.maxFiles) throw new GitError("INVALID_ARGUMENT", "tree exceeds maxFiles");
+          const previous = blobs.get(e.oid);
+          if (remaining !== undefined) {
+            remaining -= previous?.length ?? r.odb.info(e.oid).size;
+            if (remaining < 0) throw new GitError("INVALID_ARGUMENT", "tree exceeds maxBytes");
+          }
+          // Copy with the original byte type. Buffer.slice() alone would share mutable storage.
+          const bytes = previous ? Uint8Array.prototype.slice.call(previous) : r.blob(e.oid);
+          if (!previous) blobs.set(e.oid, bytes);
+          files.set(path, bytes);
+        }
+      };
+      visit(root, "");
+      return files;
+    });
   }
   /** Entries of a directory in a revision. Without a path, list the root tree. */
   async listTree(revision = "HEAD", o: { path?: string | undefined; recursive?: boolean | undefined; sizes?: boolean | undefined } = {}): Promise<TreeItem[]> {

@@ -491,6 +491,12 @@ await repo.readTextFile("morning", "README"); // "Good morning\n"
 Without a path, `listTree` lists the root of the revision. Use `readFile("", "2:notes")` for the staged
 file named `2:notes` and `readObject(":2:notes")` for stage 2 of a conflict in `notes`.
 
+Read a directory of regular files in one pass with
+`await repo.readTreeFiles("HEAD", { path: "charts/sales", maxFiles: 500, maxBytes: 8_000_000 })`.
+The map contains independent byte arrays keyed by names such as `Chart.yaml` and
+`templates/service.yaml`. The call resolves the revision once and counts every file toward both
+optional limits. Omit `path` for the root. Use `listTree` for symlink and submodule metadata.
+
 Use `updateRef(name, oid, { expected: null })` to create a ref. For an existing ref, pass its current ID as
 `expected` to update it only while it still points there. `deleteRef(name, expected)` checks the same condition
 before deletion. Use a nonzero object ID or a revision for each value. An empty string or an all-zero ID
