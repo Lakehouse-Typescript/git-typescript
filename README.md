@@ -2,7 +2,7 @@
 
 Read Git history, compare changes and create commits from Node.js or the browser. The same typed API works with repositories on disk, in memory and in IndexedDB. A CLI and an HTTP server are included.
 
-Node.js 22.15+ · [`git-typescript` on npm](https://www.npmjs.com/package/git-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22.15+ · [`git-typescript` on npm](https://www.npmjs.com/package/git-typescript) · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/git-typescript/blob/main/FEATURES.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -34,6 +34,12 @@ try {
 ```
 
 Run `node hello.mjs`. You’ll see the commit subject (`Say hello`), then the contents of the committed file (`Hello!`). The script removes the temporary repository on exit.
+
+## Command line
+
+Use `npx git-ts --help` for options and `npx git-ts --version` to check the installed version.
+
+In a Git repository with `git-typescript` installed, run `npx git-ts log -1 --oneline` to read the latest commit. The `git-ts` alias lets you select this implementation alongside a system Git installation.
 
 ## Guides
 
