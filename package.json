@@ -1,6 +1,6 @@
 {
   "name": "git-typescript",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Read and write Git repositories in Node.js and browsers with a typed JavaScript and TypeScript API.",
   "repository": {
     "type": "git",
