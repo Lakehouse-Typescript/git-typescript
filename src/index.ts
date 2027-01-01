@@ -21,11 +21,23 @@ export type * from "./api/types.js";
 export type * from "./api/http.js";
 export type * from "./api/callbacks.js";
 export { GitError, type GitErrorCode } from "./util/errors.js";
-export { MemoryFileSystem } from "./platform/memory-fs.js";
+export { MemoryFileSystem, type FsChange } from "./platform/memory-fs.js";
 export { nodePlatform } from "./platform/node.js";
 export { nodeListener } from "./platform/node-server.js";
 export { portablePlatform, type PortableOptions } from "./platform/portable.js";
-export type { FileSystem, Network, Platform } from "./platform/types.js";
+export type {
+  FileSystem,
+  Network,
+  Platform,
+  Stat,
+  OpenFlags,
+  DirEntry,
+  HttpRequest,
+  HttpResponse,
+  Connection,
+  Duplex,
+  Listener,
+} from "./platform/types.js";
 export { PACKAGE_VERSION, GIT_VERSION } from "./version.js";
 
 // Hooks and aliases that call "git" get this package.
