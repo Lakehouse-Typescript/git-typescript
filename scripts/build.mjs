@@ -3,9 +3,13 @@ import { build, transform } from "esbuild";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import metadata from "../package.json" with { type: "json" };
 
 const all = process.argv.includes("--all");
 const out = process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? "dist";
+
+writeFileSync(new URL("../src/package-version.ts", import.meta.url),
+  `// Generated from package.json by scripts/build.mjs.\nexport const PACKAGE_VERSION = ${JSON.stringify(metadata.version)};\n`);
 
 if (all) {
   rmSync(out, { recursive: true, force: true });

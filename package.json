@@ -68,7 +68,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:parity": "npm run build && node test/ls-files-parity.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
-    "prepack": "npm run build",
+    "prepack": "npm run build && node --test test/command-names.test.mjs",
     "lint": "node scripts/lint.mjs",
     "lint:folders": "node scripts/lint.mjs --folders",
     "lint:code": "oxlint . --disable-nested-config --format unix"
