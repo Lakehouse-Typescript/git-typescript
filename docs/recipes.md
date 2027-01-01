@@ -1,6 +1,6 @@
 # Git library, CLI and server examples
 
-[Project overview and quick start](../README.md)
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
 
 - [Clone a remote repository](#clone-a-remote-repository)
 - [Library](#library)

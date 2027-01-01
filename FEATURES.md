@@ -1,6 +1,6 @@
 # Git TypeScript features
 
-[Quick start](README.md#quick-start) · [git-typescript](README.md)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line)
 
 ## Work with repositories
 

@@ -1,5 +1,7 @@
 # Library
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
+
 Follow the [quick start](../README.md#quick-start) to build the library and run your first commit.
 
 The library has two classes. A `Git` holds settings, and opens, creates and clones repositories. A `Repo` is one

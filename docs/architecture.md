@@ -1,5 +1,7 @@
 # Architecture
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
+
 ```
 library (src/api)      command line (src/cli)      server (src/server)
             \                  |                  /

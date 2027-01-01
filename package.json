@@ -64,6 +64,8 @@
     "isomorphic"
   ],
   "scripts": {
+    "demo": "npm run build && node examples/quickstart.mjs",
+    "cli": "node bin/git-ts.cjs",
     "build": "node scripts/build.mjs --all",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:parity": "npm run build && node test/ls-files-parity.mjs",

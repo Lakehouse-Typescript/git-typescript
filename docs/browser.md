@@ -1,5 +1,7 @@
 # Browser
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
+
 `git-typescript/browser` runs on web standard APIs alone: in pages, workers and edge runtimes. Repositories live in a
 file system in memory, which can be kept in IndexedDB.
 

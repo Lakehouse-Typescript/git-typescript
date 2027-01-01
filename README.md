@@ -6,11 +6,13 @@ Node.js 22.15+ · [`git-typescript` on npm](https://www.npmjs.com/package/git-ty
 
 ## Quick start
 
+Commit `hello.txt` on `main` in a temporary repository, then read it back from `HEAD`.
+
 ```sh
 npm install git-typescript
 ```
 
-Save this as `hello.mjs` to commit `hello.txt` on `main` in a temporary repository. The script reads the file back from `HEAD`.
+Save this as `hello.mjs`.
 
 ```js
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -37,13 +39,28 @@ Run `node hello.mjs`. You’ll see the commit subject (`Say hello`), then the co
 
 ## Command line
 
-Use `npx git-ts --help` for options and `npx git-ts --version` to check the installed version.
+Run `npx git-ts --help` to see available options. Run `npx git-ts --version` to check the installed version.
 
 In a Git repository with `git-typescript` installed, run `npx git-ts log -1 --oneline` to read the latest commit. The `git-ts` alias lets you select this implementation alongside a system Git installation.
 
+## Run the example locally
+
+From the repository root, run `npm run demo` after installing dependencies to try the [local example](examples/quickstart.mjs). The example prints the commit message `Say hello` and the file contents `Hello!`.
+
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `git-ts` CLI.
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `git`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+### Test the npm archive
+
+Pack the checkout and install the archive in a temporary project. The final command prints the version of `git-ts` from that project.
 
 ```sh
 npm install
