@@ -58,5 +58,5 @@ The comparison runs separately from the default suite.
   `src/platform/builtins.ts`, `src/cli/node.ts` and `src/index.ts`.
 - Paths, ref names and messages are [byte strings](docs/architecture.md#byte-strings) inside, and content is
   `Uint8Array`.
-- The package has no runtime dependencies. Development dependencies have lower bounds.
+- Keep the package dependency-free at runtime. Development dependencies have lower bounds.
 - Commits follow `feat:`, `fix:`, `perf:` and `chore:`, with a body that says why, what and how.

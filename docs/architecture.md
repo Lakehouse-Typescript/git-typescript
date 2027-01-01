@@ -54,11 +54,12 @@ which is why the same code runs on a disk, in memory, in a page and in a test.
 
 A command can run another one with `runGit`, as a child process would, in the same process.
 
-### Failures
+<a id="failures"></a>
 
-`fatal(message, code)` ends a command the way git does, with `fatal: message` and status 128. A failure that is told in
-other words notes its kind with `ctx.error(message, code)` or `ctx.because(code)`. The library turns either into the
-`code` of a `GitCommandError`.
+### Report command errors
+
+`fatal(message, code)` ends a command the way Git does, with `fatal: message` and status 128. For a custom message,
+use `ctx.error(message, code)` or `ctx.because(code)`. The library exposes the supplied code as `GitCommandError.code`.
 
 ### Changing files safely
 

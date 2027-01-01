@@ -99,7 +99,7 @@ every repository below `root` can be asked for.
 
 ## Pushes
 
-`onPush` runs after a push has changed something, so builds and notices need no hook:
+`onPush` runs after a push has changed something, so you can trigger builds and notices directly.
 
 ```ts
 import { createGit } from "git-typescript";

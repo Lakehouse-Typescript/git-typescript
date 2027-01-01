@@ -18,7 +18,7 @@ typed objects.
 - [Progress, and calling work off](#progress-and-calling-work-off)
 - [Calls side by side](#calls-side-by-side)
 - [Threads](#threads)
-- [Failures](#failures)
+- [Handle command errors](#handle-command-errors)
 - [Objects and refs](#objects-and-refs)
 - [Any git command](#any-git-command)
 
@@ -411,14 +411,15 @@ await Promise.all([repo.log(), repo.status(), repo.fsck()]);
 await git.close();
 ```
 
-Threads start when there is work and end after ten seconds without any. An idle one lets the program end, and `close` ends
+Threads start when there is work and end after ten idle seconds. An idle one lets the program end, and `close` ends
 them right away.
 
-## Failures
+<a id="failures"></a>
 
-A call that fails rejects with a `GitError`. Its `code` is stable, its `message` is git's own, and `exitCode` is what the
-command would have ended with. Failures of a command are `GitCommandError`s, which also have the `args` and the `result`
-with everything that was printed.
+## Handle command errors
+
+Catch `GitError` to inspect a stable `code`, Git’s own `message` and the command’s `exitCode`.
+For command errors, `GitCommandError` also provides `args` and a `result` containing the full output.
 
 ```ts
 import { GitError, init } from "git-typescript";
@@ -488,7 +489,7 @@ await repo.readTextFile("morning", "README"); // "Good morning\n"
 ```
 
 `readFile`, `readTextFile` and the `path` option of `listTree` resolve names from the directory you opened.
-Without a path, `listTree` lists the root of the revision. Use `readFile("", "2:notes")` for the staged
+By default, `listTree` lists the root of the revision. Use `readFile("", "2:notes")` for the staged
 file named `2:notes` and `readObject(":2:notes")` for stage 2 of a conflict in `notes`.
 
 Read a directory of regular files in one pass with
@@ -533,5 +534,5 @@ const archive = new Response(repo.stream(["archive", "--format=tar", "HEAD"])); 
 (await archive.arrayBuffer()).byteLength; // 10240
 ```
 
-`accept` lists statuses that are answers rather than failures, and `"any"` accepts all of them. A result has `code` as
+`accept` lists the statuses to treat as successful results, and `"any"` accepts all of them. A result has `code` as
 well, the same as on errors.
